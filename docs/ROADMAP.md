@@ -416,6 +416,10 @@ An internal review of the whole surface, two days, done after beta2 is out becau
 5. **Android surface:** exported activities and services, the assistant intent, the wake-word service, installing from the ZynkLink share.
 6. **Dependencies and release integrity:** `cargo audit` and `npm audit`, APK signing, the installer download over HTTPS.
 
+### After beta2: a note to a journalist (Matt, 2026-11-29)
+
+Once 0.9.7-beta2 is out, write the one-page email to the journalist Matt named: what Zynkbot verifiably is (open source, the memory and the on-device model stay on the user's hardware, no account and no server of ours), with the download link. Kept to technical facts a reader can check. The draft goes to `~/Documents/Zynk_related/` first.
+
 ### Several devices hear the same "Hey Zynk" (parked; Matt 2026-11-28)
 
 Two phones in one room both answered Matt's "Hey Zynk" on 2026-11-28: the OnePlus heard the wake word meant for the Pixel, in Matt's own voice, so the voice check passed it correctly. In a household with four phones running Zynkbot, one "Hey Zynk" would wake all four. Plan: arbitration between the user's own devices (ZynkSync peers on the same network). On a wake, each device announces it with the level it heard and a timestamp; within about a second the loudest one takes the turn and the others drop theirs. Devices that are not paired, or not on the same network, cannot coordinate and answer on their own. Not before v1.0; about a day when it comes up.

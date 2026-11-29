@@ -36,14 +36,6 @@
     {
       "label": "My list",
       "action": "open_list"
-    },
-    {
-      "label": "Add to the list",
-      "text": "Add to my grocery list: "
-    },
-    {
-      "label": "What do we usually buy?",
-      "text": "What do we usually buy, and when did I last buy each?"
     }
   ],
   "sections": [

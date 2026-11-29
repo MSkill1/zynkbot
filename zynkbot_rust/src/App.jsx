@@ -553,9 +553,9 @@ export default function App() {
     listen('kits-updated', () => loadKits()).then((u) => { un = u; }).catch(() => {});
     return () => { if (un) un(); };
   }, [loadKits]);
-  // Several kits on (2026-11-28): the row shows one button per kit; tapping it swaps the row for that
-  // kit's messages, with a way back. With one kit on, its messages show directly. Using a message closes
-  // the kit's row again; a kit switched off while open closes it too.
+  // The row above the message box shows one button per kit (2026-11-28/29); a kit with several ready-made
+  // messages swaps the row for them on a tap, with a way back. Using a message closes the kit's row again;
+  // a kit switched off while open closes it too.
   const [kitOpen, setKitOpen] = useState(null);
   useEffect(() => { if (kitOpen && !kitsOn.some((k) => k.id === kitOpen)) setKitOpen(null); }, [kitsOn, kitOpen]);
   const kitChip = (kit, prompt) => {
@@ -2872,6 +2872,7 @@ export default function App() {
                         onExecuteWebSearch={handleExecuteWebSearch}
                         sessionId={sessionId}
                         userId={userId}
+                        actionsShown={idx === lastUserIdx || idx === lastAssistantIdx}
                         onEdit={!isLoading && idx === lastUserIdx ? handleEditLastUser : undefined}
                         onRegenerate={!isLoading && idx === lastAssistantIdx ? handleRegenerateLast : undefined}
                         onReport={msg.role === 'assistant' ? openReport : undefined}
@@ -2928,23 +2929,22 @@ export default function App() {
                   onClick={() => { userScrolledUpRef.current = false; conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }}
                   style={{
                     position: 'absolute',
-                    bottom: '12px',
-                    // On the left: on the right it sat over the red Stop of a reply
-                    // arriving on a phone (Matt, 2026-11-10).
-                    left: '16px',
-                    width: '44px',
-                    height: '44px',
+                    // Bottom right, small and half transparent (Matt, 2026-11-29: it sat over the text on the left).
+                    // Lifted while a reply arrives, so it clears the red Stop under the reply (2026-11-10).
+                    bottom: isLoading ? '64px' : '12px',
+                    right: '16px',
+                    width: '34px',
+                    height: '34px',
                     borderRadius: '50%',
-                    background: 'rgba(99, 102, 241, 0.9)',
+                    background: 'rgba(99, 102, 241, 0.5)',
                     border: 'none',
-                    color: '#fff',
-                    fontSize: '22px',
+                    color: 'rgba(255,255,255,0.85)',
+                    fontSize: '18px',
                     lineHeight: 1,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.45)',
                     zIndex: 10,
                   }}
                   aria-label="Scroll to bottom"
@@ -2955,32 +2955,36 @@ export default function App() {
             </div>
 
             {/* Rotating tip — only shown before first message and while input is empty */}
-            {/* Kit buttons (2026-11-27): a kit's two or three ready-made messages, above the message box while it is on.
-                With several kits on (2026-11-28) the row is one button per kit; tapping one shows its messages in place. */}
+            {/* Kit buttons (2026-11-27): one button per kit, above the message box while the kit is on (Matt, 2026-11-29:
+                three buttons for one kit was clutter, two of them rarely needed). A kit with one ready-made message runs
+                it on a tap (Grocery opens its list, which has the add line and the usual items); a kit with several
+                shows them in place, with a way back. */}
             {kitsOn.length > 0 && !isLoading && (() => {
               const pill = { flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 12px', borderRadius: '14px', background: '#1e1f29', border: '1px solid #44475a', color: '#f8f8f2', fontSize: '0.8rem', cursor: 'pointer', whiteSpace: 'nowrap' };
-              const openKit = kitsOn.length === 1 ? kitsOn[0] : kitsOn.find((k) => k.id === kitOpen);
+              const openKit = kitsOn.find((k) => k.id === kitOpen);
               return (
                 <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', marginBottom: '6px', padding: '0 4px 2px' }}>
                   {openKit ? (
                     <>
-                      {kitsOn.length > 1 && (
-                        <button type="button" onClick={() => setKitOpen(null)} title="Back to the kits" aria-label="Back to the kits"
-                          style={{ ...pill, padding: '5px 10px', color: '#9aa5c4' }}>
-                          ‹ {openKit.icon}
-                        </button>
-                      )}
+                      <button type="button" onClick={() => setKitOpen(null)} title="Back to the kits" aria-label="Back to the kits"
+                        style={{ ...pill, padding: '5px 10px', color: '#9aa5c4' }}>
+                        ‹ {openKit.icon}
+                      </button>
                       {(openKit.prompts || []).map((pr) => (
                         <button key={`${openKit.id}-${pr.label}`} type="button" onClick={() => kitChip(openKit, pr)} title={`${openKit.name} kit`} style={pill}>
                           {pr.action === 'open_list' ? openKit.icon : ''} {pr.label}
                         </button>
                       ))}
                     </>
-                  ) : kitsOn.map((kit) => (
-                    <button key={kit.id} type="button" onClick={() => setKitOpen(kit.id)} title={`${kit.name} kit: show its messages`} style={pill}>
-                      {kit.icon} {kit.name}
-                    </button>
-                  ))}
+                  ) : kitsOn.map((kit) => {
+                    const only = (kit.prompts || []).length === 1 ? kit.prompts[0] : null;
+                    return (
+                      <button key={kit.id} type="button" onClick={() => (only ? kitChip(kit, only) : setKitOpen(kit.id))}
+                        title={only ? `${kit.name} kit: ${only.label}` : `${kit.name} kit: show its messages`} style={pill}>
+                        {kit.icon} {kit.name}
+                      </button>
+                    );
+                  })}
                 </div>
               );
             })()}

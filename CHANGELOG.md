@@ -10,6 +10,7 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 
 ### Power (2026-11-27, from the performance and power gate's first measurements)
 
+- **Less clutter around the message box (Matt, 2026-11-29):** one button per kit above the box (the Grocery button opens the list; a kit with several ready-made messages shows them on a tap); the buttons under a message show on the latest exchange only, an older message shows them on a tap; the scroll-to-bottom arrow is small, half transparent and bottom right.
 - **The on-device model is unloaded when idle.** After ten minutes without a local-model call on the phone (thirty on the desktop) the model leaves memory; the next question loads it again, a few seconds, and reads its prompt in full. Before, a 4B model held two to three gigabytes for as long as the app lived, which on a phone costs other apps and makes Android likelier to kill Zynkbot in the background, where the wake-word listener runs.
 - **An unreachable sync partner is left alone for longer and longer.** With the laptop off, the OnePlus pinged it every 15 s and built it a 300-row first-contact slice every few minutes all night (409 failed attempts in eleven hours). Each failure now doubles the wait before the next try: the heartbeat from 15 s up to two minutes, the sync from a minute up to ten. The first sign of life from the partner, its own heartbeat reaching us or an answered ping, ends the wait.
 

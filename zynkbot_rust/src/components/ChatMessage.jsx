@@ -2,8 +2,13 @@ import React, { useState, useEffect } from "react";
 import { openUrl } from '@tauri-apps/plugin-opener';
 import "../styles/ChatMessage.css";
 
-export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop }) {
+export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, actionsShown = true }) {
   const [editDraft, setEditDraft] = useState(message.content || "");
+  // The buttons under a message (Copy, Edit, Regenerate, Report, Read aloud) show on the latest
+  // exchange only; an older message shows them on a tap, and hides them on the next (Matt, 2026-11-29).
+  const [revealed, setRevealed] = useState(false);
+  const actionsVisible = actionsShown || revealed;
+  const reveal = actionsShown ? undefined : (e) => { if (e.target.closest('button, a, input, textarea, summary, details, img')) return; setRevealed((v) => !v); };
   const [copied, setCopied] = useState(false);
   useEffect(() => { if (isEditing) setEditDraft(message.content || ""); }, [isEditing, message.content]);
 
@@ -69,7 +74,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
 
   if (isUserMessage) {
     return (
-      <div className="chat-message" id={message?.id != null ? `message-${message.id}` : undefined}>
+      <div className="chat-message" id={message?.id != null ? `message-${message.id}` : undefined} onClick={reveal}>
         <div className="message-user">
           <div className="message-header">
             <strong>You:</strong>
@@ -133,6 +138,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                 </div>
               )}
               <div className="message-content">{content}</div>
+              {actionsVisible && (
               <div className="message-action-row">
                 <button className="message-action-btn" onClick={handleCopy} title="Copy message">
                   {copied ? '✓ Copied' : '📋 Copy'}
@@ -148,6 +154,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                   </button>
                 )}
               </div>
+              )}
             </>
           )}
         </div>
@@ -157,7 +164,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
 
   // Bot message
   return (
-    <div className="chat-message" id={message?.id != null ? `message-${message.id}` : undefined}>
+    <div className="chat-message" id={message?.id != null ? `message-${message.id}` : undefined} onClick={reveal}>
       <div className="message-bot">
         <div className="message-header">
           <strong>Zynkbot:</strong>
@@ -345,6 +352,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
             </details>
           </div>
         )}
+        {actionsVisible && (
         <div className="message-action-row">
           <button className="message-action-btn" onClick={handleCopy} title="Copy message">
             {copied ? '✓ Copied' : '📋 Copy'}
@@ -391,6 +399,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
             </button>
           )}
         </div>
+        )}
       </div>
     </div>
   );

@@ -126,9 +126,7 @@ window reads those memories and writes the tick as a tag change through the norm
     { "id": "sections", "text": "Should the list be grouped by store section (produce, dairy, meat, bakery, frozen, pantry, household), or kept in the order you add things?" }
   ],
   "prompts": [
-    { "label": "My list", "action": "open_list" },
-    { "label": "Add to the list", "text": "Add to my grocery list: " },
-    { "label": "What do we usually buy?", "text": "What do we usually buy, and when did I last buy each?" }
+    { "label": "My list", "action": "open_list" }
   ],
   "report": { "title": "Grocery", "fields": ["items needed", "items bought this month", "usual items"] }
 }
@@ -164,6 +162,6 @@ items; a planned dish can offer to add what is missing. Not in the first build.
 - **The Kits page says** that Zynkbot is free and that buying a kit is how the project is supported.
 - **The Diet idea is not a kit:** meal logging, macros and nutrition databases are a paid snap-in (ROADMAP, Diet Mode). Whether the Kitchen kit drops its two meal-log buttons is still Matt's call.
 - **First phone run (Matt, 2026-11-29):** Grocery on the Pixel reached the OnePlus by itself; add, tick and remove by voice all right; a tick on one phone showed on the other at once. Matt: "this is awesome, people would think this is really cool, it should be used in marketing." Two things came out of it: the tick on the Kits page lagged the tap and looked broken (now immediate), and nothing told a new user what they can say to the kit (now a card the first time a kit goes on, and "What you can say" under it after; the lines are the kit JSON's `intro`).
-- **Clutter above the message box (Matt, 2026-11-29, open):** with the Grocery kit on, the row holds three buttons of which two are rarely needed, a timer could add more, and the scroll-to-bottom arrow sits over the text. Proposal pending Matt's word: one button per kit always (Grocery's opens the list, which already has the add line and the usual items; a kit without a list opens its messages), and the per-message buttons (Copy, Report, Read aloud, Regenerate, Edit) shown only on the latest exchange, older ones on a tap of the message.
+- **Clutter above the message box (Matt, 2026-11-29; built the same day):** with the Grocery kit on, the row held three buttons of which two were rarely needed, a timer could add more, and the scroll-to-bottom arrow sat over the text. Now the row is one button per kit always; the Grocery button opens the list (which has the add line and the usual items, so "Add to the list" and "What do we usually buy?" are gone from the kit), and a kit with several ready-made messages shows them on a tap, with a way back. The buttons under a message (Copy, Edit, Regenerate, Report, Read aloud) show on the latest exchange only; an older message shows them on a tap. The scroll arrow is small, half transparent, bottom right, and lifted while a reply arrives so it clears the Stop.
 - **A removal is double-checked (Matt, 2026-11-28, important):** the bench showed "I had milk with breakfast" removing milk (KI-114). Before the kit is complete, a removal must be visible or spoken back (an undo in the list window, or a reply that names what was taken off), so a wrong one is caught. Built 2026-11-28: a removal keeps the row in a `removed` state, the list window shows it for a week under "Taken off the list" with Put back, and the reply ends "Taken off the list: milk. If that's wrong, say "put milk back"."
 - **The Kitchen kit is trimmed to cooking (Matt, 2026-11-28):** the meal-log and weekly-summary buttons and the logging instruction are out; they are the Diet snap-in's. The kit keeps "What can I make tonight?" and "How did it go" (a Remember line for the dish and how it turned out).
