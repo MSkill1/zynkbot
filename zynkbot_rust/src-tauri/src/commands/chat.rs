@@ -1583,8 +1583,15 @@ pub async fn generate_reply(
     if kit_acted {
         match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             Ok(pool) => {
-                for line in crate::kits::apply_actions(&pool, &user_id, &kit_actions).await { println!("[Kits] {}", line); }
+                let applied = crate::kits::apply_actions(&pool, &user_id, &kit_actions).await;
+                for line in &applied.log { println!("[Kits] {}", line); }
                 pool.close().await;
+                // A removal is said back in the app's words, with the way to undo it (KI-114, 2026-11-28).
+                if let Some(note) = crate::kits::removal_note(&applied.removed) {
+                    let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
+                    final_reply_text.push_str(&add);
+                    sink.token(&add);
+                }
                 let kits: Vec<&str> = kit_actions.iter().map(|a| a.kit.as_str()).collect();
                 sink.event("kit-items-changed", serde_json::json!({ "kits": kits }));
             }

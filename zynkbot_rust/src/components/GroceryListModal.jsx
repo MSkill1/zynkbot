@@ -8,7 +8,9 @@ import ControlsPage from './ControlsPage';
  * grouped by section in store order, a tick box each; ticked items drop to "In the cart";
  * a line at the top adds an item; "Usual items" below shows what has been bought before,
  * with when, and a + to put it back on the list. Items are memories, so a change made here
- * reaches the other devices like any other memory.
+ * reaches the other devices like any other memory. A removal, by a reply or by the ✕ here,
+ * keeps the item for a week under "Taken off the list" with a Put back button, so a wrong
+ * one is caught (KI-114, Matt 2026-11-28).
  *
  * Props: kit (from list_kits), userId, onClose, notify.
  */
@@ -52,6 +54,8 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
   const needed = (items || []).filter((i) => i.state === 'needed');
   const today = new Date().toISOString().slice(0, 10);
   const inCart = (items || []).filter((i) => i.state === 'bought' && i.last_bought === today);
+  const weekAgo = Date.now() - 7 * 86400000;
+  const removed = (items || []).filter((i) => i.state === 'removed' && Date.parse((i.updated_at || i.created_at || '').replace(' ', 'T') + 'Z') > weekAgo);
   const usual = (items || []).filter((i) => i.state === 'bought' && i.last_bought !== today)
     .sort((a, b) => (b.bought_count - a.bought_count) || (b.last_bought || '').localeCompare(a.last_bought || ''));
   const bySection = sections.map((s) => [s, needed.filter((i) => i.section === s)]).filter(([, v]) => v.length);
@@ -103,6 +107,19 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
               <input type="checkbox" checked onChange={() => setState(i, 'needed')} style={{ width: '22px', height: '22px', margin: 0, flexShrink: 0 }} />
               <span style={{ textDecoration: 'line-through' }}>{i.name}</span>
             </label>
+          ))}
+        </div>
+      )}
+
+      {removed.length > 0 && (
+        <div>
+          <div style={{ ...sec, color: '#ffb86c' }}>Taken off the list</div>
+          {removed.map((i) => (
+            <div key={i.id} style={{ ...line, fontSize: '0.88rem' }}>
+              <button type="button" title="Put it back on the list" onClick={() => setState(i, 'needed')}
+                style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '0 10px', height: '26px', cursor: 'pointer', flexShrink: 0 }}>Put back</button>
+              <span>{i.name} <span style={small}>· removed {when((i.updated_at || '').slice(0, 10))}</span></span>
+            </div>
           ))}
         </div>
       )}

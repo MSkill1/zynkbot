@@ -246,7 +246,8 @@ fn parse_action(line: &str) -> Option<KitAction> {
 }
 
 /// A sentence for the user when the model wrote only the action lines (small models do):
-/// "Added milk and eggs. Ticked off bread."
+/// "Added milk and eggs. Ticked off bread." Removals are not here: `removal_note` says
+/// them after every reply that took something off, whatever else the model wrote.
 pub fn describe(actions: &[KitAction]) -> String {
     let names = |verbs: &[&str]| -> Vec<String> {
         actions.iter().filter(|a| verbs.contains(&a.verb.as_str())).filter_map(|a| a.fields.first()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
@@ -257,13 +258,29 @@ pub fn describe(actions: &[KitAction]) -> String {
     let mut parts = Vec::new();
     let a = join(names(&["add", "need", "needed"])); if !a.is_empty() { parts.push(format!("Added {}.", a)); }
     let b = join(names(&["bought", "got", "done"])); if !b.is_empty() { parts.push(format!("Ticked off {}.", b)); }
-    let r = join(names(&["remove", "delete", "drop"])); if !r.is_empty() { parts.push(format!("Removed {}.", r)); }
     parts.join(" ")
 }
 
-/// Apply the actions to the memory rows. Returns one plain line per change, for the log.
-pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitAction]) -> Vec<String> {
+/// What a reply ends with when it took items off a list (KI-114, Matt 2026-11-28): the
+/// change is said back in the app's own words, so a wrong removal is heard, and the way to
+/// undo it is in the same breath. The list window keeps the item under "Taken off the list".
+pub fn removal_note(removed: &[String]) -> Option<String> {
+    let names: Vec<String> = removed.iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+    match names.len() {
+        0 => None,
+        1 => Some(format!("Taken off the list: {}. If that's wrong, say \"put {} back\".", names[0], names[0])),
+        n => Some(format!("Taken off the list: {} and {}. If that's wrong, say which to put back.", names[..n - 1].join(", "), names[n - 1])),
+    }
+}
+
+/// What `apply_actions` did: a plain line per action for the log, and the items a removal
+/// actually took off (an item that was not on the list is not "taken off").
+pub struct Applied { pub log: Vec<String>, pub removed: Vec<String> }
+
+/// Apply the actions to the memory rows.
+pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitAction]) -> Applied {
     let mut done = Vec::new();
+    let mut removed = Vec::new();
     for a in actions {
         let Some(kit) = get(&a.kit) else { done.push(format!("unknown kit {}", a.kit)); continue };
         let item = a.fields.first().map(|s| s.trim()).unwrap_or("");
@@ -271,18 +288,19 @@ pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitActio
         let r = match a.verb.as_str() {
             "add" | "need" | "needed" => add_item(pool, user_id, kit, item, a.fields.get(1).map(|s| s.as_str()), a.fields.get(2).map(|s| s.as_str()), a.fields.get(3).map(|s| s.as_str())).await.map(|_| format!("{}: added {}", kit.id, item)),
             "bought" | "got" | "done" => set_state_by_name(pool, user_id, kit, item, "bought").await.map(|n| format!("{}: {} bought ({} row)", kit.id, item, n)),
-            "remove" | "delete" | "drop" => remove_by_name(pool, user_id, kit, item).await.map(|n| format!("{}: removed {} ({} row)", kit.id, item, n)),
+            "remove" | "delete" | "drop" => remove_by_name(pool, user_id, kit, item).await.map(|n| { if n > 0 { removed.push(item.to_string()); } format!("{}: removed {} ({} row)", kit.id, item, n) }),
             other => Err(format!("{}: unknown action '{}'", kit.id, other)),
         };
         match r { Ok(s) => done.push(s), Err(e) => done.push(format!("{} failed: {}", a.verb, e)) }
     }
-    done
+    Applied { log: done, removed }
 }
 
 // ── items as memory rows ─────────────────────────────────────────────────────
 // One row per distinct item in the kit's namespace. Tags carry everything the list needs:
 // `kit:<id>` marks the row as a list item (other memories in the namespace are not),
-// `needed` or `bought` is the state, `section:<s>`, `qty:<q>`, `price:<p>`,
+// `needed`, `bought` or `removed` is the state (a removal keeps the row, so a wrong one can be
+// put back: KI-114, Matt 2026-11-28), `section:<s>`, `qty:<q>`, `price:<p>`,
 // `last_bought:<date>` and `bought_count:<n>` keep the history for "what do we usually buy".
 
 #[derive(Debug, Clone, Serialize)]
@@ -314,7 +332,7 @@ fn item_from_row(id: i32, title: Option<String>, tags: &[String], created_at: St
         section: tag_value(tags, "section:").unwrap_or("other").to_string(),
         quantity: tag_value(tags, "qty:").map(str::to_string),
         price: tag_value(tags, "price:").map(str::to_string),
-        state: if tags.iter().any(|t| t == "bought") { "bought".into() } else { "needed".into() },
+        state: if tags.iter().any(|t| t == "bought") { "bought".into() } else if tags.iter().any(|t| t == "removed") { "removed".into() } else { "needed".into() },
         last_bought: tag_value(tags, "last_bought:").map(str::to_string),
         bought_count: tag_value(tags, "bought_count:").and_then(|v| v.parse().ok()).unwrap_or(0),
         created_at,
@@ -369,7 +387,7 @@ fn replace_tag(tags: &mut Vec<String>, prefix: &str, value: Option<&str>) {
 }
 
 fn set_state_tags(tags: &mut Vec<String>, state: &str) {
-    tags.retain(|t| t != "needed" && t != "bought");
+    tags.retain(|t| t != "needed" && t != "bought" && t != "removed");
     tags.push(state.to_string());
     if state == "bought" {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
@@ -402,9 +420,9 @@ pub async fn add_item(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str, s
     Ok(id)
 }
 
-/// Mark an item by id as needed or bought.
+/// Mark an item by id as needed, bought or removed.
 pub async fn set_state(pool: &SqlitePool, memory_id: i32, state: &str) -> Result<(), String> {
-    if state != "needed" && state != "bought" { return Err(format!("unknown state '{}'", state)); }
+    if state != "needed" && state != "bought" && state != "removed" { return Err(format!("unknown state '{}'", state)); }
     let raw: Option<String> = sqlx::query_scalar("SELECT tags FROM memories WHERE id = ?").bind(memory_id)
         .fetch_optional(pool).await.map_err(|e| e.to_string())?;
     let Some(raw) = raw else { return Err("no such item".into()) };
@@ -421,10 +439,13 @@ async fn set_state_by_name(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &s
     }
 }
 
+/// A removal the model asked for keeps the row in the `removed` state: the list window
+/// shows it under "Taken off the list" with a Put back button for a week, and the reply
+/// says what went (KI-114: "I had milk with breakfast" took milk off the list).
 async fn remove_by_name(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str) -> Result<usize, String> {
     match find_item(pool, user_id, kit, &clean_name(item)).await {
-        Some((id, _)) => { delete_rows(pool, &[id]).await?; Ok(1) }
-        None => Ok(0),
+        Some((id, tags)) if !tags.iter().any(|t| t == "removed") => { set_state(pool, id, "removed").await?; Ok(1) }
+        _ => Ok(0),
     }
 }
 
@@ -448,8 +469,9 @@ async fn delete_rows(pool: &SqlitePool, ids: &[i32]) -> Result<usize, String> {
     Ok(n)
 }
 
+/// The list window's ✕: the same removal, so it can be put back too.
 pub async fn remove_item(pool: &SqlitePool, memory_id: i32) -> Result<(), String> {
-    delete_rows(pool, &[memory_id]).await.map(|_| ())
+    set_state(pool, memory_id, "removed").await
 }
 
 /// "Forget everything from this kit": every memory in its namespace, on every device.
@@ -531,5 +553,30 @@ mod tests {
         assert_eq!(tag_value(&tags, "bought_count:"), Some("2"));
         let item = item_from_row(1, Some("Milk".into()), &tags, "now".into(), None);
         assert_eq!((item.state.as_str(), item.section.as_str(), item.bought_count), ("bought", "dairy", 2));
+    }
+
+    #[test]
+    fn a_removed_item_keeps_its_row_and_can_come_back() {
+        // KI-114: "I had milk with breakfast" removed milk; the row stays, put back restores it with its history.
+        let mut tags = vec!["kit:grocery".to_string(), "bought".to_string(), "section:dairy".to_string(), "bought_count:3".to_string()];
+        set_state_tags(&mut tags, "removed");
+        let item = item_from_row(1, Some("Milk".into()), &tags, "now".into(), None);
+        assert_eq!(item.state, "removed");
+        assert!(!tags.contains(&"bought".to_string()) && !tags.contains(&"needed".to_string()));
+        set_state_tags(&mut tags, "needed");
+        let item = item_from_row(1, Some("Milk".into()), &tags, "now".into(), None);
+        assert_eq!((item.state.as_str(), item.bought_count), ("needed", 3));
+        assert_eq!(tags.iter().filter(|t| *t == "removed").count(), 0);
+    }
+
+    #[test]
+    fn a_removal_is_said_back_with_the_way_to_undo_it() {
+        assert_eq!(removal_note(&[]), None);
+        assert_eq!(removal_note(&["Milk".into()]).unwrap(), "Taken off the list: milk. If that's wrong, say \"put milk back\".");
+        assert_eq!(removal_note(&["Milk".into(), "Eggs".into()]).unwrap(), "Taken off the list: milk and eggs. If that's wrong, say which to put back.");
+        // describe() leaves removals to the note, so a reply never says a removal twice.
+        let mut reply = "[kit:grocery remove | milk]".to_string();
+        let acts = take_actions(&mut reply);
+        assert_eq!(describe(&acts), "");
     }
 }
