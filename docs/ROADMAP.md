@@ -405,6 +405,17 @@ The existing containment modes (HIPAA, Guardian, Sovereign, Child) are proofs of
 
 ---
 
+### Security review before v1.0 (Matt, 2026-11-28; after beta2)
+
+An internal review of the whole surface, two days, done after beta2 is out because sync and kits are still moving until then. Not the funded outside audit listed under Programs, which stays for later. Findings go into `KNOWN_ISSUES.md` and one short security document; fixes are measured like any other change.
+
+1. **ZynkSync on the local network:** what an unpaired device on the same Wi-Fi can read or write on the sync port, how pairing is proven, and the key channel (it carries API keys and the backup key between devices).
+2. **Secrets at rest:** the `.env` with API keys, the backup key, the logs: nothing printed, nothing world-readable, nothing in a bug report.
+3. **What leaves the device,** per mode and per model: cloud calls, web search, the version check, HIPAA redaction. Written as a table, which also becomes the privacy page.
+4. **Model-output injection:** the app acts on lines the model writes (kit lines, Remember lines, timers). A web page or a pasted email holding such a line could make the model copy it and change the list. Same class as KI-112 (the TV's questions answered), in text form. The kit removal double-check (KI-114) is part of the answer.
+5. **Android surface:** exported activities and services, the assistant intent, the wake-word service, installing from the ZynkLink share.
+6. **Dependencies and release integrity:** `cargo audit` and `npm audit`, APK signing, the installer download over HTTPS.
+
 ### Several devices hear the same "Hey Zynk" (parked; Matt 2026-11-28)
 
 Two phones in one room both answered Matt's "Hey Zynk" on 2026-11-28: the OnePlus heard the wake word meant for the Pixel, in Matt's own voice, so the voice check passed it correctly. In a household with four phones running Zynkbot, one "Hey Zynk" would wake all four. Plan: arbitration between the user's own devices (ZynkSync peers on the same network). On a wake, each device announces it with the level it heard and a timestamp; within about a second the loudest one takes the turn and the others drop theirs. Devices that are not paired, or not on the same network, cannot coordinate and answer on their own. Not before v1.0; about a day when it comes up.
