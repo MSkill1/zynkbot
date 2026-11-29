@@ -23,12 +23,20 @@ export default function KitsPanel({ userId, onChanged, notify }) {
   };
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The first time a kit goes on, a card says what you can say to it (Matt, 2026-11-29: "it's
+  // not at all obvious that you could just say 'Hey Zynk, we're out of coffee'"); after that
+  // the same card is behind "What you can say" under the kit.
+  const [showIntro, setShowIntro] = useState(null);
   const save = async (kit, enabled, a) => {
+    // The tick moves at once; the write and the reload follow (on the Pixel the tick lagged
+    // the tap by seconds and looked broken, 2026-11-29).
+    setView((v) => v && { ...v, kits: v.kits.map((k) => (k.id === kit.id ? { ...k, enabled, answers: a ?? k.answers } : k)) });
+    if (enabled && (kit.intro || []).length) setShowIntro(kit.id);
     try {
       await invoke('set_kit_enabled', { kitId: kit.id, enabled, answers: a ?? null });
       await load();
       onChanged?.();
-    } catch (e) { notify?.(`Could not save: ${e}`); }
+    } catch (e) { notify?.(`Could not save: ${e}`); await load(); }
   };
 
   const toggle = (kit) => {
@@ -86,11 +94,20 @@ export default function KitsPanel({ userId, onChanged, notify }) {
             </div>
           )}
 
+          {showIntro === kit.id && (
+            <div style={{ marginTop: '10px', marginLeft: '26px', padding: '10px 12px', borderRadius: '8px', background: '#282a36', borderLeft: '3px solid #50fa7b' }}>
+              <div style={{ fontSize: '0.9rem', marginBottom: '6px' }}><strong>{kit.icon} {kit.name} is on.</strong> What you can say:</div>
+              {(kit.intro || []).map((t, i) => <div key={i} style={{ ...small, color: '#f8f8f2', marginBottom: '5px' }}>{t}</div>)}
+              <button type="button" style={{ ...btn, marginTop: '4px', background: '#50fa7b', color: '#282a36' }} onClick={() => setShowIntro(null)}>Got it</button>
+            </div>
+          )}
+
           {/* The links under a kit. "Forget everything" shows while the kit is off too (2026-11-28):
               the page says to turn a kit off and then forget, and the link used to go with the switch. */}
           {asking !== kit.id && (
             <div style={{ marginTop: '8px', paddingLeft: '26px', display: 'flex', gap: '14px', flexWrap: 'wrap' }}>
               {kit.enabled && kit.questions.length > 0 && <button type="button" style={linkBtn} onClick={() => { setAnswers(kit.answers || {}); setAsking(kit.id); }}>Your answers</button>}
+              {kit.enabled && (kit.intro || []).length > 0 && showIntro !== kit.id && <button type="button" style={linkBtn} onClick={() => setShowIntro(kit.id)}>What you can say</button>}
               {kit.enabled && <button type="button" style={linkBtn} onClick={() => setShowText({ ...showText, [kit.id]: !showText[kit.id] })}>
                 {showText[kit.id] ? 'Hide what it tells Zynkbot' : 'What it tells Zynkbot'}
               </button>}

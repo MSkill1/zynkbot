@@ -40,6 +40,8 @@ pub struct Kit {
     #[serde(default)] pub version: u32,
     #[serde(default)] pub icon: String,
     pub tagline: String,
+    /// What you can say to it, shown once when the kit is switched on and behind a link after (Matt, 2026-11-29).
+    #[serde(default)] pub intro: Vec<String>,
     pub namespace: String,
     pub instructions: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub actions: Option<KitActions>,

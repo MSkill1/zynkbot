@@ -585,6 +585,8 @@ Deletions are not propagated at all (no tombstones), which is #12.
 
 **Built (2026-11-28, Matt: "implement my double check idea now"):** a removal no longer deletes the row. The item goes to a `removed` state, the list window shows it for a week under "Taken off the list" with a Put back button, and the reply ends with the app's own line, "Taken off the list: milk. If that's wrong, say "put milk back"." (spoken too, hands-free). "Put milk back" is an ordinary add, which restores the row with its buying history. The ✕ in the list window does the same soft removal. "Forget everything from this kit" still deletes outright. The model's wording is unchanged, so the bench counts stand (31/35); what changed is that the wrong removal is heard and undone in one sentence. Still to check on a phone.
 
+**On the Pixel (Matt, 2026-11-29):** said hands-free, "I had milk with breakfast" was treated as no query (the hands-free prompt's NO_QUERY note) and nothing changed, which Matt called fine: it needed no answer. Typed, the bench result stands. The other items of the first phone run were right: coffee added, eggs ticked, bread removed, ticks and items the same on both phones within seconds.
+
 **Direction (Matt):** a removal should be double-checked, not silent: either the list window shows what was just removed with a way to put it back, or the reply says plainly what it took off ("Took milk off the list") so the user hears it and can say "no, put it back". Both are cheap; the wording of the kit's text alone did not fix it. To be decided and built before the kit is called complete; measured on the bench before and after (the 35 cases above).
 
 ### KI-113 — Sophro answers a plain statement with a memory line (OnePlus, 2026-11-28; open)

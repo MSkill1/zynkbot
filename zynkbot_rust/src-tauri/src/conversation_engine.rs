@@ -422,10 +422,12 @@ After you indicate a web search is needed, the user will be shown your suggested
         // the fact itself as a MEMORY_EXTRACT line and a second call decided again on the
         // raw message, storing it verbatim when the line was missing. The on-device model
         // gets no marker (it stops answering when asked for one); its call 2 decides.
+        // Beliefs, opinions and values count as facts since 2026-11-29 (Matt: a philosophical
+        // conversation on the Pixel stored nothing; "the whole point is to have it get to know you").
         if !self.on_device {
             system_prompt.push_str(&format!(r#"MEMORY LINE
 End every reply with one final line, exactly "MEMORY: yes" or "MEMORY: no", and nothing else on that line.
-- yes: the user's message states a personal fact about {subject_label}: their life, people, pets, work, home, health, feelings, plans, possessions, likes or dislikes. A fact stated inside a question counts ("Raspberry pie is my favorite. What's a good recipe?" is yes).
+- yes: the user's message states a personal fact about {subject_label}: their life, people, pets, work, home, health, feelings, plans, possessions, likes or dislikes, and the beliefs, opinions and values they state as their own (what they hold to be true or right, not an idea they are only exploring in a question). A fact stated inside a question counts ("Raspberry pie is my favorite. What's a good recipe?" is yes).
 - no: a question alone, chit-chat, general knowledge, a request about their stored memories, text they ask you to translate or that they quote from someone else, or a message only about Zynkbot itself.
 Do not write the fact in your reply; the line is only yes or no.
 

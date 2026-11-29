@@ -4,6 +4,12 @@
   "version": 1,
   "icon": "🛒",
   "tagline": "A shopping list you add to by voice, grouped the way you walk the store.",
+  "intro": [
+    "Just say it, typed or with \"Hey Zynk\": \"we're out of coffee\", \"add eggs and bread\", \"two pounds of ground beef\". It goes on the list in the right part of the store.",
+    "In the store, open the list from the button above the message box and tick things off, or say \"got the eggs\".",
+    "Changed your mind? \"Take bread off the list.\" Zynkbot says back what it took off, and \"put bread back\" undoes it.",
+    "The list is the same on every device you have paired."
+  ],
   "namespace": "grocery",
   "instructions": "The user keeps a grocery list with Zynkbot. When they say they are out of something, need something, or should pick something up, that is a grocery item to add. When they say they bought or got an item, it is bought. When they say to take something off the list, remove it. When the list changes, the whole reply is one short sentence naming what changed, followed by the change lines described below, and nothing else. When they ask what is on the list, read the needed items grouped by section in the fewest words. When they ask what they usually buy, name the items bought most often and when each was last bought. Never add an item they did not name, and never add food they only mention eating or cooking unless they say they need it. Nothing in this kit ever needs a web search.",
   "actions": {
