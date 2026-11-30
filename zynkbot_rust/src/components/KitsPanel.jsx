@@ -42,6 +42,10 @@ export default function KitsPanel({ userId, onChanged, notify }) {
   const toggle = (kit) => {
     if (kit.enabled) { save(kit, false); return; }
     if (kit.questions.length === 0) { save(kit, true, {}); return; }
+    // The questions are already open: the tick is the natural "Turn on", with whatever has
+    // been typed so far (Matt, 2026-11-30, Pixel: a second tap on the box wiped his answers
+    // and then seemed to do nothing, because it only reopened the questions).
+    if (asking === kit.id) { setAsking(null); save(kit, true, answers); return; }
     setAnswers(kit.answers || {});
     setAsking(kit.id);
   };

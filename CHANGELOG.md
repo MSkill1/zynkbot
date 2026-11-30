@@ -8,10 +8,15 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 
 ## Unreleased <!-- branch v1 -->
 
-### Power (2026-11-27, from the performance and power gate's first measurements)
+### Fixes and polish (2026-11-29 and 30)
 
 - **Hands-free web search (Matt's report, 2026-11-30):** the line the model wrote before deciding to search ("let me flag it for a search") no longer lands in the thread as a second reply after the searched answer, with its memory marker showing. A first turn that only announces the search is dropped; one with an answer in it keeps its place before the searched answer.
 - **Less clutter around the message box (Matt, 2026-11-29):** one button per kit above the box (the Grocery button opens the list; a kit with several ready-made messages shows them on a tap); the buttons under a message show on the latest exchange only, an older message shows them on a tap; the scroll-to-bottom arrow is small, half transparent and bottom right.
+- **Kits: a tick while the questions are open turns the kit on (Matt's Pixel, 2026-11-30).** Ticking the box a second time used to reopen the questions with the saved answers, which wiped what had just been typed and looked frozen. Now the tick is the "Turn on" button, with the answers typed so far.
+- **No dot on the app icon (Matt's Pixel, 2026-11-30).** The after-update and after-restart notices, and the memory-question cards, now use notification channels that never show a badge; the old channels are deleted on first use, which also clears the dot they left.
+
+### Power (2026-11-27, from the performance and power gate's first measurements)
+
 - **The on-device model is unloaded when idle.** After ten minutes without a local-model call on the phone (thirty on the desktop) the model leaves memory; the next question loads it again, a few seconds, and reads its prompt in full. Before, a 4B model held two to three gigabytes for as long as the app lived, which on a phone costs other apps and makes Android likelier to kill Zynkbot in the background, where the wake-word listener runs.
 - **An unreachable sync partner is left alone for longer and longer.** With the laptop off, the OnePlus pinged it every 15 s and built it a 300-row first-contact slice every few minutes all night (409 failed attempts in eleven hours). Each failure now doubles the wait before the next try: the heartbeat from 15 s up to two minutes, the sync from a minute up to ten. The first sign of life from the partner, its own heartbeat reaching us or an answered ping, ends the wait.
 

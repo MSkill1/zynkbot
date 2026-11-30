@@ -14,7 +14,7 @@ import androidx.core.app.NotificationCompat
  * itself is kept in the database and shown when the app opens.
  */
 object ZynkNotify {
-    private const val CHANNEL = "zynk_cards"
+    private const val CHANNEL = "zynk_cards_v2"   // _v2: no badge (2026-11-30)
     private const val NOTIF_ID = 76000
 
     @JvmStatic
@@ -23,7 +23,8 @@ object ZynkNotify {
         try {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
-                nm.createNotificationChannel(NotificationChannel(CHANNEL, "Questions about a memory", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) })
+                try { nm.deleteNotificationChannel("zynk_cards") } catch (_: Exception) {}
+                nm.createNotificationChannel(NotificationChannel(CHANNEL, "Questions about a memory", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); setShowBadge(false) })
             }
             val open = PendingIntent.getActivity(ctx, 76, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

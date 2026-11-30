@@ -27,7 +27,9 @@ import java.io.File
 object WakeBoot {
     private const val TAG = "WakeBoot"
     private const val PREFS = "zynk_boot"
-    private const val CHANNEL = "zynk_boot"
+    // "_v2" (2026-11-30): the first channel allowed a badge, so every after-update notice put a dot on the
+    // app icon (Matt's Pixel). A channel's settings are fixed once created, so the old one is deleted.
+    private const val CHANNEL = "zynk_boot_v2"
     private const val NOTIF_ID = 7601
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -73,14 +75,21 @@ object WakeBoot {
         }, 8_000L)
     }
 
+    /** The notices' channel: silent, no badge on the app icon. */
+    private fun channel(nm: NotificationManager) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try { nm.deleteNotificationChannel("zynk_boot") } catch (_: Exception) {}
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hey Zynk after a restart", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); setShowBadge(false) })
+        }
+    }
+
     /** "Hey Zynk is off since the restart", with a tap that opens the app (the KI-109 restart uses it too). */
     fun offNotice(ctx: Context) = notice(ctx)
 
     private fun notice(ctx: Context) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hey Zynk after a restart", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) })
-        }
+        channel(nm)
         val open = PendingIntent.getActivity(ctx, 61, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -94,9 +103,7 @@ object WakeBoot {
     /** A one-off notice with its own tap target (the after-update notice, KI-101). */
     fun notice(ctx: Context, title: String, text: String, tap: Intent, id: Int) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hey Zynk after a restart", NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) })
-        }
+        channel(nm)
         val open = PendingIntent.getActivity(ctx, id, tap.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
