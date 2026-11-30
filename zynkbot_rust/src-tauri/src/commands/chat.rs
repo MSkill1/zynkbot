@@ -1276,18 +1276,22 @@ pub async fn generate_reply(
         // partial answer, a caveat). It stays as its own turn, on screen and in the
         // history, and the searched answer follows it (Matt, 2026-09-20). The page
         // does the same for a screen-on search.
-        let first_answer = strip_web_search_marker(&reply_text);
-        let first_answer = if first_answer.is_empty() { None } else { Some(first_answer) };
+        // This path returns before the usual marker stripping, so the memory marker comes
+        // off here too, and a first turn that only announces the search ("let me flag it
+        // for a search") is not kept: on 2026-11-30 the OnePlus thread showed that line,
+        // marker and all, as a second reply after the searched answer (Matt's report).
+        let first_answer = crate::conversation_engine::strip_memory_marker(&strip_web_search_marker(&reply_text));
+        let first_answer = if first_answer.is_empty() || is_search_announcement(&first_answer) { None } else { Some(first_answer) };
         if let Some(first) = first_answer.clone() {
             if containment_mode.to_lowercase() != "hipaa" {
-                let (s, u, m, b, c) = (session_id.clone(), user_id.clone(), query.clone(), forced_backend.clone(), containment_mode.clone());
-                tokio::spawn(async move {
-                    if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-                        if let Err(e) = crate::conversation_history::log_exchange(&pool, &s, &u, &m, &first, &b, &c, true, "hands_free").await {
-                            eprintln!("[ConvHistory] ⚠️ Failed to log pre-search answer: {}", e);
-                        }
-                    }
-                });
+                // Written before the searched answer, not beside it: two tasks racing for
+                // the database put the answer first and this turn after it.
+                match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                    Ok(pool) => if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &first, &forced_backend, &containment_mode, true, "hands_free").await {
+                        eprintln!("[ConvHistory] ⚠️ Failed to log pre-search answer: {}", e);
+                    },
+                    Err(e) => eprintln!("[ConvHistory] ⚠️ Failed to open the database for the pre-search answer: {}", e),
+                }
             }
         }
         if let Some(answer) = provider_answer {
@@ -2507,6 +2511,16 @@ mod tests {
         assert_eq!(strip("No marker at all"), "No marker at all");
     }
 
+    #[test]
+    fn a_reply_that_only_announces_the_search_is_not_kept() {
+        assert!(super::is_search_announcement("This needs current information I don't have reliably stored, so let me flag it for a search."));
+        assert!(super::is_search_announcement("Let me look that up for you."));
+        assert!(super::is_search_announcement("I'll search for the latest on that.\n"));
+        assert!(!super::is_search_announcement("The capital of Peru is Lima. Let me search for the current weather there."));
+        assert!(!super::is_search_announcement("Bohmian mechanics keeps definite positions."));
+        assert!(!super::is_search_announcement(""));
+    }
+
     use super::explicit_remember;
 
     #[test]
@@ -2566,6 +2580,20 @@ mod tests {
 /// Recognise a fact-extraction marker line tolerantly (KI-049). Returns the text after the
 /// marker; empty when the label stands alone and the fact follows on the next line.
 /// Accepts the canonical `MEMORY_EXTRACT:` and what small local models actually write:
+/// True when a reply before a search only says that it is going to search ("This needs
+/// current information, so let me flag it for a search."): every sentence is about the
+/// search and there is no answer in it to keep (2026-11-30). A partial answer followed by
+/// "let me search for the rest" is kept, since its first sentence carries content.
+pub fn is_search_announcement(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t.chars().count() > 300 { return false; }
+    let cues = ["search", "look that up", "look it up", "look this up", "look up", "look online", "check the web", "check online", "flag", "current information", "up-to-date", "up to date", "latest information", "real-time", "real time"];
+    t.split(|c: char| matches!(c, '.' | '!' | '?' | '\n'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .all(|s| { let l = s.to_lowercase(); cues.iter().any(|c| l.contains(c)) })
+}
+
 /// The reply without its `WEB_SEARCH_NEEDED: query` line. The marker and the rest of its
 /// line go; text before it and text after it are both kept, joined by a blank line.
 /// A reply that was only the marker becomes empty.
