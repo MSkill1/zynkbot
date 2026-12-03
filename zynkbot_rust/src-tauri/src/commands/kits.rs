@@ -13,6 +13,8 @@ pub struct KitView {
     pub kit: crate::kits::Kit,
     pub enabled: bool,
     pub answers: serde_json::Map<String, serde_json::Value>,
+    /// False only for a paid kit with no accepted purchase code while the store is live.
+    pub unlocked: bool,
 }
 
 #[derive(Serialize)]
@@ -30,6 +32,7 @@ pub async fn list_kits() -> Result<KitsView, String> {
         kits.push(KitView {
             kit: k.clone(),
             enabled: crate::kits::is_enabled(&pool, &k.id).await,
+            unlocked: crate::kits::is_unlocked(&pool, k).await,
             answers: crate::kits::answers(&pool, &k.id).await,
         });
     }
@@ -40,8 +43,9 @@ pub async fn list_kits() -> Result<KitsView, String> {
 /// Switch a kit on or off; the opening answers travel with "on" (and may be edited later).
 #[tauri::command]
 pub async fn set_kit_enabled(kit_id: String, enabled: bool, answers: Option<serde_json::Map<String, serde_json::Value>>) -> Result<(), String> {
-    if crate::kits::get(&kit_id).is_none() { return Err("unknown kit".into()); }
+    let kit = crate::kits::get(&kit_id).ok_or_else(|| "unknown kit".to_string())?;
     let pool = pool().await?;
+    if enabled && !crate::kits::is_unlocked(&pool, kit).await { pool.close().await; return Err("This kit needs a purchase code first.".into()); }
     crate::kits::set_enabled(&pool, &kit_id, enabled).await?;
     if let Some(a) = answers { crate::kits::set_answers(&pool, &kit_id, &a).await?; }
     pool.close().await;
@@ -90,5 +94,18 @@ pub async fn forget_kit(kit_id: String, user_id: String) -> Result<usize, String
     let pool = pool().await?;
     let r = crate::kits::forget(&pool, &user_id, &kit_id).await;
     pool.close().await;
+    r
+}
+
+/// A purchase code from containai.ai for a paid kit: checked with the store once, then
+/// the kit is unlocked on every one of the user's devices (2026-12-03).
+#[tauri::command]
+pub async fn redeem_kit_code(kit_id: String, code: String) -> Result<(), String> {
+    let kit = crate::kits::get(&kit_id).ok_or_else(|| "unknown kit".to_string())?;
+    if !kit.paid { return Ok(()); }
+    let pool = pool().await?;
+    let r = crate::kits::redeem_code(&pool, kit, &code).await;
+    pool.close().await;
+    if r.is_ok() { println!("[Kits] {} unlocked with a purchase code", kit_id); }
     r
 }

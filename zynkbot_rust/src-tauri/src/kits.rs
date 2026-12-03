@@ -16,7 +16,13 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KitQuestion { pub id: String, pub text: String }
+pub struct KitQuestion {
+    pub id: String,
+    pub text: String,
+    /// A tick list instead of a text box (the Kitchen kit's cupboard, fridge and spice
+    /// lists, 2026-12-03); the answer is the ticked entries joined with ", ".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub options: Vec<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KitPrompt {
@@ -40,6 +46,10 @@ pub struct Kit {
     #[serde(default)] pub version: u32,
     #[serde(default)] pub icon: String,
     pub tagline: String,
+    /// A one-time purchase on containai.ai (the Kitchen kit, Matt, 2026-12-03): the kit
+    /// stays off until a purchase code is entered on the Kits page, or while the kit store
+    /// is not live yet (KIT_STORE_LIVE), when it is free for the beta.
+    #[serde(default)] pub paid: bool,
     /// What you can say to it, shown once when the kit is switched on and behind a link after (Matt, 2026-11-29).
     #[serde(default)] pub intro: Vec<String>,
     pub namespace: String,
@@ -121,7 +131,52 @@ pub async fn seed_shared_settings(pool: &SqlitePool) -> Result<usize, String> {
 
 /// True for the two settings a kit keeps per device: `kit_<id>_enabled` and `kit_<id>_answers`.
 pub fn is_kit_setting(name: &str) -> bool {
-    name.starts_with("kit_") && (name.ends_with("_enabled") || name.ends_with("_answers"))
+    name.starts_with("kit_") && (name.ends_with("_enabled") || name.ends_with("_answers") || name.ends_with("_unlocked"))
+}
+
+// ── paid kits ────────────────────────────────────────────────────────────────
+
+/// False until the kit store (Stripe on containai.ai, the code worker; labs/kit_store) is
+/// live: paid kits are then free for the beta and no code is asked for. Flip to true when
+/// the store is up (Matt).
+pub const KIT_STORE_LIVE: bool = false;
+/// Where a purchase code is checked, once, when it is entered. The only call Zynkbot ever
+/// makes to ContainAI; the code is all that is sent.
+pub const KIT_STORE_URL: &str = "https://kits.containai.ai";
+
+fn unlocked_key(id: &str) -> String { format!("kit_{}_unlocked", id) }
+
+/// A free kit is always unlocked; a paid one once its code was accepted on any of the
+/// user's devices (the setting syncs like the switch), or while the store is not live.
+pub async fn is_unlocked(pool: &SqlitePool, kit: &Kit) -> bool {
+    if !kit.paid || !KIT_STORE_LIVE { return true; }
+    setting(pool, &unlocked_key(&kit.id)).await.as_deref() == Some("1")
+}
+
+pub async fn set_unlocked(pool: &SqlitePool, id: &str) -> Result<(), String> {
+    put_shared_setting(pool, &unlocked_key(id), "1").await
+}
+
+/// Checks a purchase code with the kit store and, if it is good, unlocks the kit here and
+/// on the user's other devices. Returns the store's reason when it is not.
+pub async fn redeem_code(pool: &SqlitePool, kit: &Kit, code: &str) -> Result<(), String> {
+    let code = code.trim().to_uppercase();
+    if code.len() < 8 { return Err("That does not look like a purchase code.".into()); }
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    let resp = client.post(format!("{}/redeem", KIT_STORE_URL))
+        .json(&serde_json::json!({ "code": code, "kit": kit.id }))
+        .send().await.map_err(|_| "Could not reach containai.ai to check the code. Try again when you are online.".to_string())?;
+    let v: serde_json::Value = resp.json().await.map_err(|_| "containai.ai gave an answer Zynkbot could not read.".to_string())?;
+    if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
+        set_unlocked(pool, &kit.id).await
+    } else {
+        Err(match v.get("error").and_then(|e| e.as_str()) {
+            Some("unknown code") => "That code is not one the store issued. Check it against the thanks page or your receipt.".into(),
+            Some("used up") => "That code has been used on as many installs as it allows.".into(),
+            Some(other) => format!("The store said: {}", other),
+            None => "The store did not accept the code.".into(),
+        })
+    }
 }
 
 /// Write a kit setting that arrived from another device (sync_outbox::apply_secret).
@@ -152,6 +207,9 @@ pub async fn enabled_kits(pool: &SqlitePool) -> Vec<&'static Kit> {
 
 // ── the prompt block ─────────────────────────────────────────────────────────
 
+/// How long a bought grocery item counts as in the kitchen (the Kitchen kit's pantry).
+const PANTRY_DAYS: i64 = 14;
+
 /// What goes in front of the prompt while kits are on: each kit's instructions, what the
 /// user answered when switching it on, the items it currently holds, and the action
 /// lines the model is asked to end with. None when no kit is on.
@@ -161,7 +219,10 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str) -> Option<String> {
     let mut parts = Vec::new();
     for kit in kits {
         let answers = answers(pool, &kit.id).await;
-        let items = if kit.actions.is_some() { list_items(pool, user_id, &kit.id).await } else { Vec::new() };
+        // A kit with actions gets its own list; the Kitchen kit gets the grocery list's
+        // items as its pantry (what was bought lately, what is out), 2026-12-03.
+        let items = if kit.actions.is_some() { list_items(pool, user_id, &kit.id).await }
+            else if kit.id == "kitchen" { list_items(pool, user_id, "grocery").await } else { Vec::new() };
         parts.push(kit_block(kit, &answers, &items));
     }
     Some(parts.join("\n\n"))
@@ -176,6 +237,15 @@ pub fn kit_block(kit: &Kit, answers: &serde_json::Map<String, serde_json::Value>
         if a.is_empty() { None } else { Some(format!("{}: {}", q.id, a)) }
     }).collect();
     if !said.is_empty() { s.push_str(&format!("\nWhat the user told the kit: {}.", said.join("; "))); }
+    if kit.id == "kitchen" {
+        // The pantry the grocery list implies: bought in the last two weeks and not since put
+        // back on the list ("we're out of eggs" puts eggs on the list, so eggs are out).
+        let cutoff = (chrono::Utc::now() - chrono::Duration::days(PANTRY_DAYS)).format("%Y-%m-%d").to_string();
+        let have: Vec<&str> = items.iter().filter(|i| i.state == "bought" && i.last_bought.as_deref().map_or(false, |d| d >= cutoff.as_str())).map(|i| i.name.as_str()).collect();
+        let out: Vec<&str> = items.iter().filter(|i| i.state == "needed").map(|i| i.name.as_str()).collect();
+        if !have.is_empty() { s.push_str(&format!("\nIn the kitchen now (bought in the last two weeks): {}.", have.join(", "))); }
+        if !out.is_empty() { s.push_str(&format!("\nOut of, not in the kitchen (on the grocery list now): {}.", out.join(", "))); }
+    }
     if kit.actions.is_some() {
         let needed: Vec<&KitItem> = items.iter().filter(|i| i.state == "needed").collect();
         if needed.is_empty() {

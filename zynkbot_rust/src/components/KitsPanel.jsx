@@ -11,12 +11,17 @@ import { invoke } from '@tauri-apps/api/core';
  * Props: userId; onChanged() after any switch or forget, so the buttons above the message
  * box follow; notify(text) for errors.
  */
+/** "rice, pasta" -> ["rice", "pasta"]; a tick-list answer is kept as one line. */
+const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+
 export default function KitsPanel({ userId, onChanged, notify }) {
   const [view, setView] = useState(null);
   const [asking, setAsking] = useState(null);        // kit id whose questions are open
   const [answers, setAnswers] = useState({});
   const [showText, setShowText] = useState({});
   const [confirmForget, setConfirmForget] = useState(null);
+  const [codes, setCodes] = useState({});              // purchase code being typed, per paid kit
+  const [redeeming, setRedeeming] = useState(null);
 
   const load = async () => {
     try { setView(await invoke('list_kits')); } catch (e) { notify?.(`Could not load the kits: ${e}`); }
@@ -39,8 +44,22 @@ export default function KitsPanel({ userId, onChanged, notify }) {
     } catch (e) { notify?.(`Could not save: ${e}`); await load(); }
   };
 
+  // A paid kit with no accepted code: the tick does nothing but open the code box.
+  const [askCode, setAskCode] = useState(null);
+  const redeem = async (kit) => {
+    setRedeeming(kit.id);
+    try {
+      await invoke('redeem_kit_code', { kitId: kit.id, code: codes[kit.id] || '' });
+      notify?.(`${kit.name} kit unlocked on all your devices.`);
+      setAskCode(null);
+      await load();
+    } catch (e) { notify?.(String(e), 7000); }
+    setRedeeming(null);
+  };
+
   const toggle = (kit) => {
     if (kit.enabled) { save(kit, false); return; }
+    if (kit.unlocked === false) { setAskCode(kit.id); return; }
     if (kit.questions.length === 0) { save(kit, true, {}); return; }
     // The questions are already open: the tick is the natural "Turn on", with whatever has
     // been typed so far (Matt, 2026-11-30, Pixel: a second tap on the box wiped his answers
@@ -79,14 +98,55 @@ export default function KitsPanel({ userId, onChanged, notify }) {
             </span>
           </label>
 
+          {kit.paid && kit.unlocked !== false && !kit.enabled && (
+            <div style={{ ...small, paddingLeft: '26px', marginTop: '2px' }}>A paid kit, free while Zynkbot is in beta.</div>
+          )}
+          {askCode === kit.id && (
+            <div style={{ marginTop: '10px', paddingLeft: '26px' }}>
+              <div style={{ ...small, marginBottom: '6px' }}>
+                The {kit.name} kit is a one-time purchase that keeps Zynkbot free for everyone. Buy it at{' '}
+                <button type="button" style={linkBtn} onClick={() => window.open('https://containai.ai/zynkbot/kits/', '_blank')}>containai.ai/zynkbot/kits</button>
+                {' '}and enter the code from the thanks page here. It is checked with containai.ai once; nothing else is sent.
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <input type="text" value={codes[kit.id] || ''} placeholder="KITCHEN-XXXX-XXXX-XXXX" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => setCodes({ ...codes, [kit.id]: e.target.value })}
+                  style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '6px 8px', fontSize: '0.85rem', fontFamily: 'monospace' }} />
+                <button type="button" disabled={redeeming === kit.id} style={{ ...btn, background: '#50fa7b', color: '#282a36' }} onClick={() => redeem(kit)}>{redeeming === kit.id ? 'Checking…' : 'Unlock'}</button>
+                <button type="button" style={btn} onClick={() => setAskCode(null)}>Cancel</button>
+              </div>
+            </div>
+          )}
+
           {asking === kit.id && (
             <div style={{ marginTop: '10px', paddingLeft: '26px' }}>
               <div style={{ ...small, marginBottom: '6px' }}>A couple of questions first. Zynkbot keeps the answers in mind while the kit is on. Leave one blank if you like.</div>
               {kit.questions.map((q) => (
                 <div key={q.id} style={{ marginBottom: '8px' }}>
                   <div style={{ fontSize: '0.85rem', marginBottom: '3px' }}>{q.text}</div>
-                  <input type="text" value={answers[q.id] || ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
-                    style={{ width: '100%', boxSizing: 'border-box', background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '6px 8px', fontSize: '0.85rem' }} />
+                  {(q.options || []).length > 0 ? (
+                    // A tick list (the Kitchen kit's cupboard, fridge and spices, 2026-12-03): the
+                    // answer is the ticked entries, kept as one comma-separated line.
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px' }}>
+                      {q.options.map((opt) => {
+                        const ticked = splitList(answers[q.id]).includes(opt);
+                        return (
+                          <label key={opt} style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.8rem', cursor: 'pointer', width: 'calc(50% - 5px)' }}>
+                            <input type="checkbox" checked={ticked} style={{ width: 'auto', margin: 0 }}
+                              onChange={() => {
+                                const cur = splitList(answers[q.id]);
+                                const next = ticked ? cur.filter((x) => x !== opt) : q.options.filter((o) => cur.includes(o) || o === opt);
+                                setAnswers({ ...answers, [q.id]: next.join(', ') });
+                              }} />
+                            {opt}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <input type="text" value={answers[q.id] || ''} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
+                      style={{ width: '100%', boxSizing: 'border-box', background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '6px 8px', fontSize: '0.85rem' }} />
+                  )}
                 </div>
               ))}
               <div style={{ display: 'flex', gap: '8px' }}>

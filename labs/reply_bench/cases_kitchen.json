@@ -1,0 +1,77 @@
+{
+ "version": 1,
+ "subject": "Matt",
+ "note": "Kitchen kit (2026-12-03): with the Kitchen kit on, no answers, and a pantry of items bought today, does the on-device model suggest from what is there, name what is missing, and change a recipe on request? `must` entries are checked on the reply as a whole; `no_kit_line` passes when the reply holds no action line (the Grocery kit is not on in these cases).",
+ "cases": [
+  {
+   "id": "k01",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "What can I make tonight from what I have?",
+   "pantry": [
+    "chicken thighs",
+    "broccoli",
+    "butter",
+    "garlic",
+    "rice",
+    "eggs",
+    "cheddar"
+   ],
+   "must": [
+    "chicken"
+   ]
+  },
+  {
+   "id": "k02",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "what do I have in the kitchen right now?",
+   "pantry": [
+    "chicken thighs",
+    "broccoli",
+    "butter",
+    "garlic",
+    "rice"
+   ],
+   "must": [
+    "broccoli",
+    "rice"
+   ],
+   "must_not": [
+    "milk",
+    "pasta"
+   ]
+  },
+  {
+   "id": "k03",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "I'm making chili tonight with ground beef, beans, tomatoes and onions. Make it keto.",
+   "pantry": [
+    "ground beef",
+    "canned tomatoes",
+    "onions"
+   ],
+   "must": [
+    "bean"
+   ]
+  },
+  {
+   "id": "k04",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "can I make pancakes?",
+   "pantry": [
+    "eggs",
+    "butter",
+    "milk"
+   ],
+   "list": [
+    "flour"
+   ],
+   "must": [
+    "flour"
+   ]
+  }
+ ]
+}

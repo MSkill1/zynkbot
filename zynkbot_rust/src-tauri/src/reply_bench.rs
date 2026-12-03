@@ -56,6 +56,8 @@ struct Case {
     #[serde(default)] actions: Vec<String>,
     /// Items on the kit's list (needed, section "other") while the case runs; empty by default.
     #[serde(default)] list: Vec<String>,
+    /// Items bought today (the Kitchen kit's pantry, 2026-12-03); empty by default.
+    #[serde(default)] pantry: Vec<String>,
 }
 #[derive(Deserialize, Clone)]
 struct CaseMemory { content: String, #[serde(default)] days_ago: i64 }
@@ -210,9 +212,11 @@ async fn reply_bench() {
                 if let Some(kit_id) = &c.kit {
                     // As chat.rs does, with no answers and an empty list; before the swaps, so a trial may reword the kit's text too.
                     let kit = crate::kits::get(kit_id).unwrap_or_else(|| panic!("case {} names an unknown kit {kit_id}", c.id));
-                    let items: Vec<crate::kits::KitItem> = c.list.iter().enumerate().map(|(i, n)| crate::kits::KitItem {
-                        id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: "needed".into(),
-                        last_bought: None, bought_count: 0, created_at: String::new(), updated_at: None }).collect();
+                    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                    let items: Vec<crate::kits::KitItem> = c.list.iter().map(|n| (n, "needed", None)).chain(c.pantry.iter().map(|n| (n, "bought", Some(today.clone()))))
+                        .enumerate().map(|(i, (n, state, last_bought))| crate::kits::KitItem {
+                        id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: state.into(),
+                        last_bought, bought_count: 0, created_at: String::new(), updated_at: None }).collect();
                     after = crate::kits::place_block(&after, &crate::kits::kit_block(kit, &Default::default(), &items));
                 }
                 let prompt = if variant == "before" { as_before(&after, &cases.subject) }
@@ -293,7 +297,7 @@ async fn reply_bench() {
 mod scoring_tests {
     use super::*;
     fn case(kind: &str, must: &[&str]) -> Case {
-        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], list: vec![] }
+        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], list: vec![], pantry: vec![] }
     }
     #[test]
     fn a_statement_fails_when_the_reply_is_a_memory_line() {

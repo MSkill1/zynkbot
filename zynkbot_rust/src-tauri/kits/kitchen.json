@@ -1,42 +1,142 @@
 {
   "id": "kitchen",
   "name": "Kitchen",
-  "version": 1,
+  "version": 2,
   "icon": "🍳",
-  "tagline": "Remembers what you cook and what you like. Helps you plan the next meal.",
+  "paid": true,
+  "tagline": "Knows what is in your kitchen and what you can make from it tonight.",
   "intro": [
-    "Tell it what you cooked: \"tonight I made chili with ground beef, it came out great\".",
-    "Ask \"what can I make tonight?\" and it suggests something that fits how you eat and what you have liked.",
-    "It remembers meals and tastes only, and never comments on weight."
+    "Ask \"what can I make tonight?\" and it suggests something from what you have, within how you eat.",
+    "It learns what is in the kitchen from what you buy on the Grocery list and from what you say you are out of: \"we're out of eggs\".",
+    "Tell it a recipe and ask it to make it keto, vegetarian, or for two. It never comments on weight."
   ],
   "namespace": "kitchen",
-  "instructions": "The user is using Zynkbot to plan what to cook. Remember the dishes they cook, how each turned out, and what they like and dislike. When they ask what to cook, suggest dishes that fit any way of eating they have told you about, prefer what they have liked, avoid ingredients they have refused or are allergic to, and say why you chose it in one line. Never comment on their weight or body. Keep answers short.",
+  "instructions": "The user is using Zynkbot as a kitchen assistant. The lines below say what is in their kitchen: the tick lists they gave when the kit went on, what they bought lately on the grocery list, minus what they said they are out of. Treat those lines as the kitchen's contents and never say you cannot see the kitchen. When they ask what to cook, suggest one or two dishes they can make from what they have, that fit any way of eating they have told you about (none given means no restriction), avoid anything they refuse or are allergic to, and say in one line why. Before saying a dish can be made, check its main ingredients against the kitchen lines; anything not there, or listed as out, is missing: say so, and if the Grocery kit is on put it on the list with its change lines. When they give you a recipe and ask to change it (keto, vegetarian, fewer people), give the changed recipe, short. Remember the dishes they cook and what they liked. Never comment on their weight or body. Keep answers short.",
   "questions": [
     {
       "id": "diet",
       "text": "Are you following a way of eating right now? (keto, low-carb, vegetarian, none, something else)"
     },
     {
-      "id": "refuse",
-      "text": "Any foods you just won't eat?"
-    },
-    {
       "id": "allergies",
       "text": "Any allergies or intolerances?"
     },
     {
+      "id": "refuse",
+      "text": "Any foods you just won't eat?"
+    },
+    {
       "id": "household",
       "text": "How many people do you usually cook for?"
+    },
+    {
+      "id": "cupboard",
+      "text": "What is in your cupboard? Tick what you usually have.",
+      "options": [
+        "rice",
+        "pasta",
+        "flour",
+        "sugar",
+        "oats",
+        "bread",
+        "potatoes",
+        "onions",
+        "garlic",
+        "canned tomatoes",
+        "tomato paste",
+        "beans",
+        "lentils",
+        "chickpeas",
+        "peanut butter",
+        "olive oil",
+        "vegetable oil",
+        "vinegar",
+        "soy sauce",
+        "honey",
+        "stock cubes",
+        "baking powder",
+        "baking soda",
+        "coffee",
+        "tea",
+        "nuts",
+        "crackers",
+        "tuna",
+        "cereal",
+        "chocolate"
+      ]
+    },
+    {
+      "id": "fridge",
+      "text": "In the fridge and freezer?",
+      "options": [
+        "milk",
+        "butter",
+        "eggs",
+        "cheese",
+        "yogurt",
+        "cream",
+        "chicken",
+        "ground beef",
+        "beef",
+        "pork",
+        "bacon",
+        "sausages",
+        "fish",
+        "shrimp",
+        "tofu",
+        "lettuce",
+        "spinach",
+        "carrots",
+        "broccoli",
+        "peppers",
+        "tomatoes",
+        "cucumber",
+        "lemons",
+        "apples",
+        "bananas",
+        "berries",
+        "frozen vegetables",
+        "frozen fruit",
+        "ice cream",
+        "mayonnaise",
+        "mustard",
+        "ketchup",
+        "hot sauce"
+      ]
+    },
+    {
+      "id": "spices",
+      "text": "On the spice rack?",
+      "options": [
+        "salt",
+        "black pepper",
+        "paprika",
+        "cumin",
+        "chili powder",
+        "cayenne",
+        "oregano",
+        "basil",
+        "thyme",
+        "rosemary",
+        "bay leaves",
+        "cinnamon",
+        "nutmeg",
+        "ginger",
+        "turmeric",
+        "curry powder",
+        "garlic powder",
+        "onion powder",
+        "Italian seasoning",
+        "taco seasoning",
+        "vanilla",
+        "red pepper flakes"
+      ]
     }
   ],
   "prompts": [
     {
       "label": "What can I make tonight?",
-      "text": "What can I make tonight from what I usually have, that fits how I'm eating?"
-    },
-    {
-      "label": "How did it go",
-      "text": "Remember: tonight I made "
+      "text": "What can I make tonight from what I have?"
     }
   ]
 }

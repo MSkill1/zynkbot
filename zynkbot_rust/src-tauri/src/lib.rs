@@ -2143,6 +2143,7 @@ pub fn run() {
             commands::checkin::get_checkin_enabled,
             commands::kits::list_kits,
             commands::kits::set_kit_enabled,
+            commands::kits::redeem_kit_code,
             commands::kits::kit_items,
             commands::kits::kit_add_item,
             commands::kits::kit_set_item_state,
