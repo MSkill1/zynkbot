@@ -539,6 +539,7 @@ export default function App() {
   // Collapsible section states - all start collapsed
   // System Controls: which section's page is open (null = the list). One at a time.
   const [controlsPage, setControlsPage] = useState(null);
+  const [controlsMore, setControlsMore] = useState(false);   // the "More" line in System Controls, open or closed
   // Kits (2026-11-27): the ones switched on, for the ready-made buttons above the message box; and the
   // kit whose list window is open.
   const [kitsOn, setKitsOn] = useState([]);
@@ -2315,28 +2316,38 @@ export default function App() {
           accent="#50fa7b"
           onClick={() => setControlsPage('kits')}
         />
+        {!gettingStartedOnTop && gettingStartedButton}
+        {/* What a first-time user does not need sits under one "More" line (Matt,
+            2026-12-03, in place of the roadmap's basic/advanced split): the planned
+            snap-ins, the lab's ZynkCluster on the desktop, and the beta's experiments. */}
         <ControlsMenuButton
+          icon={controlsMore ? '▾' : '▸'}
+          title="More"
+          subtitle={isMobile ? 'Snap-ins, Experimental' : 'Snap-ins, ZynkCluster, Experimental'}
+          dim={!controlsMore}
+          onClick={() => setControlsMore((v) => !v)}
+        />
+        {controlsMore && <ControlsMenuButton
           icon="🧩"
           title="Snap-ins"
           subtitle="Planned: therapist, legal, journalist"
           accent="#ff79c6"
           dim
           onClick={() => setControlsPage('snap')}
-        />
-        {!isMobile && <ControlsMenuButton
+        />}
+        {controlsMore && !isMobile && <ControlsMenuButton
           icon="🔬"
           title="ZynkCluster"
           subtitle="In the lab: measured on two machines"
           dim
           onClick={() => setShowZynkCluster(true)}
         />}
-        <ControlsMenuButton
+        {controlsMore && <ControlsMenuButton
           icon="🧪"
           title="Experimental"
           subtitle="Features under test in this beta"
           onClick={() => setControlsPage('experimental')}
-        />
-        {!gettingStartedOnTop && gettingStartedButton}
+        />}
         <ControlsMenuButton
           icon="📖"
           title="Help and documentation"
