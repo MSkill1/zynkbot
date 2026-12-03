@@ -1,0 +1,19 @@
+name = "zynk-kits"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Paste the id printed by:  wrangler kv namespace create CODES
+kv_namespaces = [
+  { binding = "CODES", id = "PASTE_KV_NAMESPACE_ID_HERE" }
+]
+
+# Matt sets this up: containai.ai must be a zone in the Cloudflare account, then
+# this line makes kits.containai.ai point at the worker (Cloudflare adds the DNS
+# record itself on deploy). Until then, test on the *.workers.dev address that
+# `wrangler deploy` prints.
+routes = [
+  { pattern = "kits.containai.ai", custom_domain = true }
+]
+
+# The secret is never in this file. Set it with:
+#   wrangler secret put STRIPE_WEBHOOK_SECRET
