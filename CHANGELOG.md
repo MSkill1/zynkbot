@@ -14,6 +14,7 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 - **Less clutter around the message box (Matt, 2026-11-29):** one button per kit above the box (the Grocery button opens the list; a kit with several ready-made messages shows them on a tap); the buttons under a message show on the latest exchange only, an older message shows them on a tap; the scroll-to-bottom arrow is small, half transparent and bottom right.
 - **Kits: a tick while the questions are open turns the kit on (Matt's Pixel, 2026-11-30).** Ticking the box a second time used to reopen the questions with the saved answers, which wiped what had just been typed and looked frozen. Now the tick is the "Turn on" button, with the answers typed so far.
 - **No dot on the app icon (Matt's Pixel, 2026-11-30).** The after-update and after-restart notices, and the memory-question cards, now use notification channels that never show a badge; the old channels are deleted on first use, which also clears the dot they left.
+- **Report a problem includes the Hey Zynk log by default (Matt, 2026-12-03).** A tester's report about missed wakes arrived without it. The box can still be unticked; what you said stays out unless the conversation box is ticked too.
 
 ### Power (2026-11-27, from the performance and power gate's first measurements)
 

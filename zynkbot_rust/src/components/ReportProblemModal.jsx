@@ -11,7 +11,7 @@ const ISSUES_URL = 'https://github.com/MSkill1/zynkbot/issues/new';
 export default function ReportProblemModal({ isOpen, onClose, context, threadText, backend }) {
   const [description, setDescription] = useState('');
   const [includeThread, setIncludeThread] = useState(false);
-  const [includeWake, setIncludeWake] = useState(false);   // Hey Zynk log: wakes heard and why ignored (2026-10-24)
+  const [includeWake, setIncludeWake] = useState(true);    // Hey Zynk log: wakes heard and why ignored (2026-10-24); on by default since a tester's wake-word report arrived without it (Matt, 2026-12-03)
   const [report, setReport] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
