@@ -2185,7 +2185,7 @@ export default function App() {
 
   // Show setup wizard on first run
   if (needsSetup === true) {
-    return <SetupWizard onComplete={async () => {
+    const finishSetup = async () => {
       setNeedsSetup(false);
       for (let i = 0; i < 8; i++) {
         const models = await fetchModels();
@@ -2193,7 +2193,10 @@ export default function App() {
         if (gotReal) break;
         await new Promise(r => setTimeout(r, 750));
       }
-    }} />;
+    };
+    // "Add an API key" on the wizard's last screen: finish setup and open the Current
+    // Model page, where the keys are (Matt, 2026-12-03).
+    return <SetupWizard onComplete={finishSetup} onAddKey={() => { setControlsPage('model'); finishSetup(); }} />;
   }
 
   // Wait for user identity to load before rendering

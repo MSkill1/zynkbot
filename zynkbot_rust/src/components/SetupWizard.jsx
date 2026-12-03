@@ -68,7 +68,7 @@ const S = {
 // platform signal; the width test stays only as the narrow-desktop-window fallback.
 const isMobile = !!window.AndroidPaths || window.innerWidth <= 768;
 
-export default function SetupWizard({ onComplete }) {
+export default function SetupWizard({ onComplete, onAddKey }) {
   const [screen, setScreen]           = useState('welcome');
   const [progress, setProgress]       = useState({ minilm: 0, 'bert-ner': 0, 'toxic-bert': 0 });
   const [done, setDone]               = useState({ minilm: false, 'bert-ner': false, 'toxic-bert': false });
@@ -79,6 +79,7 @@ export default function SetupWizard({ onComplete }) {
   const [llmVerifying, setLlmVerifying] = useState(false);
   const [llmQueue, setLlmQueue]       = useState([]);
   const [error, setError]             = useState(null);
+  const [gotModel, setGotModel]       = useState(false);   // a local model finished downloading: no key needed to start
 
   const startRequired = useCallback(async () => {
     setScreen('downloading_required');
@@ -125,6 +126,7 @@ export default function SetupWizard({ onComplete }) {
         setLlmVerifying(false);
         await invoke('download_user_model', { modelId });
       }
+      setGotModel(true);
       setScreen('complete');
     } catch (e) {
       setError(String(e));
@@ -326,15 +328,34 @@ export default function SetupWizard({ onComplete }) {
     );
   }
 
+  // Without a local model nothing can answer until a key is added, so the key is the
+  // first button here and opens the Current Model page (Matt, 2026-12-03: before this
+  // the wizard ended with "Launch" and nothing led to the Keys page).
   if (screen === 'complete') return (
     <div data-modal="" style={S.overlay}>
       <div style={S.card}>
         <div style={S.title}>Setup complete</div>
-        <p style={S.body}>
-          Zynkbot is ready to use. All required models are downloaded and configured.
-          You can download additional local models at any time from Settings.
-        </p>
-        <div><button style={S.btn} onClick={onComplete}>Launch Zynkbot</button></div>
+        {gotModel ? (
+          <>
+            <p style={S.body}>
+              Zynkbot is ready to use. All required models are downloaded and configured.
+              You can download additional local models at any time from Settings.
+            </p>
+            <div><button style={S.btn} onClick={onComplete}>Launch Zynkbot</button></div>
+          </>
+        ) : (
+          <>
+            <p style={S.body}>
+              Zynkbot is ready, but has no model to answer with yet. Add an API key now
+              (OpenAI, Anthropic, xAI or Mistral), or download a local model later from the
+              Current Model page.
+            </p>
+            <div>
+              <button style={S.btn} onClick={onAddKey || onComplete}>Add an API key</button>
+              <button style={S.btnGhost} onClick={onComplete}>Launch without a key</button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
