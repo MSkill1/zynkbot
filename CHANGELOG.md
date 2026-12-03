@@ -8,13 +8,15 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 
 ## Unreleased <!-- branch v1 -->
 
-### Fixes and polish (2026-11-29 and 30)
+### Fixes and polish (2026-11-29 to 12-03)
 
 - **Hands-free web search (Matt's report, 2026-11-30):** the line the model wrote before deciding to search ("let me flag it for a search") no longer lands in the thread as a second reply after the searched answer, with its memory marker showing. A first turn that only announces the search is dropped; one with an answer in it keeps its place before the searched answer.
 - **Less clutter around the message box (Matt, 2026-11-29):** one button per kit above the box (the Grocery button opens the list; a kit with several ready-made messages shows them on a tap); the buttons under a message show on the latest exchange only, an older message shows them on a tap; the scroll-to-bottom arrow is small, half transparent and bottom right.
 - **Kits: a tick while the questions are open turns the kit on (Matt's Pixel, 2026-11-30).** Ticking the box a second time used to reopen the questions with the saved answers, which wiped what had just been typed and looked frozen. Now the tick is the "Turn on" button, with the answers typed so far.
 - **No dot on the app icon (Matt's Pixel, 2026-11-30).** The after-update and after-restart notices, and the memory-question cards, now use notification channels that never show a badge; the old channels are deleted on first use, which also clears the dot they left.
 - **Report a problem includes the Hey Zynk log by default (Matt, 2026-12-03).** A tester's report about missed wakes arrived without it. The box can still be unticked; what you said stays out unless the conversation box is ticked too.
+- **Setup ends with "Add an API key" (Matt, 2026-12-03).** When the first-run setup finishes without a local model, its last screen says so and the first button opens the Current Model page, where the keys are. Before this the wizard ended with "Launch" and the only way to the keys was the warning banner.
+- **The Hey Zynk voice profile is taught with noise (2026-12-03, KI-069).** A tester's profile, taught in a quiet room, rejected his voice over highway noise until he taught it again in the car. The phone now also teaches from copies of each clip with a synthesised fan and road bed mixed in, so nobody has to go out to the car; a profile taught before this is taught again once. Measured on the desktop: more wakes kept in steady noise, nothing changed on clean clips, a few more false triggers let through in noise. Television and kitchen clatter stop the wake-word model itself and need a model trained with noise, which comes after 1.0.
 
 ### Power (2026-11-27, from the performance and power gate's first measurements)
 

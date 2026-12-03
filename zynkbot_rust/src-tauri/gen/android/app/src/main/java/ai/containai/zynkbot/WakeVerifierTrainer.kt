@@ -61,6 +61,17 @@ import kotlin.math.sqrt
  * word stays off until a better profile is taught. A profile received from another
  * device carries its held-out numbers inside it and is the profile in use until this
  * phone's own candidate is at least as good.
+ *
+ * Noisy copies (2026-12-03, KI-069): a profile taught from clips recorded in a quiet room
+ * rejected a tester's voice over highway noise (GitHub #35; it worked after he taught it
+ * again in the car). Measured on the desktop (labs/wake_verifier/noise_sim.py) the
+ * detector still fires in steady noise, it is the profile that says no. So every
+ * labelled clip whose audio is still on the phone also trains as four copies with a
+ * synthesised fan and road bed mixed in at 10 and 5 dB of speech over noise, saved once
+ * as <stem>.aug.feat. Held out five-fold on the owner's clips that roughly doubled the
+ * wakes kept at 5 dB (road: 29 to 37 of 45) and did not change the clean numbers. The
+ * held-out test rows stay the clips' clean features, so the promotion numbers mean the
+ * same thing as before. Nobody has to teach the phone in the car.
  */
 object WakeVerifierTrainer {
     private const val TAG = "WakeVerifierTrainer"
@@ -100,14 +111,15 @@ object WakeVerifierTrainer {
         try {
             val dir = clipDir(context)
             if (!dir.isDirectory) return false
-            if (modelDir != null) backfillFeatures(dir, File(modelDir))
-            val pos = ArrayList<FloatArray>(); val neg = ArrayList<FloatArray>()
-            for (f in dir.listFiles { x -> x.name.endsWith(".feat") } ?: emptyArray()) {
+            if (modelDir != null) { backfillFeatures(dir, File(modelDir)); augmentFeatures(dir, File(modelDir)) }
+            val pos = ArrayList<Clip>(); val neg = ArrayList<Clip>()
+            for (f in dir.listFiles { x -> x.name.endsWith(".feat") && !x.name.endsWith(".aug.feat") } ?: emptyArray()) {
                 val stem = f.name.removeSuffix(".feat")
                 val real = File(dir, "$stem.real").exists(); val falseL = File(dir, "$stem.false").exists()
                 if (real == falseL) continue    // unlabelled, or both (KI-076): not training material
                 val row = readFeat(f) ?: continue
-                if (real) pos.add(row) else neg.add(row)
+                val clip = Clip(row, readAug(File(dir, "$stem.aug.feat")))
+                if (real) pos.add(clip) else neg.add(clip)
             }
             if (pos.size < MIN_REAL_CLIPS) {
                 WakeLog.i(TAG, "Not training: ${pos.size} real clips with features, need $MIN_REAL_CLIPS")
@@ -116,17 +128,22 @@ object WakeVerifierTrainer {
             val state = try { JSONObject(stateFile(context).readText()) } catch (_: Exception) { JSONObject() }
             val trainedOn = state.optInt("real_clips", 0)
             val trainedOnFalse = state.optInt("false_clips", 0)
-            if (profileFile(context).isFile && pos.size < trainedOn + RETRAIN_EVERY_NEW_REAL && neg.size < trainedOnFalse + RETRAIN_EVERY_NEW_FALSE) return false
+            // A profile taught before the noisy copies existed (or with an older recipe) is
+            // taught again once, whatever the clip counts.
+            val recipeChanged = state.optInt("aug", 0) < AUG_VERSION
+            if (profileFile(context).isFile && !recipeChanged && pos.size < trainedOn + RETRAIN_EVERY_NEW_REAL && neg.size < trainedOnFalse + RETRAIN_EVERY_NEW_FALSE) return false
 
-            val generic = loadGenericNegatives(context)
-            val negAll = ArrayList<FloatArray>(neg.size + generic.size).apply { addAll(neg); addAll(generic) }
+            val generic = loadGenericNegatives(context).map { Clip(it, emptyList()) }
+            val negAll = ArrayList<Clip>(neg.size + generic.size).apply { addAll(neg); addAll(generic) }
             if (negAll.isEmpty()) { WakeLog.w(TAG, "Not training: no negatives"); return false }
             val t0 = System.currentTimeMillis()
-            val model = fit(pos, negAll)
-            val ownScores = pos.map { model.score(it) }.sorted()
+            val posRows = pos.flatMap { it.rows }; val negRows = negAll.flatMap { it.rows }
+            val augRows = (posRows.size - pos.size) + (negRows.size - negAll.size)
+            val model = fit(posRows, negRows)
+            val ownScores = posRows.map { model.score(it) }.sorted()
             val p5 = ownScores[((ownScores.size - 1) * 0.05).toInt()]
             val threshold = p5.coerceIn(0.05f, 0.5f)
-            val stopped = negAll.count { model.score(it) < threshold }
+            val stopped = negRows.count { model.score(it) < threshold }
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
 
             // Promote only on improvement: held-out numbers for the candidate against the
@@ -152,7 +169,7 @@ object WakeVerifierTrainer {
                 if (worse) {
                     // Not promoted. Remember the clip count so the next attempt waits for
                     // RETRAIN_EVERY_NEW_REAL more real clips instead of retrying every call.
-                    stateFile(context).writeText(state.put("real_clips", pos.size).put("false_clips", neg.size).put("last_rejected", stamp).toString())
+                    stateFile(context).writeText(state.put("real_clips", pos.size).put("false_clips", neg.size).put("aug", AUG_VERSION).put("last_rejected", stamp).toString())
                     WakeLog.i(TAG, "Candidate profile from ${pos.size} real clips not promoted ($heldOutLine; " +
                         "profile in use had %.0f%% and %.0f%%".format(Locale.US, keepOld * 100, stopOld * 100) + ") — keeping the profile in use")
                     return false
@@ -162,7 +179,8 @@ object WakeVerifierTrainer {
             val owners = JSONArray().apply { if (enforce) put("*") }
             val json = JSONObject()
                 .put("version", 3)
-                .put("trained", "on ${Build.MODEL} $stamp from ${pos.size} real clips vs ${neg.size} own false + ${generic.size} generic negatives")
+                .put("trained", "on ${Build.MODEL} $stamp from ${pos.size} real clips vs ${neg.size} own false + ${generic.size} generic negatives" +
+                    (if (augRows > 0) " + $augRows noisy copies" else ""))
                 .put("device", Build.MODEL)   // each phone keeps its own profile (2026-11-26)
                 .put("threshold", threshold.toDouble())
                 .put("mean", JSONArray(model.mean.map { it.toDouble() }))
@@ -174,11 +192,11 @@ object WakeVerifierTrainer {
                 .put("note", "Trained on the phone from the owner's labelled wake clips (WakeVerifierTrainer). A noise/TV filter, not a voice lock.")
             profileFile(context).parentFile?.mkdirs()
             profileFile(context).writeText(json.toString())
-            stateFile(context).writeText(JSONObject().put("real_clips", pos.size).put("false_clips", neg.size).put("trained", stamp)
+            stateFile(context).writeText(JSONObject().put("real_clips", pos.size).put("false_clips", neg.size).put("aug", AUG_VERSION).put("trained", stamp)
                 .put("heldout_keep", keepNew.toDouble()).put("heldout_stop", stopNew.toDouble()).toString())
-            WakeLog.i(TAG, "Profile trained in ${System.currentTimeMillis() - t0} ms: ${pos.size} real vs ${negAll.size} negatives; " +
-                "threshold %.3f keeps %d/%d own clips, stops %d/%d negatives (training set); ".format(
-                    Locale.US, threshold, ownScores.count { it >= threshold }, ownScores.size, stopped, negAll.size) + heldOutLine +
+            WakeLog.i(TAG, "Profile trained in ${System.currentTimeMillis() - t0} ms: ${pos.size} real vs ${negAll.size} negatives + $augRows noisy copies; " +
+                "threshold %.3f keeps %d/%d own rows, stops %d/%d negative rows (training set); ".format(
+                    Locale.US, threshold, ownScores.count { it >= threshold }, ownScores.size, stopped, negRows.size) + heldOutLine +
                 (if (keepOld >= 0f) " — promoted over %.0f%% and %.0f%%".format(Locale.US, keepOld * 100, stopOld * 100) else " — first profile") +
                 (if (enforce) "; enforcing" else "; log-only (below the ${(AUTO_ENFORCE_KEEP * 100).toInt()}%/${(AUTO_ENFORCE_STOP * 100).toInt()}% bar)"))
             return true
@@ -235,13 +253,27 @@ object WakeVerifierTrainer {
         if (done > 0) WakeLog.i(TAG, "Computed features for $done older clips")
     }
 
-    private fun featuresFromWav(wav: File, env: OrtEnvironment, mel: OrtSession, emb: OrtSession): FloatArray? {
+    private fun featuresFromWav(wav: File, env: OrtEnvironment, mel: OrtSession, emb: OrtSession): FloatArray? =
+        readWav(wav)?.let { featuresAtFirePoint(it, env, mel, emb, null) }
+
+    /** 16 kHz mono 16-bit PCM as floats in [-1, 1), or null for an empty file. */
+    private fun readWav(wav: File): FloatArray? {
         val bytes = wav.readBytes()
         if (bytes.size <= 44) return null
         val bb = java.nio.ByteBuffer.wrap(bytes, 44, bytes.size - 44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         val n = (bytes.size - 44) / 2
-        val pcm = FloatArray(n) { bb.getShort(44 + it * 2) / 32768f }
+        return FloatArray(n) { bb.getShort(44 + it * 2) / 32768f }
+    }
+
+    /** The 192 pooled features at the clip's fire point, streaming it in 80 ms chunks as
+     *  the service does. Without a detector session the fire point is the clip's end (a
+     *  saved clip ends with the chunk that fired); with one it is the window where the
+     *  detector scores highest, which is what a noisy copy needs, since the noise can move
+     *  the peak by a chunk or two. */
+    private fun featuresAtFirePoint(pcm: FloatArray, env: OrtEnvironment, mel: OrtSession, emb: OrtSession, kws: OrtSession?): FloatArray? {
+        val n = pcm.size
         val melBuf = ArrayDeque<FloatArray>(); val embBuf = ArrayDeque<FloatArray>()
+        var best: FloatArray? = null; var bestScore = Float.NEGATIVE_INFINITY
         var i = 0
         while (i + CHUNK <= n) {
             val chunk = pcm.copyOfRange(i, i + CHUNK)
@@ -253,13 +285,23 @@ object WakeVerifierTrainer {
                 melBuf.forEachIndexed { k, fr -> fr.copyInto(flatMel, k * MEL_BINS) }
                 embBuf.addLast(run(env, emb, flatMel, longArrayOf(1, MEL_WINDOW.toLong(), MEL_BINS.toLong(), 1L)))
                 while (embBuf.size > WINDOW) embBuf.removeFirst()
+                if (kws != null && embBuf.size == WINDOW) {
+                    val flatEmb = flatten(embBuf)
+                    val score = run(env, kws, flatEmb, longArrayOf(1, WINDOW.toLong(), DIM.toLong()))[0]
+                    if (score > bestScore) { bestScore = score; best = WakeVerifier.pooledFeatures(flatEmb, WINDOW, DIM) }
+                }
             }
             i += CHUNK
         }
+        if (kws != null) return best
         if (embBuf.size < WINDOW) return null
+        return WakeVerifier.pooledFeatures(flatten(embBuf), WINDOW, DIM)
+    }
+
+    private fun flatten(embBuf: ArrayDeque<FloatArray>): FloatArray {
         val flatEmb = FloatArray(WINDOW * DIM)
         embBuf.forEachIndexed { k, e -> e.copyInto(flatEmb, k * DIM) }
-        return WakeVerifier.pooledFeatures(flatEmb, WINDOW, DIM)
+        return flatEmb
     }
 
     private fun run(env: OrtEnvironment, session: OrtSession, data: FloatArray, shape: LongArray): FloatArray {
@@ -280,27 +322,164 @@ object WakeVerifierTrainer {
             .filter { it.size == FEATS }
     } catch (e: Exception) { WakeLog.w(TAG, "No generic negatives: ${e.message}"); emptyList() }
 
+    // ── noisy copies ─────────────────────────────────────────────────────────
+
+    /** Bumped when the noise recipe changes: every phone then recomputes its copies and
+     *  teaches its profile again, once. */
+    const val AUG_VERSION = 1
+    /** Noise kind and level (speech over noise, dB). Moderate levels only: the desktop
+     *  measurement taught at 10 and 5 dB and tested down to 0. */
+    private val AUG_CONDS = listOf("fan" to 10, "fan" to 5, "road" to 10, "road" to 5)
+    private const val BED_SECONDS = 12
+
+    /** A labelled clip's training rows: its features at the fire point and, when its audio
+     *  is still on the phone, the same features with each AUG_CONDS noise mixed in. A
+     *  generic negative is a clip with no copies. */
+    class Clip(val clean: FloatArray, val aug: List<FloatArray>) {
+        val rows: List<FloatArray> get() = if (aug.isEmpty()) listOf(clean) else listOf(clean) + aug
+    }
+
+    /** Writes `<stem>.aug.feat` for every labelled clip whose WAV is here and has none
+     *  yet: the recipe version on the first line, then one line per AUG_CONDS entry with
+     *  the condition's name and the 192 features at the noisy clip's fire point. */
+    private fun augmentFeatures(dir: File, modelDir: File) {
+        val wavs = dir.listFiles { f -> f.name.endsWith(".wav") } ?: return
+        val todo = wavs.filter { wav ->
+            val stem = wav.name.removeSuffix(".wav")
+            val labelled = File(dir, "$stem.real").exists() != File(dir, "$stem.false").exists()
+            labelled && readAug(File(dir, "$stem.aug.feat")).isEmpty()
+        }
+        if (todo.isEmpty()) return
+        val detFile = File(modelDir, "hey_zynk.onnx")
+        if (!detFile.isFile) { WakeLog.w(TAG, "No detector model for noisy copies"); return }
+        val env = OrtEnvironment.getEnvironment()
+        val mel = env.createSession(File(modelDir, "melspectrogram.onnx").absolutePath)
+        val emb = env.createSession(File(modelDir, "embedding_model.onnx").absolutePath)
+        val kws = env.createSession(detFile.absolutePath)
+        val beds = mapOf("fan" to fanBed(), "road" to roadBed())
+        var done = 0; val t0 = System.currentTimeMillis()
+        try {
+            for (wav in todo) {
+                val stem = wav.name.removeSuffix(".wav")
+                try {
+                    val pcm = readWav(wav) ?: continue
+                    if (pcm.size < CHUNK * (MEL_WINDOW / MEL_FRAMES_PER_CHUNK + WINDOW)) continue   // too short for one full window
+                    val rnd = java.util.Random(stem.hashCode().toLong())   // the same stretch of bed every time
+                    val lines = ArrayList<String>()
+                    for ((kind, db) in AUG_CONDS) {
+                        val pooled = featuresAtFirePoint(mix(pcm, beds.getValue(kind), db, rnd), env, mel, emb, kws) ?: break
+                        lines.add("$kind$db " + pooled.joinToString(" ") { "%.5f".format(Locale.US, it) })
+                    }
+                    if (lines.size != AUG_CONDS.size) continue
+                    File(dir, "$stem.aug.feat").writeText("v$AUG_VERSION\n" + lines.joinToString("\n"))
+                    done++
+                } catch (e: Exception) { WakeLog.w(TAG, "Noisy copies of ${wav.name} failed: ${e.message}") }
+            }
+        } finally { mel.close(); emb.close(); kws.close() }
+        if (done > 0) WakeLog.i(TAG, "Computed ${AUG_CONDS.size} noisy copies for each of $done clips in ${System.currentTimeMillis() - t0} ms")
+    }
+
+    /** The copies saved for a clip, or none when the file is missing, stale or damaged. */
+    private fun readAug(f: File): List<FloatArray> = try {
+        if (!f.isFile) emptyList() else {
+            val lines = f.readLines()
+            if (lines.firstOrNull() != "v$AUG_VERSION") emptyList()
+            else lines.drop(1).mapNotNull { l ->
+                val v = l.trim().split(Regex("\\s+")).drop(1).map { it.toFloat() }
+                if (v.size == FEATS) v.toFloatArray() else null
+            }.let { if (it.size == AUG_CONDS.size) it else emptyList() }
+        }
+    } catch (_: Exception) { emptyList() }
+
+    /** Pink noise (Kellet's filter on white), unit RMS. */
+    private fun pink(n: Int, rnd: java.util.Random): FloatArray {
+        var b0 = 0.0; var b1 = 0.0; var b2 = 0.0; var b3 = 0.0; var b4 = 0.0; var b5 = 0.0; var b6 = 0.0
+        val out = FloatArray(n)
+        for (i in 0 until n) {
+            val w = rnd.nextGaussian()
+            b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520
+            b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980
+            out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362).toFloat(); b6 = w * 0.115926
+        }
+        return norm(out)
+    }
+
+    private fun rms(x: FloatArray): Float { var s = 0.0; for (v in x) s += v.toDouble() * v; return sqrt(s / x.size).toFloat() }
+    private fun norm(x: FloatArray): FloatArray { val r = rms(x); return if (r == 0f) x else FloatArray(x.size) { x[it] / r } }
+
+    /** Fourth-order Butterworth low-pass as two biquads (RBJ cookbook; Q 0.5412 and 1.3066). */
+    private fun lowpass(x: FloatArray, fc: Double, fs: Double = 16000.0): FloatArray {
+        var y = x
+        for (q in doubleArrayOf(0.54119610, 1.30656296)) {
+            val w0 = 2 * Math.PI * fc / fs; val cs = Math.cos(w0); val alpha = Math.sin(w0) / (2 * q)
+            val a0 = 1 + alpha
+            val b0 = (1 - cs) / 2 / a0; val b1 = (1 - cs) / a0; val b2 = b0; val a1 = -2 * cs / a0; val a2 = (1 - alpha) / a0
+            val out = FloatArray(y.size); var x1 = 0.0; var x2 = 0.0; var y1 = 0.0; var y2 = 0.0
+            for (i in y.indices) {
+                val xi = y[i].toDouble(); val yi = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                out[i] = yi.toFloat(); x2 = x1; x1 = xi; y2 = y1; y1 = yi
+            }
+            y = out
+        }
+        return y
+    }
+
+    /** A room fan: pink noise below 1.2 kHz with a 120 Hz motor hum. Unit RMS. */
+    private fun fanBed(): FloatArray {
+        val n = 16000 * BED_SECONDS
+        val p = lowpass(pink(n, java.util.Random(20261203L)), 1200.0)
+        return norm(FloatArray(n) { (p[it] + 0.3 * Math.sin(2 * Math.PI * 120 * it / 16000.0)).toFloat() })
+    }
+
+    /** A car at speed: broadband pink noise below 2.5 kHz with a slow swell. Unit RMS. */
+    private fun roadBed(): FloatArray {
+        val n = 16000 * BED_SECONDS
+        val p = lowpass(pink(n, java.util.Random(20261204L)), 2500.0)
+        return norm(FloatArray(n) { (p[it] * (1 + 0.3 * Math.sin(2 * Math.PI * 0.7 * it / 16000.0))).toFloat() })
+    }
+
+    /** The clip's speech level: the mean RMS of the loudest third of its 20 ms frames (the
+     *  words, not the gaps). */
+    private fun speechRms(x: FloatArray): Float {
+        val frames = x.size / 320
+        if (frames == 0) return rms(x)
+        val r = FloatArray(frames) { f -> var s = 0.0; for (i in f * 320 until f * 320 + 320) s += x[i].toDouble() * x[i]; sqrt(s / 320).toFloat() }
+        r.sort()
+        val top = maxOf(1, frames / 3); var s = 0.0; for (i in frames - top until frames) s += r[i]
+        return (s / top).toFloat()
+    }
+
+    /** The clip with a random stretch of the bed added, at `snrDb` of speech over noise. */
+    private fun mix(x: FloatArray, bed: FloatArray, snrDb: Int, rnd: java.util.Random): FloatArray {
+        val start = rnd.nextInt(maxOf(1, bed.size - x.size))
+        val gain = speechRms(x) / Math.pow(10.0, snrDb / 20.0).toFloat()
+        return FloatArray(x.size) { (x[it] + bed[(start + it) % bed.size] * gain).coerceIn(-1f, 1f) }
+    }
+
     // ── held-out evaluation ──────────────────────────────────────────────────
 
     const val PROMOTE_TOLERANCE = 0.01f   // one point of sampling noise per rate
     private const val FOLDS = 5
 
-    /** Five-fold estimate of (own-wake pass rate, negative stop rate) for a profile
-     *  trained the way [trainIfDue] trains it, each fold using its own 5th-percentile
-     *  threshold exactly as the real profile does. Deterministic fold assignment. */
-    fun heldOut(pos: List<FloatArray>, neg: List<FloatArray>): Pair<Float, Float> {
+    /** Five-fold estimate of (own-wake pass rate, negative stop rate) for a profile taught
+     *  the way [trainIfDue] teaches it, each fold using its own 5th-percentile threshold
+     *  exactly as the real profile does. Folds are by clip (deterministic), so a clip's
+     *  noisy copies only ever train in the folds that train on the clip itself, and the
+     *  test rows are the clips' own clean features: the numbers mean what they meant
+     *  before the copies existed. */
+    fun heldOut(pos: List<Clip>, neg: List<Clip>): Pair<Float, Float> {
         if (pos.size < FOLDS || neg.size < FOLDS) return 0f to 0f
         var kept = 0; var stopped = 0
         for (k in 0 until FOLDS) {
-            val trainPos = pos.filterIndexed { i, _ -> i % FOLDS != k }
-            val trainNeg = neg.filterIndexed { i, _ -> i % FOLDS != k }
+            val trainPos = pos.filterIndexed { i, _ -> i % FOLDS != k }.flatMap { it.rows }
+            val trainNeg = neg.filterIndexed { i, _ -> i % FOLDS != k }.flatMap { it.rows }
             val testPos = pos.filterIndexed { i, _ -> i % FOLDS == k }
             val testNeg = neg.filterIndexed { i, _ -> i % FOLDS == k }
             val m = fit(trainPos, trainNeg)
             val own = trainPos.map { m.score(it) }.sorted()
             val thr = own[((own.size - 1) * 0.05).toInt()].coerceIn(0.05f, 0.5f)
-            kept += testPos.count { m.score(it) >= thr }
-            stopped += testNeg.count { m.score(it) < thr }
+            kept += testPos.count { m.score(it.clean) >= thr }
+            stopped += testNeg.count { m.score(it.clean) < thr }
         }
         return kept.toFloat() / pos.size to stopped.toFloat() / neg.size
     }
