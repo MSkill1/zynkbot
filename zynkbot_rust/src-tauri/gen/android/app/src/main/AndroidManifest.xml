@@ -17,6 +17,8 @@
          with the phone asleep; a short foreground service rings for 30 s; put back after a reboot. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SHORT_SERVICE" />
+    <!-- The Stop page over the lock screen when a timer or alarm goes off (TimerStopActivity, 2026-12-03). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Asked once from the second start: without it ColorOS freezes the app in the background and sync stops (KI-087). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -172,6 +174,15 @@
             android:name=".TimerRingService"
             android:exported="false"
             android:foregroundServiceType="shortService" />
+        <activity
+            android:name=".TimerStopActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.app" />
 
         <!-- Digital-assistant role (Settings -> Apps -> Default apps -> Digital
              assistant app). Both services must be exported and guarded by

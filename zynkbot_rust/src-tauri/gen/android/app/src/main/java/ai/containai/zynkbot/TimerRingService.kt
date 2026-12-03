@@ -17,8 +17,9 @@ import androidx.core.app.NotificationCompat
 /**
  * Speaks the line ("Your ten-minute timer is done.") and rings for up to
  * ZynkTimer.RING_SECONDS, as a short foreground service started by the exact alarm.
- * Stops on the notification's Stop button, on ZynkTimer.stopRinging() (any "Hey Zynk",
- * a tap in the app, the assistant session opening), or when the cap runs out.
+ * Stops on the notification's Stop button, on the Stop page over the lock screen
+ * (TimerStopActivity, the notification's full-screen intent), on ZynkTimer.stopRinging()
+ * (any "Hey Zynk", a tap in the app, the assistant session opening), or when the cap runs out.
  * `shortService` type: no special-use declaration, no extra permission; it is capped
  * at three minutes by the system, far above the 30 s we use.
  */
@@ -50,6 +51,12 @@ class TimerRingService : Service() {
             .setOngoing(true)
             .addAction(0, "Stop", stop)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            // Locked phone: the Stop page comes up over the lock screen (TimerStopActivity),
+            // as the Clock app's alarm does. Unlocked and in use: a heads-up notice instead.
+            // The lock screen had not shown the notification's Stop button (Matt's Pixel, 2026-12-03).
+            .setFullScreenIntent(PendingIntent.getActivity(this, 22,
+                Intent(this, TimerStopActivity::class.java).putExtra("line", line).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE), true)
             .build()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) startForeground(ZynkTimer.NOTIF_RING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
