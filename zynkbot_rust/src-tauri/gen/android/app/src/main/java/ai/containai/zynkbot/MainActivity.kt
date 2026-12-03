@@ -988,7 +988,26 @@ class MainActivity : TauriActivity() {
     inner class VoiceCommandBridge {
         private fun run(cmd: VoiceCommands.Cmd): String {
             val ok = VoiceCommands.execute(this@MainActivity, cmd)
+            if (ok && (cmd is VoiceCommands.Cmd.Timer || cmd is VoiceCommands.Cmd.Alarm)) offerFullScreenSwitch()
             return if (ok) VoiceCommands.confirmation(this@MainActivity, cmd) else VoiceCommands.FAILED_LINE
+        }
+        /** The Stop page over the lock screen (TimerStopActivity) needs the full-screen
+         *  permission, which Android 14+ lets Google Play or the user switch off. Once, after
+         *  the first timer or alarm set in the app, open that switch when it is off; the ring
+         *  and its notification work either way. */
+        private fun offerFullScreenSwitch() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+            val prefs = getSharedPreferences("zynk_timer", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("asked_full_screen", false)) return
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.canUseFullScreenIntent()) return
+            prefs.edit().putBoolean("asked_full_screen", true).apply()
+            runOnUiThread {
+                try {
+                    android.widget.Toast.makeText(this@MainActivity, "Allow Zynkbot to show its Stop page when a timer goes off", android.widget.Toast.LENGTH_LONG).show()
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:$packageName")))
+                } catch (e: Exception) { android.util.Log.w("VoiceCmd", "full-screen settings: ${e.message}") }
+            }
         }
         @JavascriptInterface fun setTimer(seconds: Int): String = run(VoiceCommands.Cmd.Timer(seconds))
         @JavascriptInterface fun setAlarm(hour: Int, minute: Int, label: String): String = run(VoiceCommands.Cmd.Alarm(hour, minute))

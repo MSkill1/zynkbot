@@ -52,6 +52,9 @@ pub struct Kit {
     #[serde(default)] pub paid: bool,
     /// What you can say to it, shown once when the kit is switched on and behind a link after (Matt, 2026-11-29).
     #[serde(default)] pub intro: Vec<String>,
+    /// What the kit does and where its data lives, in plain words, behind "How it works" on
+    /// the Kits page (Matt, 2026-12-03: the raw instructions read like a system prompt).
+    #[serde(default)] pub how: Vec<String>,
     pub namespace: String,
     pub instructions: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub actions: Option<KitActions>,

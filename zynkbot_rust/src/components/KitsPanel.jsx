@@ -172,8 +172,8 @@ export default function KitsPanel({ userId, onChanged, notify }) {
             <div style={{ marginTop: '8px', paddingLeft: '26px', display: 'flex', gap: '14px', flexWrap: 'wrap' }}>
               {kit.enabled && kit.questions.length > 0 && <button type="button" style={linkBtn} onClick={() => { setAnswers(kit.answers || {}); setAsking(kit.id); }}>Your answers</button>}
               {kit.enabled && (kit.intro || []).length > 0 && showIntro !== kit.id && <button type="button" style={linkBtn} onClick={() => setShowIntro(kit.id)}>What you can say</button>}
-              {kit.enabled && <button type="button" style={linkBtn} onClick={() => setShowText({ ...showText, [kit.id]: !showText[kit.id] })}>
-                {showText[kit.id] ? 'Hide what it tells Zynkbot' : 'What it tells Zynkbot'}
+              {(kit.how || []).length > 0 && <button type="button" style={linkBtn} onClick={() => setShowText({ ...showText, [kit.id]: !showText[kit.id] })}>
+                {showText[kit.id] ? 'Hide how it works' : 'How it works'}
               </button>}
               {confirmForget === kit.id
                 ? <span style={{ fontSize: '0.8rem' }}>Delete every {kit.name} memory on every device? <button type="button" style={{ ...linkBtn, color: '#ff5555' }} onClick={() => forget(kit)}>Yes, forget it all</button> · <button type="button" style={linkBtn} onClick={() => setConfirmForget(null)}>No</button></span>
@@ -182,7 +182,9 @@ export default function KitsPanel({ userId, onChanged, notify }) {
           )}
 
           {showText[kit.id] && (
-            <div style={{ ...small, marginTop: '8px', paddingLeft: '26px', whiteSpace: 'pre-wrap' }}>{kit.instructions}</div>
+            <div style={{ marginTop: '8px', paddingLeft: '26px' }}>
+              {(kit.how || []).map((t, i) => <div key={i} style={{ ...small, color: '#f8f8f2', marginBottom: '5px' }}>{t}</div>)}
+            </div>
           )}
         </div>
       ))}

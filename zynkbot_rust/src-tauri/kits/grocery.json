@@ -49,5 +49,10 @@
     "household",
     "personal care",
     "other"
+  ],
+  "how": [
+    "A shopping list that lives in Zynkbot's memory. Say or type what you need and it goes on the list, grouped by the part of the store it is in; say you got it and it is ticked off.",
+    "Zynkbot reads the list back, tells you what you usually buy and when you last bought it, and takes things off or puts them back when you ask.",
+    "The list is on every device you have paired and nowhere else. No account, no server, nothing leaves your devices."
   ]
 }

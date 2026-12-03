@@ -12,8 +12,10 @@
   `WakeVerifier.kt`, `WakeVerifierTrainer.kt`, `ZynkCore.kt`, `EnvFile.kt`, `SyncForegroundService.kt`
   (the `generated/` subfolder is Tauri's and gitignored)
 - `app/src/main/AndroidManifest.xml` — permissions (legacy READ/WRITE_EXTERNAL_STORAGE with
-  maxSdkVersion only; MANAGE_EXTERNAL_STORAGE, USE_FULL_SCREEN_INTENT and READ_MEDIA_IMAGES were
-  removed 2026-09-07 for Google Play — do not re-add them, files come in through the system picker),
+  maxSdkVersion only; MANAGE_EXTERNAL_STORAGE and READ_MEDIA_IMAGES were removed 2026-09-07 for
+  Google Play — do not re-add them, files come in through the system picker; USE_FULL_SCREEN_INTENT
+  is back since 2026-12-03 for the timer's Stop page over the lock screen, `TimerStopActivity`, which
+  is the "alarm" use Play's declaration form accepts; Matt decided to keep it),
   services, the assistant-role declarations
 - `app/build.gradle.kts` — dependencies (vosk-android, onnxruntime), SDK levels (minSdk 26,
   target/compile 36), release signing from `keystore.properties`
