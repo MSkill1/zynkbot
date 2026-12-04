@@ -12,6 +12,9 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 - **Quick window: Ask or Fix the text (Matt, 2026-12-04).** A switch at the top of the Quick window. Fix the text sends the box in Editing mode, so a message bound for somewhere else comes back with its grammar, spelling and clarity fixed and nothing else, ready to copy, without switching the open conversation into Editing mode and back (Matt: it kept breaking the flow of the thread). Nothing is remembered about you from it. The choice is kept between opens. Editing stays in the conversation's mode menu for longer sessions. Component test in `QuickQuestionModal.test.jsx`.
 - **Hey Zynk learns from the wakes it missed (Matt, 2026-12-04).** A question typed or dictated in the app within ten seconds of a "Hey Zynk" the voice profile rejected means the owner said it, was not heard, and asked anyway. That clip is now labelled as the owner's voice for the next retrain. Until now a rejected wake ended in nothing, so nothing labelled it, and the profile only ever learned from the wakes it already accepted. Only a wake the profile was unsure about counts (owner score above 0.15); one it was sure about is the TV.
 
+### Fixed
+- **Sync through a VPN, a hotspot or any one-way link (tester Mike, 2026-12-04; KI-115).** A device that could call its peers but could not be called by them (a Windows PC behind a VPN tunnel and its firewall) sent its changes but never received theirs: a pull was served by the peer connecting back, and that connection failed. The batch now comes back in the pull reply and the caller acknowledges it on its next request. A device on an older build is still served the old way. Harness tests b35 and b36.
+
 ## [0.9.7-beta2] — 2026-12-04 <!-- branch v1; pre-release for testers, built from the version commit -->
 
 ### Fixes and polish (2026-11-29 to 12-04)

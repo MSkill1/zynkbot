@@ -20,6 +20,16 @@
 //!   are rows older than `OUTBOX_RETENTION_DAYS`. A peer whose cursor points before the
 //!   oldest surviving row missed something and gets a full re-send of the live tables.
 //!
+//! * **Pull** (`pull_outbox_from`): the other direction, asked for by the receiver. Since
+//!   beta3 the batch comes back in the pull reply and the receiver applies it itself, then
+//!   acknowledges it on its next request (which also brings the next batch). Until then a
+//!   pull was served by the sender connecting back to the caller, so a device that can call
+//!   out but cannot be called (a Windows PC behind a VPN tunnel and its firewall: Mike,
+//!   2026-12-04; the KI-089 design note of 2026-10-07) received nothing from its peers.
+//!   The sender keeps no state between the two requests: what it needs to move its cursor
+//!   (`Handout`) travels with the batch and comes back with the receipt. A caller on an
+//!   older build sends neither flag and is served the old way.
+//!
 //! `sync_bidirectional` (zynksync.rs) is a drain in each direction. The routes and
 //! handlers live beside the other sync routes in zynksync.rs.
 
@@ -132,7 +142,71 @@ pub struct PullRequest {
     /// The highest batch this device has applied from the peer it is asking (None: nothing).
     #[serde(default)]
     pub known_through: Option<i64>,
+    /// Put the batch in the reply; the caller applies it (beta3). Absent on older builds,
+    /// which are served by a drain back to their recorded address.
+    #[serde(default)]
+    pub batch_in_reply: bool,
+    /// The caller's receipt for the batch the previous reply carried. The sender moves its
+    /// cursor on it, as it does on a push receipt. An ack without `batch_in_reply` only
+    /// acknowledges.
+    #[serde(default)]
+    pub ack: Option<PullAck>,
 }
+
+/// What the sender has to know about a batch it handed out in a pull reply before it can
+/// move its cursor: echoed back by the caller with its receipt, so the sender keeps nothing
+/// between the two requests.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct Handout {
+    /// The batch's `through`.
+    pub through: i64,
+    /// The sender's cursor for the caller when the batch was built (queue batches), for the
+    /// restored-install check.
+    #[serde(default)]
+    pub cursor: i64,
+    /// Set when the batch was a slice of the live tables (first contact, or a caller behind
+    /// the queue): where the next slice starts, and how many rows there are in all.
+    #[serde(default)]
+    pub full: Option<FullSlice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct FullSlice {
+    pub next: usize,
+    pub total: usize,
+}
+
+/// The caller's receipt for a batch a pull reply carried.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PullAck {
+    pub handout: Handout,
+    pub applied: usize,
+    #[serde(default)]
+    pub known_before: Option<i64>,
+}
+
+/// The pull reply since beta3. `batch` is None when nothing is queued for the caller.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PullReply {
+    #[serde(default)]
+    pub batch: Option<OutboxBatch>,
+    #[serde(default)]
+    pub handout: Option<Handout>,
+    /// More slices of a full send follow: call again after a short pause.
+    #[serde(default)]
+    pub more: bool,
+}
+
+/// A batch built for one peer, and what has to come back before the cursor moves.
+pub struct Prepared {
+    pub batch: OutboxBatch,
+    pub handout: Handout,
+}
+
+/// Most batches one pull applies before the next cycle; the last request of a pull only
+/// acknowledges. The push side sends one batch per cycle; the pull side may take a few,
+/// since the device that pulls is the one that could not be pushed to and has waited.
+pub const PULL_BATCHES_PER_CALL: usize = 4;
 
 /// What one drain to one peer did.
 #[derive(Debug, Clone, Default)]
@@ -1126,6 +1200,76 @@ async fn apply_delete(
 // ============================================================================ drain
 
 impl ZynkSyncService {
+    /// Build the next batch for one peer: a slice of the live tables for a peer at first
+    /// contact or behind the queue, otherwise the queued rows past its cursor. None when
+    /// nothing is queued. Nothing moves until `acknowledge_batch` has the peer's receipt.
+    /// Shared by the push (`drain_outbox_to`) and the pull reply (`handle_pull_outbox`).
+    pub(crate) async fn prepare_batch_for(&self, peer_device_id: &str, peer_name: &str, user_id: &str) -> Result<Option<Prepared>, String> {
+        if let Err(e) = seed_secrets_from_env(&self.db_pool).await {
+            eprintln!("[ZynkSync] outbox: could not record this device's keys: {}", e);
+        }
+
+        // Two cases get the live tables rather than the queue: a peer this device has
+        // never drained to (first contact — the queue only holds changes made since the
+        // outbox existed, and rows that predate it would otherwise never move; found on
+        // the first device pass, 2026-10-01), and a peer whose cursor points before what
+        // the queue still holds (it missed rows that were pruned). Either way the cursor
+        // then starts at the queue's current end, and the queue takes over from there.
+        let cursor = cursor_row(&self.db_pool, peer_device_id).await?;
+        let (oldest, newest): (Option<i64>, Option<i64>) = sqlx::query_as("SELECT MIN(id), MAX(id) FROM sync_outbox")
+            .fetch_one(&self.db_pool).await.map_err(|e| e.to_string())?;
+        let behind = match (cursor, oldest) { (Some(c), Some(o)) => c + 1 < o, _ => false };
+        if cursor.is_none() || behind {
+            // Capped like every other batch, one slice per sync cycle (KI-068); the
+            // cursor is written only after the last slice, so a restart starts over.
+            let key = (self.identity().device_id, peer_device_id.to_string());
+            let (offset, through) = FULL_SEND_OFFSET.lock().unwrap().get(&key).copied()
+                .unwrap_or((0, newest.unwrap_or(0)));
+            let (batch, total, covered) = build_full_resend(&self.db_pool, user_id, through, offset, OUTBOX_BATCH_ROWS as usize).await?;
+            println!("[ZynkSync] outbox: {} to {} — live tables rows {}..{} of {}{} (queue {:?}..{:?})",
+                if cursor.is_none() { "first contact" } else { "behind the queue" }, peer_name,
+                offset, offset + covered, total, if batch.secrets.is_empty() { String::new() } else { format!(" + {} key(s)", batch.secrets.len()) }, oldest, newest);
+            return Ok(Some(Prepared { batch, handout: Handout { through, cursor: 0, full: Some(FullSlice { next: offset + covered, total }) } }));
+        }
+
+        // One batch per call, as the history push was capped before (KI-068): a sync
+        // cycle carries at most OUTBOX_BATCH_ROWS queued rows and the rest goes next
+        // cycle, so one request can never outgrow the receiver's limit and one sync call
+        // never runs unbounded. The auto-sync timer drains a long queue over its cycles.
+        let cursor = cursor_for(&self.db_pool, peer_device_id).await?;
+        Ok(build_batch(&self.db_pool, cursor).await?
+            .map(|batch| { let through = batch.through; Prepared { batch, handout: Handout { through, cursor, full: None } } }))
+    }
+
+    /// Record the peer's receipt for a prepared batch: advance a full send by one slice, or
+    /// move the cursor (or start the peer over when it knew less than the cursor claimed).
+    /// Returns true when more slices of a full send follow.
+    pub(crate) async fn acknowledge_batch(&self, peer_device_id: &str, peer_name: &str, handout: &Handout, receipt: &OutboxReceipt) -> Result<bool, String> {
+        if let Some(full) = &handout.full {
+            let key = (self.identity().device_id, peer_device_id.to_string());
+            if full.next >= full.total {
+                FULL_SEND_OFFSET.lock().unwrap().remove(&key);
+                set_cursor(&self.db_pool, peer_device_id, handout.through).await?;
+                return Ok(false);
+            }
+            FULL_SEND_OFFSET.lock().unwrap().insert(key, (full.next, handout.through));
+            prune_outbox(&self.db_pool, &self.paired_peer_ids().await).await?;
+            return Ok(true); // the rest of the live tables goes on the next call, a second later
+        }
+        // The peer applied this batch, but if it knew less beforehand than our cursor
+        // claimed (a restored install), what we skipped must go again: start it over
+        // next cycle rather than record this batch as the new cursor.
+        let cursor = handout.cursor;
+        if receipt.known_before.map_or(true, |k| k < cursor) && cursor > 0 {
+            println!("[ZynkSync] outbox: {} knew {:?} of our batches, our cursor said {} — starting it over", peer_name, receipt.known_before, cursor);
+            sqlx::query("DELETE FROM sync_outbox_cursor WHERE peer_device_id = ?").bind(peer_device_id)
+                .execute(&self.db_pool).await.map_err(|e| e.to_string())?;
+        } else {
+            set_cursor(&self.db_pool, peer_device_id, receipt.through.max(handout.through)).await?;
+        }
+        Ok(false)
+    }
+
     /// Send this device's queue to one peer, one batch per call, moving the cursor only
     /// on acknowledgement. Returns what was sent and what the peer reported applying.
     pub async fn drain_outbox_to(&self, peer_device_id: &str, user_id: &str) -> Result<DrainOutcome, String> {
@@ -1149,85 +1293,37 @@ impl ZynkSyncService {
         let endpoint = format!("{}/api/zynksync/outbox", peer.url);
         let client = self.transport.http_client.read().await.clone();
         let mut outcome = DrainOutcome::default();
-        if let Err(e) = seed_secrets_from_env(&self.db_pool).await {
-            eprintln!("[ZynkSync] outbox: could not record this device's keys: {}", e);
-        }
 
-        // Two cases get the live tables rather than the queue: a peer this device has
-        // never drained to (first contact — the queue only holds changes made since the
-        // outbox existed, and rows that predate it would otherwise never move; found on
-        // the first device pass, 2026-10-01), and a peer whose cursor points before what
-        // the queue still holds (it missed rows that were pruned). Either way the cursor
-        // then starts at the queue's current end, and the queue takes over from there.
-        let cursor = cursor_row(&self.db_pool, peer_device_id).await?;
-        let (oldest, newest): (Option<i64>, Option<i64>) = sqlx::query_as("SELECT MIN(id), MAX(id) FROM sync_outbox")
-            .fetch_one(&self.db_pool).await.map_err(|e| e.to_string())?;
-        let behind = match (cursor, oldest) { (Some(c), Some(o)) => c + 1 < o, _ => false };
-        if cursor.is_none() || behind {
-            // Capped like every other batch, one slice per sync cycle (KI-068); the
-            // cursor is written only after the last slice, so a restart starts over.
-            let key = (self.identity().device_id, peer_device_id.to_string());
-            let (offset, through) = FULL_SEND_OFFSET.lock().unwrap().get(&key).copied()
-                .unwrap_or((0, newest.unwrap_or(0)));
-            let (batch, total, covered) = build_full_resend(&self.db_pool, user_id, through, offset, OUTBOX_BATCH_ROWS as usize).await?;
-            println!("[ZynkSync] outbox: {} to {} — live tables rows {}..{} of {}{} (queue {:?}..{:?})",
-                if cursor.is_none() { "first contact" } else { "behind the queue" }, peer.device_name,
-                offset, offset + covered, total, if batch.secrets.is_empty() { String::new() } else { format!(" + {} key(s)", batch.secrets.len()) }, oldest, newest);
-            let receipt = if batch.is_empty() { OutboxReceipt { through, applied: 0, known_before: Some(through) } } else { post_batch(&client, &endpoint, peer_device_id, &batch).await? };
-            outcome.batches += 1;
-            outcome.entries_sent += batch.len();
-            outcome.applied_by_peer += receipt.applied;
-            let next = offset + covered;
-            if next >= total {
-                FULL_SEND_OFFSET.lock().unwrap().remove(&key);
-                set_cursor(&self.db_pool, peer_device_id, through).await?;
-            } else {
-                FULL_SEND_OFFSET.lock().unwrap().insert(key, (next, through));
-                prune_outbox(&self.db_pool, &self.paired_peer_ids().await).await?;
-                outcome.more = true;
-                return Ok(outcome); // the rest of the live tables goes on the next call, a second later
-            }
-        }
-
-        // One batch per call, as the history push was capped before (KI-068): a sync
-        // cycle carries at most OUTBOX_BATCH_ROWS queued rows and the rest goes next
-        // cycle, so one request can never outgrow the receiver's limit and one sync call
-        // never runs unbounded. The auto-sync timer drains a long queue over its cycles.
-        let cursor = cursor_for(&self.db_pool, peer_device_id).await?;
-        if let Some(batch) = build_batch(&self.db_pool, cursor).await? {
-            let through = batch.through;
-            let sent = batch.len();
-            let receipt = if batch.is_empty() {
+        // At most two steps: the last slice of a full send, then the queue batch behind it,
+        // so a first contact that fits one slice finishes in one call (b27).
+        for _ in 0..2 {
+            let Some(prepared) = self.prepare_batch_for(peer_device_id, &peer.device_name, user_id).await? else { break };
+            let through = prepared.handout.through;
+            let receipt = if prepared.batch.is_empty() {
                 OutboxReceipt { through, applied: 0, known_before: Some(through) } // everything collapsed away; just advance
             } else {
-                post_batch(&client, &endpoint, peer_device_id, &batch).await?
+                post_batch(&client, &endpoint, peer_device_id, &prepared.batch).await?
             };
-            // The peer applied this batch, but if it knew less beforehand than our cursor
-            // claimed (a restored install), what we skipped must go again: start it over
-            // next cycle rather than record this batch as the new cursor.
-            if receipt.known_before.map_or(true, |k| k < cursor) && cursor > 0 {
-                println!("[ZynkSync] outbox: {} knew {:?} of our batches, our cursor said {} — starting it over", peer.device_name, receipt.known_before, cursor);
-                sqlx::query("DELETE FROM sync_outbox_cursor WHERE peer_device_id = ?").bind(peer_device_id)
-                    .execute(&self.db_pool).await.map_err(|e| e.to_string())?;
-            } else {
-                set_cursor(&self.db_pool, peer_device_id, receipt.through.max(through)).await?;
-            }
             outcome.batches += 1;
-            outcome.entries_sent += sent;
+            outcome.entries_sent += prepared.batch.len();
             outcome.applied_by_peer += receipt.applied;
+            outcome.more = self.acknowledge_batch(peer_device_id, &peer.device_name, &prepared.handout, &receipt).await?;
+            if outcome.more { return Ok(outcome); }
+            if prepared.handout.full.is_none() { break; }
         }
 
         prune_outbox(&self.db_pool, &self.paired_peer_ids().await).await?;
         Ok(outcome)
     }
 
-    async fn paired_peer_ids(&self) -> Vec<String> {
+    pub(crate) async fn paired_peer_ids(&self) -> Vec<String> {
         let peers = self.transport.peers.read().await;
         peers.values().filter(|p| p.paired).map(|p| p.device_id.clone()).collect()
     }
 
-    /// Ask a peer to drain its queue to this device. The peer runs `drain_outbox_to` for
-    /// us on its side, so the drain code lives in one place.
+    /// Ask a peer for what it holds for this device. Since beta3 each reply carries a batch,
+    /// applied here and acknowledged on the next request; a peer on an older build drains
+    /// to us by connecting back instead, and its reply is the outcome of that.
     pub async fn pull_outbox_from(&self, peer_device_id: &str) -> Result<DrainOutcome, String> {
         let peer = {
             let peers = self.transport.peers.read().await;
@@ -1235,30 +1331,70 @@ impl ZynkSyncService {
         };
         let endpoint = format!("{}/api/zynksync/outbox/pull", peer.url);
         let client = self.transport.http_client.read().await.clone();
-        let known_through = inbox_cursor(&self.db_pool, peer_device_id).await?;
-        let response = client.post(&endpoint)
-            .header("x-target-device-id", peer_device_id)
-            .json(&PullRequest { known_through })
-            .timeout(std::time::Duration::from_secs(120))
-            .send().await
-            .map_err(|e| format!("outbox pull from {} failed: {}", peer.device_name, describe(&e)))?;
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            if let Some(note) = misdirected_note(status.as_u16(), &body) {
-                return Err(format!("outbox pull from {} went to {}: {}", peer.device_name, peer.url, note));
+        let local_user_id = self.user_id().unwrap_or_default();
+        let mut outcome = DrainOutcome::default();
+        let mut ack: Option<PullAck> = None;
+
+        for step in 0..=PULL_BATCHES_PER_CALL {
+            // The request past the cap only acknowledges; the sender builds nothing for it.
+            let last = step == PULL_BATCHES_PER_CALL;
+            let known_through = inbox_cursor(&self.db_pool, peer_device_id).await?;
+            let request = PullRequest { known_through, batch_in_reply: !last, ack: ack.take() };
+            let v = post_pull(&client, &endpoint, peer_device_id, &peer.device_name, &request).await?;
+            if v.get("batch").is_none() && v.get("handout").is_none() && v.get("batches").is_some() {
+                // An older build drained to us by connecting back (or tried to).
+                return Ok(DrainOutcome {
+                    batches: v["batches"].as_u64().unwrap_or(0) as usize,
+                    entries_sent: v["entries_sent"].as_u64().unwrap_or(0) as usize,
+                    applied_by_peer: v["applied"].as_u64().unwrap_or(0) as usize,
+                    skipped: false,
+                    more: v["more"].as_bool().unwrap_or(false),
+                });
             }
-            return Err(format!("outbox pull from {} rejected: {} {}", peer.device_name, status, body.chars().take(300).collect::<String>()));
+            let reply: PullReply = serde_json::from_value(v).map_err(|e| format!("outbox pull from {}: bad reply: {}", peer.device_name, e))?;
+            outcome.more = reply.more;
+            let (Some(batch), Some(handout)) = (reply.batch, reply.handout) else { break };
+            if last {
+                outcome.more = true; // a batch came with the ack-only request's reply: not applied here, not acknowledged, comes with the next call
+                break;
+            }
+            let (applied, known_before) = apply_outbox_batch_from(&self.db_pool, &local_user_id, Some(peer_device_id), &batch).await?;
+            notify_applied(applied);
+            outcome.batches += 1;
+            outcome.entries_sent += batch.len();
+            outcome.applied_by_peer += applied;
+            ack = Some(PullAck { handout, applied, known_before });
         }
-        let v: serde_json::Value = response.json().await.map_err(|e| format!("outbox pull: bad reply: {}", e))?;
-        Ok(DrainOutcome {
-            batches: v["batches"].as_u64().unwrap_or(0) as usize,
-            entries_sent: v["entries_sent"].as_u64().unwrap_or(0) as usize,
-            applied_by_peer: v["applied"].as_u64().unwrap_or(0) as usize,
-            skipped: false,
-            more: v["more"].as_bool().unwrap_or(false),
-        })
+        Ok(outcome)
     }
+}
+
+/// The page learns that memories arrived, as it does after a push into this device.
+pub(crate) fn notify_applied(applied: usize) {
+    if applied == 0 { return; }
+    if let Ok(guard) = crate::APP_HANDLE.lock() {
+        if let Some(app) = guard.as_ref() {
+            let _ = app.emit("zynksync-memories-updated", serde_json::json!({ "count": applied }));
+        }
+    }
+}
+
+async fn post_pull(client: &reqwest::Client, endpoint: &str, peer_device_id: &str, peer_name: &str, request: &PullRequest) -> Result<serde_json::Value, String> {
+    let response = client.post(endpoint)
+        .header("x-target-device-id", peer_device_id)
+        .json(request)
+        .timeout(std::time::Duration::from_secs(120))
+        .send().await
+        .map_err(|e| format!("outbox pull from {} failed: {}", peer_name, describe(&e)))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        if let Some(note) = misdirected_note(status.as_u16(), &body) {
+            return Err(format!("outbox pull from {} went to {}: {}", peer_name, endpoint, note));
+        }
+        return Err(format!("outbox pull from {} rejected: {} {}", peer_name, status, body.chars().take(300).collect::<String>()));
+    }
+    response.json().await.map_err(|e| format!("outbox pull from {}: bad reply: {}", peer_name, e))
 }
 
 /// A 421 from a peer's address means a different device answers there: the address we

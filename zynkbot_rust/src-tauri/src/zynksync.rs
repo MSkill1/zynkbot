@@ -2581,8 +2581,11 @@ async fn handle_receive_outbox(
     Ok(Json(crate::sync_outbox::OutboxReceipt { through: batch.through, applied, known_before }))
 }
 
-/// A peer asking us to drain our queue to it. The drain runs here, so the sending code
-/// lives in one place whichever side started the sync.
+/// A peer asking for what we hold for it. Since beta3 the batch goes back in the reply
+/// (`batch_in_reply`): the caller applies it and acknowledges it on its next request, so a
+/// device that can call out but cannot be called (a PC behind a VPN tunnel and its firewall,
+/// Mike 2026-12-04) is a full participant. A caller on an older build sends no flag and is
+/// drained to by connecting back to its recorded address, as before.
 async fn handle_pull_outbox(
     State(service): State<Arc<ZynkSyncService>>,
     headers: axum::http::HeaderMap,
@@ -2593,21 +2596,48 @@ async fn handle_pull_outbox(
         .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing X-Device-ID header"}))))?
         .to_string();
     check_sync_authorized(&service.db_pool, &device_id, &headers).await?;
+    let internal = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e})));
 
     // A peer that holds less than our cursor for it says (a restored install) starts over.
-    let known = body.map(|Json(b)| b.known_through).unwrap_or(None);
-    crate::sync_outbox::reset_cursor_if_ahead(&service.db_pool, &device_id, known).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e}))))?;
+    let request = body.map(|Json(b)| b).unwrap_or_default();
+    crate::sync_outbox::reset_cursor_if_ahead(&service.db_pool, &device_id, request.known_through).await.map_err(internal)?;
 
     let user_id = service.user_id().unwrap_or_default();
-    let outcome = service.drain_outbox_to(&device_id, &user_id).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e}))))?;
-    Ok(Json(serde_json::json!({
-        "batches": outcome.batches,
-        "entries_sent": outcome.entries_sent,
-        "applied": outcome.applied_by_peer,
-        "more": outcome.more
-    })))
+    if !request.batch_in_reply && request.ack.is_none() {
+        let outcome = service.drain_outbox_to(&device_id, &user_id).await.map_err(internal)?;
+        return Ok(Json(serde_json::json!({
+            "batches": outcome.batches,
+            "entries_sent": outcome.entries_sent,
+            "applied": outcome.applied_by_peer,
+            "more": outcome.more
+        })));
+    }
+
+    let peer_name = service.transport.peers.read().await.get(&device_id).map(|p| p.device_name.clone())
+        .unwrap_or_else(|| device_id.chars().take(8).collect());
+    let mut more = false;
+    if let Some(ack) = request.ack {
+        let receipt = crate::sync_outbox::OutboxReceipt { through: ack.handout.through, applied: ack.applied, known_before: ack.known_before };
+        more = service.acknowledge_batch(&device_id, &peer_name, &ack.handout, &receipt).await.map_err(internal)?;
+        crate::sync_outbox::prune_outbox(&service.db_pool, &service.paired_peer_ids().await).await.map_err(internal)?;
+    }
+    if !request.batch_in_reply {
+        return Ok(Json(serde_json::to_value(crate::sync_outbox::PullReply { batch: None, handout: None, more }).unwrap_or_default()));
+    }
+    let mut reply = crate::sync_outbox::PullReply { batch: None, handout: None, more };
+    if let Some(prepared) = service.prepare_batch_for(&device_id, &peer_name, &user_id).await.map_err(internal)? {
+        if prepared.batch.is_empty() {
+            // Everything collapsed away: acknowledge on the spot, as a push does, so the cursor moves.
+            let through = prepared.handout.through;
+            let receipt = crate::sync_outbox::OutboxReceipt { through, applied: 0, known_before: Some(through) };
+            reply.more = service.acknowledge_batch(&device_id, &peer_name, &prepared.handout, &receipt).await.map_err(internal)?;
+        } else {
+            reply.more = prepared.handout.full.as_ref().map_or(false, |f| f.next < f.total);
+            reply.batch = Some(prepared.batch);
+            reply.handout = Some(prepared.handout);
+        }
+    }
+    Ok(Json(serde_json::to_value(reply).unwrap_or_default()))
 }
 
 

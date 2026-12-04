@@ -1238,3 +1238,96 @@ fn b34_an_address_where_another_device_answers_is_not_taken() {
             "a no longer reaches b at its real address");
     });
 }
+
+// ---------------------------------------------------------------------------
+// 35. A device that can call out but cannot be called (Mike's Windows PC behind a VPN
+//     tunnel and its firewall, 2026-12-04; the KI-089 design note): the peer's changes
+//     come back in the pull reply, so they arrive without a connection in the other
+//     direction, and the peer's cursor moves once they are applied, so they are not sent
+//     again. Until this a pull was served by the peer connecting back, which failed.
+// ---------------------------------------------------------------------------
+#[test]
+fn b35_a_device_nobody_can_reach_still_receives_in_the_pull_reply() {
+    rt_test(async {
+        let phone = Peer::spawn("pixel").await;
+        let pc = Peer::spawn("pc").await;
+        pc.pair_with(&phone).await;
+        pc.sync_with(&phone).await; // first contact both ways, both quiet
+
+        phone.add_memory("the dentist is on the ninth").await;
+        // The phone holds a dead address for the PC (the tunnel address), and must not learn
+        // the real one from the PC's requests: the probe of that address failed moments ago.
+        {
+            let mut peers = phone.svc.transport.peers.write().await;
+            let p = peers.get_mut(&pc.device_id()).expect("phone knows pc");
+            p.port = 1; p.url = "https://127.0.0.1:1".to_string();
+        }
+        sqlx::query("UPDATE zynk_devices SET port = 1 WHERE device_id = ?").bind(pc.device_id()).execute(&phone.pool).await.unwrap();
+        let pc_ip: String = sqlx::query_scalar("SELECT COALESCE(device_ip, '') FROM zynk_devices WHERE device_id = ?")
+            .bind(pc.device_id()).fetch_one(&phone.pool).await.unwrap();
+        async fn hold_dead(phone: &Peer, pc: &Peer, pc_ip: &str) {
+            phone.svc.transport.address_probe_failed.write().await
+                .insert(pc.device_id(), (format!("{}:{}", pc_ip, pc.port), chrono::Utc::now()));
+        }
+        hold_dead(&phone, &pc, &pc_ip).await;
+        let pushed = phone.svc.drain_outbox_to(&pc.device_id(), &phone.user_id()).await;
+        assert!(pushed.is_err() || pushed.as_ref().map(|o| o.skipped).unwrap_or(false), "setup: the phone must not reach the pc");
+
+        // The PC calls the phone: its pull reply carries the memory.
+        hold_dead(&phone, &pc, &pc_ip).await;
+        let round = pc.sync_with(&phone).await;
+        assert!(pc.memory_contents().await.iter().any(|c| c == "the dentist is on the ninth"),
+            "the pc pulled from the phone and did not get the memory");
+        assert!(round.memories_received >= 1, "the round reports what the pull brought: {:?}", round);
+        let port_now = phone.svc.transport.peers.read().await.get(&pc.device_id()).map(|p| p.port).unwrap_or(0);
+        assert_eq!(port_now, 1, "setup: the phone learned the pc's address after all, so this was not a one-way link");
+
+        // The phone's cursor for the PC moved on the acknowledgement to the end of its queue
+        // (which may since have been pruned to nothing): nothing goes twice.
+        let cursor = crate::sync_outbox::cursor_row(&phone.pool, &pc.device_id()).await.unwrap().expect("the phone has a cursor for the pc");
+        let newest: Option<i64> = sqlx::query_scalar("SELECT MAX(id) FROM sync_outbox").fetch_one(&phone.pool).await.unwrap();
+        assert!(newest.map_or(true, |n| cursor >= n), "the phone's cursor for the pc ({}) stopped short of its queue ({:?})", cursor, newest);
+        hold_dead(&phone, &pc, &pc_ip).await;
+        pc.sync_with(&phone).await;
+        assert_eq!(pc.memory_contents().await.iter().filter(|c| *c == "the dentist is on the ninth").count(), 1);
+
+        // Day two: a change on the phone arrives the same way, and a deletion with it.
+        phone.add_memory("the car is due for inspection in May").await;
+        let gone = sqlx::query("DELETE FROM memories WHERE content = 'the dentist is on the ninth'").execute(&phone.pool).await.unwrap();
+        assert_eq!(gone.rows_affected(), 1);
+        hold_dead(&phone, &pc, &pc_ip).await;
+        pc.sync_with(&phone).await;
+        let got = pc.memory_contents().await;
+        assert!(got.iter().any(|c| c == "the car is due for inspection in May"), "the second day's memory did not arrive");
+        assert!(!got.iter().any(|c| c == "the dentist is on the ninth"), "the deletion did not arrive");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// 36. A pull from an older build (no `batch_in_reply`) is still served the old way: the
+//     peer drains back to the caller's address and reports the counts, so a beta2 device
+//     keeps syncing with a beta3 one while the testers update at different times.
+// ---------------------------------------------------------------------------
+#[test]
+fn b36_an_older_builds_pull_is_still_served_by_a_drain_back() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("oneplus").await;
+        b.pair_with(&a).await;
+        a.sync_with(&b).await;
+        a.add_memory("the plumber comes Tuesday").await;
+
+        let client = b.svc.transport.http_client.read().await.clone();
+        let url = format!("https://127.0.0.1:{}/api/zynksync/outbox/pull", a.port);
+        let known: Option<i64> = crate::sync_outbox::inbox_cursor(&b.pool, &a.device_id()).await.unwrap();
+        let r = client.post(&url)
+            .header("x-target-device-id", a.device_id())
+            .json(&serde_json::json!({ "known_through": known }))
+            .send().await.expect("pull reaches a");
+        assert!(r.status().is_success(), "old-style pull answered {}", r.status());
+        let v: serde_json::Value = r.json().await.unwrap();
+        assert!(v.get("batches").is_some() && v.get("batch").is_none(), "an old caller got the new reply shape: {}", v);
+        assert_eq!(v["entries_sent"].as_u64(), Some(1), "a did not drain back to b: {}", v);
+        assert!(b.memory_contents().await.iter().any(|c| c == "the plumber comes Tuesday"), "the drain back did not arrive");
+    });
+}
