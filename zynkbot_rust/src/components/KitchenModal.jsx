@@ -101,20 +101,24 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
                 style={{ flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem' }} />
               <button type="button" onClick={() => add(q)} disabled={!(adding[q.id] || '').trim()}
                 style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer', opacity: (adding[q.id] || '').trim() ? 1 : 0.5 }}>Add</button>
-              {rest.length > 0 && (
-                <button type="button" style={linkBtn} onClick={() => setMore({ ...more, [q.id]: !more[q.id] })}>
-                  {more[q.id] ? 'Hide' : `Usual items (${rest.length})`}
-                </button>
-              )}
+              <button type="button" style={linkBtn} onClick={() => setMore({ ...more, [q.id]: !more[q.id] })}>
+                {more[q.id] ? 'Hide usual items' : `Usual items${rest.length ? ` (${rest.length} more)` : ''}`}
+              </button>
             </div>
+            {/* The whole usual list in its fixed order, ticked ones shown ticked: a tick here adds the
+                item to the list above without moving anything down here (Matt, 2026-12-04: the grid
+                reshuffled under his finger when it held only the unticked ones). */}
             {more[q.id] && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', marginTop: '8px' }}>
-                {rest.map((o) => (
-                  <label key={o} style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', cursor: 'pointer', width: 'calc(50% - 5px)' }}>
-                    <input type="checkbox" checked={false} onChange={() => setItem(q, o, true)} style={{ width: 'auto', margin: 0 }} />
-                    {o}
-                  </label>
-                ))}
+                {q.options.map((o) => {
+                  const on = have.includes(o);
+                  return (
+                    <label key={o} style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', cursor: 'pointer', width: 'calc(50% - 5px)', color: on ? '#9aa5c4' : '#f8f8f2' }}>
+                      <input type="checkbox" checked={on} onChange={() => setItem(q, o, !on)} style={{ width: 'auto', margin: 0 }} />
+                      {o}
+                    </label>
+                  );
+                })}
               </div>
             )}
           </div>

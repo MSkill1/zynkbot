@@ -42,7 +42,7 @@ test('unticking a usual item moves it to Usual items and saves without it', asyn
   store.answers = { diet: 'keto', cupboard: 'rice, flour, chocolate' };
   render(<Host />);
   expect(screen.getByText('chocolate')).toBeInTheDocument();
-  expect(screen.getByText('Usual items (1)')).toBeInTheDocument();      // sugar
+  expect(screen.getByText('Usual items (1 more)')).toBeInTheDocument();      // sugar
 
   const row = screen.getByText('chocolate').closest('label');
   fireEvent.click(within(row).getByRole('checkbox'));
@@ -53,12 +53,16 @@ test('unticking a usual item moves it to Usual items and saves without it', asyn
   expect(saved.diet).toBe('keto');
 
   // After the parent reloads the kits, chocolate is still unticked and sits under Usual items.
-  await waitFor(() => expect(screen.getByText('Usual items (2)')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Usual items (2)'));
+  await waitFor(() => expect(screen.getByText('Usual items (2 more)')).toBeInTheDocument());
+  fireEvent.click(screen.getByText('Usual items (2 more)'));
+  // The usual grid holds every usual item in its fixed order; chocolate is unticked there, rice ticked.
   const usual = screen.getAllByText('chocolate');
   expect(usual).toHaveLength(1);
   expect(within(usual[0].closest('label')).getByRole('checkbox')).not.toBeChecked();
   expect(screen.getByText('sugar')).toBeInTheDocument();
+  const rice = screen.getAllByText('rice');
+  expect(rice).toHaveLength(2);
+  expect(within(rice[1].closest('label')).getByRole('checkbox')).toBeChecked();
 });
 
 test('an own item is added after the usual ones and survives ticking a usual one', async () => {
