@@ -22,6 +22,8 @@ pub struct KitQuestion {
     /// A tick list instead of a text box (the Kitchen kit's cupboard, fridge and spice
     /// lists, 2026-12-03); the answer is the ticked entries joined with ", ".
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub options: Vec<String>,
+    /// A short heading for a tick list in the Kitchen window ("Cupboard"), 2026-12-04.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

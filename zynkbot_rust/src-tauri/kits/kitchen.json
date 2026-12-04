@@ -31,6 +31,7 @@
     },
     {
       "id": "cupboard",
+      "label": "Cupboard",
       "text": "What is in your cupboard? Tick what you usually have.",
       "options": [
         "rice",
@@ -67,6 +68,7 @@
     },
     {
       "id": "fridge",
+      "label": "Fridge and freezer",
       "text": "In the fridge and freezer?",
       "options": [
         "milk",
@@ -106,6 +108,7 @@
     },
     {
       "id": "spices",
+      "label": "Spice rack",
       "text": "On the spice rack?",
       "options": [
         "salt",
@@ -135,12 +138,13 @@
   ],
   "prompts": [
     {
-      "label": "What can I make tonight?",
+      "label": "My kitchen",
+      "action": "open_kitchen",
       "text": "What can I make tonight from what I have?"
     }
   ],
   "how": [
-    "A kitchen assistant that knows what you have. When it goes on you tick what is in your cupboard, fridge and spice rack; from then on what you buy on the Grocery list counts as in the kitchen for two weeks, and \"we're out of eggs\" takes eggs out.",
+    "A kitchen assistant that knows what you have. When it goes on you tick what is in your cupboard, fridge and spice rack; from then on what you buy on the Grocery list counts as in the kitchen for two weeks, and \"we're out of eggs\" takes eggs out. The Kitchen button above the message box opens the list: untick what is gone, add what the lists missed.",
     "Ask what you can make tonight and it suggests from what is there, within your way of eating, allergies and refusals, and names what is missing. With the Grocery kit on, the missing items go straight onto the list.",
     "Give it a recipe and ask for it keto, vegetarian or for two. It remembers the dishes you cook and what you liked. It never comments on your weight.",
     "Everything stays on your devices. The one thing ever sent to ContainAI is the purchase code, once, when you enter it."

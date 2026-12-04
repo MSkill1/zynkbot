@@ -128,14 +128,16 @@ export default function KitsPanel({ userId, onChanged, notify }) {
                     // A tick list (the Kitchen kit's cupboard, fridge and spices, 2026-12-03): the
                     // answer is the ticked entries, kept as one comma-separated line.
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px' }}>
-                      {q.options.map((opt) => {
-                        const ticked = splitList(answers[q.id]).includes(opt);
+                      {/* The user's own items (added in the Kitchen window, 2026-12-04) show after the usual ones and are kept when a usual one is ticked. */}
+                      {[...q.options, ...splitList(answers[q.id]).filter((x) => !q.options.includes(x))].map((opt) => {
+                        const cur = splitList(answers[q.id]);
+                        const ticked = cur.includes(opt);
                         return (
                           <label key={opt} style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.8rem', cursor: 'pointer', width: 'calc(50% - 5px)' }}>
                             <input type="checkbox" checked={ticked} style={{ width: 'auto', margin: 0 }}
                               onChange={() => {
-                                const cur = splitList(answers[q.id]);
-                                const next = ticked ? cur.filter((x) => x !== opt) : q.options.filter((o) => cur.includes(o) || o === opt);
+                                const kept = ticked ? cur.filter((x) => x !== opt) : [...cur, opt];
+                                const next = [...q.options.filter((o) => kept.includes(o)), ...kept.filter((x) => !q.options.includes(x))];
                                 setAnswers({ ...answers, [q.id]: next.join(', ') });
                               }} />
                             {opt}

@@ -31,6 +31,7 @@ import VoiceButton from "./components/VoiceButton";
 import ZChatModal from "./components/ZChatModal";
 import KitsPanel from "./components/KitsPanel";
 import GroceryListModal from "./components/GroceryListModal";
+import KitchenModal from "./components/KitchenModal";
 import ZynkClusterModal from "./components/ZynkClusterModal";
 import OnboardingModal from "./components/OnboardingModal";
 import SetupWizard from "./components/SetupWizard";
@@ -544,6 +545,7 @@ export default function App() {
   // kit whose list window is open.
   const [kitsOn, setKitsOn] = useState([]);
   const [listKit, setListKit] = useState(null);
+  const [kitchenKit, setKitchenKit] = useState(null);   // the Kitchen kit's window (2026-12-04)
   const loadKits = useCallback(async () => {
     try { const v = await invoke('list_kits'); setKitsOn((v.kits || []).filter((k) => k.enabled)); } catch (_) { /* no kits */ }
   }, []);
@@ -562,6 +564,7 @@ export default function App() {
   const kitChip = (kit, prompt) => {
     setKitOpen(null);
     if (prompt.action === 'open_list') { setListKit(kit); return; }
+    if (prompt.action === 'open_kitchen') { setKitchenKit(kit); return; }
     const text = prompt.text || '';
     if (/[:\s]$/.test(text)) { setInput(text); setTimeout(() => inputTextareaRef.current?.focus(), 0); }
     else handleSendMessage(text);
@@ -2986,7 +2989,7 @@ export default function App() {
                       </button>
                       {(openKit.prompts || []).map((pr) => (
                         <button key={`${openKit.id}-${pr.label}`} type="button" onClick={() => kitChip(openKit, pr)} title={`${openKit.name} kit`} style={pill}>
-                          {pr.action === 'open_list' ? openKit.icon : ''} {pr.label}
+                          {pr.action ? openKit.icon : ''} {pr.label}
                         </button>
                       ))}
                     </>
@@ -3717,6 +3720,7 @@ export default function App() {
       />
 
       {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
+      {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onClose={() => setKitchenKit(null)} />}
 
       {/* Einstein demo loading screen: the shared page shell (ui-redo, 2026-11-18); no ✕
           and no tap-outside, it closes itself when the seed data is in. */}
