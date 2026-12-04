@@ -1784,6 +1784,16 @@ pub fn run() {
     // when modals open because GTK renders them at the OS level, not via CSS.
     #[cfg(target_os = "linux")]
     std::env::set_var("GTK_OVERLAY_SCROLLING", "0");
+    // WebKitGTK's DMA-BUF renderer hangs on the Nvidia driver: the page stops repainting
+    // while the window itself still moves (Matt's desktop, 2026-12-04, twice after a big
+    // relayout on the Kits page; the web process's core had its main thread inside
+    // libnvidia-eglcore). Tauri's documented workaround is this variable; set it only where
+    // the Nvidia kernel module is loaded, and never over a value the user chose.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia/version").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        println!("[Startup] Nvidia driver present: WebKit's DMA-BUF renderer is off");
+    }
 
     // Plugins are registered on the Builder, BEFORE setup, so Tauri initialises them
     // before any webview exists. They used to be registered inside setup() through

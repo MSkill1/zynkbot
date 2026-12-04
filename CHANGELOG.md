@@ -8,8 +8,9 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 
 ## Unreleased <!-- branch v1 -->
 
-### Fixes and polish (2026-11-29 to 12-03)
+### Fixes and polish (2026-11-29 to 12-04)
 
+- **Desktop on an Nvidia card: the page froze while the window still moved (Matt's desktop, 2026-12-04, twice on the Kits page).** WebKitGTK's DMA-BUF renderer hung inside the Nvidia driver after a large relayout; the page process's crash dump had its main thread in the driver's EGL library. The app now turns that renderer off at startup when the Nvidia kernel module is loaded (Tauri's documented workaround for this), unless the variable is already set by hand.
 - **Hands-free web search (Matt's report, 2026-11-30):** the line the model wrote before deciding to search ("let me flag it for a search") no longer lands in the thread as a second reply after the searched answer, with its memory marker showing. A first turn that only announces the search is dropped; one with an answer in it keeps its place before the searched answer.
 - **Less clutter around the message box (Matt, 2026-11-29):** one button per kit above the box (the Grocery button opens the list; a kit with several ready-made messages shows them on a tap); the buttons under a message show on the latest exchange only, an older message shows them on a tap; the scroll-to-bottom arrow is small, half transparent and bottom right.
 - **Kits: a tick while the questions are open turns the kit on (Matt's Pixel, 2026-11-30).** Ticking the box a second time used to reopen the questions with the saved answers, which wiped what had just been typed and looked frozen. Now the tick is the "Turn on" button, with the answers typed so far.
