@@ -6,6 +6,11 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 
 ---
 
+## Unreleased <!-- branch v1 -->
+
+### Added
+- **Quick window: Ask or Fix the text (Matt, 2026-12-04).** A switch at the top of the Quick window. Fix the text sends the box in Editing mode, so a message bound for somewhere else comes back with its grammar, spelling and clarity fixed and nothing else, ready to copy, without switching the open conversation into Editing mode and back (Matt: it kept breaking the flow of the thread). Nothing is remembered about you from it. The choice is kept between opens. Editing stays in the conversation's mode menu for longer sessions. Component test in `QuickQuestionModal.test.jsx`.
+
 ## [0.9.7-beta2] — 2026-12-04 <!-- branch v1; pre-release for testers, built from the version commit -->
 
 ### Fixes and polish (2026-11-29 to 12-04)

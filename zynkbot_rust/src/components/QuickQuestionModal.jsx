@@ -13,7 +13,15 @@ import ControlsPage from './ControlsPage';
 // dictated and the answer copied. Earlier questions are read inside this window
 // ("Earlier"), and the thread is kept out of History (Matt, 2026-11-12: History is full
 // enough). The window is the shared page shell: full screen on a phone, a card on the desktop.
+//
+// Fix the text (Matt, 2026-12-04): a switch at the top, Ask or Fix the text. Fix sends the
+// box in Editing mode (chat_modes.rs: grammar, spelling and clarity only, the text and
+// nothing else, no memories recalled or recorded), so a message bound for somewhere else
+// is fixed and copied here instead of switching the open conversation into Editing mode
+// and back. The choice is kept between opens, on this device.
 export const QUICK_SESSION_PREFIX = 'quick-questions-';
+const FIX_KEY = 'zynk_quick_fix';
+const readFix = () => { try { return localStorage.getItem(FIX_KEY) === '1'; } catch (_) { return false; } };
 
 export default function QuickQuestionModal({ isOpen, onClose, userId, backend, containmentMode, isMobile }) {
   const [question, setQuestion] = useState('');
@@ -22,6 +30,7 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
   const [error, setError] = useState(null);
   const [earlier, setEarlier] = useState(null); // null: hidden; a list: shown
   const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [fix, setFix] = useState(readFix);
   const textareaRef = useRef(null);
   const sessionId = QUICK_SESSION_PREFIX + userId;
 
@@ -45,6 +54,11 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const chooseFix = (on) => {
+    setFix(on);
+    try { localStorage.setItem(FIX_KEY, on ? '1' : '0'); } catch (_) {}
+  };
 
   const insertTranscript = (text) => {
     if (!text) return;
@@ -72,6 +86,7 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
         containmentMode,
         conversationHistory: [],
         kbEnabled: false,
+        mode: fix ? 'editing' : undefined,
       });
       const metadata = { model_backend: response?.model_backend, containment_mode: response?.containment_mode, blocked: response?.blocked };
       if (response?.web_search_needed && response?.web_search_query) {
@@ -205,8 +220,23 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
     >
       {/* The shared page shell (ui-redo, 2026-11-18). ✕ and a tap outside wait for an answer in progress. */}
       <div style={columnStyle}>
+        <div role="radiogroup" aria-label="What this window does" style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+          {[[false, 'Ask'], [true, 'Fix the text']].map(([on, label]) => (
+            <button key={label} role="radio" aria-checked={fix === on} onClick={() => chooseFix(on)} disabled={isLoading}
+              style={{
+                flex: 1, padding: '8px 10px', borderRadius: '8px', fontWeight: 'bold', fontSize: '0.9rem', minHeight: '38px',
+                border: '1px solid ' + (fix === on ? '#8be9fd' : '#44475a'),
+                background: fix === on ? 'rgba(139, 233, 253, 0.14)' : 'transparent',
+                color: fix === on ? '#8be9fd' : '#c8d0e0', cursor: isLoading ? 'not-allowed' : 'pointer',
+              }}>
+              {label}
+            </button>
+          ))}
+        </div>
         <div style={{ color: '#9aa5c4', fontSize: '0.82rem', lineHeight: 1.5, marginBottom: '10px' }}>
-          Answered on its own, without the conversation you have open. Earlier questions stay in this window.
+          {fix
+            ? 'Grammar, spelling and clarity are fixed; your wording and tone stay. Only the text comes back, ready to copy. Nothing here is remembered about you.'
+            : 'Answered on its own, without the conversation you have open. Earlier questions stay in this window.'}
         </div>
 
         <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch', marginBottom: '10px' }}>
@@ -215,7 +245,7 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Type or dictate a question…"
+            placeholder={fix ? 'Type, paste or dictate the text to fix…' : 'Type or dictate a question…'}
             rows={isMobile ? 3 : 2}
             disabled={isLoading}
             style={{
@@ -226,21 +256,21 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             <VoiceButton onTranscript={insertTranscript} disabled={isLoading}
               style={{ width: '64px', height: '42px', minWidth: '64px', minHeight: '42px' }} />
-            <button onClick={ask} disabled={isLoading || !question.trim()} title="Ask"
+            <button onClick={ask} disabled={isLoading || !question.trim()} title={fix ? 'Fix the text' : 'Ask'}
               style={{
                 width: '64px', height: '42px', border: 'none', borderRadius: '8px', fontWeight: 'bold',
                 background: 'linear-gradient(135deg, #50fa7b 0%, #3dd66b 100%)', color: '#282a36',
                 cursor: (isLoading || !question.trim()) ? 'not-allowed' : 'pointer',
                 opacity: (isLoading || !question.trim()) ? 0.5 : 1,
               }}>
-              Ask
+              {fix ? 'Fix' : 'Ask'}
             </button>
           </div>
         </div>
 
         <div style={{ flex: 1, overflow: 'auto', minHeight: isMobile ? 0 : '120px', borderTop: '1px solid #44475a', paddingTop: '8px' }}>
           {!exchange && !error && !earlier && (
-            <div style={{ color: '#6272a4', fontSize: '0.9rem', padding: '8px 4px' }}>The answer appears here.</div>
+            <div style={{ color: '#6272a4', fontSize: '0.9rem', padding: '8px 4px' }}>{fix ? 'The fixed text appears here.' : 'The answer appears here.'}</div>
           )}
           {exchange && (
             <>
