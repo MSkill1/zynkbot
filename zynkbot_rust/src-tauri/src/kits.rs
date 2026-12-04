@@ -557,7 +557,9 @@ pub async fn forget(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<us
     let ids: Vec<i32> = sqlx::query_scalar("SELECT id FROM memories WHERE user_id = ? AND namespace = ?")
         .bind(user_id).bind(&kit.namespace).fetch_all(pool).await.map_err(|e| e.to_string())?;
     let n = delete_rows(pool, &ids).await?;
-    put_setting(pool, &answers_key(kit_id), "{}").await?;
+    // The answers go too, on every device: a local write left this device with no tick
+    // lists while the others, and its own sync row, kept them (desktop, 2026-12-04).
+    put_shared_setting(pool, &answers_key(kit_id), "{}").await?;
     println!("[Kits] {}: forgot {} memories", kit.id, n);
     Ok(n)
 }
