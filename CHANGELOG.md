@@ -6,7 +6,7 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 
 ---
 
-## Unreleased <!-- branch v1 -->
+## [0.9.7-beta2] — 2026-12-04 <!-- branch v1; pre-release for testers, built from the version commit -->
 
 ### Fixes and polish (2026-11-29 to 12-04)
 
