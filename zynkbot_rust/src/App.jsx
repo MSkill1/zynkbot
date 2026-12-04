@@ -1624,6 +1624,9 @@ export default function App() {
     // Capture and reset wake flags before any early returns
     const triggeredByWake = voice.wakeTriggeredRef.current;
     voice.wakeTriggeredRef.current = false;
+    // A question sent right after a "Hey Zynk" the voice profile rejected: the person said it,
+    // was not heard, and asked anyway. The phone labels that clip as the owner's voice.
+    if (!triggeredByWake) { try { window.WakeWordBridge?.noteAsked?.(); } catch (_) {} }
     const handsFree = voice.handsFreeRef.current;
     voice.handsFreeRef.current = false;
     const speak = shouldSpeakReply({ handsFree, speakInApp: voice.ttsEnabled });

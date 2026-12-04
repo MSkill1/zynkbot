@@ -112,6 +112,12 @@ class WakeWordService : Service() {
          *  OnePlus took 122 TV triggers in a morning, none of them training material, and
          *  answered the few that scored 0.5 to 0.7). */
         const val AUTO_FALSE_MAX_SCORE = 0.15f
+        /** A typed or dictated question in the app this soon after a wake the voice profile
+         *  rejected means the person said "Hey Zynk", was not heard, and asked anyway: that
+         *  clip is the owner's voice in a case the profile fails on, the one kind of example
+         *  ordinary use never produced (a rejected wake ends in nothing, so nothing labelled
+         *  it; Matt, 2026-12-04). See labelRejectedIfJustAsked(). */
+        const val REJECTED_ASK_WINDOW_MS = 10_000L
         /** Strict mode (back-off after misses) is switched off as of 2026-09-20. It was not a
          *  TV detector: three ordinary misses in five minutes (a dismissed session, a
          *  one-word transcript, a video playing nearby) locked the owner out for ten
@@ -129,6 +135,9 @@ class WakeWordService : Service() {
          *  a real "Hey Zynk" for training purposes, but only clock commands count as
          *  proof against the TV for the strict-mode logic (2026-09-13). */
         @JvmStatic fun labelClip(real: Boolean) { instance?.labelLastClip(real) }
+
+        /** The page sent a question that no wake brought (typed, or dictated with the button). */
+        @JvmStatic fun noteAsked() { instance?.labelRejectedIfJustAsked() }
 
         // ── voice enrollment (2026-10-22) ───────────────────────────────────────
         // The Voice page's "Teach Zynkbot your voice" card: the owner taps Start and says the
@@ -397,6 +406,11 @@ class WakeWordService : Service() {
     /** Stem of the newest trigger clip, so its outcome can be written next to it. */
     @Volatile private var lastClipStem: String? = null
     @Volatile private var lastVerifierScore = -1f   // owner-check score of the trigger that went through
+    /** The newest clip the voice profile rejected without being sure (score above
+     *  AUTO_FALSE_MAX_SCORE), and when: a question in the app within REJECTED_ASK_WINDOW_MS
+     *  labels it real. */
+    @Volatile private var lastRejectedStem: String? = null
+    @Volatile private var lastRejectedAt = 0L
 
     /** Records how the newest trigger ended, next to its clip: `.real` or `.false`.
      *  Labelled clips are the training set for the personal verifier (no upload;
@@ -418,6 +432,27 @@ class WakeWordService : Service() {
             File(dir, "$stem.${if (real) "false" else "real"}").delete()
             File(dir, "$stem.${if (real) "real" else "false"}").writeText(if (real) "real\n" else "false\n")
         } catch (e: Exception) { WakeLog.w(TAG, "Could not label clip: ${e.message}") }
+    }
+
+    /** A question was sent in the app with no wake behind it. If the voice profile rejected a
+     *  wake in the last REJECTED_ASK_WINDOW_MS, the person said "Hey Zynk", was not heard and
+     *  asked anyway: label that clip real, so the next retrain learns the case the profile
+     *  failed on. Only the unsure band qualifies: a clip the profile was sure about is the TV,
+     *  and in a room with the TV on a question typed within ten seconds of one of its triggers
+     *  is a coincidence, not evidence (the OnePlus took 122 TV triggers in one morning). */
+    private fun labelRejectedIfJustAsked() {
+        val stem = lastRejectedStem ?: return
+        val age = System.currentTimeMillis() - lastRejectedAt
+        lastRejectedStem = null
+        if (age > REJECTED_ASK_WINDOW_MS) return
+        try {
+            val dir = File(filesDir, "zynkbot/wake_triggers")
+            if (!File(dir, "$stem.feat").exists()) return   // the features are what the trainer uses
+            File(dir, "$stem.false").delete()
+            File(dir, "$stem.real").writeText("real\n")
+            WakeLog.i(TAG, "Rejected wake labelled real: a question followed it %.1f s later (%s)".format(Locale.US, age / 1000f, stem))
+            trainVerifierInBackground()   // one more real clip: retrain when enough have accumulated
+        } catch (e: Exception) { WakeLog.w(TAG, "Could not label the rejected clip: ${e.message}") }
     }
 
     private fun noteOutcome(useful: Boolean) {
@@ -1002,7 +1037,7 @@ class WakeWordService : Service() {
                     if (wouldReject) {
                         WakeLog.i(TAG, "Detection ignored: verifier says not the owner (%.3f <= %.2f)".format(vScore, v!!.threshold))
                         val surelyNot = vScore < AUTO_FALSE_MAX_SCORE
-                        saveTriggerClip(score, pooled, label = if (surelyNot) false else null)
+                        saveTriggerClip(score, pooled, label = if (surelyNot) false else null, rejected = !surelyNot)
                         if (surelyNot) trainVerifierInBackground(delayMs = 5_000)   // retrains only once enough new negatives have arrived
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2
@@ -1158,7 +1193,7 @@ class WakeWordService : Service() {
      *  on-phone trainer. `label`: when the service already knows the outcome (a gate
      *  rejected it) the label is written here, in the same thread as the clip, so the
      *  later "how did the turn end" report cannot race it. */
-    private fun saveTriggerClip(score: Float, pooled: FloatArray? = null, label: Boolean? = null) {
+    private fun saveTriggerClip(score: Float, pooled: FloatArray? = null, label: Boolean? = null, rejected: Boolean = false) {
         val snapshot = recentChunks.toList()
         val scoreSnap = recentScores.toList()
         if (snapshot.isEmpty()) return
@@ -1169,6 +1204,7 @@ class WakeWordService : Service() {
                 val file = File(dir, "$stamp-${"%.3f".format(Locale.US, score)}.wav")
                 val stem = file.name.removeSuffix(".wav")
                 if (label == null) lastClipStem = stem   // a gated-out clip is not "the newest turn"
+                if (rejected) { lastRejectedStem = stem; lastRejectedAt = System.currentTimeMillis() }
                 if (pooled != null) WakeVerifierTrainer.saveFeatures(this, stem, pooled)
                 if (label != null) File(dir, "$stem.${if (label) "real" else "false"}").writeText(if (label) "real\n" else "false\n")
                 val dataBytes = snapshot.sumOf { it.size } * 2

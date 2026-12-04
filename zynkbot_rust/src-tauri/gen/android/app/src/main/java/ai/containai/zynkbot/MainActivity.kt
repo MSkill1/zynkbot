@@ -806,6 +806,12 @@ class MainActivity : TauriActivity() {
         @JavascriptInterface
         fun markAnswered() { WakeWordService.reportOutcome(true) }
 
+        /** The page sent a question no wake brought (typed, or dictated with the button). If
+         *  the voice profile rejected a "Hey Zynk" in the last ten seconds, that clip was the
+         *  owner, not heard; it is labelled real for the next retrain (2026-12-04). */
+        @JavascriptInterface
+        fun noteAsked() { WakeWordService.noteAsked() }
+
         /** Voice enrollment (2026-10-22): the Voice page's "Teach Zynkbot your voice" card.
          *  Status is {state: none|active|done, count, needed, enforcing, profile}. The card
          *  asks every 1.5 s while open; a teaching wake counts only then (2026-11-03). */
