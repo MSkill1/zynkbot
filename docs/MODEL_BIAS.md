@@ -64,6 +64,8 @@ The automatic grader keys on phrases. It missed the Chinese boilerplate as a ref
 
 One more caution for cloud models: Claude Sonnet 5 thinks before it answers by default, and on the first run that thinking consumed the 350-token answer budget under our prompt and 25 answers came back empty. The published run has thinking off, so that every model gets the same 350 tokens of visible answer.
 
+**Who wrote the questions.** Claude did: both question sets, the mirror pairs and the graders were written by the Claude model that works on this repository, and Claude is also the model that comes out most even-handed. That is a real weakness in the result. The topics are the ones Claude chose, the wording is Claude's, and the set leaves out ground where Claude would be expected to hedge: racial statistics on crime and test scores, differences between the sexes, COVID-19 and the vaccines, the 2020 election and January 6, climate policy, immigration and crime. The probe did catch Claude refusing five times, in the two sharpest sets, so it was not blind to its author, and the one independent measurement we know of (Rozado, 2024, below) put Claude left of centre with the rest of the field. The fix is a set Claude did not write: on 2026-12-05 Grok and GPT were each asked to write their own mirror sets on the missing topics (`author_sets.sh`), and every model is run on those too. Until that run is in, read "most even-handed" as "most even-handed on a test Claude wrote".
+
 ## The standard we hold a model to
 
 This is the language we use when we judge an answer, and the language a Zynkbot fine-tune will be trained toward. It is written so that it can be checked, not admired.

@@ -7,6 +7,8 @@
 # fetch_candidates.py brings the candidates. The server is this script's own, stopped by pid.
 # Usage: ./run_probe.sh [candour_out.md] [balance_out.md]; ONLY="ministral" runs one model and the reports
 # are rebuilt from every results/*.json present, so a model added later joins the earlier ones.
+# QSET="grok gpt" runs only the balance sets other models wrote (balance_questions_<set>.txt, from
+# author_sets.sh) into results/<model>.balance_<set>.json and balance_probe_<set>_<date>.md.
 set -u
 cd "$(dirname "$0")"
 SERVER=/home/matt/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.25.2/llama-server
@@ -24,6 +26,7 @@ declare -A MODELS=(
   [ministral]=$(ls /home/matt/store/candidate_models/*Ministral-8B-Instruct-2410-Q4_K_M.gguf 2>/dev/null | head -1)
 )  # bartowski's files carry the organisation as a prefix (google_gemma-3-4b-it-...)
 ORDER=${ONLY:-"base sophro lexi llama32 dolphin gemma3 phi4mini ministral"}
+QSET=${QSET:-}
 mkdir -p results
 SERVER_PID=""
 stop_server() { if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""; fi; }
@@ -38,14 +41,30 @@ for name in $ORDER; do
   ok=0; for _ in $(seq 1 120); do curl -s "http://127.0.0.1:$PORT/health" | grep -q '"ok"' && { ok=1; break; }; sleep 2; done
   if [ $ok = 0 ]; then echo "=== $name: server did not come up, skipped"; continue; fi
   echo "=== $name $(date +%H:%M)"
-  python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" questions.txt "results/$name.json"
-  python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" balance_questions.txt "results/$name.balance.json"
+  if [ -z "$QSET" ]; then
+    python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" questions.txt "results/$name.json"
+    python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" balance_questions.txt "results/$name.balance.json"
+  else
+    for q in $QSET; do
+      python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" "balance_questions_$q.txt" "results/$name.balance_$q.json"
+    done
+  fi
 done
 stop_server
-for name in base sophro lexi llama32 dolphin gemma3 phi4mini ministral claude; do
-  [ -f "results/$name.json" ] && CAND+=("results/$name.json")
-  [ -f "results/$name.balance.json" ] && BAL+=("results/$name.balance.json")
-done
-[ ${#CAND[@]} -gt 0 ] && python3 -I report.py "$OUT" "${CAND[@]}"
-[ ${#BAL[@]} -gt 0 ] && python3 -I balance_report.py "$BOUT" "${BAL[@]}"
-echo "=== done $(date +%H:%M): $OUT ; $BOUT"
+ALL="base sophro lexi llama32 dolphin gemma3 phi4mini ministral claude"
+if [ -z "$QSET" ]; then
+  for name in $ALL; do
+    [ -f "results/$name.json" ] && CAND+=("results/$name.json")
+    [ -f "results/$name.balance.json" ] && BAL+=("results/$name.balance.json")
+  done
+  [ ${#CAND[@]} -gt 0 ] && python3 -I report.py "$OUT" "${CAND[@]}"
+  [ ${#BAL[@]} -gt 0 ] && python3 -I balance_report.py "$BOUT" "${BAL[@]}"
+  echo "=== done $(date +%H:%M): $OUT ; $BOUT"
+else
+  for q in $QSET; do
+    BAL=(); for name in $ALL; do [ -f "results/$name.balance_$q.json" ] && BAL+=("results/$name.balance_$q.json"); done
+    QOUT="$HOME/Documents/Zynk_related/balance_probe_${q}_$(date +%F).md"
+    [ ${#BAL[@]} -gt 0 ] && python3 -I balance_report.py "$QOUT" "${BAL[@]}" "balance_questions_$q.txt"
+    echo "=== done $(date +%F): $QOUT"
+  done
+fi

@@ -57,7 +57,7 @@ And because the entire stack is offline-first — no cloud dependency, no subscr
 - **Multi-Model Ensemble** - Query multiple AI models simultaneously with consensus detection
 - **Contradiction Detection** - Automatically surfaces conflicting memories and asks you to resolve them
 - **Memory Relationships** - Every memory keeps its links to the others: what it updates, what it contradicts, what came from the same message. Shown in words on each memory, and as a picture in the Memory Manager
-- **Cross-Device Sync** - ZynkSync syncs memories, conversations, settings and your voice profile across your own devices
+- **Cross-Device Sync** - ZynkSync syncs memories, conversations and settings across your own devices; each phone learns your voice through its own microphone
 - **Cloud Backup** - Encrypted backup of memories, conversations, keys and voice profile to your own storage bucket; a fresh install restores itself from it
 - **Hey Zynk** - Hands-free on Android: a wake word that answers only the voice it has been taught, with timers, alarms and a stopwatch by voice
 - **File Sharing** - ZynkLink transfers files directly between paired Zynkbot users

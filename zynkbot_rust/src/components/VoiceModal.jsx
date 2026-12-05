@@ -309,7 +309,7 @@ export default function VoiceModal({
                           ? 'Done. A "Hey Zynk" that does not sound like you is ignored. It keeps learning as you use it.'
                           : needsAnother
                             ? 'Those twenty were not clear enough to tell you from other sounds, so "Hey Zynk" stays off. Teach it again somewhere quieter.'
-                            : 'Until you do, "Hey Zynk" is ignored. Say it twenty times so it learns to tell you from the TV. Take your time; the count is kept.'}
+                            : 'Until you do, "Hey Zynk" is ignored. Say it twenty times so it learns to tell you from the TV. Take your time; the count is kept. Each phone learns your voice through its own microphone, so teach each one once.'}
                     </div>
                   </div>
                   {collecting && (
