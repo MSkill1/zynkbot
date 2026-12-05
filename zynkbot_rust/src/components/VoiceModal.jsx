@@ -303,12 +303,12 @@ export default function VoiceModal({
                         ? 'Keep this page open; nothing counts while it is closed. TV off. Move around: facing the phone, facing away, from across the room. Vary how you say it: quick and slow, louder and softer, the way it comes out when you mean it. Until the twenty are in, "Hey Zynk" only counts; it does not answer.'
                         : enroll.elsewhere
                           ? (enroll.device && enroll.device !== 'unknown'
-                              ? `The voice profile here was taught on another phone (${enroll.device}), and that phone's microphone sounds different, so "Hey Zynk" is ignored on this one. Teach this phone: say it twenty times.`
-                              : 'The voice profile here is from before each phone kept its own, so it may have been taught on another microphone. "Hey Zynk" is ignored on this phone until you teach it: say it twenty times, about two minutes.')
+                              ? `The voice profile here was taught on another phone (${enroll.device}), and that phone's microphone sounds different, so "Hey Zynk" is ignored on this one. Tap Teach again, then say it twenty times.`
+                              : 'The voice profile here is from before each phone kept its own, so it may have been taught on another microphone. "Hey Zynk" is ignored on this phone until you teach it. Tap Teach again, then say it twenty times, about two minutes.')
                         : done
                           ? 'Done. A "Hey Zynk" that does not sound like you is ignored. It keeps learning as you use it.'
                           : needsAnother
-                            ? 'Those twenty were not clear enough to tell you from other sounds, so "Hey Zynk" stays off. Teach it again somewhere quieter.'
+                            ? 'Those twenty were not clear enough to tell you from other sounds, so "Hey Zynk" stays off. Tap Teach again and say it somewhere quieter, slower, and in more ways.'
                             : 'Until you do, "Hey Zynk" is ignored. Say it twenty times so it learns to tell you from the TV. Take your time; the count is kept. Each phone learns your voice through its own microphone, so teach each one once.'}
                     </div>
                   </div>
