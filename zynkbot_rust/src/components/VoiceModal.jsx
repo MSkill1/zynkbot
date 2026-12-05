@@ -300,7 +300,11 @@ export default function VoiceModal({
                     <span style={labelStyle}>{collecting ? 'Say "Hey Zynk", wait for the count, say it again' : 'Teach Zynkbot your voice'}</span>
                     <div style={mutedStyle}>
                       {collecting
-                        ? 'Keep this page open; nothing counts while it is closed. TV off. Move around: facing the phone, facing away, from across the room. Vary how you say it: quick and slow, louder and softer, the way it comes out when you mean it. Until the twenty are in, "Hey Zynk" only counts; it does not answer.'
+                        ? (enroll.training
+                            ? 'Checking the ones you gave it…'
+                            : enroll.needed > 20
+                              ? `Not quite yet: on the first ${enroll.needed - 10} it knew your voice ${enroll.keep >= 0 ? enroll.keep + '% of the time' : 'too seldom'} and it needs ${enroll.keepBar}. The ${enroll.needed - 10} are kept; say it ten more times, in more ways: from across the room, facing away, quick and slow, louder and softer, with a breath between each. Watch the score.`
+                              : 'Keep this page open; nothing counts while it is closed. TV off. Move around: facing the phone, facing away, from across the room. Vary how you say it: quick and slow, louder and softer, the way it comes out when you mean it, with a breath between each. From the tenth one the score below says how well it knows you; it needs ' + enroll.keepBar + '. Until the twenty are in, "Hey Zynk" only counts; it does not answer.')
                         : enroll.elsewhere
                           ? (enroll.device && enroll.device !== 'unknown'
                               ? `The voice profile here was taught on another phone (${enroll.device}), and that phone's microphone sounds different, so "Hey Zynk" is ignored on this one. Tap Teach again, then say it twenty times.`
@@ -313,9 +317,15 @@ export default function VoiceModal({
                     </div>
                   </div>
                   {collecting && (
-                    <div style={{ textAlign: 'center', minWidth: '56px' }}>
+                    <div style={{ textAlign: 'center', minWidth: '72px' }}>
                       <div style={{ fontSize: '1.6rem', fontWeight: 'bold', lineHeight: 1, color: '#f8f8f2' }}>{enroll.count}</div>
                       <div style={{ fontSize: '0.7rem', color: '#9aa5c4' }}>of {enroll.needed}</div>
+                      {/* The running score (2026-12-05): the held-out estimate on the clips so far, from the tenth on. */}
+                      {enroll.keep >= 0 && (
+                        <div style={{ fontSize: '0.75rem', marginTop: '6px', color: enroll.keep >= enroll.keepBar ? '#50fa7b' : '#ffb86c' }}>
+                          knows you {enroll.keep}%<div style={{ fontSize: '0.65rem', color: '#9aa5c4' }}>needs {enroll.keepBar}</div>
+                        </div>
+                      )}
                     </div>
                   )}
                   {!collecting && btn(done || needsAnother ? 'Teach again' : 'Start', () => setTeachInfo(done || needsAnother ? 'again' : 'start'), !done)}
@@ -339,9 +349,10 @@ export default function VoiceModal({
                       comes out when you mean it. Nothing counts while this page is closed, so take your time.
                     </p>
                     <p style={{ margin: '0 0 10px 0' }}>
-                      When the twenty are in, Zynkbot builds a profile of your voice and keeps learning from
-                      every "Hey Zynk" you use. Each phone is taught separately, because every microphone
-                      sounds a little different.
+                      From the tenth one a score shows how well it knows you. When the twenty are in, Zynkbot
+                      builds a profile of your voice; if the score is not high enough yet it keeps the twenty
+                      and asks for ten more rather than starting over. It keeps learning from every "Hey Zynk"
+                      you use. Each phone is taught separately, because every microphone sounds a little different.
                     </p>
                     {teachInfo === 'again' && (
                       <p style={{ margin: '0 0 10px 0', color: '#ffb86c' }}>Starting over clears the voice clips already on this phone.</p>

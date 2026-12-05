@@ -78,8 +78,16 @@ object WakeVerifierTrainer {
     const val MIN_REAL_CLIPS = 20          // fewer positives than this: no profile yet
     const val RETRAIN_EVERY_NEW_REAL = 5   // retrain once this many new real clips have arrived
     const val RETRAIN_EVERY_NEW_FALSE = 10  // ... or this many new false ones (the room's TV, 2026-11-27)
-    const val AUTO_ENFORCE_KEEP = 0.9f     // held out: keep at least this share of the owner's wakes ...
-    const val AUTO_ENFORCE_STOP = 0.9f     // ... and stop at least this share of the negatives, to enforce on its own
+    // Held out: keep at least this share of the owner's wakes and stop at least this share of the
+    // negatives, to enforce on its own. The keep bar was 90% until 2026-12-05: Matt taught the Pixel
+    // three times in a day and the third profile scored 85% kept and 95% stopped, which is a working
+    // profile (three of twenty wakes missed), so the bar is 17 of 20 (0.845, so that 17/20 as a float
+    // is not rejected by rounding). BAR_VERSION makes every phone teach itself again once with the
+    // new bar from the clips it holds, so a profile that was log-only under the old bar enforces.
+    const val AUTO_ENFORCE_KEEP = 0.845f
+    const val AUTO_ENFORCE_STOP = 0.9f
+    const val BAR_VERSION = 1
+    const val PREVIEW_FROM = 10            // clips in before the teaching page shows a running score
     private const val DIM = 96
     private const val WINDOW = 16
     private const val FEATS = DIM + DIM
@@ -130,7 +138,7 @@ object WakeVerifierTrainer {
             val trainedOnFalse = state.optInt("false_clips", 0)
             // A profile taught before the noisy copies existed (or with an older recipe) is
             // taught again once, whatever the clip counts.
-            val recipeChanged = state.optInt("aug", 0) < AUG_VERSION
+            val recipeChanged = state.optInt("aug", 0) < AUG_VERSION || state.optInt("bar", 0) < BAR_VERSION
             if (profileFile(context).isFile && !recipeChanged && pos.size < trainedOn + RETRAIN_EVERY_NEW_REAL && neg.size < trainedOnFalse + RETRAIN_EVERY_NEW_FALSE) return false
 
             val generic = loadGenericNegatives(context).map { Clip(it, emptyList()) }
@@ -169,7 +177,7 @@ object WakeVerifierTrainer {
                 if (worse) {
                     // Not promoted. Remember the clip count so the next attempt waits for
                     // RETRAIN_EVERY_NEW_REAL more real clips instead of retrying every call.
-                    stateFile(context).writeText(state.put("real_clips", pos.size).put("false_clips", neg.size).put("aug", AUG_VERSION).put("last_rejected", stamp).toString())
+                    stateFile(context).writeText(state.put("real_clips", pos.size).put("false_clips", neg.size).put("aug", AUG_VERSION).put("bar", BAR_VERSION).put("last_rejected", stamp).toString())
                     WakeLog.i(TAG, "Candidate profile from ${pos.size} real clips not promoted ($heldOutLine; " +
                         "profile in use had %.0f%% and %.0f%%".format(Locale.US, keepOld * 100, stopOld * 100) + ") — keeping the profile in use")
                     return false
@@ -192,7 +200,7 @@ object WakeVerifierTrainer {
                 .put("note", "Trained on the phone from the owner's labelled wake clips (WakeVerifierTrainer). A noise/TV filter, not a voice lock.")
             profileFile(context).parentFile?.mkdirs()
             profileFile(context).writeText(json.toString())
-            stateFile(context).writeText(JSONObject().put("real_clips", pos.size).put("false_clips", neg.size).put("aug", AUG_VERSION).put("trained", stamp)
+            stateFile(context).writeText(JSONObject().put("real_clips", pos.size).put("false_clips", neg.size).put("aug", AUG_VERSION).put("bar", BAR_VERSION).put("trained", stamp)
                 .put("heldout_keep", keepNew.toDouble()).put("heldout_stop", stopNew.toDouble()).toString())
             WakeLog.i(TAG, "Profile trained in ${System.currentTimeMillis() - t0} ms: ${pos.size} real vs ${negAll.size} negatives + $augRows noisy copies; " +
                 "threshold %.3f keeps %d/%d own rows, stops %d/%d negative rows (training set); ".format(
@@ -204,6 +212,39 @@ object WakeVerifierTrainer {
             WakeLog.w(TAG, "Training failed: ${e.message}")
             return false
         } finally { busy = false }
+    }
+
+    /** The running score the teaching page shows (2026-12-05, Matt: "it needs to show the score
+     *  rising for the good ones; I can't just do this over and over"). From PREVIEW_FROM clips
+     *  on, the same five-fold held-out estimate the real training uses, on the clips so far
+     *  against the generic negatives, recomputed once per new clip on a background thread;
+     *  previewKeep/previewStop hold the last result and previewFor the clip count it was for. */
+    @Volatile var previewKeep = -1f
+    @Volatile var previewStop = -1f
+    @Volatile var previewFor = -1
+    fun resetPreview() { previewKeep = -1f; previewStop = -1f; previewFor = -1 }
+    fun previewIfDue(context: Context, modelDir: String?) {
+        if (busy) return
+        busy = true
+        try {
+            val dir = clipDir(context)
+            if (!dir.isDirectory) return
+            if (modelDir != null) { backfillFeatures(dir, File(modelDir)); augmentFeatures(dir, File(modelDir)) }
+            val pos = ArrayList<Clip>()
+            for (f in dir.listFiles { x -> x.name.endsWith(".feat") && !x.name.endsWith(".aug.feat") } ?: emptyArray()) {
+                val stem = f.name.removeSuffix(".feat")
+                if (!File(dir, "$stem.real").exists() || File(dir, "$stem.false").exists()) continue
+                val row = readFeat(f) ?: continue
+                pos.add(Clip(row, readAug(File(dir, "$stem.aug.feat"))))
+            }
+            if (pos.size < PREVIEW_FROM || pos.size == previewFor) return
+            val neg = loadGenericNegatives(context).map { Clip(it, emptyList()) }
+            if (neg.isEmpty()) return
+            val t0 = System.currentTimeMillis()
+            val (keep, stop) = heldOut(pos, neg)
+            previewKeep = keep; previewStop = stop; previewFor = pos.size
+            WakeLog.i(TAG, "Teaching so far: ${pos.size} clips, held out keeps %.0f%% of own wakes, stops %.0f%% of negatives (%d ms)".format(Locale.US, keep * 100, stop * 100, System.currentTimeMillis() - t0))
+        } catch (e: Exception) { WakeLog.w(TAG, "Preview failed: ${e.message}") } finally { busy = false }
     }
 
     /** The profile WakeVerifier.load would pick up right now: the phone's file (taught

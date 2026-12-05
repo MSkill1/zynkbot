@@ -155,7 +155,14 @@ class WakeWordService : Service() {
         private fun cardIsOpen() = System.currentTimeMillis() - cardSeenAt < CARD_OPEN_MS
         private fun enrollMarker(context: Context) = File(context.filesDir, "zynkbot/wake-word-models/enrolling")
         @JvmStatic fun enrollmentState(context: Context): String =
-            try { enrollMarker(context).readText().trim().ifEmpty { "none" }.let { if (it == "paused") "active" else it } } catch (_: Exception) { "none" }
+            try { enrollMarker(context).readText().trim().substringBefore(' ').ifEmpty { "none" }.let { if (it == "paused") "active" else it } } catch (_: Exception) { "none" }
+        /** How many clips this teaching session wants: ENROLL_CLIPS, or more when the profile
+         *  from the first twenty did not test well enough and the session went on for ten more
+         *  ("active 30"; 2026-12-05, Matt had taught the Pixel three times in a day). */
+        @JvmStatic fun enrollTarget(context: Context): Int =
+            try { enrollMarker(context).readText().trim().substringAfter(' ', "").toIntOrNull() ?: ENROLL_CLIPS } catch (_: Exception) { ENROLL_CLIPS }
+        const val ENROLL_MORE = 10
+        @Volatile private var enrollTraining = false
 
         /** Begin, or begin again: the clip set, the phone's own profile and its training
          *  state go, so the profile that comes out of this is built from these clips alone
@@ -167,6 +174,7 @@ class WakeWordService : Service() {
             val models = File(context.filesDir, "zynkbot/wake-word-models")
             File(models, "hey_zynk_verifier.json").delete(); File(models, "verifier_training.json").delete()
             models.mkdirs(); enrollMarker(context).writeText("active\n")
+            WakeVerifierTrainer.resetPreview()
             instance?.verifier = null   // back to the built-in profile until the trainer writes one
             WakeLog.i(TAG, "Voice enrollment started: $n clip files removed; collecting $ENROLL_CLIPS wake clips")
         }
@@ -177,9 +185,20 @@ class WakeWordService : Service() {
         @JvmStatic fun enrollmentStatus(context: Context): org.json.JSONObject {
             cardSeenAt = System.currentTimeMillis()
             val v = WakeVerifier.load(context, quiet = true)
-            return org.json.JSONObject().put("state", enrollmentState(context)).put("count", clipStats(context).getInt("real"))
-                .put("needed", ENROLL_CLIPS).put("enforcing", v?.enforcesOn(context) == true).put("profile", v?.trained ?: "")
+            val state = enrollmentState(context)
+            val count = clipStats(context).getInt("real")
+            // The running score: computed off this thread once per new clip from the tenth on.
+            if (state == "active" && count >= WakeVerifierTrainer.PREVIEW_FROM && count != WakeVerifierTrainer.previewFor && !enrollTraining) {
+                val dir = instance?.loadedModelDir
+                Thread { try { WakeVerifierTrainer.previewIfDue(context, dir) } catch (_: Exception) {} }.start()
+            }
+            val keep = if (WakeVerifierTrainer.previewFor > 0) Math.round(WakeVerifierTrainer.previewKeep * 100) else -1
+            val stop = if (WakeVerifierTrainer.previewFor > 0) Math.round(WakeVerifierTrainer.previewStop * 100) else -1
+            return org.json.JSONObject().put("state", state).put("count", count)
+                .put("needed", enrollTarget(context)).put("enforcing", v?.enforcesOn(context) == true).put("profile", v?.trained ?: "")
                 .put("elsewhere", v?.taughtElsewhere == true).put("device", v?.device ?: "")
+                .put("keep", keep).put("stop", stop).put("keepBar", Math.round(WakeVerifierTrainer.AUTO_ENFORCE_KEEP * 100 + 0.5f))
+                .put("training", enrollTraining)
         }
 
         /** Counts behind the Voice-settings "Send my wake-word clips" button. */
@@ -860,6 +879,29 @@ class WakeWordService : Service() {
     /** Siri-style ongoing learning: retrain the personal verifier from the labelled
      *  clips when enough new ones have arrived (WakeVerifierTrainer decides), then
      *  pick the new profile up. Runs at service start and after every answered turn. */
+    /** The teaching session reached its target: train, and either finish ("done": the profile
+     *  enforces) or ask for ENROLL_MORE more clips on top of the ones held (2026-12-05; until
+     *  then a profile below the bar ended the session and the next attempt wiped the clips). */
+    private fun finishEnrollmentInBackground(count: Int) {
+        enrollTraining = true
+        Thread {
+            try {
+                Thread.sleep(2000)   // the last clip is still being written
+                WakeVerifierTrainer.trainIfDue(this, loadedModelDir)
+                verifierStamp = -1L   // reload the file whatever the trainer decided
+                val v = currentVerifier()
+                if (v != null && v.enforcesOn(this)) {
+                    enrollMarker(this).writeText("done\n")
+                    WakeLog.i(TAG, "Enrollment complete: $count clips; the voice profile enforces here")
+                } else {
+                    enrollMarker(this).writeText("active ${count + ENROLL_MORE}\n")
+                    WakeVerifierTrainer.resetPreview()
+                    WakeLog.i(TAG, "Enrollment goes on: the profile from $count clips is below the bar; asking for $ENROLL_MORE more")
+                }
+            } catch (e: Exception) { WakeLog.w(TAG, "Enrollment training: ${e.message}") } finally { enrollTraining = false }
+        }.start()
+    }
+
     private fun trainVerifierInBackground(delayMs: Long = 0) {
         Thread {
             try {
@@ -1004,17 +1046,22 @@ class WakeWordService : Service() {
                         return
                     }
                     if (enrolling == "active") {
+                        if (enrollTraining) {
+                            // The profile from the clips so far is being built; this one would
+                            // only retrigger the build. Chime nothing; the page says "checking".
+                            consecutiveHighScores = 0; cooldownRemaining = COOLDOWN_CHUNKS / 2; embBuffer.clear(); return
+                        }
+                        val target = enrollTarget(this)
                         val n = clipStats(this).getInt("real") + 1
-                        WakeLog.i(TAG, "Enrollment wake $n of $ENROLL_CLIPS (score=%.3f, level=%.1f dBFS, vad=%.2f)".format(Locale.US, score, level, voice))
+                        WakeLog.i(TAG, "Enrollment wake $n of $target (score=%.3f, level=%.1f dBFS, vad=%.2f)".format(Locale.US, score, level, voice))
                         saveTriggerClip(score, pooled, label = true)
                         Thread { playTone(R.raw.wake_chime) }.start()
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2   // ~2 s: the chime and the tail of this one cannot count twice
                         embBuffer.clear()
-                        if (n >= ENROLL_CLIPS) {
-                            enrollMarker(this).writeText("done\n")
-                            WakeLog.i(TAG, "Enrollment complete: $n clips; training the voice profile")
-                            trainVerifierInBackground(delayMs = 2000)   // the last clip is still being written
+                        if (n >= target) {
+                            WakeLog.i(TAG, "Enrollment: $n clips in; training the voice profile")
+                            finishEnrollmentInBackground(n)
                         }
                         return
                     }
