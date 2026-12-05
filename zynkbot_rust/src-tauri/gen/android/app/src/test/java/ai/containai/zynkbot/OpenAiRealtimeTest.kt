@@ -123,7 +123,7 @@ class OpenAiRealtimeTest {
         assertEquals("en", MiniJson.string(u, "session", "audio", "input", "transcription", "language"))
         val vad = (((u["session"] as Map<*, *>)["audio"] as Map<*, *>)["input"] as Map<*, *>)["turn_detection"] as Map<*, *>
         assertEquals("server_vad", vad["type"])
-        assertEquals(700.0, vad["silence_duration_ms"])
+        assertEquals(1200.0, vad["silence_duration_ms"])
         assertEquals(OpenAiRealtime.TARGET_RATE / 10 * 2, OpenAiRealtime.SEND_CHUNK_BYTES)
     }
 
@@ -144,5 +144,18 @@ class OpenAiRealtimeTest {
     @Test fun `silence guard drops the model's silence phrases on short clips only`() {
         assertTrue(OpenAiDictation.isSilencePhrase("Thank you."))
         assertFalse(OpenAiDictation.isSilencePhrase("Thank you for the ride home"))
+    }
+
+    @Test fun `a pause's three periods are dropped from a segment and a full stop stays`() {
+        assertEquals("I was thinking", OpenAiRealtime.withoutPauseDots("I was thinking..."))
+        assertEquals("and then we left.", OpenAiRealtime.withoutPauseDots("…and then we left."))
+        assertEquals("That is all.", OpenAiRealtime.withoutPauseDots("That is all."))
+        assertEquals("", OpenAiRealtime.withoutPauseDots(" ... "))
+        val t = OpenAiRealtime.Transcript()
+        t.apply(OpenAiRealtime.Event.Completed("I was thinking..."))
+        t.apply(OpenAiRealtime.Event.Completed("... about the chicken."))
+        assertEquals("I was thinking about the chicken.", t.text())
+        t.apply(OpenAiRealtime.Event.Delta("and the rice..."))
+        assertEquals("I was thinking about the chicken. and the rice", t.text())
     }
 }

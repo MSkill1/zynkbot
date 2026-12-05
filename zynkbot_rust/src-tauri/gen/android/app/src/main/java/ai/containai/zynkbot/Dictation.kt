@@ -130,7 +130,11 @@ class Dictation(
      *  that never delivered a word counts as nothing said, and the clip still goes up. */
     private fun buttonTimeout(): String? {
         val ms = elapsed()
-        val textBased = engine == Engine.VOSK || live != null
+        // A live stream that has failed delivers no more words, so their absence says nothing
+        // about whether the person is speaking: only the cap applies then, and the whole clip
+        // goes up on stop (Matt, Pixel, 2026-12-05: a dictation ended by itself at 30 s,
+        // "nothing said", while he was speaking, and the second half of the question was lost).
+        val textBased = engine == Engine.VOSK || (live != null && !live.hasFailed)
         if (textBased) {
             val changed = textChangedAt
             if (changed < 0 && ms >= BUTTON_NO_SPEECH_MS) return "nothing said in ${BUTTON_NO_SPEECH_MS / 1000} s"

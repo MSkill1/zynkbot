@@ -5,12 +5,13 @@ import '@testing-library/jest-dom';
 import KitchenModal from './KitchenModal';
 
 // The Tauri bridge, as the app sees it: set_kit_enabled stores the answers, list_kits reads them back.
-const store = { answers: {} };
+const store = { answers: {}, grocery: [] };
 // react-scripts resets mocks before each test, so the bridge is given its behaviour in beforeEach.
 const mockInvoke = jest.fn();
 const bridge = async (cmd, args) => {
   if (cmd === 'set_kit_enabled') { store.answers = args.answers; return null; }
-  if (cmd === 'kit_items') return [];
+  if (cmd === 'kit_items') return store.grocery;
+  if (cmd === 'kit_set_item_state') { store.grocery = store.grocery.map((i) => (i.id === args.memoryId ? { ...i, state: args.state, last_bought: new Date().toISOString().slice(0, 10) } : i)); return null; }
   if (cmd === 'list_kits') return { kits: [{ ...baseKit, answers: store.answers }], future: [] };
   throw new Error('unexpected ' + cmd);
 };
@@ -75,4 +76,17 @@ test('an own item is added after the usual ones and survives ticking a usual one
   fireEvent.click(screen.getByText(/Usual items/));
   fireEvent.click(within(screen.getByText('sugar').closest('label')).getByRole('checkbox'));
   await waitFor(() => expect(store.answers.cupboard).toBe('rice, sugar, plantain flour'));
+});
+
+test('ticking an item under Out moves it to Got lately', async () => {
+  store.answers = {};
+  store.grocery = [{ id: 7, name: 'chicken', state: 'needed', last_bought: null, bought_count: 0 }];
+  render(<Host />);
+  const row = (await screen.findByText('chicken')).closest('label');
+  expect(screen.getByText('Out, on the Grocery list')).toBeInTheDocument();
+  fireEvent.click(within(row).getByRole('checkbox'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kit_set_item_state', { memoryId: 7, state: 'bought' }));
+  await waitFor(() => expect(screen.queryByText('Out, on the Grocery list')).not.toBeInTheDocument());
+  expect(screen.getByText('chicken').closest('label')).toBeNull();   // now a plain line under Got lately
+  store.grocery = [];
 });

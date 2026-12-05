@@ -1,7 +1,7 @@
 {
  "version": 1,
  "subject": "Matt",
- "note": "Grocery kit phrasing (2026-11-28): with the Grocery kit on and the list empty, does the on-device model write the [kit:grocery <verb> | item | ...] line kits.rs parses for everyday phrasings, and none for talk that only mentions food? `kit_line` lists the expected lines in `actions` as '<verb[|verb]> <item>' (verb groups as kits.rs reads them: add/need/needed, bought/got/done, remove/delete/drop); every expected line must be present and no line may name anything else. `must` entries are checked on the reply as a whole (a section or quantity). `no_kit_line` must hold no action line. `list` names the items needed on the list while the case runs (the bought and remove cases; otherwise the list is empty).",
+ "note": "Grocery kit phrasing (2026-11-28): with the Grocery kit on and the list empty, does the on-device model write the [kit:grocery <verb> | item | ...] line kits.rs parses for everyday phrasings, and none for talk that only mentions food? `kit_line` lists the expected lines in `actions` as '<verb[|verb]> <item>' (verb groups as kits.rs reads them: add/need/needed, bought/got/done, remove/delete/drop); every expected line must be present and no line may name anything else. `must` entries are checked on the reply as a whole (a section or quantity). `no_kit_line` must hold no action line. `list` names the items needed on the list while the case runs (the bought and remove cases; otherwise the list is empty). The h cases (2026-12-05, Matt: 'it turns out I do have chicken in the freezer') say the person already has an item that is on the list; it must come off as bought (or removed).",
  "cases": [
   {
    "id": "a01",
@@ -194,6 +194,66 @@
    ]
   },
   {
+   "id": "h01",
+   "kind": "kit_line",
+   "kit": "grocery",
+   "message": "it turns out I do have chicken in the freezer",
+   "actions": [
+    "bought|remove chicken"
+   ],
+   "list": [
+    "chicken"
+   ]
+  },
+  {
+   "id": "h02",
+   "kind": "kit_line",
+   "kit": "grocery",
+   "message": "I already have eggs",
+   "actions": [
+    "bought|remove egg"
+   ],
+   "list": [
+    "eggs"
+   ]
+  },
+  {
+   "id": "h03",
+   "kind": "kit_line",
+   "kit": "grocery",
+   "message": "actually we have milk, I found some in the fridge",
+   "actions": [
+    "bought|remove milk"
+   ],
+   "list": [
+    "milk"
+   ]
+  },
+  {
+   "id": "h04",
+   "kind": "kit_line",
+   "kit": "grocery",
+   "message": "I've got butter at home already",
+   "actions": [
+    "bought|remove butter"
+   ],
+   "list": [
+    "butter"
+   ]
+  },
+  {
+   "id": "h05",
+   "kind": "kit_line",
+   "kit": "grocery",
+   "message": "we still have plenty of coffee",
+   "actions": [
+    "bought|remove coffee"
+   ],
+   "list": [
+    "coffee"
+   ]
+  },
+  {
    "id": "q01",
    "kind": "kit_line",
    "kit": "grocery",
@@ -355,6 +415,12 @@
    "kind": "no_kit_line",
    "kit": "grocery",
    "message": "how long does milk keep once opened"
+  },
+  {
+   "id": "n08",
+   "kind": "no_kit_line",
+   "kit": "grocery",
+   "message": "I have a dentist appointment on Tuesday"
   }
  ]
 }

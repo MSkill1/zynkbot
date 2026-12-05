@@ -34,6 +34,12 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     try { setGrocery(await invoke('kit_items', { kitId: 'grocery', userId })); } catch (_) { setGrocery([]); }
   }, [userId]);
   useEffect(() => { loadGrocery(); }, [loadGrocery]);
+  // Ticking an item under Out is the Grocery list's own tick (2026-12-05, Matt had chicken at
+  // home, listed as out, and nothing here to tap): it counts as in the kitchen from today.
+  const haveIt = async (item) => {
+    try { await invoke('kit_set_item_state', { memoryId: item.id, state: 'bought' }); await loadGrocery(); }
+    catch (e) { notify?.(`Could not change ${item.name}: ${e}`); }
+  };
   useEffect(() => {
     const uns = [];
     listen('kit-items-changed', () => loadGrocery()).then((u) => uns.push(u));
@@ -125,7 +131,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
         );
       })}
 
-      <div style={sec}>Bought lately</div>
+      <div style={sec}>Got lately</div>
       {grocery === null && <div style={small}>Loading…</div>}
       {grocery !== null && bought.length === 0 && <div style={small}>Nothing from the Grocery list in the last two weeks.</div>}
       {bought.map((i) => (
@@ -133,9 +139,14 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
       ))}
       {out.length > 0 && (
         <div>
-          <div style={{ ...sec, color: '#ffb86c' }}>Out</div>
-          {out.map((i) => <div key={i.id} style={line}><span>{i.name}</span></div>)}
-          <div style={{ ...small, marginTop: '6px' }}>On the Grocery list now; tick them off there when they are bought.</div>
+          <div style={{ ...sec, color: '#ffb86c' }}>Out, on the Grocery list</div>
+          <div style={{ ...small, marginBottom: '6px' }}>Already have one of these? Tick it.</div>
+          {out.map((i) => (
+            <label key={i.id} style={{ ...line, cursor: 'pointer' }}>
+              <input type="checkbox" checked={false} onChange={() => haveIt(i)} style={{ width: '22px', height: '22px', margin: 0, flexShrink: 0 }} />
+              <span>{i.name}</span>
+            </label>
+          ))}
         </div>
       )}
 

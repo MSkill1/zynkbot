@@ -5,7 +5,7 @@ import ControlsPage from './ControlsPage';
 
 /**
  * The list window of a kit with actions (the Grocery kit, 2026-11-27): items still needed,
- * grouped by section in store order, a tick box each; ticked items drop to "In the cart";
+ * grouped by section in store order, a tick box each; ticked items drop to "Got today" (it read "In the cart" until 2026-12-05; a tick at home is not a cart);
  * a line at the top adds an item; "Usual items" below shows what has been bought before,
  * with when, and a + to put it back on the list. Items are memories, so a change made here
  * reaches the other devices like any other memory. A removal, by a reply or by the ✕ here,
@@ -101,7 +101,7 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
 
       {inCart.length > 0 && (
         <div>
-          <div style={{ ...sec, color: '#50fa7b' }}>In the cart</div>
+          <div style={{ ...sec, color: '#50fa7b' }}>Got today</div>
           {inCart.map((i) => (
             <label key={i.id} style={{ ...line, cursor: 'pointer', opacity: 0.75 }}>
               <input type="checkbox" checked onChange={() => setState(i, 'needed')} style={{ width: '22px', height: '22px', margin: 0, flexShrink: 0 }} />

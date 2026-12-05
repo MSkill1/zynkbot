@@ -10,9 +10,10 @@ class WakeVerifierTrainerTest {
     private val dim = 192
 
     /** Rows around a centre with Gaussian spread `sd`. */
-    private fun cloud(n: Int, centre: Float, sd: Float, seed: Int): List<FloatArray> {
+    private fun cloud(n: Int, centre: Float, sd: Float, seed: Int): List<WakeVerifierTrainer.Clip> {
         val r = Random(seed)
-        return List(n) { FloatArray(dim) { centre + (r.nextFloat() + r.nextFloat() + r.nextFloat() - 1.5f) * sd } }
+        // Clips with no noisy copies (the trainer's unit since 2026-12-03).
+        return List(n) { WakeVerifierTrainer.Clip(FloatArray(dim) { centre + (r.nextFloat() + r.nextFloat() + r.nextFloat() - 1.5f) * sd }, emptyList()) }
     }
 
     @Test fun `separable owner and noise clips score well held out`() {

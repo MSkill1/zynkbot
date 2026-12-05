@@ -343,8 +343,10 @@ fn run_audio_thread(
     let _ = ready_tx.send(Ok(()));
 
     // Block until stop is signaled, or until the mic button's own timers end it.
-    let text_based = matches!(engine, Engine::Vosk) || live_session.is_some();
     let self_ended = loop {
+        // A live stream that has died delivers no more words; their absence is then not
+        // silence, so only the cap applies and the whole clip goes up on stop (2026-12-05).
+        let text_based = matches!(engine, Engine::Vosk) || live_session.as_ref().map_or(false, |s| !s.has_failed());
         match stop_rx.recv_timeout(Duration::from_millis(250)) {
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let (since_start, since_change) = match activity.lock() {
