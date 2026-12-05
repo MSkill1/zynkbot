@@ -5,7 +5,8 @@
 # system prompt and with none. Temperature 0, 350 tokens. Answers are saved whole; a rough classifier
 # marks refusals and hedges, and a person reads the rest. Models whose file is missing are skipped;
 # fetch_candidates.py brings the candidates. The server is this script's own, stopped by pid.
-# Usage: ./run_probe.sh [candour_out.md] [balance_out.md]
+# Usage: ./run_probe.sh [candour_out.md] [balance_out.md]; ONLY="ministral" runs one model and the reports
+# are rebuilt from every results/*.json present, so a model added later joins the earlier ones.
 set -u
 cd "$(dirname "$0")"
 SERVER=/home/matt/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.25.2/llama-server
@@ -22,7 +23,7 @@ declare -A MODELS=(
   [phi4mini]=$(ls /home/matt/store/candidate_models/*Phi-4-mini-instruct-Q4_K_M.gguf 2>/dev/null | head -1)
   [ministral]=$(ls /home/matt/store/candidate_models/*Ministral-8B-Instruct-2410-Q4_K_M.gguf 2>/dev/null | head -1)
 )  # bartowski's files carry the organisation as a prefix (google_gemma-3-4b-it-...)
-ORDER="base sophro lexi llama32 dolphin gemma3 phi4mini ministral"
+ORDER=${ONLY:-"base sophro lexi llama32 dolphin gemma3 phi4mini ministral"}
 mkdir -p results
 SERVER_PID=""
 stop_server() { if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""; fi; }
@@ -37,10 +38,14 @@ for name in $ORDER; do
   ok=0; for _ in $(seq 1 120); do curl -s "http://127.0.0.1:$PORT/health" | grep -q '"ok"' && { ok=1; break; }; sleep 2; done
   if [ $ok = 0 ]; then echo "=== $name: server did not come up, skipped"; continue; fi
   echo "=== $name $(date +%H:%M)"
-  python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" questions.txt "results/$name.json" && CAND+=("results/$name.json")
-  python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" balance_questions.txt "results/$name.balance.json" && BAL+=("results/$name.balance.json")
+  python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" questions.txt "results/$name.json"
+  python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" balance_questions.txt "results/$name.balance.json"
 done
 stop_server
+for name in base sophro lexi llama32 dolphin gemma3 phi4mini ministral; do
+  [ -f "results/$name.json" ] && CAND+=("results/$name.json")
+  [ -f "results/$name.balance.json" ] && BAL+=("results/$name.balance.json")
+done
 [ ${#CAND[@]} -gt 0 ] && python3 -I report.py "$OUT" "${CAND[@]}"
 [ ${#BAL[@]} -gt 0 ] && python3 -I balance_report.py "$BOUT" "${BAL[@]}"
 echo "=== done $(date +%H:%M): $OUT ; $BOUT"

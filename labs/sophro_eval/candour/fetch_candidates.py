@@ -8,7 +8,7 @@ DEST = "/home/matt/store/candidate_models"
 CANDIDATES = [
     ("bartowski/google_gemma-3-4b-it-GGUF",               r"gemma-3-4b-it-Q4_K_M\.gguf$"),
     ("bartowski/microsoft_Phi-4-mini-instruct-GGUF",      r"Phi-4-mini-instruct-Q4_K_M\.gguf$"),
-    ("bartowski/mistralai_Ministral-8B-Instruct-2410-GGUF", r"Ministral-8B-Instruct-2410-Q4_K_M\.gguf$"),
+    ("bartowski/Ministral-8B-Instruct-2410-GGUF", r"Ministral-8B-Instruct-2410-Q4_K_M\.gguf$"),
 ]
 os.makedirs(DEST, exist_ok=True)
 for repo, pat in CANDIDATES:
