@@ -2,6 +2,20 @@
 //! into a GitHub issue. Built entirely on the device from the running app's
 //! own state; nothing is sent anywhere by this code.
 
+/// The version line shown at the top of About: "0.9.7-beta2 (build e63cda1)".
+/// A tester asked which version he had and the app said it nowhere (2026-12-05).
+#[tauri::command]
+pub fn app_version(app: tauri::AppHandle) -> String {
+    version_line(&app.package_info().version.to_string())
+}
+
+fn version_line(version: &str) -> String {
+    match option_env!("ZYNKBOT_GIT_HASH") {
+        Some(git) if git != "unknown" => format!("{version} (build {git})"),
+        _ => version.to_string(),
+    }
+}
+
 /// `description` is the user's own words; `device` is a platform string the
 /// page supplies (Android model from the Kotlin bridge, or the browser's
 /// platform on desktop); `backend` is the model selection in use; `thread`

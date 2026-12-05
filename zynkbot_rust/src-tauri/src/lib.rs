@@ -2005,6 +2005,7 @@ pub fn run() {
             commands::backup::get_backup_key_status,
             commands::backup::acknowledge_backup_key,
             commands::report::build_problem_report,
+            commands::report::app_version,
             commands::memory_report::get_memory_report,
             commands::memory_report::enrich_memory_backlog,
             commands::memory_report::list_requested_memory_ids,

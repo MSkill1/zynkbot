@@ -138,3 +138,11 @@
 .about-footer p {
   margin: 0;
 }
+
+/* The version line at the top of About (2026-12-05). */
+.about-version {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+  user-select: text;
+}

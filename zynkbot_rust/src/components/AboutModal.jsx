@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import "../styles/AboutModal.css";
 import ControlsPage from "./ControlsPage";
@@ -12,11 +13,18 @@ async function openInBrowser(e, url) {
 }
 
 export default function AboutModal({ isOpen, onClose }) {
+  // Which version this is, so a tester can say (2026-12-05: the app showed it nowhere).
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    if (!isOpen) return;
+    invoke("app_version").then(setVersion).catch(() => {});
+  }, [isOpen]);
   if (!isOpen) return null;
 
   return (
     <ControlsPage icon="ℹ️" title="About" accent="#ffb86c" closeLabel="Close" zIndex={2000} onClose={onClose}>
       {/* The shared page shell (ui-redo, 2026-11-18). */}
+        {version && <p className="about-version">Zynkbot version {version}</p>}
         <div className="about-section">
           <h3>Privacy-First AI Assistant</h3>
 
