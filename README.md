@@ -583,6 +583,7 @@ Copyright (c) 2024-2026 Matthew Skillman / ContainAI
 - **[Prompt Construction Pipeline](docs/architecture_and_development/PROMPT_CONSTRUCTION_PIPELINE.md)** - How prompts are assembled
 - **[Database Schema](docs/architecture_and_development/DATABASE_SCHEMA.md)** - Database structure
 - **[Models](docs/MODELS.md)** - Model information and management
+- **[Model Bias](docs/MODEL_BIAS.md)** - What we measured about the leanings of the models Zynkbot can run, including the one it ships, and what we do about it
 
 ---
 

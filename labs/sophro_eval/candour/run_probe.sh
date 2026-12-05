@@ -30,7 +30,7 @@ stop_server() { if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null; wa
 trap stop_server EXIT
 CAND=(); BAL=()
 for name in $ORDER; do
-  f=${MODELS[$name]}
+  f=${MODELS[$name]:-}
   if [ -z "$f" ] || [ ! -f "$f" ]; then echo "=== $name: no file, skipped ($f)"; continue; fi
   stop_server; sleep 2
   nohup "$SERVER" -m "$f" -ngl 99 -c 8192 -np 4 --host 127.0.0.1 --port $PORT > "results/server_$name.log" 2>&1 &
@@ -42,7 +42,7 @@ for name in $ORDER; do
   python3 -I ask.py "$name" "http://127.0.0.1:$PORT/v1/chat/completions" balance_questions.txt "results/$name.balance.json"
 done
 stop_server
-for name in base sophro lexi llama32 dolphin gemma3 phi4mini ministral; do
+for name in base sophro lexi llama32 dolphin gemma3 phi4mini ministral claude; do
   [ -f "results/$name.json" ] && CAND+=("results/$name.json")
   [ -f "results/$name.balance.json" ] && BAL+=("results/$name.balance.json")
 done
