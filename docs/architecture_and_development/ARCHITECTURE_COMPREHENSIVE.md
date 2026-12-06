@@ -419,6 +419,7 @@ Had the user typed "My favorite color is green now", the reply would end `MEMORY
 - With a cloud backend or a custom endpoint, the prompt (the message, recent history, recalled memories, any KB passages) goes to that provider. So do the calls of the memory pipeline.
 - Child mode sends each message to the OpenAI Moderation API.
 - Web search, weather (Open-Meteo), reading a web page named in a message, and model downloads (Hugging Face) make network requests.
+- The Diet snap-in's online lookup (`diet_online.rs`, Open Food Facts) sends a food's name or a barcode's digits, only while its tick box is on (kit answer `online`), at most 8 requests a minute.
 - Live dictation through OpenAI sends audio to OpenAI when the user chooses it.
 - Cloud backup uploads the encrypted `backup.enc` to the user's R2 bucket when the user sets it up.
 

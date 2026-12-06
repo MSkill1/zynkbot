@@ -38,6 +38,11 @@ const ROWS = [
  *   "Net carbs" with the sum under it, and fiber has a line of its own either way.
  * - Numbers typed for an entry, or a food picked by hand, are kept for the next time that
  *   food is logged; "Forget my numbers for this food" goes back to the table.
+ * - "Look up packaged foods online" (Matt, 2026-12-06) is the one thing here that can send
+ *   anything off the device, so it is a tick box with what it sends said under it, off
+ *   until ticked. On, a food the table has no sure answer for is looked up at Open Food
+ *   Facts when it is logged, and an entry has "Look up online" (a name or a barcode's
+ *   digits). A product picked is kept for that food, so the next log asks nobody.
  * - Without the Kitchen kit one line recommends it; nothing here needs it.
  *
  * Props: kit (from list_kits), userId, kitchenOn, onClose, onChanged, notify.
@@ -50,6 +55,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const [open, setOpen] = useState(null);          // id of the entry being changed
   const [edit, setEdit] = useState({});
   const [alts, setAlts] = useState(null);
+  const [look, setLook] = useState(null);          // the online lookup of the open entry: { text, busy, found, error }
   const [goalsOpen, setGoalsOpen] = useState(false);
   const [answers, setAnswers] = useState(kit.answers || {});
   useEffect(() => { setAnswers(kit.answers || {}); }, [kit.answers]);
@@ -77,7 +83,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   };
   const openEntry = (e) => {
     if (open === e.id) { setOpen(null); return; }
-    setOpen(e.id); setAlts(null);
+    setOpen(e.id); setAlts(null); setLook(null);
     setEdit({ amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(carbsOf(e.numbers)), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
   };
   const change = async (e, c) => {
@@ -107,6 +113,18 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const forgetOwn = async (e) => {
     try { await invoke('diet_forget_own', { userId, food: e.food }); notify?.(`The food table decides for ${e.food} again, from the next time you log it.`); setOpen(null); }
     catch (err) { notify?.(`Could not forget the numbers for ${e.food}: ${err}`); }
+  };
+  // One request for each press of Search, never as the person types (the service asks for that).
+  const lookUp = async () => {
+    const t = (look?.text || '').trim();
+    if (!t || look?.busy) return;
+    setLook({ ...look, busy: true, error: null });
+    try { const found = await invoke('diet_online_search', { text: t }); setLook((l) => (l ? { ...l, busy: false, found } : l)); }
+    catch (err) { setLook((l) => (l ? { ...l, busy: false, found: null, error: String(err) } : l)); }
+  };
+  const pickProduct = async (e, product) => {
+    try { await invoke('diet_online_apply', { memoryId: e.id, product }); setOpen(null); await load(); }
+    catch (err) { notify?.(`Could not use that product: ${err}`); }
   };
   const showAlts = async (e) => { try { setAlts(await invoke('diet_alternatives', { food: e.food })); } catch (_) { setAlts([]); } };
   const saveGoals = async (next) => {
@@ -170,9 +188,10 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
           </span>
         </button>
         {e.source === 'guess' && <div style={{ ...small, color: '#ffb86c' }}>Check this: counted as "{e.matched}"</div>}
+        {e.source === 'online' && <div style={{ ...small, color: '#ffb86c' }}>Check against the package: {e.matched}{e.grams ? `, ${whole(e.grams)} g` : ''}</div>}
         {open === e.id && (
           <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '6px' }}>
-            {e.matched && e.source !== 'guess' && <div style={small}>Counted as: {e.matched}{e.grams ? `, ${whole(e.grams)} g` : ''}</div>}
+            {e.matched && e.source !== 'guess' && e.source !== 'online' && <div style={small}>Counted as: {e.matched}{e.grams ? `, ${whole(e.grams)} g` : ''}</div>}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px', alignItems: 'flex-end' }}>
               <label style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>How much
                 <input type="text" value={edit.amount ?? ''} onChange={(ev) => setEdit({ ...edit, amount: ev.target.value })} style={{ ...field, width: '110px' }} placeholder="2, 6 oz, 1 cup" />
@@ -186,13 +205,35 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', alignItems: 'center', marginTop: '10px' }}>
               <button type="button" style={btn} onClick={() => saveEntry(e)}>Save</button>
               <button type="button" style={linkBtn} onClick={() => showAlts(e)}>Not the right food?</button>
+              {goals.online && <button type="button" style={linkBtn} onClick={() => setLook({ text: e.food, busy: false, found: null, error: null })}>Look up online</button>}
               <button type="button" style={{ ...linkBtn, color: '#ff5555', marginLeft: 'auto' }} onClick={() => remove(e)}>Remove from the log</button>
             </div>
             <div style={{ ...small, marginTop: '8px' }}>
-              {String(e.matched || '').startsWith('your numbers')
+              {e.source === 'online'
+                ? <>This product is kept for {e.food}: the next time you log it, nobody is asked. <button type="button" style={linkBtn} onClick={() => forgetOwn(e)}>Forget it for this food</button></>
+                : String(e.matched || '').startsWith('your numbers')
                 ? <>These are your numbers for {e.food}, used each time you log it. <button type="button" style={linkBtn} onClick={() => forgetOwn(e)}>Forget my numbers for this food</button></>
                 : <>Numbers you type here, or another food you pick, are kept for the next time you log {e.food}.</>}
             </div>
+            {look && (
+              <div style={{ marginTop: '10px' }}>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input type="text" value={look.text} aria-label="Name or barcode number to look up" placeholder="Name and brand, or the number under the barcode"
+                    onChange={(ev) => setLook({ ...look, text: ev.target.value })} onKeyDown={(ev) => { if (ev.key === 'Enter') lookUp(); }} style={{ ...field, flex: 1, minWidth: 0 }} />
+                  <button type="button" style={btn} disabled={look.busy} onClick={lookUp}>{look.busy ? 'Looking…' : 'Search'}</button>
+                </div>
+                <div style={{ ...small, marginTop: '4px' }}>Search sends this text to Open Food Facts, and nothing else.</div>
+                {look.error && <div style={{ ...small, color: '#ffb86c', marginTop: '4px' }}>{look.error}</div>}
+                {look.found && look.found.length === 0 && <div style={{ ...small, marginTop: '4px' }}>Nothing found. Try the brand with the name, or the number under the barcode.</div>}
+                {(look.found || []).map((p) => (
+                  <button key={p.code || p.name} type="button" onClick={() => pickProduct(e, p)}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '6px 10px', marginTop: '4px', fontSize: '0.85rem', cursor: 'pointer' }}>
+                    {p.name}{p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? ` · ${p.brand}` : ''}
+                    <span style={{ ...small, display: 'block' }}>{p.serving ? `Serving ${p.serving} · ` : ''}{whole(p.per100.kcal)} kcal and {one(p.per100.carbs)} g carbs in 100 g</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {alts && (
               <div style={{ marginTop: '8px' }}>
                 {alts.length === 0 && <div style={small}>Nothing else in the food table matches. Type the numbers from the package above.</div>}
@@ -299,6 +340,20 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
           <button type="button" style={btn} onClick={() => { saveGoals(answers); setGoalsOpen(false); }}>Save goals</button>
         </div>
       )}
+
+      <div style={sec}>Packaged foods</div>
+      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', cursor: 'pointer' }}>
+        <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={!!goals.online} onChange={(ev) => saveGoals({ ...answers, online: ev.target.checked ? 'yes' : 'no' })} />
+        Look up packaged foods online
+      </label>
+      <div style={{ ...small, marginTop: '6px' }}>
+        Off, the food log sends nothing off this device. On, a food the table inside the app does not know, a brand for example, is looked up
+        at Open Food Facts, a free public database kept by a non-profit. A lookup sends the food's name or its barcode number and, as every
+        internet request does, your internet address. It sends nothing else: no account, no name, nothing else from your log. Nothing is sent
+        at any other time. If you would rather they not see your internet address, turn on a VPN first. Volunteers type those numbers in and
+        some are wrong, so check a looked-up food against the package.
+      </div>
+      {goals.online && <div style={{ ...small, marginTop: '4px' }}>Packaged food numbers come from Open Food Facts, under the Open Database License.</div>}
 
       {!kitchenOn && <div style={{ ...small, marginTop: '18px', borderTop: '1px solid #2b2d3a', paddingTop: '10px' }}>Better together: with the Kitchen kit on, "What can I make tonight?" suggests dinners that fit what is left of your day.</div>}
     </ControlsPage>

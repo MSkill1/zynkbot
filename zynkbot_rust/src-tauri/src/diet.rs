@@ -87,6 +87,12 @@ fn singular(w: &str) -> String {
     w.to_string()
 }
 
+/// A food's words as the lookups compare them (plurals and filler words aside).
+pub fn food_tokens(s: &str) -> Vec<String> { toks(s) }
+
+/// The grams an amount says outright ("6 oz", "200 g"); None for a count or a cup.
+pub fn weight_of(a: &Amount) -> Option<f32> { weight_unit(&a.unit).map(|g| a.qty * g) }
+
 fn toks(s: &str) -> Vec<String> {
     s.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '%')).filter(|w| !w.is_empty() && !STOP.contains(w)).map(singular).collect()
 }
@@ -271,7 +277,7 @@ fn grams_of(food: &Food, amount: &Amount, one: Option<f32>) -> f32 {
 
 // ── lookup ───────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
 pub struct Numbers { pub kcal: f32, pub protein: f32, pub fat: f32, pub carbs: f32, pub fiber: f32 }
 
 impl Numbers {
@@ -288,7 +294,7 @@ impl Numbers {
     }
     /// Carbohydrate less fiber, never below zero: what a keto or low-carb count means by "carbs".
     pub fn net_carbs(&self) -> f32 { (self.carbs - self.fiber).max(0.0) }
-    fn times(&self, k: f32) -> Self { Numbers { kcal: self.kcal * k, protein: self.protein * k, fat: self.fat * k, carbs: self.carbs * k, fiber: self.fiber * k } }
+    pub fn times(&self, k: f32) -> Self { Numbers { kcal: self.kcal * k, protein: self.protein * k, fat: self.fat * k, carbs: self.carbs * k, fiber: self.fiber * k } }
     pub fn add(&mut self, o: &Numbers) { self.kcal += o.kcal; self.protein += o.protein; self.fat += o.fat; self.carbs += o.carbs; self.fiber += o.fiber; }
 }
 
@@ -545,6 +551,7 @@ pub struct Entry {
     /// What the numbers are of: USDA's row name, "your numbers", or "" when none were found.
     pub matched: String,
     pub fdc_id: Option<u32>,
+    /// "online": a product from Open Food Facts, worth a look against the package;
     /// "table": a common name; "guess": word overlap, worth a look; "stated": the person's
     /// own numbers; "none": nothing found, numbers wanted.
     pub source: String,
@@ -617,7 +624,18 @@ pub async fn log(pool: &SqlitePool, user_id: &str, food: &str, amount: &str, mea
 
 async fn log_one(pool: &SqlitePool, user_id: &str, food: &str, amount: &str, meal: &str, day: &str, stated: Option<Numbers>) -> Result<Entry, String> {
     let own = own_foods(pool, user_id).await;
-    let mut e = build_entry_with(food, amount, meal, day, stated, chrono::Local::now().naive_local(), &own);
+    let mut e = build_entry_with(food, amount, meal, day, stated.clone(), chrono::Local::now().naive_local(), &own);
+    // A food the table has no sure answer for, with the tick box on: ask Open Food Facts once
+    // and keep what it says. Off, unreachable or nothing fitting: the entry stays as it is.
+    let kept = own.iter().any(|o| o.key == food_key(&e.food));
+    if stated.is_none() && !kept && crate::diet_online::wanted_for(&e) && online_allowed(&crate::kits::answers(pool, "diet").await) {
+        if let Ok(found) = crate::diet_online::search(&e.food, 12).await {
+            if let Some(p) = crate::diet_online::best(&e.food, &found) {
+                crate::diet_online::put_on(&mut e, p);
+                let _ = remember_product(pool, user_id, &e.food, p).await;
+            }
+        }
+    }
     let id = crate::memory::insert_memory(pool, Some(&e.food), &entry_text(&e), Some("kit"), None, None, None, None,
         Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
     crate::kits::write_tags(pool, id, &entry_tags(&e)).await?;
@@ -670,11 +688,21 @@ pub struct OwnFood {
     /// The weight of that amount, when the table knew it; 0 otherwise.
     pub grams: f32,
     pub numbers: Numbers,
+    /// For a product looked up online: what it is ("Open Food Facts: Hormel Chili with
+    /// Beans"); the numbers are then per 100 g. Empty for the person's own numbers.
+    pub label: String,
+    /// What one serving of that product weighs; 0 when not known.
+    pub serving_g: f32,
 }
 
 impl OwnFood {
     /// Put the correction on a new entry. `found` is what the table made of the food and amount.
     fn apply(&self, e: &mut Entry, found: Option<&Found>) {
+        if !self.label.is_empty() && self.grams > 0.0 {
+            let g = crate::diet_online::grams_for(self.serving_g, &e.amount);
+            e.grams = g; e.numbers = self.numbers.times(g / self.grams); e.fdc_id = None; e.matched = self.label.clone(); e.source = "online".into();
+            return;
+        }
         if let Some(fdc) = self.fdc_id {
             if let Some(f) = numbers_for(fdc, &e.food, &e.amount) { e.fdc_id = Some(fdc); e.matched = f.matched; e.grams = f.grams; e.numbers = f.numbers; e.source = "table".into(); }
             return;
@@ -704,8 +732,39 @@ pub async fn own_foods(pool: &SqlitePool, user_id: &str) -> Vec<OwnFood> {
         let n = |p: &str| v(p).parse::<f32>().unwrap_or(0.0);
         let food = title.unwrap_or_default();
         OwnFood { id, key: food_key(&food), food, fdc_id: v("fdc:").parse().ok(), amount: v("amt:").to_string(), grams: n("g:"),
-            numbers: Numbers { kcal: n("kcal:"), protein: n("p:"), fat: n("f:"), carbs: n("c:"), fiber: n("fb:") } }
+            numbers: Numbers { kcal: n("kcal:"), protein: n("p:"), fat: n("f:"), carbs: n("c:"), fiber: n("fb:") },
+            label: v("as:").to_string(), serving_g: n("srv:") }
     }).collect()
+}
+
+/// Keep a product looked up online as this food, in place of anything kept for it before:
+/// the next time the food is logged nobody is asked.
+pub async fn remember_product(pool: &SqlitePool, user_id: &str, food: &str, p: &crate::diet_online::Product) -> Result<(), String> {
+    if food_key(food).is_empty() { return Ok(()); }
+    forget_own(pool, user_id, food).await?;
+    let n = &p.per100;
+    let mut tags = vec![TAG.to_string(), OWN_TAG.to_string(), format!("as:{}", p.label()), "g:100".to_string(), format!("srv:{}", round1(p.serving_g)),
+        format!("kcal:{}", round1(n.kcal)), format!("p:{}", round1(n.protein)), format!("f:{}", round1(n.fat)), format!("c:{}", round1(n.carbs)), format!("fb:{}", round1(n.fiber))];
+    if !p.code.is_empty() { tags.push(format!("off:{}", p.code)); }
+    let text = format!("Food log: \"{}\" is counted as {}{}.", food.trim(), p.label(), if p.serving.is_empty() { String::new() } else { format!(", serving {}", p.serving) });
+    let id = crate::memory::insert_memory(pool, Some(food.trim()), &text, Some("kit"), None, None, None, None,
+        Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
+    crate::kits::write_tags(pool, id, &tags).await
+}
+
+/// Whether the person ticked "Look up packaged foods online" in the snap-in.
+pub fn online_allowed(answers: &serde_json::Map<String, serde_json::Value>) -> bool {
+    matches!(answers.get("online").and_then(|v| v.as_str()).map(|s| s.trim().to_lowercase()).as_deref(), Some("yes" | "on" | "true" | "1"))
+}
+
+/// Give an entry in the log the numbers of a product picked by hand, and keep the product for the food.
+pub async fn apply_product(pool: &SqlitePool, id: i32, p: &crate::diet_online::Product) -> Result<Entry, String> {
+    let mut e = entry(pool, id).await?;
+    crate::diet_online::put_on(&mut e, p);
+    save(pool, &e).await?;
+    let user: Option<String> = sqlx::query_scalar("SELECT user_id FROM memories WHERE id = ?").bind(id).fetch_optional(pool).await.ok().flatten();
+    if let Some(u) = user { remember_product(pool, &u, &e.food, p).await?; }
+    Ok(e)
 }
 
 /// Keep a correction, in place of any kept before for the same food.
@@ -761,6 +820,11 @@ pub async fn update(pool: &SqlitePool, id: i32, ch: Change) -> Result<Entry, Str
             e.fdc_id = Some(fdc); e.matched = f.matched; e.grams = f.grams; e.numbers = f.numbers;
             if picked || e.source != "guess" { e.source = "table".into(); }
         }
+    } else if amount_changed && e.source == "online" {
+        // A product looked up online: the new amount in servings or by weight, from what was kept of it.
+        let user: Option<String> = sqlx::query_scalar("SELECT user_id FROM memories WHERE id = ?").bind(id).fetch_optional(pool).await.ok().flatten();
+        let own = match &user { Some(u) => own_foods(pool, u).await, None => vec![] };
+        if let Some(o) = own.iter().find(|o| o.key == food_key(&e.food) && !o.label.is_empty()) { o.apply(&mut e, None); }
     } else if amount_changed {
         // Numbers of the person's own: the weight is the new amount's when the table knows it.
         e.grams = lookup(&e.food, &e.amount).map_or(0.0, |f| f.grams);
@@ -876,7 +940,9 @@ pub async fn remove_by_name(pool: &SqlitePool, user_id: &str, food: &str, day: &
 pub struct Goals { pub kcal: Option<f32>, pub carbs: Option<f32>, pub protein: Option<f32>, pub fat: Option<f32>, pub way: String,
     /// Carbs are counted net of fiber (Matt, 2026-12-06): on by itself for a keto or low-carb
     /// way of eating, and whatever the person ticked in the goals otherwise.
-    pub net: bool }
+    pub net: bool,
+    /// "Look up packaged foods online" is ticked (diet_online.rs). Off unless the person turned it on.
+    pub online: bool }
 
 /// A way of eating that counts net carbs unless the person says otherwise.
 fn counts_net(way: &str) -> bool {
@@ -903,7 +969,7 @@ pub fn goals_from(answers: &serde_json::Map<String, serde_json::Value>) -> Goals
         Some("no") | Some("off") | Some("false") | Some("0") => false,
         _ => counts_net(&way),
     };
-    Goals { kcal: n("kcal"), carbs: n("carbs"), protein: n("protein"), fat: n("fat"), way, net }
+    Goals { kcal: n("kcal"), carbs: n("carbs"), protein: n("protein"), fat: n("fat"), way, net, online: online_allowed(answers) }
 }
 
 pub fn total(entries: &[Entry]) -> Numbers { let mut t = Numbers::zero(); for e in entries { t.add(&e.numbers); } t }
@@ -945,6 +1011,9 @@ pub fn logged_note(logged: &[Entry], day_total: &Numbers, goals: &Goals, today: 
     let unsure: Vec<&str> = logged.iter().filter(|e| e.source == "guess").map(|e| e.food.as_str()).collect();
     let none: Vec<&str> = logged.iter().filter(|e| e.source == "none").map(|e| e.food.as_str()).collect();
     if !unsure.is_empty() { s.push_str(&format!(" I was not sure which food \"{}\" is in the table; check it in the food log.", unsure.join("\", \""))); }
+    for e in logged.iter().filter(|e| e.source == "online") {
+        s.push_str(&format!(" \"{}\" was looked up online and counted as {}; check it against the package.", e.food, e.matched.trim_start_matches(crate::diet_online::SOURCE).trim_start_matches(':').trim()));
+    }
     if !none.is_empty() { s.push_str(&format!(" Add the numbers for \"{}\" in the food log.", none.join("\", \""))); }
     let day = &logged[0].day;
     if logged.iter().all(|e| &e.day == day) {
@@ -1168,7 +1237,7 @@ mod tests {
         for (k, v) in [("diet", "keto"), ("kcal", "about 2,500 a day"), ("carbs", "25 g"), ("protein", ""), ("fat", "")] { answers.insert(k.into(), serde_json::json!(v)); }
         let g = goals_from(&answers);
         // Keto counts net carbs by itself; the tick box in the goals says otherwise either way.
-        assert_eq!(g, Goals { kcal: Some(2500.0), carbs: Some(25.0), protein: None, fat: None, way: "keto".into(), net: true });
+        assert_eq!(g, Goals { kcal: Some(2500.0), carbs: Some(25.0), protein: None, fat: None, way: "keto".into(), net: true, online: false });
         let with = |way: &str, net: Option<&str>| { let mut a = serde_json::Map::new(); a.insert("diet".into(), serde_json::json!(way)); if let Some(n) = net { a.insert("net".into(), serde_json::json!(n)); } goals_from(&a).net };
         assert!(with("Low-carb", None) && !with("high-protein", None) && !with("", None) && !with("keto", Some("no")) && with("none", Some("yes")));
         let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap().and_hms_opt(8, 30, 0).unwrap();
@@ -1203,6 +1272,37 @@ mod tests {
             sqlx::raw_sql(&m.sql).execute(&pool).await.unwrap_or_else(|e| panic!("migration {} failed: {}", m.version, e));
         }
         pool
+    }
+
+    #[tokio::test]
+    async fn a_product_picked_from_a_lookup_is_kept_for_the_food() {
+        let pool = pool().await;
+        let day = today().format("%Y-%m-%d").to_string();
+        // Off unless ticked; with it off the log asks nobody (this test would hang on a network call).
+        assert!(!online_allowed(&crate::kits::answers(&pool, "diet").await));
+        let first = log(&pool, "u", "hormel chili", "", "lunch", "today", None).await.unwrap().remove(0);
+        assert!(crate::diet_online::wanted_for(&first), "{:?}", first);
+        let p = crate::diet_online::Product { code: "0037600223188".into(), name: "Hormel Chili with Beans".into(), brand: "Hormel".into(), serving: "1 serving (247 g)".into(), serving_g: 247.0,
+            per100: Numbers { kcal: 109.31, protein: 6.07, fat: 4.05, carbs: 12.55, fiber: 2.83 } };
+        let e = apply_product(&pool, first.id, &p).await.unwrap();
+        assert_eq!((e.source.as_str(), e.matched.as_str(), e.grams, e.numbers.kcal, e.numbers.fiber), ("online", "Open Food Facts: Hormel Chili with Beans", 247.0, 270.0, 7.0));
+        // The next time, by the serving and by weight, with nobody asked; the kept row is no log entry.
+        let two = log(&pool, "u", "Hormel chili", "2", "dinner", "today", None).await.unwrap().remove(0);
+        assert_eq!((two.source.as_str(), two.grams, two.numbers.kcal, two.matched.as_str()), ("online", 494.0, 540.0, "Open Food Facts: Hormel Chili with Beans"));
+        let oz = log(&pool, "u", "hormel chili", "6 oz", "dinner", "today", None).await.unwrap().remove(0);
+        assert_eq!(oz.numbers.kcal, 186.0);
+        assert_eq!(entries(&pool, "u", &day, &day).await.len(), 3);
+        // Another amount on the entry is worked out from the product again.
+        let half = update(&pool, e.id, Change { amount: Some("half".into()), ..Default::default() }).await.unwrap();
+        assert_eq!((half.grams, half.numbers.kcal, half.source.as_str()), (123.5, 135.0, "online"));
+        let note = logged_note(&[two.clone()], &total(&[two]), &goals_from(&serde_json::Map::new()), &day).unwrap();
+        assert!(note.contains("\"Hormel chili\" was looked up online and counted as Hormel Chili with Beans; check it against the package."), "{}", note);
+        // Numbers typed by hand take the product's place; forgetting goes back to the table.
+        update(&pool, e.id, Change { kcal: Some(300.0), ..Default::default() }).await.unwrap();
+        assert!(own_foods(&pool, "u").await.iter().all(|o| o.label.is_empty()));
+        assert!(forget_own(&pool, "u", "hormel chili").await.unwrap());
+        let mut on = serde_json::Map::new(); on.insert("online".into(), "yes".into());
+        assert!(online_allowed(&on) && goals_from(&on).online && !goals_from(&serde_json::Map::new()).online);
     }
 
     #[tokio::test]

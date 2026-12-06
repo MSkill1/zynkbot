@@ -8,7 +8,7 @@ import { localDay } from './GroceryListModal';
 // The Tauri bridge as the window sees it: a small food log in memory.
 const store = { entries: [], answers: {}, calls: [] };
 const numbers = (kcal, carbs, protein = 0, fat = 0, fiber = 0) => ({ kcal, carbs, protein, fat, fiber });
-const goalsOf = (a) => ({ kcal: parseFloat(a.kcal) || null, carbs: parseFloat(a.carbs) || null, protein: parseFloat(a.protein) || null, fat: parseFloat(a.fat) || null, way: a.diet || '', net: a.net ? a.net === 'yes' : /keto|low carb/i.test(a.diet || '') });
+const goalsOf = (a) => ({ kcal: parseFloat(a.kcal) || null, carbs: parseFloat(a.carbs) || null, protein: parseFloat(a.protein) || null, fat: parseFloat(a.fat) || null, way: a.diet || '', online: a.online === 'yes', net: a.net ? a.net === 'yes' : /keto|low carb/i.test(a.diet || '') });
 const totalOf = (es) => es.reduce((t, e) => ({ kcal: t.kcal + e.numbers.kcal, carbs: t.carbs + e.numbers.carbs, protein: t.protein + e.numbers.protein, fat: t.fat + e.numbers.fat, fiber: t.fiber + e.numbers.fiber }), numbers(0, 0));
 const mockInvoke = jest.fn();
 const bridge = async (cmd, args) => {
@@ -25,6 +25,8 @@ const bridge = async (cmd, args) => {
   }
   if (cmd === 'diet_update') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, amount: args.change.amount ?? e.amount, source: args.change.kcal != null ? 'stated' : 'table', numbers: args.change.kcal != null ? numbers(args.change.kcal, args.change.carbs, args.change.protein, args.change.fat) : e.numbers } : e)); return null; }
   if (cmd === 'diet_forget_own') return true;
+  if (cmd === 'diet_online_search') return args.text === 'nothing' ? [] : [{ code: '0037600223188', name: 'Hormel Chili with Beans', brand: 'Hormel', serving: '1 serving (247 g)', serving_g: 247, per100: numbers(109.3, 12.6, 6.1, 4, 2.8) }];
+  if (cmd === 'diet_online_apply') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, source: 'online', matched: `Open Food Facts: ${args.product.name}`, grams: 247, numbers: numbers(270, 31, 15, 10, 7) } : e)); return null; }
   if (cmd === 'diet_delete') { store.entries = store.entries.filter((e) => e.id !== args.memoryId); return null; }
   if (cmd === 'diet_alternatives') return [[1, 'Mushrooms, white, raw'], [2, 'Mushrooms, morel, raw']];
   if (cmd === 'set_kit_enabled') { store.answers = args.answers; return null; }
@@ -166,4 +168,30 @@ test('the arrows move through the days and a day of the week strip opens it', as
   await screen.findByText(/Nothing logged for today/);
   fireEvent.click(screen.getByLabelText(/^Yesterday: 620 kcal/));
   await screen.findByText('8 oz ribeye');
+});
+
+test('online lookup is off until ticked, says what it sends, and a product picked is put on the entry', async () => {
+  store.entries = [entry({ id: 7, food: 'hormel chili', amount: '', meal: 'lunch', source: 'none', matched: '', fdc_id: null, numbers: numbers(0, 0) })];
+  render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+  fireEvent.click(await screen.findByText('hormel chili'));
+  const box = screen.getByRole('checkbox', { name: 'Look up packaged foods online' });
+  expect(box).not.toBeChecked();
+  expect(screen.getByText(/Off, the food log sends nothing off this device/)).toBeInTheDocument();
+  expect(screen.getByText(/A lookup sends the food's name or its barcode number and, as every\s+internet request does, your internet address/)).toBeInTheDocument();
+  expect(screen.getByText(/turn on a VPN first/)).toBeInTheDocument();
+  expect(screen.queryByText('Look up online')).not.toBeInTheDocument();          // no way to send anything while it is off
+  expect(store.calls.some(([c]) => c.startsWith('diet_online'))).toBe(false);
+
+  fireEvent.click(box);
+  await waitFor(() => expect(store.answers.online).toBe('yes'));
+  await screen.findByText(/Packaged food numbers come from Open Food Facts, under the Open Database License/);
+  fireEvent.click(await screen.findByText('Look up online'));
+  expect(screen.getByLabelText('Name or barcode number to look up')).toHaveValue('hormel chili');
+  expect(store.calls.some(([c]) => c === 'diet_online_search')).toBe(false);     // typing or opening sends nothing; Search does
+  fireEvent.click(screen.getByText('Search'));
+  fireEvent.click(await screen.findByText('Hormel Chili with Beans'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_online_apply', { memoryId: 7, product: expect.objectContaining({ code: '0037600223188' }) }));
+  expect(await screen.findByText('Check against the package: Open Food Facts: Hormel Chili with Beans, 247 g')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('hormel chili'));
+  expect(screen.getByText('Forget it for this food')).toBeInTheDocument();
 });

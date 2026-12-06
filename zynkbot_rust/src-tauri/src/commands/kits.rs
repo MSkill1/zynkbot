@@ -207,6 +207,29 @@ pub async fn diet_update(memory_id: i32, change: crate::diet::Change) -> Result<
     r
 }
 
+/// Look a packaged food up by name, or by the digits under its barcode. Only with the tick box on.
+#[tauri::command]
+pub async fn diet_online_search(text: String) -> Result<Vec<crate::diet_online::Product>, String> {
+    let pool = pool().await?;
+    let allowed = crate::diet::online_allowed(&crate::kits::answers(&pool, "diet").await);
+    pool.close().await;
+    // The box is the permission: without it nothing leaves the device, whatever asked.
+    if !allowed { return Err("Online lookup is off. Tick \"Look up packaged foods online\" in the Food log first.".into()); }
+    match crate::diet_online::barcode_in(&text) {
+        Some(code) => Ok(crate::diet_online::by_barcode(&code).await?.into_iter().collect()),
+        None => crate::diet_online::search(&text, 6).await,
+    }
+}
+
+/// Give an entry the numbers of the product the person picked from a lookup.
+#[tauri::command]
+pub async fn diet_online_apply(memory_id: i32, product: crate::diet_online::Product) -> Result<crate::diet::Entry, String> {
+    let pool = pool().await?;
+    let r = crate::diet::apply_product(&pool, memory_id, &product).await;
+    pool.close().await;
+    r
+}
+
 /// "Forget my numbers for this food": the next time it is logged, the food table decides again.
 #[tauri::command]
 pub async fn diet_forget_own(user_id: String, food: String) -> Result<bool, String> {
