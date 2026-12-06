@@ -25,6 +25,10 @@ const PANTRY_DAYS = 14;
  *   (something new added by voice shows there checked until "Done shopping" unchecks it).
  * - An item in the Grocery list's cart is still out, so it stays checked until Done shopping.
  * - The lists are laid out in columns (he had fifty rows to scroll).
+ * - "Meals you made" (Matt, 2026-12-06): a dish is typed in once; the top of the window asks
+ *   about the newest one, "Last time: chili. How did it go?", with three answers, then asks
+ *   for anything to change next time. Every dish stays in the section with its answer and
+ *   its note, both of which can be changed there. Zynkbot is told them (meals.rs).
  *
  * Props: kit (from list_kits), userId, onClose, onAsk(text), onChanged, notify.
  */
@@ -48,6 +52,38 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     listen('zynksync-memories-updated', () => loadGrocery()).then((u) => uns.push(u));
     return () => { uns.forEach((u) => u()); };
   }, [loadGrocery]);
+
+  // Meals you made: newest first. `rated` is the dish whose answer was just tapped at the
+  // top, so the question about changes stays up after the answer is in.
+  const [meals, setMeals] = useState(null);
+  const [mealName, setMealName] = useState('');
+  const [rated, setRated] = useState(null);
+  const [notes, setNotes] = useState({});     // dish id -> the note as it is being typed
+  const loadMeals = useCallback(async () => {
+    try { setMeals(await invoke('kitchen_meals', { userId })); } catch (_) { setMeals([]); }
+  }, [userId]);
+  useEffect(() => { loadMeals(); }, [loadMeals]);
+  useEffect(() => {
+    let un = null;
+    listen('zynksync-memories-updated', () => loadMeals()).then((u) => { un = u; });
+    return () => { if (un) un(); };
+  }, [loadMeals]);
+  const meal = async (what, call) => {
+    try { await call(); await loadMeals(); return true; }
+    catch (e) { notify?.(`Could not ${what}: ${e}`); return false; }
+  };
+  const addMeal = async () => {
+    const name = mealName.trim();
+    if (!name) return;
+    if (await meal('add that', () => invoke('kitchen_meal_add', { userId, name }))) setMealName('');
+  };
+  const setVerdict = (m, verdict) => meal('save that', () => invoke('kitchen_meal_set', { memoryId: m.id, verdict, note: null }));
+  const noteOf = (m) => (notes[m.id] !== undefined ? notes[m.id] : (m.note || ''));
+  const saveNote = async (m) => {
+    if (notes[m.id] === undefined || notes[m.id].trim() === (m.note || '')) return;
+    if (await meal('save that', () => invoke('kitchen_meal_set', { memoryId: m.id, verdict: null, note: notes[m.id] }))) setNotes((n) => { const next = { ...n }; delete next[m.id]; return next; });
+  };
+  const asking = (meals || []).find((m) => m.id === rated) || ((meals || [])[0] && !meals[0].verdict ? meals[0] : null);
 
   const save = async (next) => {
     setAnswers(next);
@@ -114,6 +150,14 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const box = { width: '20px', height: '20px', margin: 0, flexShrink: 0 };
   const x = { background: 'none', border: 'none', color: '#6272a4', cursor: 'pointer', fontSize: '0.9rem', padding: '0 2px', marginLeft: 'auto', flexShrink: 0 };
   const linkBtn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', fontSize: '0.8rem', padding: 0, whiteSpace: 'nowrap' };
+  const VERDICTS = [['good', 'Good', '#50fa7b'], ['ok', 'OK', '#f1fa8c'], ['bad', 'Not again', '#ff5555']];
+  const field = { flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem' };
+  const pill = (on, color, big) => ({ background: on ? color : '#44475a', color: on ? '#282a36' : '#f8f8f2', border: 'none', borderRadius: '8px', padding: big ? '10px 16px' : '5px 10px', fontSize: big ? '0.95rem' : '0.8rem', fontWeight: on || big ? 'bold' : 'normal', cursor: 'pointer' });
+  const madeOn = (m) => {
+    const d = new Date(`${m.made}T12:00:00`);
+    const day = Number.isNaN(d.getTime()) ? m.made : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return m.times > 1 ? `${day}, made ${m.times} times` : day;
+  };
   const row = (id, name, checked, onToggle, onDrop) => (
     <div key={id} style={cell}>
       <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', minWidth: 0, flex: 1 }}>
@@ -129,6 +173,31 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
       subtitle={(count ? `${count} things in it` : 'Nothing in it yet') + (outCount ? `, ${outCount} on the Grocery list` : '')}
       introKey="kitchen_window"
       intro={<>This is everything Zynkbot believes is in your kitchen when you ask what you can make. <b>Check a box when you run out of something.</b> It goes on your Grocery list and counts as out. <b>Uncheck it</b> if you have it after all, and it comes off the Grocery list. When you buy it and tap "Done shopping" on the Grocery list, the box unchecks by itself. The ✕ removes an item from your kitchen for good. Something new you add to the Grocery list, by voice or by typing, shows here under "From the Grocery list", checked until it is bought. Things bought there stay in your kitchen for two weeks.</>}>
+      {asking && (
+        <div role="group" aria-label={`About the ${asking.name}`} style={{ background: '#282a36', border: '1px solid #50fa7b', borderRadius: '10px', padding: '12px', marginBottom: '14px' }}>
+          {rated !== asking.id ? (
+            <>
+              <div style={{ fontSize: '0.95rem', marginBottom: '10px' }}><b>Last time: {asking.name}.</b> How did it go?</div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {VERDICTS.map(([v, label, color]) => (
+                  <button key={v} type="button" style={pill(true, color, true)} onClick={async () => { if (await setVerdict(asking, v)) setRated(asking.id); }}>{label}</button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: '0.95rem', marginBottom: '10px' }}><b>{asking.name}.</b> Anything to change next time?</div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <input type="text" value={noteOf(asking)} onChange={(e) => setNotes({ ...notes, [asking.id]: e.target.value })} placeholder="For example: less paprika" aria-label={`What to change next time you make ${asking.name}`}
+                  onKeyDown={async (e) => { if (e.key === 'Enter') { e.preventDefault(); await saveNote(asking); setRated(null); } }} style={field} />
+                <button type="button" style={pill(true, '#50fa7b', true)} onClick={async () => { await saveNote(asking); setRated(null); }}>Save</button>
+                <button type="button" style={linkBtn} onClick={() => { setNotes((n) => { const next = { ...n }; delete next[asking.id]; return next; }); setRated(null); }}>Nothing to change</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>Check to add to your Grocery list.</div>
       <div style={small}>Uncheck if you have it after all. ✕ removes it from your kitchen for good.</div>
 
@@ -179,6 +248,32 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
       <div style={grid}>
         {fromGrocery.map((i) => row(i.id, i.name, i.state === 'needed', () => (i.state === 'needed' ? haveRow(i) : need(i.name)), () => dropRow(i)))}
       </div>
+
+      <div style={sec}>Meals you made</div>
+      <div style={small}>Type a dish after you cook it. Zynkbot asks how it went, and uses your answers the next time you ask what to make.</div>
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
+        <input type="text" value={mealName} onChange={(e) => setMealName(e.target.value)} placeholder="What did you make?" aria-label="What did you make?"
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addMeal(); } }} style={field} />
+        <button type="button" onClick={addMeal} disabled={!mealName.trim()}
+          style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer', opacity: mealName.trim() ? 1 : 0.5 }}>Add</button>
+      </div>
+      {(meals || []).map((m) => (
+        <div key={m.id} data-testid={`meal-${m.id}`} style={{ padding: '10px 2px', borderBottom: '1px solid #2b2d3a' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 'bold', fontSize: '0.92rem', overflowWrap: 'anywhere' }}>{m.name}</span>
+            <span style={small}>{madeOn(m)}</span>
+            <button type="button" style={x} title="Take this dish off the list for good" aria-label={`Forget ${m.name}`} onClick={() => meal('remove that', () => invoke('kitchen_meal_forget', { memoryId: m.id }))}>✕</button>
+          </div>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '6px 0' }}>
+            {VERDICTS.map(([v, label, color]) => (
+              <button key={v} type="button" aria-pressed={m.verdict === v} aria-label={`${m.name}: ${label}`} style={pill(m.verdict === v, color, false)}
+                onClick={() => setVerdict(m, m.verdict === v ? '' : v)}>{label}</button>
+            ))}
+          </div>
+          <input type="text" value={noteOf(m)} onChange={(e) => setNotes({ ...notes, [m.id]: e.target.value })} onBlur={() => saveNote(m)} placeholder="Change next time…" aria-label={`What to change next time you make ${m.name}`}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} style={{ ...field, width: '100%', boxSizing: 'border-box' }} />
+        </div>
+      ))}
 
       <button type="button" onClick={() => { onClose(); onAsk?.(ask); }}
         style={{ width: '100%', marginTop: '18px', padding: '14px', borderRadius: '10px', border: 'none', background: '#50fa7b', color: '#282a36', fontSize: '1rem', fontWeight: 'bold', cursor: 'pointer' }}>

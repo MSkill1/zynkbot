@@ -6,7 +6,7 @@ import KitchenModal from './KitchenModal';
 import { localDay } from './GroceryListModal';
 
 // The Tauri bridge, as the app sees it: set_kit_enabled stores the answers, list_kits reads them back.
-const store = { answers: {}, grocery: [] };
+const store = { answers: {}, grocery: [], meals: [] };
 // react-scripts resets mocks before each test, so the bridge is given its behaviour in beforeEach.
 const mockInvoke = jest.fn();
 const bridge = async (cmd, args) => {
@@ -21,10 +21,17 @@ const bridge = async (cmd, args) => {
   if (cmd === 'kit_forget_item') { store.grocery = store.grocery.filter((i) => i.id !== args.memoryId); return null; }
   if (cmd === 'kit_remove_item') { store.grocery = store.grocery.map((i) => (i.id === args.memoryId ? { ...i, state: 'removed' } : i)); return null; }
   if (cmd === 'kit_set_item_state') { store.grocery = store.grocery.map((i) => (i.id === args.memoryId ? { ...i, state: args.state, last_bought: localDay(), bought_count: (i.bought_count || 0) + (args.state === 'bought' ? 1 : 0) } : i)); return null; }
+  if (cmd === 'kitchen_meals') return store.meals;
+  if (cmd === 'kitchen_meal_add') { const m = { id: 500 + store.meals.length, name: args.name, made: localDay(), verdict: '', note: '', times: 1 }; store.meals = [m, ...store.meals]; return m; }
+  if (cmd === 'kitchen_meal_set') {
+    store.meals = store.meals.map((m) => (m.id === args.memoryId ? { ...m, verdict: args.verdict === null ? m.verdict : args.verdict, note: args.note === null ? m.note : args.note.trim() } : m));
+    return store.meals.find((m) => m.id === args.memoryId);
+  }
+  if (cmd === 'kitchen_meal_forget') { store.meals = store.meals.filter((m) => m.id !== args.memoryId); return null; }
   if (cmd === 'list_kits') return { kits: [{ ...baseKit, answers: store.answers }], future: [] };
   throw new Error('unexpected ' + cmd);
 };
-beforeEach(() => { mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; });
+beforeEach(() => { mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; });
 jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
 jest.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 jest.mock('./ControlsPage', () => ({ children, title, subtitle }) => {
@@ -128,4 +135,54 @@ test('something new on the Grocery list shows checked, and bought things show un
   // Out of chicken: checked, it is on the list again.
   fireEvent.click(boxOf('Chicken'));
   await waitFor(() => expect(boxOf('Chicken')).toBeChecked());
+});
+
+test('a dish typed in is asked about at the top: how it went, then what to change', async () => {
+  render(<Host />);
+  expect(screen.queryByText(/How did it go/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('What did you make?'), { target: { value: 'chili' } });
+  fireEvent.keyDown(screen.getByLabelText('What did you make?'), { key: 'Enter' });
+  await screen.findByText('Last time: chili.');
+  expect(screen.getByText(/How did it go/)).toBeInTheDocument();
+  expect(screen.getByLabelText('What did you make?')).toHaveValue('');
+
+  const card = screen.getByRole('group', { name: 'About the chili' });
+  fireEvent.click(within(card).getByText('Good'));
+  await within(card).findByText(/Anything to change next time/);
+  expect(store.meals[0].verdict).toBe('good');
+  fireEvent.change(within(card).getByLabelText('What to change next time you make chili'), { target: { value: 'less paprika' } });
+  fireEvent.click(within(card).getByText('Save'));
+  await waitFor(() => expect(store.meals[0].note).toBe('less paprika'));
+  // Answered: the question is gone, and the dish stays in its section with both.
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'About the chili' })).not.toBeInTheDocument());
+  const kept = screen.getByTestId(`meal-${store.meals[0].id}`);
+  expect(within(kept).getByLabelText('chili: Good')).toHaveAttribute('aria-pressed', 'true');
+  expect(within(kept).getByLabelText('What to change next time you make chili')).toHaveValue('less paprika');
+});
+
+test('an answered dish is not asked about again; its answer and note can be changed, and it can be forgotten', async () => {
+  store.meals = [
+    { id: 1, name: 'Tacos', made: '2026-12-05', verdict: 'ok', note: 'warm the tortillas first', times: 2 },
+    { id: 2, name: 'Meatloaf', made: '2026-12-01', verdict: '', note: '', times: 1 },
+  ];
+  render(<Host />);
+  const tacos = await screen.findByTestId('meal-1');
+  // The newest dish has its answer, so nothing is asked, though an older one has none.
+  expect(screen.queryByText(/How did it go/)).not.toBeInTheDocument();
+  expect(within(tacos).getByText(/made 2 times/)).toBeInTheDocument();
+
+  fireEvent.click(within(tacos).getByLabelText('Tacos: Not again'));
+  await waitFor(() => expect(within(screen.getByTestId('meal-1')).getByLabelText('Tacos: Not again')).toHaveAttribute('aria-pressed', 'true'));
+  expect(store.meals[0].verdict).toBe('bad');
+  fireEvent.click(within(screen.getByTestId('meal-1')).getByLabelText('Tacos: Not again'));   // tapped again: taken back
+  await waitFor(() => expect(store.meals[0].verdict).toBe(''));
+
+  const note = within(screen.getByTestId('meal-1')).getByLabelText('What to change next time you make Tacos');
+  fireEvent.change(note, { target: { value: 'two tortillas each' } });
+  fireEvent.blur(note);
+  await waitFor(() => expect(store.meals[0].note).toBe('two tortillas each'));
+
+  fireEvent.click(screen.getByLabelText('Forget Meatloaf'));
+  await waitFor(() => expect(screen.queryByTestId('meal-2')).not.toBeInTheDocument());
+  expect(store.meals).toHaveLength(1);
 });

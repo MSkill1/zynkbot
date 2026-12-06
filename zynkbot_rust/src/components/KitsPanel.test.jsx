@@ -54,7 +54,7 @@ test('the free days are said before, during and after', async () => {
   expect(screen.getByText(/Your 7 free days are over. What it kept is still here/)).toBeInTheDocument();
   // Over: the card opens its page, which has where to buy it and the code box, and no way to switch it on.
   fireEvent.click(screen.getByLabelText('Pantry: what it does and what it costs'));
-  await waitFor(() => expect(screen.getByPlaceholderText('PANTRY-XXXX-XXXX-XXXX')).toBeInTheDocument());
+  expect(await screen.findByPlaceholderText('PANTRY-XXXX-XXXX-XXXX')).toBeInTheDocument();
   expect(screen.queryByText(/Try it free|Turn it on/)).not.toBeInTheDocument();
   expect(mockInvoke).not.toHaveBeenCalledWith('set_kit_enabled', expect.anything());
 });

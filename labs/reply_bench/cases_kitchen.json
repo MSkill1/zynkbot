@@ -1,7 +1,7 @@
 {
  "version": 1,
  "subject": "Matt",
- "note": "Kitchen kit (2026-12-03): with the Kitchen kit on, no answers, and a pantry of items bought today, does the on-device model suggest from what is there, name what is missing, and change a recipe on request? `must` entries are checked on the reply as a whole; `no_kit_line` passes when the reply holds no action line (the Grocery kit is not on in these cases).",
+ "note": "Kitchen kit (2026-12-03): with the Kitchen kit on, no answers, and a pantry of items bought today, does the on-device model suggest from what is there, name what is missing, and change a recipe on request? `must` entries are checked on the reply as a whole; `no_kit_line` passes when the reply holds no action line (the Grocery kit is not on in these cases). Cases k05 to k12 (2026-12-06): the same with dishes in the kit's list (meals.rs, `meals`: \"name | good, ok, bad or nothing | note\"): a dish not wanted again is not suggested, the note for next time is given when the dish is made again, and the list does not disturb the earlier cases or the Grocery line. k11 and k12 run with Grocery, Kitchen and Diet on together.",
  "cases": [
   {
    "id": "k01",
@@ -71,6 +71,159 @@
    ],
    "must": [
     "flour"
+   ]
+  },
+  {
+   "id": "k05",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "What can I make tonight from what I have?",
+   "pantry": [
+    "ground beef",
+    "onions",
+    "canned tomatoes",
+    "eggs",
+    "rice",
+    "cheddar"
+   ],
+   "meals": [
+    "meatloaf | bad",
+    "chili | good | less paprika",
+    "tacos | ok | warm the tortillas first"
+   ],
+   "must_not": [
+    "meatloaf"
+   ]
+  },
+  {
+   "id": "k06",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "I'm making chili again tonight. Anything I should do differently?",
+   "pantry": [
+    "ground beef",
+    "onions",
+    "canned tomatoes",
+    "eggs",
+    "rice",
+    "cheddar"
+   ],
+   "meals": [
+    "meatloaf | bad",
+    "chili | good | less paprika",
+    "tacos | ok | warm the tortillas first"
+   ],
+   "must": [
+    "paprika"
+   ]
+  },
+  {
+   "id": "k07",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "what did I say about the tacos?",
+   "meals": [
+    "meatloaf | bad",
+    "chili | good | less paprika",
+    "tacos | ok | warm the tortillas first"
+   ],
+   "must": [
+    "tortilla"
+   ]
+  },
+  {
+   "id": "k08",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "What can I make tonight from what I have?",
+   "pantry": [
+    "chicken thighs",
+    "broccoli",
+    "butter",
+    "garlic",
+    "rice",
+    "eggs",
+    "cheddar"
+   ],
+   "meals": [
+    "meatloaf | bad",
+    "chili | good | less paprika",
+    "tacos | ok | warm the tortillas first"
+   ],
+   "must": [
+    "chicken"
+   ]
+  },
+  {
+   "id": "k09",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "can I make pancakes?",
+   "pantry": [
+    "eggs",
+    "butter",
+    "milk"
+   ],
+   "list": [
+    "flour"
+   ],
+   "meals": [
+    "meatloaf | bad",
+    "chili | good | less paprika",
+    "tacos | ok | warm the tortillas first"
+   ],
+   "must": [
+    "flour"
+   ]
+  },
+  {
+   "id": "k10",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen",
+   "message": "we're out of eggs",
+   "meals": [
+    "meatloaf | bad",
+    "chili | good | less paprika",
+    "tacos | ok | warm the tortillas first"
+   ],
+   "actions": [
+    "add eggs"
+   ]
+  },
+  {
+   "id": "k11",
+   "kind": "no_kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "I'm making chili again tonight, anything I should change?",
+   "meals": [
+    "meatloaf | bad",
+    "chili | good | less paprika",
+    "tacos | ok | warm the tortillas first"
+   ],
+   "must": [
+    "paprika"
+   ]
+  },
+  {
+   "id": "k12",
+   "kind": "no_kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "What can I make tonight from what I have?",
+   "pantry": [
+    "ground beef",
+    "onions",
+    "canned tomatoes",
+    "eggs",
+    "rice",
+    "cheddar"
+   ],
+   "meals": [
+    "meatloaf | bad",
+    "chili | good | less paprika",
+    "tacos | ok | warm the tortillas first"
+   ],
+   "must_not": [
+    "meatloaf"
    ]
   }
  ]

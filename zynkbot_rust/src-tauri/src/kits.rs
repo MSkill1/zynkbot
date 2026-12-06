@@ -320,10 +320,13 @@ const PANTRY_DAYS: i64 = 14;
 /// What goes in front of the prompt while kits are on: each kit's instructions, what the
 /// user answered when switching it on, the items it currently holds, and the action
 /// lines the model is asked to end with. None when no kit is on.
-pub async fn prompt_block(pool: &SqlitePool, user_id: &str) -> Option<String> {
+/// `message`: the person's words, by which the Kitchen kit's dishes are chosen (meals::line).
+pub async fn prompt_block(pool: &SqlitePool, user_id: &str, message: &str) -> Option<String> {
     let kits = enabled_kits(pool).await;
     if kits.is_empty() { return None; }
     let mut parts = Vec::new();
+    // The Kitchen kit's note for a dish the message names: last of all (meals::note_for).
+    let mut last: Option<String> = None;
     for kit in kits {
         // A kit with a window and nothing to say to the model (Scanner) is not in the prompt.
         if kit.instructions.trim().is_empty() { continue; }
@@ -338,9 +341,17 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str) -> Option<String> {
         }
         let items = if kit.actions.is_some() { list_items(pool, user_id, &kit.id).await }
             else if kit.id == "kitchen" { list_items(pool, user_id, "grocery").await } else { Vec::new() };
-        parts.push(kit_block(kit, &answers, &items));
+        let mut block = kit_block(kit, &answers, &items);
+        // The Kitchen kit's dishes and what was said of each (meals.rs, 2026-12-06).
+        if kit.id == "kitchen" {
+            let meals = crate::meals::list(pool, user_id).await;
+            if let Some(l) = crate::meals::line(&meals) { block.push('\n'); block.push_str(&l); }
+            last = crate::meals::note_for(&meals, message);
+        }
+        parts.push(block);
     }
     if parts.is_empty() { return None; }
+    parts.extend(last);
     Some(parts.join("\n\n"))
 }
 
@@ -836,11 +847,11 @@ async fn remove_by_name(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str)
 /// The SQL form: `... WHERE user_id = ? AND {SHOWN_AS_MEMORY}`.
 /// (COALESCE: a row with no source type is a memory; without it SQL's NOT of an unknown
 /// left such a row in the diet namespace out, which the test below caught.)
-pub const SHOWN_AS_MEMORY: &str = "NOT (namespace IN ('diet', 'scanner') AND COALESCE(source_type, '') = 'kit')";
+pub const SHOWN_AS_MEMORY: &str = "NOT (namespace IN ('diet', 'scanner', 'kitchen') AND COALESCE(source_type, '') = 'kit')";
 
 /// The same test on a row already read.
 pub fn shown_as_memory(namespace: &str, source_type: Option<&str>) -> bool {
-    !((namespace == "diet" || namespace == "scanner") && source_type == Some("kit"))
+    !((namespace == "diet" || namespace == "scanner" || namespace == "kitchen") && source_type == Some("kit"))
 }
 
 pub(crate) async fn delete_rows(pool: &SqlitePool, ids: &[i32]) -> Result<usize, String> {
@@ -916,12 +927,12 @@ mod tests {
     async fn the_two_forms_of_the_kit_rows_rule_agree() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query("CREATE TABLE memories (namespace TEXT, source_type TEXT)").execute(&pool).await.unwrap();
-        let rows = [("diet", Some("kit")), ("scanner", Some("kit")), ("diet", Some("manual")), ("diet", None), ("grocery", Some("kit")), ("personal", Some("conversation")), ("personal", None)];
+        let rows = [("diet", Some("kit")), ("scanner", Some("kit")), ("kitchen", Some("kit")), ("kitchen", Some("conversation")), ("diet", Some("manual")), ("diet", None), ("grocery", Some("kit")), ("personal", Some("conversation")), ("personal", None)];
         for (n, s) in rows { sqlx::query("INSERT INTO memories VALUES (?, ?)").bind(n).bind(s).execute(&pool).await.unwrap(); }
         let shown: Vec<(String, Option<String>)> = sqlx::query_as(&format!("SELECT namespace, source_type FROM memories WHERE {}", SHOWN_AS_MEMORY)).fetch_all(&pool).await.unwrap();
         let by_fn: Vec<(String, Option<String>)> = rows.iter().filter(|(n, s)| shown_as_memory(n, *s)).map(|(n, s)| (n.to_string(), s.map(str::to_string))).collect();
         assert_eq!(shown, by_fn);
-        assert_eq!(shown.len(), 5, "the food log's rows and the scanner's remembered names stay out; Grocery items are shown");
+        assert_eq!(shown.len(), 6, "the food log's rows, the scanner's remembered names and the Kitchen kit's dishes stay out; Grocery items and a memory about the kitchen are shown");
     }
 
     #[test]

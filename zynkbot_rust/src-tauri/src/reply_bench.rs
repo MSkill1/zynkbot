@@ -58,6 +58,9 @@ struct Case {
     #[serde(default)] list: Vec<String>,
     /// Items bought today (the Kitchen kit's pantry, 2026-12-03); empty by default.
     #[serde(default)] pantry: Vec<String>,
+    /// Dishes in the Kitchen kit's list (meals.rs, 2026-12-06), newest first, each
+    /// "name | good, ok, bad or nothing | what to change next time".
+    #[serde(default)] meals: Vec<String>,
 }
 #[derive(Deserialize, Clone)]
 struct CaseMemory { content: String, #[serde(default)] days_ago: i64 }
@@ -244,6 +247,7 @@ async fn reply_bench() {
                 let mut after = engine.build_prompt(&c.message, if c.history.is_empty() { None } else { Some(&c.history) }, if mems.is_empty() { None } else { Some(&mems) }, !is_gguf, Some(&cases.subject));
                 // Several kits on at once are named with commas ("grocery,diet"); their blocks are joined as prompt_block joins them.
                 let mut blocks: Vec<String> = Vec::new();
+                let mut meal_note: Option<String> = None;
                 for kit_id in c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
                     // As chat.rs does, with no answers and an empty list; before the swaps, so a trial may reword the kit's text too.
                     let kit = crate::kits::get(kit_id).unwrap_or_else(|| panic!("case {} names an unknown kit {kit_id}", c.id));
@@ -260,8 +264,19 @@ async fn reply_bench() {
                         blocks.push(crate::kits::kit_block_with(kit, &Default::default(), &[], Some(&status)));
                         continue;
                     }
-                    blocks.push(crate::kits::kit_block(kit, &Default::default(), &items));
+                    let mut block = crate::kits::kit_block(kit, &Default::default(), &items);
+                    if kit_id == "kitchen" {
+                        // As prompt_block does: the dishes follow the kit's own lines.
+                        let meals: Vec<crate::meals::Meal> = c.meals.iter().enumerate().map(|(i, m)| {
+                            let f: Vec<&str> = m.split('|').map(|s| s.trim()).collect();
+                            crate::meals::Meal { id: i as i32 + 1, name: f[0].to_string(), made: today.clone(), verdict: f.get(1).unwrap_or(&"").to_string(), note: f.get(2).unwrap_or(&"").to_string(), times: 1 }
+                        }).collect();
+                        if let Some(l) = crate::meals::line(&meals) { block.push('\n'); block.push_str(&l); }
+                        meal_note = crate::meals::note_for(&meals, &c.message);
+                    }
+                    blocks.push(block);
                 }
+                blocks.extend(meal_note);
                 if !blocks.is_empty() { after = crate::kits::place_block(&after, &blocks.join("\n\n")); }
                 let prompt = if variant == "before" { as_before(&after, &cases.subject) }
                     else if let Some((old, new)) = swaps.get(variant.as_str()) {
@@ -341,7 +356,7 @@ async fn reply_bench() {
 mod scoring_tests {
     use super::*;
     fn case(kind: &str, must: &[&str]) -> Case {
-        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], list: vec![], pantry: vec![] }
+        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], list: vec![], pantry: vec![], meals: vec![] }
     }
     #[test]
     fn a_statement_fails_when_the_reply_is_a_memory_line() {

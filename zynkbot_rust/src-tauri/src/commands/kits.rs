@@ -114,6 +114,42 @@ pub async fn kit_forget_item(memory_id: i32) -> Result<(), String> {
     r
 }
 
+/// The Kitchen window's dishes, newest first (meals.rs).
+#[tauri::command]
+pub async fn kitchen_meals(user_id: String) -> Result<Vec<crate::meals::Meal>, String> {
+    let pool = pool().await?;
+    let r = crate::meals::list(&pool, &user_id).await;
+    pool.close().await;
+    Ok(r)
+}
+
+/// "What did you make?": a new dish, or one made before made again today.
+#[tauri::command]
+pub async fn kitchen_meal_add(user_id: String, name: String) -> Result<crate::meals::Meal, String> {
+    let pool = pool().await?;
+    let r = crate::meals::add(&pool, &user_id, &name).await;
+    pool.close().await;
+    r
+}
+
+/// How a dish went ("good", "ok", "bad", or "" to take the answer back) and what to change
+/// next time. A value left out stays as it is.
+#[tauri::command]
+pub async fn kitchen_meal_set(memory_id: i32, verdict: Option<String>, note: Option<String>) -> Result<crate::meals::Meal, String> {
+    let pool = pool().await?;
+    let r = crate::meals::set(&pool, memory_id, verdict.as_deref(), note.as_deref()).await;
+    pool.close().await;
+    r
+}
+
+#[tauri::command]
+pub async fn kitchen_meal_forget(memory_id: i32) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::meals::forget(&pool, memory_id).await;
+    pool.close().await;
+    r
+}
+
 /// "Forget everything from this kit": returns how many memories went.
 #[tauri::command]
 pub async fn forget_kit(kit_id: String, user_id: String) -> Result<usize, String> {

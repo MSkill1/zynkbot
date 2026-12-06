@@ -104,6 +104,7 @@ pub mod diet;  // the Diet snap-in's engine: food table lookup and the dated foo
 pub mod diet_online;  // packaged foods from Open Food Facts, only with the snap-in's tick box on (2026-12-06)
 pub mod documents;  // a reply saved as a document, by button or by asking (2026-12-06)
 pub mod scanner;  // the Scanner kit: names kept for barcodes the food database does not have (2026-12-06)
+pub mod meals;  // the Kitchen kit: dishes made, how each went, what to change next time (2026-12-06)
 pub mod sync_outbox;  // the ZynkSync outbox: drain and receive (step 2)
 mod db;  // Database connection pool
 mod tls; // TLS certificate management for ZynkSync/ZynkLink/ZChat
@@ -2213,6 +2214,7 @@ pub fn run() {
             commands::kits::kit_set_item_state,
             commands::kits::kit_remove_item,
             commands::kits::kit_forget_item,
+            commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_forget,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,
             commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::save_reply_document,

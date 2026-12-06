@@ -42,6 +42,7 @@ Email **matt@containai.ai** with a description of the issue, steps to reproduce,
 4. **Write Code** — Fix bugs or implement features
 5. **Review PRs** — Help review other contributions
 6. **Test on your own hardware** — Run Zynkbot on your setup and report what breaks. Different GPUs, CUDA versions, distros and Windows configurations surface bugs a single developer's machine cannot. This is treated as a first-class contribution.
+7. **Write a kit** — A kit is one JSON file that gives the memory a job, with no code of its own: [docs/WRITING_A_KIT.md](docs/WRITING_A_KIT.md)
 
 ### Recognition
 

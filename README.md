@@ -494,6 +494,7 @@ Zynkbot is in active development. Contributions welcome!
 **Builders** — if you write Rust, React, or have experience with ML or databases:
 
 - Rust/Tauri feature development
+- A kit of your own: a kit is one JSON file, no code ([Writing a kit](docs/WRITING_A_KIT.md))
 - Performance optimization
 - Cross-platform testing (macOS, mobile)
 - Test coverage

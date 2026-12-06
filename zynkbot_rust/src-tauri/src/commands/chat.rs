@@ -811,7 +811,7 @@ pub async fn generate_reply(
     }
 
     // The kits that are on: their instructions, answers and current items (kits.rs).
-    let kit_block = if lean_editing { None } else { crate::kits::prompt_block(&db_pool, &user_id).await };
+    let kit_block = if lean_editing { None } else { crate::kits::prompt_block(&db_pool, &user_id, &query).await };
 
     // Close database connection
     db_pool.close().await;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import GroceryListModal, { localDay } from './GroceryListModal';
 
@@ -58,7 +58,7 @@ test('the explanation says the Kitchen kit reads this list', async () => {
 
 test('a tick moves an item to the cart, an untick moves it back, and Done shopping marks it bought', async () => {
   render(<GroceryListModal kit={kit} userId="u" onClose={() => {}} />);
-  const box = () => screen.getByText('Milk').closest('label').querySelector('input');
+  const box = () => within(screen.getByText('Milk').closest('label')).getByRole('checkbox');   // eslint-disable-line testing-library/no-node-access
   await screen.findByText('Milk');
   expect(screen.queryByText('In the cart')).not.toBeInTheDocument();
 
