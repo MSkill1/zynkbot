@@ -33,6 +33,11 @@ const ROWS = [
  *   typed from the package.
  * - Goals are the kit's answers (kit_diet_answers, which sync), saved the way the Kitchen
  *   window saves its lists.
+ * - Carbs are counted net of fiber when the goals say so (goals.net: on by itself for keto
+ *   and low carb, or the tick box in the goals; Matt, 2026-12-06). The carb bar is then
+ *   "Net carbs" with the sum under it, and fiber has a line of its own either way.
+ * - Numbers typed for an entry, or a food picked by hand, are kept for the next time that
+ *   food is logged; "Forget my numbers for this food" goes back to the table.
  * - Without the Kitchen kit one line recommends it; nothing here needs it.
  *
  * Props: kit (from list_kits), userId, kitchenOn, onClose, onChanged, notify.
@@ -73,7 +78,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const openEntry = (e) => {
     if (open === e.id) { setOpen(null); return; }
     setOpen(e.id); setAlts(null);
-    setEdit({ amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(e.numbers.carbs), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
+    setEdit({ amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(carbsOf(e.numbers)), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
   };
   const change = async (e, c) => {
     try { await invoke('diet_update', { memoryId: e.id, change: c }); setOpen(null); await load(); }
@@ -82,8 +87,14 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : null; };
   const saveEntry = (e) => {
     const typed = { kcal: num(edit.kcal), carbs: num(edit.carbs), protein: num(edit.protein), fat: num(edit.fat) };
-    const was = { kcal: Math.round(e.numbers.kcal), carbs: parseFloat(one(e.numbers.carbs)), protein: parseFloat(one(e.numbers.protein)), fat: parseFloat(one(e.numbers.fat)) };
+    const was = { kcal: Math.round(e.numbers.kcal), carbs: parseFloat(one(carbsOf(e.numbers))), protein: parseFloat(one(e.numbers.protein)), fat: parseFloat(one(e.numbers.fat)) };
     const numbersChanged = ROWS.some((r) => typed[r.id] !== null && typed[r.id] !== was[r.id]);
+    // With net carbs the box holds the net figure: typed, it is the entry's carbs with no
+    // fiber to take off; left alone, the entry keeps its carbs and fiber as they were.
+    if (goals.net) {
+      if (typed.carbs !== null && typed.carbs !== was.carbs) typed.fiber = 0;
+      else typed.carbs = null;
+    }
     // Numbers typed by hand win; otherwise a new amount is worked out from the table again.
     if (numbersChanged) change(e, { ...typed, amount: edit.amount !== e.amount ? edit.amount : undefined });
     else if (edit.amount !== e.amount) change(e, { amount: edit.amount });
@@ -93,6 +104,10 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     try { await invoke('diet_delete', { memoryId: e.id }); setOpen(null); await load(); }
     catch (err) { notify?.(`Could not remove ${e.food}: ${err}`); }
   };
+  const forgetOwn = async (e) => {
+    try { await invoke('diet_forget_own', { userId, food: e.food }); notify?.(`The food table decides for ${e.food} again, from the next time you log it.`); setOpen(null); }
+    catch (err) { notify?.(`Could not forget the numbers for ${e.food}: ${err}`); }
+  };
   const showAlts = async (e) => { try { setAlts(await invoke('diet_alternatives', { food: e.food })); } catch (_) { setAlts([]); } };
   const saveGoals = async (next) => {
     setAnswers(next);
@@ -101,7 +116,11 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   };
 
   const goals = view?.goals || {};
-  const total = view?.day.total || { kcal: 0, carbs: 0, protein: 0, fat: 0 };
+  // Carbs as this person counts them: less fiber (never below zero) with net carbs on.
+  const carbsOf = (n) => (goals.net ? Math.max(0, (n.carbs || 0) - (n.fiber || 0)) : (n.carbs || 0));
+  const carbWord = goals.net ? 'net carbs' : 'carbs';
+  const raw = view?.day.total || { kcal: 0, carbs: 0, protein: 0, fat: 0, fiber: 0 };
+  const total = { ...raw, carbs: carbsOf(raw) };
   const entries = view?.day.entries || [];
   const anyGoal = ROWS.some((r) => goals[r.id]);
   const weekMax = Math.max(goals.kcal || 0, ...(view?.week || []).map(([, t]) => t.kcal), 1);
@@ -123,7 +142,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     return (
       <div key={r.id} style={{ marginBottom: '10px' }} role="group" aria-label={r.label}>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
-          <span>{r.label}</span>
+          <span>{r.id === 'carbs' && goals.net ? 'Net carbs' : r.label}</span>
           <span style={{ color: over && r.limit ? '#ff5555' : undefined }}>
             {r.fmt(v)}{goal ? ` of ${r.fmt(goal)}` : ''}{r.unit}
             {goal ? <span style={small}>{over ? `  ${r.fmt(v - goal)}${r.unit} over` : `  ${r.fmt(goal - v)}${r.unit} left`}</span> : null}
@@ -146,7 +165,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
           style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', width: '100%', background: 'none', border: 'none', color: 'inherit', font: 'inherit', textAlign: 'left', padding: 0, cursor: 'pointer' }}>
           <span style={{ overflowWrap: 'anywhere' }}>{what}</span>
           <span style={{ whiteSpace: 'nowrap', color: e.source === 'none' ? '#ffb86c' : undefined }}>
-            {e.source === 'none' ? 'no numbers yet' : `${whole(e.numbers.kcal)} kcal · ${one(e.numbers.carbs)} g carbs`}
+            {e.source === 'none' ? 'no numbers yet' : `${whole(e.numbers.kcal)} kcal · ${one(carbsOf(e.numbers))} g ${carbWord}`}
             <span aria-hidden="true" style={{ color: '#6272a4', marginLeft: '8px' }}>{open === e.id ? '▾' : '›'}</span>
           </span>
         </button>
@@ -159,7 +178,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
                 <input type="text" value={edit.amount ?? ''} onChange={(ev) => setEdit({ ...edit, amount: ev.target.value })} style={{ ...field, width: '110px' }} placeholder="2, 6 oz, 1 cup" />
               </label>
               {ROWS.map((r) => (
-                <label key={r.id} style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>{r.label}
+                <label key={r.id} style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>{r.id === 'carbs' && goals.net ? 'Net carbs' : r.label}
                   <input type="text" inputMode="decimal" aria-label={`${r.label} of this entry`} value={edit[r.id] ?? ''} onChange={(ev) => setEdit({ ...edit, [r.id]: ev.target.value })} style={{ ...field, width: '70px' }} />
                 </label>
               ))}
@@ -168,6 +187,11 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
               <button type="button" style={btn} onClick={() => saveEntry(e)}>Save</button>
               <button type="button" style={linkBtn} onClick={() => showAlts(e)}>Not the right food?</button>
               <button type="button" style={{ ...linkBtn, color: '#ff5555', marginLeft: 'auto' }} onClick={() => remove(e)}>Remove from the log</button>
+            </div>
+            <div style={{ ...small, marginTop: '8px' }}>
+              {String(e.matched || '').startsWith('your numbers')
+                ? <>These are your numbers for {e.food}, used each time you log it. <button type="button" style={linkBtn} onClick={() => forgetOwn(e)}>Forget my numbers for this food</button></>
+                : <>Numbers you type here, or another food you pick, are kept for the next time you log {e.food}.</>}
             </div>
             {alts && (
               <div style={{ marginTop: '8px' }}>
@@ -197,7 +221,14 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         <button type="button" style={{ ...arrow, opacity: day >= localDay() ? 0.35 : 1 }} aria-label="The day after" disabled={day >= localDay()} onClick={() => setDay(shift(day, 1))}>›</button>
       </div>
 
-      <div style={{ marginTop: '14px' }}>{ROWS.map(bar)}</div>
+      <div style={{ marginTop: '14px' }}>
+        {ROWS.map(bar)}
+        {/* Fiber for the day, and with net carbs the sum it makes (Matt, 2026-12-06). */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }} role="group" aria-label="Fiber">
+          <span>Fiber</span><span>{one(raw.fiber)} g</span>
+        </div>
+        {goals.net && <div style={{ ...small, marginTop: '4px' }}>Net carbs: {one(raw.carbs)} g carbs less {one(raw.fiber)} g fiber is {one(total.carbs)} g.</div>}
+      </div>
       {view && !anyGoal && <div style={small}>No goals set yet. <button type="button" style={linkBtn} onClick={() => setGoalsOpen(true)}>Set your goals</button> to see how much of the day is left.</div>}
 
       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '14px' }}>
@@ -229,24 +260,24 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         {(view?.week || []).map(([d, t]) => {
           const over = goals.kcal && t.kcal > goals.kcal;
           return (
-            <button key={d} type="button" onClick={() => setDay(d)} aria-label={`${dayName(d)}: ${whole(t.kcal)} kcal, ${one(t.carbs)} g carbs`}
+            <button key={d} type="button" onClick={() => setDay(d)} aria-label={`${dayName(d)}: ${whole(t.kcal)} kcal, ${one(carbsOf(t))} g ${carbWord}`}
               style={{ background: 'none', border: 'none', color: 'inherit', font: 'inherit', padding: 0, cursor: 'pointer', textAlign: 'center' }}>
               <div style={{ height: '60px', display: 'flex', alignItems: 'flex-end', background: '#21222c', borderRadius: '5px', overflow: 'hidden', outline: d === day ? '1px solid #bd93f9' : 'none' }}>
                 <div style={{ width: '100%', height: `${Math.min(100, (t.kcal / weekMax) * 100)}%`, background: over ? '#ff5555' : '#8be9fd' }} />
               </div>
               <div style={{ ...small, fontSize: '0.72rem', marginTop: '2px' }}>{new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</div>
               <div style={{ fontSize: '0.72rem' }}>{t.kcal ? whole(t.kcal) : '–'}</div>
-              <div style={{ ...small, fontSize: '0.7rem', color: goals.carbs && t.carbs > goals.carbs ? '#ff5555' : small.color }}>{t.kcal ? `${one(t.carbs)} g` : ''}</div>
+              <div style={{ ...small, fontSize: '0.7rem', color: goals.carbs && carbsOf(t) > goals.carbs ? '#ff5555' : small.color }}>{t.kcal ? `${one(carbsOf(t))} g` : ''}</div>
             </button>
           );
         })}
       </div>
-      <div style={{ ...small, marginTop: '4px' }}>Calories, with carbs under them. Tap a day to see it.</div>
+      <div style={{ ...small, marginTop: '4px' }}>Calories, with {carbWord} under them. Tap a day to see it.</div>
 
       <div style={sec}>Your goals</div>
       {!goalsOpen && (
         <div style={{ fontSize: '0.9rem' }}>
-          {anyGoal || goals.way ? [goals.way, goals.kcal && `${whole(goals.kcal)} kcal`, goals.carbs && `${one(goals.carbs)} g carbs`, goals.protein && `${one(goals.protein)} g protein`, goals.fat && `${one(goals.fat)} g fat`].filter(Boolean).join(' · ') : 'None set.'}
+          {anyGoal || goals.way ? [goals.way, goals.kcal && `${whole(goals.kcal)} kcal`, goals.carbs && `${one(goals.carbs)} g ${carbWord}`, goals.protein && `${one(goals.protein)} g protein`, goals.fat && `${one(goals.fat)} g fat`].filter(Boolean).join(' · ') : 'None set.'}
           {'  '}<button type="button" style={linkBtn} onClick={() => setGoalsOpen(true)}>Change goals</button>
         </div>
       )}
@@ -258,6 +289,13 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
                 onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} style={{ ...field, display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '3px' }} />
             </label>
           ))}
+          {/* Net carbs: ticked by itself for keto and low carb until the person says otherwise. */}
+          <label style={{ ...small, display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px', cursor: 'pointer' }}>
+            <input type="checkbox" style={{ width: 'auto', margin: 0 }}
+              checked={answers.net ? answers.net === 'yes' : /keto|low[ -]?carb|atkins|carnivore/i.test(answers.diet || '')}
+              onChange={(e) => setAnswers({ ...answers, net: e.target.checked ? 'yes' : 'no' })} />
+            Count net carbs: carbs with the fiber taken off, the usual count on keto
+          </label>
           <button type="button" style={btn} onClick={() => { saveGoals(answers); setGoalsOpen(false); }}>Save goals</button>
         </div>
       )}

@@ -497,14 +497,18 @@ class WakeWordService : Service() {
     }
 
     @Volatile private var lastConfirmAskedAt = 0L
+    /** A young profile does not ask before this (WakeVerifierTrainer.askAboutRejection):
+     *  set by a No and by a card nobody answered, cleared by a Yes. */
+    @Volatile private var confirmQuietUntil = 0L
 
     /** A wake the profile rejected, with the screen on and the phone not playing: ask. The owner
      *  is most likely holding the phone and about to say it again; one tap teaches the
      *  profile the very case it failed on, where repeating only taught it the try it
      *  already knew (Matt, 2026-12-06: the Pixel took three tries, its profile at 20 clips).
-     *  Silent, screen-on only, never during a turn. Every rejection asks, the sure ones too
-     *  (the first cut left those out, and the Pixel's weak profile was "sure" about Matt
-     *  himself twice in a minute); a sure one left unanswered is labelled false. */
+     *  Silent, screen-on only, never during a turn. Which rejections ask is
+     *  WakeVerifierTrainer.askAboutRejection: the ones the profile was in doubt about, and
+     *  for a young profile the low-scoring ones too, quiet for ten minutes after a No or an
+     *  unanswered card. A sure one left unanswered is labelled false. */
     private fun canAskWasThatYou(): Boolean =
         System.currentTimeMillis() - lastConfirmAskedAt >= CONFIRM_MIN_GAP_MS &&
             !ZynkAssistantService.sessionActive &&
@@ -523,6 +527,7 @@ class WakeWordService : Service() {
     /** The button was up for its ten seconds and nobody tapped it. A clip a mature profile
      *  was sure about is then what it would have been without the question: not the owner. */
     private fun confirmIgnoredWake() {
+        confirmQuietUntil = System.currentTimeMillis() + WakeVerifierTrainer.CONFIRM_QUIET_MS
         if (!lastRejectedSure) return
         lastRejectedSure = false
         val stem = lastRejectedStem ?: return
@@ -531,6 +536,7 @@ class WakeWordService : Service() {
     }
 
     private fun confirmDeniedWake() {
+        confirmQuietUntil = System.currentTimeMillis() + WakeVerifierTrainer.CONFIRM_QUIET_MS
         lastRejectedSure = false
         val stem = lastRejectedStem ?: return
         lastRejectedStem = null
@@ -548,6 +554,7 @@ class WakeWordService : Service() {
     }
 
     private fun confirmRejectedWake(): Boolean {
+        confirmQuietUntil = 0L
         val stem = lastRejectedStem ?: return false
         lastRejectedStem = null
         lastRejectedSure = false
@@ -1180,9 +1187,11 @@ class WakeWordService : Service() {
                         // "Surely not the owner" is the score's word only for a profile that has
                         // heard enough of the owner to say so; and with the screen on and the
                         // phone silent, whoever holds it is asked instead of guessed at.
-                        val surelyNot = vScore < AUTO_FALSE_MAX_SCORE &&
-                            WakeVerifierTrainer.trainedOnRealClips(this) >= AUTO_FALSE_MIN_REAL_CLIPS
-                        val ask = !playing && canAskWasThatYou()
+                        val young = WakeVerifierTrainer.trainedOnRealClips(this) < AUTO_FALSE_MIN_REAL_CLIPS
+                        val surelyNot = vScore < AUTO_FALSE_MAX_SCORE && !young
+                        val inDoubt = WakeVerifierTrainer.askAboutRejection(vScore, young, System.currentTimeMillis(), confirmQuietUntil)
+                        if (!inDoubt) WakeLog.i(TAG, "Not asking \"Was that you?\": %s".format(if (young) "quiet after a No or an unanswered card" else "the profile is not in doubt"))
+                        val ask = !playing && inDoubt && canAskWasThatYou()
                         val autoFalse = surelyNot && !ask
                         saveTriggerClip(score, pooled, label = if (autoFalse) false else null, rejected = !autoFalse, ask = ask, sure = surelyNot)
                         if (autoFalse) trainVerifierInBackground(delayMs = 5_000)   // retrains only once enough new negatives have arrived

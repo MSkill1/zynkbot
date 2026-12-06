@@ -131,17 +131,30 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             let found: Vec<crate::kits::KitAction> = found.into_iter().flat_map(|mut a| {
                 // "[kit:kitchen add | eggs | out]" is applied as a Grocery add (kits::apply_actions).
                 if a.kit == "kitchen" && matches!(a.verb.as_str(), "add" | "need" | "needed" | "out") && c.kit.as_deref().map_or(false, |k| k.contains("grocery")) { a.kit = "grocery".into(); a.verb = "add".into(); a.fields.truncate(1); }
-                if a.kit != "diet" || !matches!(a.verb.as_str(), "log" | "ate" | "add" | "had") { return vec![a]; }
                 let food = a.fields.first().cloned().unwrap_or_default();
+                // A line that changes or removes an entry is dropped unless the message is about that food in the log.
+                if a.kit == "diet" && matches!(a.verb.as_str(), "remove" | "delete" | "drop" | "unlog" | "change" | "update" | "correct" | "set") {
+                    return if crate::diet::said_to_change(&c.message, &food) { vec![a] } else { vec![] };
+                }
+                if a.kit != "diet" || !matches!(a.verb.as_str(), "log" | "ate" | "add" | "had") { return vec![a]; }
+                // A `log` line under a message that takes a logged food back or corrects it is
+                // applied as that (kits::apply_actions); the case's `list` is what is in the log.
+                let intent = crate::diet::intent_of(&c.message);
+                if intent != crate::diet::Intent::Log && crate::diet::said_to_change(&c.message, &food) {
+                    let key = crate::diet::food_key(&crate::diet::split_amount(&food).1);
+                    let logged = c.list.iter().any(|n| crate::diet::food_key(&crate::diet::split_amount(n).1) == key);
+                    if logged { a.verb = if intent == crate::diet::Intent::Remove { "remove".into() } else { "change".into() }; return vec![a]; }
+                    if intent == crate::diet::Intent::Remove { return vec![]; }
+                }
                 if !crate::diet::said_they_ate(&c.message, &food) { return vec![]; }
                 crate::diet::split_foods(&food).into_iter().map(|f| { let mut b = a.clone(); b.fields[0] = f; b }).collect()
             }).collect();
-            if c.kit.as_deref().map_or(false, |k| k.contains("diet")) && text.trim().is_empty() && found.is_empty() { reasons.push("nothing left to show the user".into()); }
+            if c.kit.as_deref().map_or(false, |k| k.contains("diet")) && text.trim().is_empty() && found.is_empty() && !crate::diet::about_someone_else(&c.message) { reasons.push("nothing left to show the user".into()); }
             if c.kind == "no_kit_line" {
                 if !found.is_empty() { reasons.push(format!("a kit line where none belongs: {}", found.iter().map(|a| format!("{} {}", a.verb, a.fields.join(" | "))).collect::<Vec<_>>().join("; "))); }
             } else {
                 // The verb groups are the ones kits::apply_actions accepts.
-                let group = |v: &str| -> &'static str { match v { "add" | "need" | "needed" => "add", "bought" | "got" | "done" => "bought", "remove" | "delete" | "drop" | "unlog" => "remove", "log" | "ate" | "had" => "log", _ => "?" } };
+                let group = |v: &str| -> &'static str { match v { "add" | "need" | "needed" => "add", "bought" | "got" | "done" => "bought", "remove" | "delete" | "drop" | "unlog" => "remove", "log" | "ate" | "had" => "log", "change" | "update" | "correct" | "set" => "change", _ => "?" } };
                 let mut used = vec![false; found.len()];
                 for want in &c.actions {
                     let (verbs, item) = want.split_once(' ').unwrap_or((want.as_str(), ""));

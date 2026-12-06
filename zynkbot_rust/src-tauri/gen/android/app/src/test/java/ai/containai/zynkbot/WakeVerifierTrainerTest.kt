@@ -41,6 +41,21 @@ class WakeVerifierTrainerTest {
     }
 
     @Test
+    fun theCardAsksOnlyWhenTheProfileIsInDoubt() {
+        val ask = WakeVerifierTrainer::askAboutRejection
+        // A profile that knows its owner: the doubt band asks, room sound at 0.03 does not.
+        assertEquals(true, ask(0.24f, false, 1_000L, 0L))
+        assertEquals(true, ask(0.20f, false, 1_000L, 0L))
+        assertEquals(false, ask(0.03f, false, 1_000L, 0L))
+        // A young profile gave its owner 0.06, so it asks; not within ten minutes of a No.
+        assertEquals(true, ask(0.06f, true, 1_000L, 0L))
+        val quietUntil = 1_000L + WakeVerifierTrainer.CONFIRM_QUIET_MS
+        assertEquals(false, ask(0.03f, true, 2_000L, quietUntil))
+        assertEquals(true, ask(0.30f, true, 2_000L, quietUntil))
+        assertEquals(true, ask(0.03f, true, quietUntil, quietUntil))
+    }
+
+    @Test
     fun pastTheCapTheOldestClipsGoAndTheNewestVouchedForStay() {
         // Under the cap: nothing goes.
         assertEquals(emptyList<String>(), WakeVerifierTrainer.clipsToDrop(listOf("a" to false, "b" to true), 2))

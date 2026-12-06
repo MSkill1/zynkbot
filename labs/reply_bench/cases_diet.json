@@ -343,6 +343,107 @@
     "grocery:add egg",
     "grocery:bought milk"
    ]
+  },
+  {
+   "id": "r01",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "I didn't actually have the hash browns",
+   "list": [
+    "2 eggs",
+    "1 cup hash browns",
+    "3 slices bacon",
+    "2 slices toast"
+   ],
+   "actions": [
+    "remove hash brown"
+   ]
+  },
+  {
+   "id": "r02",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "take the bacon off my food log",
+   "list": [
+    "2 eggs",
+    "1 cup hash browns",
+    "3 slices bacon",
+    "2 slices toast"
+   ],
+   "actions": [
+    "remove bacon"
+   ]
+  },
+  {
+   "id": "r03",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "actually it was only half a cup of hash browns",
+   "list": [
+    "2 eggs",
+    "1 cup hash browns",
+    "3 slices bacon",
+    "2 slices toast"
+   ],
+   "actions": [
+    "change hash brown"
+   ]
+  },
+  {
+   "id": "r04",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "make that three eggs, not two",
+   "list": [
+    "2 eggs",
+    "1 cup hash browns",
+    "3 slices bacon",
+    "2 slices toast"
+   ],
+   "actions": [
+    "change egg"
+   ]
+  },
+  {
+   "id": "r05",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "delete the toast from today, I never ate it",
+   "list": [
+    "2 eggs",
+    "1 cup hash browns",
+    "3 slices bacon",
+    "2 slices toast"
+   ],
+   "actions": [
+    "remove toast"
+   ]
+  },
+  {
+   "id": "r06",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "take the bread off the grocery list",
+   "list": [
+    "bread",
+    "milk"
+   ],
+   "actions": [
+    "grocery:remove bread"
+   ]
+  },
+  {
+   "id": "r07",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "I didn't have the toast after all",
+   "list": [
+    "2 slices toast",
+    "2 eggs"
+   ],
+   "actions": [
+    "diet:remove toast"
+   ]
   }
  ]
 }

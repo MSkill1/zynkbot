@@ -28,8 +28,11 @@ pub async fn list_memories(
         FROM memories
         WHERE TRUE
         AND namespace != '_zynkbot'
-        AND user_id != 'system'"
+        AND user_id != 'system'
+        AND NOT (namespace = 'diet' AND source_type = 'kit')"
     );
+    // The last line: food log entries (several a day) and the corrections kept for them are
+    // shown in the Food log window, not in the Memory Manager or Recent Memories (Matt, 2026-12-06).
 
     if user_id.is_some() { sql.push_str(" AND user_id = ?"); }
     if session_id.is_some() { sql.push_str(" AND session_id = ?"); }
@@ -667,7 +670,7 @@ pub async fn get_namespaces(user_id: Option<String>) -> Result<serde_json::Value
         sqlx::query_as::<_, (String, i64)>(
             "SELECT namespace, COUNT(*) as count
              FROM memories
-             WHERE user_id = ?
+             WHERE user_id = ? AND NOT (namespace = 'diet' AND source_type = 'kit')
              GROUP BY namespace
              ORDER BY count DESC"
         )
@@ -676,6 +679,7 @@ pub async fn get_namespaces(user_id: Option<String>) -> Result<serde_json::Value
         sqlx::query_as::<_, (String, i64)>(
             "SELECT namespace, COUNT(*) as count
              FROM memories
+             WHERE NOT (namespace = 'diet' AND source_type = 'kit')
              GROUP BY namespace
              ORDER BY count DESC"
         )

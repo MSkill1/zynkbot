@@ -9,18 +9,18 @@
   "intro": [
     "Say what you ate and how much, typed or with \"Hey Zynk\": \"I had two eggs, three slices of bacon and a cup of hash browns for breakfast\". Each food goes in the log with its calories, carbs, protein and fat. Without an amount, one usual serving is counted, so say the amount when it matters.",
     "The numbers come from the USDA food table inside the app, not from the AI. Nothing is looked up online. A food the table does not have is logged without numbers, and you can type them in.",
-    "Open the Food log from the Diet button above the message box to see today against your goals. Tap any entry there to change the amount, pick a different food, type the numbers from a package, or remove it.",
+    "Open the Food log from the Diet button above the message box to see today against your goals. Tap any entry there to change the amount, pick a different food, type the numbers from a package, or remove it. Numbers you type are kept for the next time you log that food.", "Said it wrong? Say so: \"I didn't have the hash browns after all\" takes the entry out, and \"actually it was half a cup\" changes the amount.",
     "It works on its own. With the Kitchen kit on as well, \"what can I make tonight?\" stays within what you have left for the day."
   ],
   "how": [
     "A food log that lives in Zynkbot's memory. Tell it what you ate and how much; it finds each food in the USDA food table that ships inside the app (7,793 foods, public domain) and adds up calories, carbohydrate, protein and fat for the day.",
-    "You set the goals: a way of eating if you follow one, and daily numbers such as 2,500 calories or 25 grams of carbs. The Food log window shows the day as bars against those goals and the last seven days beside it.",
+    "You set the goals: a way of eating if you follow one, and daily numbers such as 2,500 calories or 25 grams of carbs. The Food log window shows the day as bars against those goals and the last seven days beside it. On keto or low carb, carbs are counted with the fiber taken off (net carbs), and the window shows the sum.",
     "The AI only names the foods; the app does the arithmetic. When the app is not sure which food you meant it says so, and you can pick another or type the numbers from the package.",
     "Better together: with the Kitchen kit on, dinner ideas fit what is left of your day. It never comments on your weight.",
     "The log is on every device you have paired and nowhere else."
   ],
   "namespace": "diet",
-  "instructions": "The user keeps a food log with Zynkbot. When the user says what they themselves ate or drank, write one log line per food or drink, as described below. The app looks up calories and macros itself and adds them after your reply, so a reply that logs food is one short sentence naming what was logged, then the log lines, and nothing else: no calories, carbs, protein or fat from you. Never log food that someone else ate, or that the user plans to eat, needs to buy, or only asks about. When they ask what to eat or cook, keep within what is left for today. An entry is changed or removed in the Food log window, not by you. Never comment on their weight. Nothing in this kit ever needs a web search.",
+  "instructions": "The user keeps a food log with Zynkbot. When the user says what they themselves ate or drank, write one log line per food or drink, as described below. The app looks up calories and macros itself and adds them after your reply, so a reply that logs food is one short sentence naming what was logged, then the log lines, and nothing else: no calories, carbs, protein or fat from you. Never log food that someone else ate, or that the user plans to eat, needs to buy, or only asks about. When they ask what to eat or cook, keep within what is left for today. When they say something in the food log was wrong: [kit:diet remove | food | day] takes it out, and [kit:diet change | food | new amount | day] corrects how much. Never comment on their weight. Nothing in this kit ever needs a web search.",
   "actions": {
     "note": "The form of a log line: food, how much, meal (breakfast, lunch, dinner or snack), day (today, yesterday, or a date). Leave a part empty when it was not said. Numbers the user gives for a food go last.",
     "examples": [

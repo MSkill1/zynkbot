@@ -7,9 +7,9 @@ import { localDay } from './GroceryListModal';
 
 // The Tauri bridge as the window sees it: a small food log in memory.
 const store = { entries: [], answers: {}, calls: [] };
-const numbers = (kcal, carbs, protein = 0, fat = 0) => ({ kcal, carbs, protein, fat, fiber: 0 });
-const goalsOf = (a) => ({ kcal: parseFloat(a.kcal) || null, carbs: parseFloat(a.carbs) || null, protein: parseFloat(a.protein) || null, fat: parseFloat(a.fat) || null, way: a.diet || '' });
-const totalOf = (es) => es.reduce((t, e) => ({ kcal: t.kcal + e.numbers.kcal, carbs: t.carbs + e.numbers.carbs, protein: t.protein + e.numbers.protein, fat: t.fat + e.numbers.fat, fiber: 0 }), numbers(0, 0));
+const numbers = (kcal, carbs, protein = 0, fat = 0, fiber = 0) => ({ kcal, carbs, protein, fat, fiber });
+const goalsOf = (a) => ({ kcal: parseFloat(a.kcal) || null, carbs: parseFloat(a.carbs) || null, protein: parseFloat(a.protein) || null, fat: parseFloat(a.fat) || null, way: a.diet || '', net: a.net ? a.net === 'yes' : /keto|low carb/i.test(a.diet || '') });
+const totalOf = (es) => es.reduce((t, e) => ({ kcal: t.kcal + e.numbers.kcal, carbs: t.carbs + e.numbers.carbs, protein: t.protein + e.numbers.protein, fat: t.fat + e.numbers.fat, fiber: t.fiber + e.numbers.fiber }), numbers(0, 0));
 const mockInvoke = jest.fn();
 const bridge = async (cmd, args) => {
   store.calls.push([cmd, args]);
@@ -24,6 +24,7 @@ const bridge = async (cmd, args) => {
     store.entries.push(e); return e;
   }
   if (cmd === 'diet_update') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, amount: args.change.amount ?? e.amount, source: args.change.kcal != null ? 'stated' : 'table', numbers: args.change.kcal != null ? numbers(args.change.kcal, args.change.carbs, args.change.protein, args.change.fat) : e.numbers } : e)); return null; }
+  if (cmd === 'diet_forget_own') return true;
   if (cmd === 'diet_delete') { store.entries = store.entries.filter((e) => e.id !== args.memoryId); return null; }
   if (cmd === 'diet_alternatives') return [[1, 'Mushrooms, white, raw'], [2, 'Mushrooms, morel, raw']];
   if (cmd === 'set_kit_enabled') { store.answers = args.answers; return null; }
@@ -53,7 +54,50 @@ test('the day shows against the goals, and going over a limit is said', async ()
   expect(screen.getAllByText('breakfast')).toHaveLength(2);   // the section heading and the meal choice
   expect(screen.getAllByText('lunch')).toHaveLength(2);
   expect(screen.getByText(/Better together: with the Kitchen kit on/)).toBeInTheDocument();
-  expect(screen.getByText(/keto · 2,500 kcal · 25 g carbs/)).toBeInTheDocument();
+  expect(screen.getByText(/keto · 2,500 kcal · 25 g net carbs/)).toBeInTheDocument();
+});
+
+test('with net carbs the fiber comes off and the sum is shown; without, carbs are total', async () => {
+  store.answers = { diet: 'keto', kcal: '2500', carbs: '25' };
+  store.entries = [entry({ id: 3, food: 'steamed broccoli', amount: '1 cup', meal: 'dinner', numbers: numbers(55, 11.2, 3.7, 0.6, 5.1) })];
+  const { unmount } = render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn onClose={() => {}} />);
+  await screen.findByText('1 cup steamed broccoli');
+  expect(screen.getByText(/55 kcal · 6\.1 g net carbs/)).toBeInTheDocument();
+  expect(within(screen.getByRole('group', { name: 'Carbs' })).getByText('Net carbs')).toBeInTheDocument();
+  expect(within(screen.getByRole('group', { name: 'Carbs' })).getByText(/18\.9 g left/)).toBeInTheDocument();
+  expect(within(screen.getByRole('group', { name: 'Fiber' })).getByText('5.1 g')).toBeInTheDocument();
+  expect(screen.getByText('Net carbs: 11.2 g carbs less 5.1 g fiber is 6.1 g.')).toBeInTheDocument();
+  // A net figure typed for the entry is its carbs with no fiber left to take off.
+  fireEvent.click(screen.getByText('1 cup steamed broccoli'));
+  expect(screen.getByLabelText('Carbs of this entry')).toHaveValue('6.1');
+  expect(screen.getByText(/Numbers you type here, or another food you pick, are kept for the next time you log steamed broccoli/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Carbs of this entry'), { target: { value: '3' } });
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_update', { memoryId: 3, change: expect.objectContaining({ carbs: 3, fiber: 0 }) }));
+  unmount();
+
+  // The tick box in the goals turns it off: total carbs, and the fiber line stays.
+  store.answers = { diet: 'keto', kcal: '2500', carbs: '25', net: 'no' };
+  store.entries = [entry({ id: 3, food: 'steamed broccoli', amount: '1 cup', meal: 'dinner', numbers: numbers(55, 11.2, 3.7, 0.6, 5.1) })];
+  render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn onClose={() => {}} />);
+  await screen.findByText(/55 kcal · 11\.2 g carbs/);
+  expect(screen.queryByText(/Net carbs:/)).not.toBeInTheDocument();
+  expect(within(screen.getByRole('group', { name: 'Fiber' })).getByText('5.1 g')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Change goals'));
+  const box = screen.getByRole('checkbox', { name: /Count net carbs/ });
+  expect(box).not.toBeChecked();
+  fireEvent.click(box);
+  fireEvent.click(screen.getByText('Save goals'));
+  await waitFor(() => expect(store.answers.net).toBe('yes'));
+});
+
+test('numbers of your own say so and can be forgotten', async () => {
+  store.entries = [entry({ id: 4, food: 'bone broth', amount: '1 cup', matched: 'your numbers', source: 'stated', fdc_id: null, numbers: numbers(40, 0, 9, 0) })];
+  render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+  fireEvent.click(await screen.findByText('1 cup bone broth'));
+  expect(screen.getByText(/These are your numbers for bone broth, used each time you log it/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Forget my numbers for this food'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_forget_own', { userId: 'u', food: 'bone broth' }));
 });
 
 test('a typed line is logged for the day shown, and the Kitchen line goes when Kitchen is on', async () => {
@@ -106,7 +150,7 @@ test('goals are set in the window and saved as the kit answers', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save goals' }));
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('set_kit_enabled', { kitId: 'diet', enabled: true, answers: { diet: 'keto', kcal: '2500', carbs: '25' } }));
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
-  await screen.findByText(/keto · 2,500 kcal · 25 g carbs/);
+  await screen.findByText(/keto · 2,500 kcal · 25 g net carbs/);
 });
 
 test('the arrows move through the days and a day of the week strip opens it', async () => {

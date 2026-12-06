@@ -90,6 +90,24 @@ object WakeVerifierTrainer {
      *  those are passed over; only half, so that a phone full of old vouched-for clips still
      *  makes room for this month's voice. `clips`: stem (a timestamp, so it sorts by age) and
      *  whether it was vouched for. */
+    /** A rejected wake the profile gave at least this much is one it was in doubt about. */
+    const val CONFIRM_DOUBT_MIN_SCORE = 0.20f
+    /** After a No, or a card nobody answered, a young profile does not ask again this long. */
+    const val CONFIRM_QUIET_MS = 10 * 60_000L
+
+    /** Whether a wake the profile rejected is worth a "Was that you?" (Matt, 2026-12-06: "the
+     *  card should only show when it's in doubt"; the Pixel had shown 11 cards in six minutes
+     *  for room sound it scored 0.003 to 0.05).
+     *  - A score in the doubt band asks, on any profile.
+     *  - Below the band a profile that has heard enough of its owner (`young` false) is
+     *    believed and nothing is shown.
+     *  - A young profile's low score is not believed: the Pixel's, from 20 clips, gave Matt
+     *    himself 0.13 and 0.06 that morning, and asking only in the band left him unheard.
+     *    So it still asks, but not again within CONFIRM_QUIET_MS of a No or of a card nobody
+     *    answered: a television keeps firing, a person at the phone answers. */
+    fun askAboutRejection(score: Float, young: Boolean, now: Long, quietUntil: Long): Boolean =
+        score >= CONFIRM_DOUBT_MIN_SCORE || (young && now >= quietUntil)
+
     fun clipsToDrop(clips: List<Pair<String, Boolean>>, cap: Int): List<String> {
         val extra = clips.size - cap
         if (extra <= 0) return emptyList()

@@ -207,6 +207,15 @@ pub async fn diet_update(memory_id: i32, change: crate::diet::Change) -> Result<
     r
 }
 
+/// "Forget my numbers for this food": the next time it is logged, the food table decides again.
+#[tauri::command]
+pub async fn diet_forget_own(user_id: String, food: String) -> Result<bool, String> {
+    let pool = pool().await?;
+    let r = crate::diet::forget_own(&pool, &user_id, &food).await;
+    pool.close().await;
+    r
+}
+
 #[tauri::command]
 pub async fn diet_delete(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;

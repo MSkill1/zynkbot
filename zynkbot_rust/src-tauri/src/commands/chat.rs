@@ -1601,6 +1601,17 @@ pub async fn generate_reply(
                 // The food log's numbers are the app's, from the food table: what was logged
                 // and the day so far against the goals, after whatever the model wrote (2026-12-06).
                 let mut diet_notes: Vec<String> = crate::diet::unlogged_note(&applied.unlogged).into_iter().collect();
+                if !applied.changed.is_empty() || !applied.not_in_log.is_empty() || !applied.unlogged.is_empty() {
+                    let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
+                    diet_notes.extend(crate::diet::changed_note(&applied.changed, &goals));
+                    if !applied.not_in_log.is_empty() { diet_notes.push(format!("Not in the food log for that day: {}.", applied.not_in_log.join(", "))); }
+                    // A change or a removal moves the day: say where it stands now (today's, the usual case).
+                    if applied.logged.is_empty() && (!applied.changed.is_empty() || !applied.unlogged.is_empty()) {
+                        let today = crate::diet::today().format("%Y-%m-%d").to_string();
+                        let day_entries = crate::diet::entries(&pool, &user_id, &today, &today).await;
+                        diet_notes.push(format!("Today so far: {}.", crate::diet::against_goals(&crate::diet::total(&day_entries), &goals)));
+                    }
+                }
                 if let Some(first) = applied.logged.first() {
                     let day_entries = crate::diet::entries(&pool, &user_id, &first.day, &first.day).await;
                     let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
@@ -1617,6 +1628,10 @@ pub async fn generate_reply(
                 if applied.refused > 0 && applied.logged.is_empty() { final_reply_text = crate::diet::without_logged_claim(&final_reply_text); }
                 // The model wrote only food log lines and none stood (a question answered with a
                 // line): the app says where the day is, so the reply is never empty.
+                if final_reply_text.trim().is_empty() && applied.refused > 0 && crate::diet::about_someone_else(&message) {
+                    final_reply_text.push_str(crate::diet::NOT_YOURS_NOTE);
+                    sink.token(crate::diet::NOT_YOURS_NOTE);
+                }
                 if final_reply_text.trim().is_empty() && kit_actions.iter().any(|a| a.kit == "diet") {
                     let today = crate::diet::today().format("%Y-%m-%d").to_string();
                     let day_entries = crate::diet::entries(&pool, &user_id, &today, &today).await;

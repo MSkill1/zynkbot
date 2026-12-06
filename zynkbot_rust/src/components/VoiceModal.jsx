@@ -262,7 +262,7 @@ export default function VoiceModal({
                   <li>Speak your question or command.</li>
                   <li>Stop talking. After 1.5 seconds of silence you'll hear a second tone confirming your message was sent.</li>
                   <li>Say <span style={{ color: '#50fa7b', fontFamily: 'monospace' }}>"Hey Zynk"</span> again after each response to continue the conversation.</li>
-                  <li>If it does not answer and the screen is on, a <span style={{ color: '#50fa7b' }}>"Was that you?"</span> card appears for ten seconds with a green Yes and a red No. Tap Yes if it was you: Zynkbot listens, and that try is added to what it knows of your voice. Tap No if it was not, and it learns that too. This is how it gets better at hearing you, and the better it gets, the less the card appears.</li>
+                  <li>If it does not answer and the screen is on, a <span style={{ color: '#50fa7b' }}>"Was that you?"</span> card appears for ten seconds with a green Yes and a red No. Tap Yes if it was you: Zynkbot listens, and that try is added to what it knows of your voice. Tap No if it was not, and it learns that too. This is how it gets better at hearing you, and the better it gets, the less the card appears. Once it knows your voice it asks only when it is in doubt; while it is new to you it asks more freely, and stays quiet for ten minutes after a No or a card you left alone.</li>
                 </ol>
               </div>
 
@@ -361,7 +361,8 @@ export default function VoiceModal({
                       a green Yes and a red No. Tap Yes and Zynkbot listens, and adds that try to what it
                       knows of your voice. Tap No if it was the television or someone else, and it learns
                       that as well. Those taps are what make it better. Expect the card often in the first
-                      days and less and less after that: once it knows you, it has no reason to ask.
+                      days and less and less after that: once it knows you, it asks only when it is in doubt.
+                      After a No, or a card you leave alone, a new profile stays quiet for ten minutes.
                     </p>
                     {teachInfo === 'again' && (
                       <p style={{ margin: '0 0 10px 0', color: '#ffb86c' }}>Starting over clears the voice clips already on this phone.</p>

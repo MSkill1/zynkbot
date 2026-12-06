@@ -443,6 +443,10 @@ pub struct Applied { pub log: Vec<String>, pub removed: Vec<String>,
     pub logged: Vec<crate::diet::Entry>,
     /// Food log entries a reply took out again, by name.
     pub unlogged: Vec<String>,
+    /// Food log entries a reply gave a new amount.
+    pub changed: Vec<crate::diet::Entry>,
+    /// Foods a reply meant to change or take out that are not in the log for that day.
+    pub not_in_log: Vec<String>,
     /// Food log lines the app refused (diet::said_they_ate).
     pub refused: usize }
 
@@ -454,6 +458,8 @@ pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitActio
     let mut removed = Vec::new();
     let mut logged = Vec::new();
     let mut unlogged = Vec::new();
+    let mut changed = Vec::new();
+    let mut not_in_log = Vec::new();
     let mut refused = 0;
     for a in actions {
         let Some(kit) = get(&a.kit) else { done.push(format!("unknown kit {}", a.kit)); continue };
@@ -476,7 +482,19 @@ pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitActio
         }
         if kit.id == "diet" {
             let rest: Vec<&str> = a.fields.iter().skip(1).map(|s| s.as_str()).collect();
-            match a.verb.as_str() {
+            // A `log` line for a food already in that day's log, under a message that takes
+            // it back or corrects it, is the removal or the change the message asks for.
+            let mut verb = a.verb.clone();
+            if let (Some(m), true) = (message, matches!(verb.as_str(), "log" | "ate" | "add" | "had")) {
+                let intent = crate::diet::intent_of(m);
+                if intent != crate::diet::Intent::Log && crate::diet::said_to_change(m, item) {
+                    let p = crate::diet::read_fields(item, &rest);
+                    if crate::diet::in_log(pool, user_id, &p.food, &p.day).await {
+                        verb = if intent == crate::diet::Intent::Remove { "remove".into() } else { "change".into() };
+                    } else if intent == crate::diet::Intent::Remove { done.push(format!("diet: not logged, the message takes {} back", item)); refused += 1; continue; }
+                }
+            }
+            match verb.as_str() {
                 "log" | "ate" | "add" | "had" => {
                     if let Some(m) = message { if !crate::diet::said_they_ate(m, item) { done.push(format!("diet: not logged, the message does not say {} was eaten", item)); refused += 1; continue; } }
                     let mut p = crate::diet::read_fields(item, &rest);
@@ -487,11 +505,22 @@ pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitActio
                     }
                 }
                 "remove" | "delete" | "drop" | "unlog" => {
-                    let day = rest.first().copied().unwrap_or("");
-                    match crate::diet::remove_by_name(pool, user_id, item, day).await {
+                    if let Some(m) = message { if !crate::diet::said_to_change(m, item) { done.push(format!("diet: not removed, the message is not about {} in the food log", item)); refused += 1; continue; } }
+                    let day = crate::diet::read_fields(item, &rest).day;
+                    match crate::diet::remove_by_name(pool, user_id, item, &day).await {
                         Ok(true) => { done.push(format!("diet: removed {}", item)); unlogged.push(item.to_string()); }
-                        Ok(false) => done.push(format!("diet: {} was not in the log for that day", item)),
+                        Ok(false) => { done.push(format!("diet: {} was not in the log for that day", item)); not_in_log.push(item.to_string()); }
                         Err(e) => done.push(format!("diet remove failed: {}", e)),
+                    }
+                }
+                "change" | "update" | "correct" | "set" => {
+                    if let Some(m) = message { if !crate::diet::said_to_change(m, item) { done.push(format!("diet: not changed, the message is not about {} in the food log", item)); refused += 1; continue; } }
+                    let p = crate::diet::read_fields(item, &rest);
+                    if p.amount.trim().is_empty() { done.push(format!("diet: no new amount for {}", item)); continue; }
+                    match crate::diet::change_by_name(pool, user_id, &p.food, &p.amount, &p.day).await {
+                        Ok(Some(e)) => { done.push(format!("diet: {} is now {} ({} kcal)", e.food, e.amount, e.numbers.kcal.round())); changed.push(e); }
+                        Ok(None) => { done.push(format!("diet: {} was not in the log for that day", p.food)); not_in_log.push(p.food.clone()); }
+                        Err(e) => done.push(format!("diet change failed: {}", e)),
                     }
                 }
                 other => done.push(format!("diet: unknown action '{}'", other)),
@@ -506,7 +535,7 @@ pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitActio
         };
         match r { Ok(s) => done.push(s), Err(e) => done.push(format!("{} failed: {}", a.verb, e)) }
     }
-    Applied { log: done, removed, logged, unlogged, refused }
+    Applied { log: done, removed, logged, unlogged, changed, not_in_log, refused }
 }
 
 // ── items as memory rows ─────────────────────────────────────────────────────
