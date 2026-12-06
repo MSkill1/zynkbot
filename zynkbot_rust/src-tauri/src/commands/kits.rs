@@ -141,14 +141,16 @@ pub struct DietView {
     pub week: Vec<(String, crate::diet::Numbers)>,
 }
 
-/// The food log for a day (YYYY-MM-DD; empty is today) with the week that ends on it.
+/// The food log for a day (YYYY-MM-DD; empty is today) with the seven days that end on
+/// `week_end` (the day itself when not given).
 #[tauri::command]
-pub async fn diet_view(user_id: String, day: Option<String>) -> Result<DietView, String> {
+pub async fn diet_view(user_id: String, day: Option<String>, week_end: Option<String>) -> Result<DietView, String> {
     let pool = pool().await?;
     let d = crate::diet::resolve_day(day.as_deref().unwrap_or(""), crate::diet::today());
-    let from = d - chrono::Duration::days(6);
+    let end = week_end.as_deref().map(|w| crate::diet::resolve_day(w, d)).filter(|e| *e >= d).unwrap_or(d);
+    let from = end - chrono::Duration::days(6);
     let fmt = |x: chrono::NaiveDate| x.format("%Y-%m-%d").to_string();
-    let all = crate::diet::entries(&pool, &user_id, &fmt(from), &fmt(d)).await;
+    let all = crate::diet::entries(&pool, &user_id, &fmt(from.min(d)), &fmt(end)).await;
     let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
     pool.close().await;
     let of = |day: &str| -> Vec<crate::diet::Entry> { all.iter().filter(|e| e.day == day).cloned().collect() };

@@ -50,7 +50,10 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   useEffect(() => { setAnswers(kit.answers || {}); }, [kit.answers]);
 
   const load = useCallback(async () => {
-    try { setView(await invoke('diet_view', { userId, day })); } catch (e) { notify?.(`Could not read the food log: ${e}`); }
+    // The week strip ends today; only a day further back than that moves it.
+    const today = localDay();
+    const weekEnd = day >= shift(today, -6) ? today : day;
+    try { setView(await invoke('diet_view', { userId, day, weekEnd })); } catch (e) { notify?.(`Could not read the food log: ${e}`); }
   }, [userId, day, notify]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -108,11 +111,13 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const field = { background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem', minWidth: 0 };
   const linkBtn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', fontSize: '0.8rem', padding: 0 };
   const btn = { background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer' };
+  const opt = { background: '#282a36', color: '#f8f8f2' };
   const arrow = { background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '8px', padding: '6px 14px', fontSize: '1.1rem', cursor: 'pointer' };
 
   const bar = (r) => {
     const goal = goals[r.id];
-    const v = total[r.id] || 0;
+    // What is left is worked out from the numbers as shown, so 317 of 2,500 leaves 2,183.
+    const v = parseFloat(r.fmt(total[r.id] || 0).replace(/,/g, ''));
     const over = goal && v > goal;
     const colour = over ? (r.limit ? '#ff5555' : '#50fa7b') : '#8be9fd';
     return (
@@ -197,14 +202,15 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '14px' }}>
         <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you eat? 2 eggs, 6 oz steak…" aria-label="What did you eat?"
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} style={{ ...field, flex: 1 }} />
-        <select value={meal} onChange={(e) => setMeal(e.target.value)} aria-label="Meal" style={{ ...field, padding: '8px 6px' }}>
-          <option value="">Meal</option>
-          {MEALS.map((m) => <option key={m} value={m}>{m}</option>)}
+        <select value={meal} onChange={(e) => setMeal(e.target.value)} aria-label="Meal"
+          style={{ ...field, padding: '8px 10px', appearance: 'none', WebkitAppearance: 'none', colorScheme: 'dark', cursor: 'pointer' }}>
+          <option value="" style={opt}>Meal ▾</option>
+          {MEALS.map((m) => <option key={m} value={m} style={opt}>{m}</option>)}
         </select>
         <button type="button" onClick={add} disabled={!text.trim()} style={{ ...btn, opacity: text.trim() ? 1 : 0.5 }}>Add</button>
       </div>
 
-      {view && entries.length === 0 && <div style={{ ...small, marginTop: '12px' }}>Nothing logged for {dayName(day).toLowerCase()}.</div>}
+      {view && entries.length === 0 && <div style={{ ...small, marginTop: '12px' }}>Nothing logged for {['Today', 'Yesterday'].includes(dayName(day)) ? dayName(day).toLowerCase() : dayName(day)}.</div>}
       {MEALS.filter((m) => entries.some((e) => e.meal === m)).map((m) => (
         <div key={m}>
           <div style={sec}>{m}</div>
@@ -216,7 +222,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       )}
 
       <div style={sec}>Seven days</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '6px', alignItems: 'end' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '6px', alignItems: 'start' }}>
         {(view?.week || []).map(([d, t]) => {
           const over = goals.kcal && t.kcal > goals.kcal;
           return (

@@ -65,6 +65,7 @@ test('a typed line is logged for the day shown, and the Kitchen line goes when K
   fireEvent.change(screen.getByLabelText('Meal'), { target: { value: 'dinner' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_log', { userId: 'u', text: '2 eggs', meal: 'dinner', day: localDay() }));
+  expect(mockInvoke).toHaveBeenCalledWith('diet_view', { userId: 'u', day: localDay(), weekEnd: localDay() });
   await screen.findByText('2 eggs');
   expect(screen.getByText('196 kcal · 0.8 g carbs')).toBeInTheDocument();
 });

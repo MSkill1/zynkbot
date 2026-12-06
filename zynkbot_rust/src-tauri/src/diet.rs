@@ -280,6 +280,12 @@ impl Numbers {
         let k = grams / 100.0;
         Numbers { kcal: food.kcal * k, protein: food.protein * k, fat: food.fat * k, carbs: food.carbs * k, fiber: food.fiber * k }
     }
+    /// As they are shown and stored: whole calories, grams to one decimal. An entry is rounded
+    /// once, so the reply, the window and the totals all add up to the same numbers.
+    pub fn rounded(&self) -> Self {
+        let r1 = |v: f32| (v * 10.0).round() / 10.0;
+        Numbers { kcal: self.kcal.round(), protein: r1(self.protein), fat: r1(self.fat), carbs: r1(self.carbs), fiber: r1(self.fiber) }
+    }
     pub fn add(&mut self, o: &Numbers) { self.kcal += o.kcal; self.protein += o.protein; self.fat += o.fat; self.carbs += o.carbs; self.fiber += o.fiber; }
 }
 
@@ -564,6 +570,7 @@ pub fn build_entry(food: &str, amount: &str, meal: &str, day: &str, stated: Opti
     let found = lookup(&food, amount);
     if let Some(f) = &found { e.grams = f.grams; e.matched = f.matched.clone(); e.fdc_id = Some(f.fdc_id); e.numbers = f.numbers.clone(); e.source = if f.sure { "table".into() } else { "guess".into() }; }
     if let Some(s) = stated { e.numbers = s; e.source = "stated".into(); e.matched = "your numbers".into(); e.fdc_id = None; }
+    e.numbers = e.numbers.rounded();
     e
 }
 
@@ -641,6 +648,7 @@ pub async fn update(pool: &SqlitePool, id: i32, ch: Change) -> Result<Entry, Str
         if let Some(v) = ch.carbs { e.numbers.carbs = v.max(0.0); }
         e.source = "stated".into(); e.matched = "your numbers".into(); e.fdc_id = None;
     }
+    e.numbers = e.numbers.rounded();
     save(pool, &e).await?;
     Ok(e)
 }
