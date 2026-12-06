@@ -43,11 +43,13 @@ The line for the kitchen: *if you fall off your diet, you never have to feel gui
 1. Deletions must propagate across devices — the ZynkSync outbox refactor (tombstones), KI-028.
 2. A cloud backup keeps the old memories until the next backup overwrites it; "forget" should trigger a fresh backup or say so.
 
-## Pricing tiers (decided by Matt, 2026-09-07)
+## Pricing tiers (decided by Matt, 2026-09-07; Kitchen and Grocery changed places 2026-12-03)
+
+*As of 2026-12-06: Grocery is the free, built-in kit. Kitchen is the first paid kit ($9.99, one time), Scanner is $3.99 one time, and the Diet snap-in is $4.99 a month or $39 a year. Every paid one is free for its first 7 days.*
 
 | Tier | Model | Notes |
 |---|---|---|
-| Zynkbot core | Free, complete | Includes the Kitchen kit |
+| Zynkbot core | Free, complete | Includes the Grocery kit (was the Kitchen kit until 2026-12-03) |
 | Other kits | One-time purchase each | Deliberately not a subscription: nobody should pay monthly to cook in their own kitchen |
 | Professional snap-ins | Monthly subscription | The snap-in platform (`labs/snapin_platform/`) |
 | Modes and enterprise | Above that | Parenting / Elder modes, organisational deployments |
@@ -102,7 +104,7 @@ Estimate: two days for 1–5 with the Kitchen kit; 6–7 are shared with the mem
 
 ## The Grocery kit (noted 2026-10-20, Matt)
 
-A second kit, separate from the Kitchen kit, sold as a one-time purchase. Dictate your groceries to Zynkbot and it organises the list for you. Nothing designed yet beyond that; same four-part shape as above (standing instructions, a `grocery` namespace, opening questions, quick prompts) when it is written up.
+A second kit, separate from the Kitchen kit. (First noted as a one-time purchase; since 2026-12-03 it is the free, built-in kit and Kitchen is the paid one.) Dictate your groceries to Zynkbot and it organises the list for you. Nothing designed yet beyond that; same four-part shape as above (standing instructions, a `grocery` namespace, opening questions, quick prompts) when it is written up.
 
 **Priority (2026-11-26):** Matt's mother wants the grocery kit most of all; Matt: build it first, or beside the Kitchen kit, if not too difficult. First sketch of its job: a running list added to by voice or text ("we're out of milk"), grouped by store section, read back or shown in the store, with what is usually bought and when it was last bought; the Kitchen kit's "what to make tonight" feeds it.
 

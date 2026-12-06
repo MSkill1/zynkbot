@@ -316,11 +316,13 @@ pub async fn diet_weight_delete(app: tauri::AppHandle, user_id: String, memory_i
 /// Where the food log is saved as a file: the Zynkbot folder in the person's Documents on a
 /// computer; on a phone the folder the Files app shows as "Zynkbot" (the same places a
 /// sealed thread goes, seal::seals_dir).
-fn diet_export_dir() -> std::path::PathBuf {
-    #[cfg(target_os = "android")]
-    { let data = crate::db::get_app_data_dir(); data.parent().map(|p| p.join("ZynkbotShare")).unwrap_or(data) }
-    #[cfg(not(target_os = "android"))]
-    { dirs::document_dir().unwrap_or_else(crate::db::get_app_data_dir).join("Zynkbot") }
+fn diet_export_dir() -> std::path::PathBuf { crate::documents::dir() }
+
+/// The Save button under a reply: the reply's text as a Markdown file in the Zynkbot folder.
+/// The file stays on this device; nothing is sent anywhere.
+#[tauri::command]
+pub async fn save_reply_document(text: String, title: Option<String>) -> Result<crate::documents::Saved, String> {
+    crate::documents::save(title.as_deref().map(str::trim).filter(|t| !t.is_empty()), &text)
 }
 
 #[derive(Serialize)]

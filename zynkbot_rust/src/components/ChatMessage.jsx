@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { invoke } from '@tauri-apps/api/core';
 import "../styles/ChatMessage.css";
 
 export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, actionsShown = true }) {
@@ -18,6 +19,17 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (_) {}
+  };
+  // Save under a reply (Matt, 2026-12-06): the reply as a Markdown file in the Zynkbot
+  // folder (documents.rs). The line under the buttons says where it went.
+  const [docNote, setDocNote] = useState('');
+  const handleSaveDoc = async () => {
+    try {
+      const saved = await invoke('save_reply_document', { text: content || '', title: null });
+      setDocNote(saved.on_phone
+        ? `Saved as ${saved.name} in the Zynkbot folder, which the Files app shows as "Zynkbot".`
+        : `Saved as ${saved.path}`);
+    } catch (e) { setDocNote(`Not saved: ${e}`); }
   };
   // Handle both old format {user, bot} and new format {role, content}
   const isUserMessage = message.role === 'user';
@@ -357,6 +369,9 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
           <button className="message-action-btn" onClick={handleCopy} title="Copy message">
             {copied ? '✓ Copied' : '📋 Copy'}
           </button>
+          <button className="message-action-btn" onClick={handleSaveDoc} title="Save this reply as a document in the Zynkbot folder" aria-label="Save this reply as a document">
+            💾 Save
+          </button>
           {onRegenerate && (
             <button
               className="message-action-btn"
@@ -400,6 +415,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
           )}
         </div>
         )}
+        {docNote && <div role="status" style={{ fontSize: '0.75rem', color: '#8be9fd', marginTop: '4px', overflowWrap: 'anywhere' }}>{docNote}</div>}
       </div>
     </div>
   );

@@ -240,6 +240,10 @@ By voice, the phone says what was logged and where the day stands: "Logged 2 egg
 
 Two sentences the app catches by itself (2026-12-06), so they work even when the on-device model fumbles them: "we're out of chicken" always puts chicken on the Grocery list when that kit is on, and so do "the chicken went bad", "the milk has spoiled" and "I threw out the lettuce"; and "I didn't have the hash browns" always takes hash browns out of today's food log when they are in it.
 
+Saving a reply as a document. Under every reply, beside Copy, is Save. It keeps the reply as a file in the Zynkbot location (section 7), named from the reply's first heading or first words. You can also say or type "save that as a document called Outreach plan", and Zynkbot keeps the reply before it under that name. Or ask for both in one sentence: "make a list of those sites and save it as a document called Outreach plan". The file stays on the phone. To have Zynkbot answer from it later, add it in the Knowledge Base.
+
+The Snap-ins page has two headings. Personal holds the snap-ins for your own life; Diet is the first. Professional holds workspaces for one kind of work, all still planned.
+
 Food log entries do not appear in the Memory Manager or in Recent Memories; they live in the Food log window. "Forget everything from this snap-in" on the Snap-ins page deletes them, with the numbers kept for your foods. "Check this" under an entry means the app was not sure which food you meant. "No numbers yet" means the food is not in the table, and the entry counts as zero until you type its numbers. You can also say the numbers: "I had a protein bar, 200 calories and 20 grams of protein".
 
 Diet is a paid snap-in. Like every paid kit and snap-in it is free for 7 days from the day you first switch it on, with no card and no account, and free for as long as Zynkbot is in beta. When the free days are over it switches off and keeps what you logged.

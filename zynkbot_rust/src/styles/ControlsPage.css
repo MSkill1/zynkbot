@@ -206,3 +206,8 @@
   padding: 2px 0;
   text-decoration: underline;
 }
+
+/* The two families on the Snap-ins page: Personal and Professional (2026-12-06). */
+.snapin-family { margin: 18px 0 10px; padding-bottom: 6px; border-bottom: 1px solid #44475a; font-size: 1rem; color: #f8f8f2; }
+.snapin-family:first-of-type { margin-top: 4px; }
+.snapin-family small { margin-left: 8px; font-size: 0.78rem; font-weight: 400; color: #9aa5c4; }

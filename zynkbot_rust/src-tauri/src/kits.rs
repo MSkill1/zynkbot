@@ -63,6 +63,9 @@ pub struct Kit {
     /// "snapin" for a snap-in (Diet), listed on the Snap-ins page instead of the Kits page
     /// (Matt, 2026-12-06); empty for a kit. The mechanism is the same.
     #[serde(default)] pub kind: String,
+    /// A snap-in's family: "personal" (Diet) or "professional", the two headings of the
+    /// Snap-ins page (Matt's original plan, taken up 2026-12-06). Empty for a kit.
+    #[serde(default)] pub family: String,
     /// What you can say to it, shown once when the kit is switched on and behind a link after (Matt, 2026-11-29).
     #[serde(default)] pub intro: Vec<String>,
     /// What the kit does and where its data lives, in plain words, behind "How it works" on
@@ -900,6 +903,14 @@ pub async fn forget(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_snap_in_belongs_to_a_family_and_no_kit_does() {
+        for kit in all() {
+            if kit.kind == "snapin" { assert!(kit.family == "personal" || kit.family == "professional", "{}", kit.id); }
+            else { assert!(kit.family.is_empty(), "{}", kit.id); }
+        }
+    }
 
     #[tokio::test]
     async fn the_two_forms_of_the_kit_rows_rule_agree() {

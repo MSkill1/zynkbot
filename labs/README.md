@@ -10,7 +10,7 @@ Experiments and design notes that are not scheduled work. Scheduled work lives i
 | `wake_verifier/` | The personal "Hey Zynk" verifier: clip collection, profile building, the voice-sample website, and whether the verifier could act as a lock | **Shipped in part** (verifier v3 ships, self-trains on the phone); the lock idea is an experiment only |
 | `assistant_role/` | Zynkbot as the phone's digital assistant (the Android assistant role), what it allows and what it costs | Design note, agreed direction; gated on on-device checks |
 | `zynksync_improvements/` | Semantic conflict detection during sync and other sync ideas | Design phase, aimed at v1.0 |
-| `kits/` | "Kits": packaged uses of the memory system (the Kitchen kit ships free; others are one-time purchases) | Design; the tier decision is on the roadmap |
+| `kits/` | "Kits": packaged uses of the memory system (the Grocery kit ships free; Kitchen and the others are one-time purchases) | Design; the tier decision is on the roadmap |
 | `standing_instructions/` | An always-loaded memory tier of user-written rules, the foundation for Parenting and Elder Mode | Speculative; not before v1.0 |
 | `android_baseline/` | A script that checks a phone's Android layer over ADB (services, assistant role, sync, share provider, Back and screen-off survival) plus a ten-minute hand checklist; reports go to `~/Documents/Zynk_related/android_baseline/` | **In use (2026-11-04).** Baseline taken on the Pixel before the KI-051 fallback removal; to be rerun after it and around the Tauri-plugin move |
 | `check_in/` | "Did you ever…?": one question a day about a stale intention at its expiry; app logic, no training | Built 2026-10-29 as a beta 5 experiment; note kept as the spec |

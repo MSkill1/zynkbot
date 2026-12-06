@@ -324,6 +324,14 @@ pub async fn generate_reply(
     // `user_query` carries only the clean question — use it for safety checks, memory search,
     // KB search, and conversation history. Falls back to `message` when no file is attached.
     let query = user_query.unwrap_or_else(|| message.clone());
+    // "…and save it as a document called X" (documents.rs, 2026-12-06): the model is asked
+    // for the writing only, and the app keeps its reply as a file further down. What is
+    // stored and shown is the message as the person wrote it.
+    let save_request = if image_data.is_none() { crate::documents::request(&query) } else { None };
+    let message = match &save_request {
+        Some(r) if message.contains(query.as_str()) => message.replacen(query.as_str(), &r.ask, 1),
+        _ => message,
+    };
     // Editing mode sends its own short prompt (chat_modes::editing_prompt, 2026-11-17):
     // no memory recall, no companion prompt, no earlier pictures, no MEMORY line.
     let lean_editing = crate::chat_modes::is_lean(mode.as_deref());
@@ -343,6 +351,46 @@ pub async fn generate_reply(
                 }
             }
             Err(e) => eprintln!("[ConvHistory] ⚠️ DB pool error: {}", e),
+        }
+    }
+
+    // "Save that as a document called X" (documents.rs, 2026-12-06): the app keeps the reply
+    // before this message as a file and answers itself. No model call, no memory.
+    if image_data.is_none() && !skip_containment.unwrap_or(false) {
+        if let Some(title) = crate::documents::command(&query) {
+            let last = conversation_history.as_ref().and_then(|h| h.iter().rev()
+                .find(|t| t.role == "assistant" && !t.content.trim().is_empty() && !crate::documents::is_saved_note(&t.content))
+                .map(|t| t.content.clone()));
+            let text = match last {
+                Some(reply) => match crate::documents::save(title.as_deref(), &reply) {
+                    Ok(saved) => crate::documents::saved_note(&saved),
+                    Err(e) => format!("Not saved: {}", e),
+                },
+                None => "Not saved: there is no reply in this conversation to save yet.".to_string(),
+            };
+            sink.token(&text);
+            if containment_mode.to_lowercase() != "hipaa" {
+                if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                    if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "document", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                        eprintln!("[ConvHistory] ⚠️ Failed to log the save exchange: {}", e);
+                    }
+                }
+            }
+            return Ok(ReplyResponse {
+                reply_text: text,
+                picture_note: None,
+                recalled_memories: None,
+                model_backend: Some("document".to_string()),
+                containment_mode: Some(containment_mode),
+                schema: None,
+                blocked: None,
+                web_search_needed: None,
+                web_search_query: None,
+                original_query: None,
+                pre_search_reply: None,
+                kb_note: None,
+                web_search_results: None,
+            });
         }
     }
 
@@ -1689,6 +1737,22 @@ pub async fn generate_reply(
                 sink.event("kit-items-changed", serde_json::json!({ "kits": kits }));
             }
             Err(e) => println!("[Kits] could not open the database to apply {} action(s): {}", kit_actions.len(), e),
+        }
+    }
+
+    // The request ended with "save it as a document" (or began with "make a document"):
+    // the reply is kept as a file and the app says where. Not for a reply that is only
+    // the request for a web search; the answer written after the search is kept instead.
+    if let Some(req) = &save_request {
+        let body = final_reply_text.trim().to_string();
+        if !body.is_empty() && !body.starts_with("NO_QUERY") && web_search_query.is_none() {
+            let note = match crate::documents::save(req.title.as_deref(), &body) {
+                Ok(saved) => crate::documents::saved_note(&saved),
+                Err(e) => format!("Not saved as a document: {}", e),
+            };
+            let add = format!("\n\n{}", note);
+            final_reply_text.push_str(&add);
+            sink.token(&add);
         }
     }
 

@@ -2657,7 +2657,10 @@ export default function App() {
       {controlsPage === 'snap' && (
         <ControlsPage icon="🧩" title="Snap-ins" subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)}
           intro={<>A snap-in is a bigger piece than a kit: a tool of its own inside Zynkbot, with its own window. Diet is the first, a food log you keep by saying what you ate. Tick it to switch it on, answer its questions, and a Diet button appears above the message box. Snap-ins are paid; each is free for 7 days from the day you first switch it on, and all of them are free while Zynkbot is in beta. Zynkbot itself stays free.</>}>
-          <KitsPanel kind="snapin" userId={userId} notify={notify} onChanged={loadKits} />
+          {/* Two families, as in the first plan for snap-ins (Matt, 2026-12-06). */}
+          <h3 className="snapin-family">Personal <small>for your own life</small></h3>
+          <KitsPanel kind="snapin" family="personal" userId={userId} notify={notify} onChanged={loadKits} />
+          <h3 className="snapin-family">Professional <small>for one kind of work</small></h3>
           <SnapInPlans onTrySample={() => setShowSnapInModal(true)} />
         </ControlsPage>
       )}

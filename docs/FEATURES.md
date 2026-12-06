@@ -241,6 +241,16 @@ Conversation modes are not containment modes (the safety layer above). A mode is
 
 ---
 
+### 💾 Save a reply as a document (2026-12-06)
+
+Any reply can be kept as a file. Three ways:
+
+1. **Save**, beside Copy under the reply.
+2. Say or type **"save that as a document"**, or "save that as a document called Outreach plan". The app does this itself; no model is asked.
+3. Ask for the writing and the saving in one sentence: "organize those results into a list and save it as a document called Outreach plan", or "make a document called Outreach plan with a list of those sites". The model writes the list; the app keeps it and says where.
+
+The file is Markdown (`Outreach plan.md`), named from what you called it, else from the reply's first heading or first words. It goes in the Zynkbot folder: in Documents on a computer, and on a phone the location the Files app shows as "Zynkbot". A second document with the same name becomes "Outreach plan 2". Nothing is sent anywhere. To have Zynkbot answer from the document later, add it in the Knowledge Base. Not yet: changing a saved document by talking ("add this to my outreach plan"); that is on the roadmap.
+
 ### 📚 Knowledge Base
 
 <img src="../assets/Kbase.png" alt="Knowledge Base interface">

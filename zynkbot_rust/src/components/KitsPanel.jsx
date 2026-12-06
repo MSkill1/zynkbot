@@ -11,7 +11,8 @@ import ControlsPage from './ControlsPage';
  *
  * Props: userId; onChanged() after any switch or forget, so the buttons above the message
  * box follow; notify(text) for errors; kind "snapin" lists the snap-ins (Diet) for the
- * Snap-ins page instead of the kits (Matt, 2026-12-06), with the same switches and links.
+ * Snap-ins page instead of the kits (Matt, 2026-12-06), with the same switches and links;
+ * `family` ("personal" or "professional") keeps to one of that page's two headings.
  *
  * A paid kit or snap-in is free for 7 days from its first switch-on (2026-12-06). The row
  * says where it stands: free in the beta, days left, or over.
@@ -26,7 +27,7 @@ import ControlsPage from './ControlsPage';
 /** "rice, pasta" -> ["rice", "pasta"]; a tick-list answer is kept as one line. */
 const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 
-export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
+export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', family = null }) {
   const snap = kind === 'snapin';
   const word = snap ? 'snap-in' : 'kit';
   const [view, setView] = useState(null);
@@ -103,7 +104,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
 
   return (
     <div>
-      {view.kits.filter((k) => (k.kind === 'snapin') === snap).map((kit) => {
+      {view.kits.filter((k) => (k.kind === 'snapin') === snap && (!family || (k.family || 'personal') === family)).map((kit) => {
         const access = kit.access || (kit.paid ? 'beta' : 'free');
         const days = kit.trial_days_left || 0;
         // Paid, not bought, and off: the card describes it; the switch is on that page.
