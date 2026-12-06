@@ -118,6 +118,9 @@ class WakeWordService : Service() {
          *  ordinary use never produced (a rejected wake ends in nothing, so nothing labelled
          *  it; Matt, 2026-12-04). See labelRejectedIfJustAsked(). */
         const val REJECTED_ASK_WINDOW_MS = 10_000L
+        /** "Was that you?" is asked at most this often, so a television that keeps landing
+         *  in the unsure band cannot put the button up over and over. */
+        const val CONFIRM_MIN_GAP_MS = 15_000L
         /** Strict mode (back-off after misses) is switched off as of 2026-09-20. It was not a
          *  TV detector: three ordinary misses in five minutes (a dismissed session, a
          *  one-word transcript, a video playing nearby) locked the owner out for ten
@@ -138,6 +141,10 @@ class WakeWordService : Service() {
 
         /** The page sent a question that no wake brought (typed, or dictated with the button). */
         @JvmStatic fun noteAsked() { instance?.labelRejectedIfJustAsked() }
+
+        /** The owner tapped "Was that you?": the rejected wake is theirs, and the turn it
+         *  should have started starts now. False when there is nothing to confirm. */
+        @JvmStatic fun confirmRejected(): Boolean = instance?.confirmRejectedWake() ?: false
 
         // ── voice enrollment (2026-10-22) ───────────────────────────────────────
         // The Voice page's "Teach Zynkbot your voice" card: the owner taps Start and says the
@@ -472,6 +479,43 @@ class WakeWordService : Service() {
             WakeLog.i(TAG, "Rejected wake labelled real: a question followed it %.1f s later (%s)".format(Locale.US, age / 1000f, stem))
             trainVerifierInBackground()   // one more real clip: retrain when enough have accumulated
         } catch (e: Exception) { WakeLog.w(TAG, "Could not label the rejected clip: ${e.message}") }
+    }
+
+    @Volatile private var lastConfirmAskedAt = 0L
+
+    /** A wake the profile rejected without being sure, with the screen on: ask. The owner
+     *  is most likely holding the phone and about to say it again; one tap teaches the
+     *  profile the very case it failed on, where repeating only taught it the try it
+     *  already knew (Matt, 2026-12-06: the Pixel took three tries, its profile at 20 clips).
+     *  Silent, screen-on only, never for a sure rejection, never during a turn. */
+    private fun askWasThatYou() {
+        val now = System.currentTimeMillis()
+        if (now - lastConfirmAskedAt < CONFIRM_MIN_GAP_MS) return
+        if (ZynkAssistantService.sessionActive) return
+        if (!getSystemService(PowerManager::class.java).isInteractive) return
+        val assistant = ZynkAssistantService.instance ?: return
+        lastConfirmAskedAt = now
+        if (assistant.triggerConfirm()) WakeLog.i(TAG, "Asked \"Was that you?\" about the rejected wake")
+    }
+
+    private fun confirmRejectedWake(): Boolean {
+        val stem = lastRejectedStem ?: return false
+        lastRejectedStem = null
+        try {
+            val dir = File(filesDir, "zynkbot/wake_triggers")
+            if (File(dir, "$stem.feat").exists()) {   // the features are what the trainer uses
+                File(dir, "$stem.false").delete()
+                File(dir, "$stem.real").writeText("real\n")
+                WakeLog.i(TAG, "Rejected wake labelled real: the owner tapped \"Was that you?\" ($stem)")
+                trainVerifierInBackground()   // one more real clip: retrain when enough have accumulated
+            }
+        } catch (e: Exception) { WakeLog.w(TAG, "Could not label the confirmed clip: ${e.message}") }
+        // The turn that follows has no clip of its own: how it ends must not relabel the
+        // one the owner just vouched for, nor an older one.
+        lastClipStem = null
+        lastVerifierScore = -1f
+        onWake()
+        return true
     }
 
     private fun noteOutcome(useful: Boolean) {
@@ -1253,6 +1297,7 @@ class WakeWordService : Service() {
                 if (label == null) lastClipStem = stem   // a gated-out clip is not "the newest turn"
                 if (rejected) { lastRejectedStem = stem; lastRejectedAt = System.currentTimeMillis() }
                 if (pooled != null) WakeVerifierTrainer.saveFeatures(this, stem, pooled)
+                if (rejected) askWasThatYou()
                 if (label != null) File(dir, "$stem.${if (label) "real" else "false"}").writeText(if (label) "real\n" else "false\n")
                 val dataBytes = snapshot.sumOf { it.size } * 2
                 FileOutputStream(file).use { out ->

@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +21,8 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -50,6 +54,20 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         /** The session currently shown, else null. MainActivity.onResume uses it to
          *  drop the Z overlay when the app itself comes to the front mid-reply. */
         @Volatile var current: ZynkAssistantSession? = null
+
+        /** showSession argument: show only the "Was that you?" button (see [showConfirm]). */
+        const val ARG_CONFIRM = "confirm"
+        /** How long the button stays up; the same ten seconds a rejected wake stays claimable. */
+        private const val CONFIRM_MS = WakeWordService.REJECTED_ASK_WINDOW_MS
+    }
+
+    /** The "Was that you?" button, and whether it is what this session is showing. */
+    private var confirmView: View? = null
+    @Volatile private var confirming = false
+    /** A real turn (listening, answering) was started in this showing of the session. */
+    private var turnStarted = false
+    private val confirmTimeout = Runnable {
+        if (confirming) { Log.i(TAG, "\"Was that you?\" not answered; hiding"); hide() }
     }
 
     private var screenLock: PowerManager.WakeLock? = null
@@ -80,6 +98,29 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         lp.bottomMargin = (BOTTOM_MARGIN_DP * density).toInt()
         root.addView(z, lp)
         zView = z
+
+        // "Was that you?": one large button in the middle of the screen, easy to hit in
+        // the ten seconds it is there (Matt, 2026-12-06).
+        val confirm = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { setColor(0xFF50FA7B.toInt()); cornerRadius = 28 * density }
+            elevation = 12 * density
+            isClickable = true
+            contentDescription = "Was that you? Tap if you said Hey Zynk"
+            setOnClickListener { confirmYes() }
+            visibility = View.GONE
+            addView(TextView(context).apply {
+                text = "Was that you?"
+                setTextColor(0xFF282A36.toInt()); textSize = 26f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            })
+            addView(TextView(context).apply {
+                text = "Tap if you said \"Hey Zynk\""
+                setTextColor(0xFF282A36.toInt()); textSize = 15f; gravity = Gravity.CENTER
+            })
+        }
+        root.addView(confirm, FrameLayout.LayoutParams((290 * density).toInt(), (140 * density).toInt(), Gravity.CENTER))
+        confirmView = confirm
         return root
     }
 
@@ -193,6 +234,13 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        if (args?.getBoolean(ARG_CONFIRM) == true) {
+            // Only the question. A turn already under way keeps the screen.
+            if (!turnStarted) showConfirm()
+            return
+        }
+        endConfirm()   // a wake that got through, or the tap on the button, takes over
+        turnStarted = true
         Log.i(TAG, "Session shown — starting dictation")
         ZynkAssistantService.sessionActive = true
         current = this
@@ -210,14 +258,48 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
     }
 
     override fun onHide() {
+        val wasTurn = turnStarted
+        turnStarted = false
+        endConfirm()
         ZynkAssistantService.sessionActive = false
         current = null
         releaseScreen()
         stopListening()
         zView?.stop()
-        // The turn is over: the service goes back to listening by itself.
-        try { WakeWordService.instance?.endTurn() } catch (e: Exception) { Log.w(TAG, "endTurn failed: ${e.message}") }
+        // The turn is over: the service goes back to listening by itself. A session that
+        // only asked "Was that you?" never took the service out of listening.
+        if (wasTurn) try { WakeWordService.instance?.endTurn() } catch (e: Exception) { Log.w(TAG, "endTurn failed: ${e.message}") }
         super.onHide()
+    }
+
+    // ── "Was that you?" ──────────────────────────────────────────────────────
+
+    /** Show the button and nothing else: no Z, no microphone, no sound, the screen left
+     *  as it is. It hides itself after [CONFIRM_MS]. */
+    private fun showConfirm() {
+        Log.i(TAG, "Session shown — asking \"Was that you?\"")
+        confirming = true
+        zView?.visibility = View.INVISIBLE
+        confirmView?.visibility = View.VISIBLE
+        main.removeCallbacks(confirmTimeout)
+        main.postDelayed(confirmTimeout, CONFIRM_MS)
+    }
+
+    private fun endConfirm() {
+        confirming = false
+        main.removeCallbacks(confirmTimeout)
+        confirmView?.visibility = View.GONE
+    }
+
+    /** The tap: the wake was the owner's. The service keeps the clip as theirs and starts
+     *  the turn the wake should have started, which shows this session again as a turn. */
+    private fun confirmYes() {
+        if (!confirming) return
+        endConfirm()
+        Log.i(TAG, "\"Was that you?\" answered yes")
+        if (!WakeWordService.confirmRejected()) { hide(); return }
+        // Should the turn not arrive (the service refused it), do not leave an empty window up.
+        main.postDelayed({ if (!turnStarted) hide() }, 5_000L)
     }
 
     /**
@@ -232,7 +314,7 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         super.onComputeInsets(outInsets)
         outInsets.contentInsets.top = zView?.rootView?.height ?: 0
         outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
-        val z = zView
+        val z = confirmView?.takeIf { it.visibility == View.VISIBLE } ?: zView
         if (z != null && z.width > 0 && z.visibility == View.VISIBLE) {
             val loc = IntArray(2)
             z.getLocationInWindow(loc)

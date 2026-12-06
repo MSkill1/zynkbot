@@ -71,4 +71,17 @@ class ZynkAssistantService : VoiceInteractionService() {
         Log.w(TAG, "showSession refused: ${e.message}")
         false
     }
+
+    /**
+     * Open the session only to ask "Was that you?" about a "Hey Zynk" the voice profile
+     * just rejected without being sure (Matt, 2026-12-06). Nothing listens and nothing
+     * sounds; the session shows one button and hides itself after ten seconds.
+     */
+    fun triggerConfirm(): Boolean = try {
+        showSession(Bundle().apply { putBoolean(ZynkAssistantSession.ARG_CONFIRM, true) }, 0)
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "showSession (confirm) refused: ${e.message}")
+        false
+    }
 }
