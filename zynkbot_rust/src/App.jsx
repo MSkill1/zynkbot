@@ -35,6 +35,7 @@ import KitchenModal from "./components/KitchenModal";
 import DietModal from "./components/DietModal";
 import ScanModal from "./components/ScanModal";
 import KitRow from "./components/KitRow";
+import { fixName } from "./brandName";
 import CartReminder from "./components/CartReminder";
 import ZynkClusterModal from "./components/ZynkClusterModal";
 import OnboardingModal from "./components/OnboardingModal";
@@ -625,7 +626,10 @@ export default function App() {
   // applied to the box (Send takes the final transcript itself), and a second Send is
   // ignored; cleared when the recording reports itself over (onLive(null)).
   const dictationDiscardRef = useRef(false);
-  const padJoin = (before, text, after) => {
+  const padJoin = (before, heard, after) => {
+    // Dictated words pass through here on their way into the box: the recognizer's
+    // spellings of the app's name (Zincbot, ZyncBot, "sync bot") are put right (2026-12-06).
+    const text = fixName(heard, true);
     const leadPad = before && text && !/\s$/.test(before) ? ' ' : '';
     const trailPad = after && text && !/^\s/.test(after) ? ' ' : '';
     const body = `${leadPad}${text}${trailPad}`;
@@ -1628,11 +1632,14 @@ export default function App() {
       liveDictationRef.current = null;
     }
     if (!message.trim()) return;
+    // The name is spelled right in what is shown, stored and sent (brandName.js).
+    message = fixName(message);
     myAnchorRef.current = Date.now() + 1000; // this device is writing now: no other device's older news moves it
 
     // Capture and reset wake flags before any early returns
     const triggeredByWake = voice.wakeTriggeredRef.current;
     voice.wakeTriggeredRef.current = false;
+    if (triggeredByWake) message = fixName(message, true);   // heard, not typed
     // A question sent right after a "Hey Zynk" the voice profile rejected: the person said it,
     // was not heard, and asked anyway. The phone labels that clip as the owner's voice.
     if (!triggeredByWake) { try { window.WakeWordBridge?.noteAsked?.(); } catch (_) {} }

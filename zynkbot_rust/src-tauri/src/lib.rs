@@ -126,28 +126,77 @@ use serde::{Deserialize, Serialize};
 pub static GENERATION_CANCELLED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Normalize common voice-transcription misspellings of the brand name.
-/// Whisper and other STT engines frequently transcribe "Zynkbot" as Zincbot,
-/// Zinkbot, Sinkbot, Zyncbot, or "Zinc bot". Fix these before any processing.
-pub(crate) fn normalize_brand_names(text: String) -> String {
-    // Case-insensitive replacement preserving the canonical spelling
-    let variants = [
-        "Zinc bot", "zinc bot", "Zink bot", "zink bot",
-        "Zincbot", "zincbot", "Zinkbot", "zinkbot",
-        "Sinkbot", "sinkbot", "Zyncbot", "zyncbot",
-        "ZincBot", "ZinkBot", "SinkBot", "ZyncBot",
-    ];
-    let mut result = text;
-    for variant in &variants {
-        // Preserve leading case of the original word
-        let replacement = if variant.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
-            "Zynkbot"
-        } else {
-            "zynkbot"
-        };
-        result = result.replace(variant, replacement);
+/// The product's name, spelled right wherever text enters the app (Matt, 2026-12-06: "if
+/// people start copy and pasting out of the app ... we want them to be spelling it
+/// correctly"; he dictates into Zynkbot to have text corrected before it goes anywhere
+/// else). Speech-to-text writes Zincbot, Zinkbot, Zyncbot, ZingBot, Sinkbot, "Zinc bot",
+/// and people type ZynkBot or "Zynk bot". Until this date an exact list of sixteen forms
+/// was replaced, lowercase forms became "zynkbot", and "ZingBot", "Zync bot" and "ZynkBot"
+/// went through as they were.
+///
+/// Every such form becomes "Zynkbot"; "ZynkSync", "ZynkLink" and "Hey Zynk" likewise. Left
+/// alone: the right spelling, the all-lowercase one-word forms (addresses and file names:
+/// github.com/MSkill1/zynkbot, zynksync.rs), and the word "zinc" by itself. Mirrored for the
+/// page in src/brandName.js; the two are tested on the same sentences.
+pub(crate) fn normalize_brand_names(text: String) -> String { fix_name(&text, false) }
+
+/// For words that came from a speech recognizer, which also writes "sync bot" for the name.
+/// In typed text those two words are left alone unless written as a name (SyncBot, Sync Bot).
+pub(crate) fn normalize_dictated(text: String) -> String { fix_name(&text, true) }
+
+fn fix_name(text: &str, dictated: bool) -> String {
+    use once_cell::sync::Lazy;
+    use regex::{Captures, Regex};
+    static BOT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(?:zynk|zinc|zink|zync|zing|sink)[ -]?bot(s|['’]s)?\b").unwrap());
+    static SYNC_NAMED: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(?:[Ss]ync[Bb]ot|Sync Bot)(s|['’]s)?\b").unwrap());
+    static SYNC_SPOKEN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bsync[ -]?bot(s|['’]s)?\b").unwrap());
+    static PART: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(?:zynk|zinc|zink|zync)[ -]?(sync|link)\b").unwrap());
+    static HEY: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(hey,? )(?:zinc|zink|zync)\b").unwrap());
+    let suffix = |c: &Captures| c.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+    let bot = |c: &Captures| {
+        let whole = &c[0];
+        let stem = &whole[..whole.len() - suffix(c).len()];
+        if stem == "zynkbot" || stem == "Zynkbot" { whole.to_string() } else { format!("Zynkbot{}", suffix(c)) }
+    };
+    let mut out = BOT.replace_all(text, bot).into_owned();
+    let named = |c: &Captures| format!("Zynkbot{}", suffix(c));
+    out = if dictated { SYNC_SPOKEN.replace_all(&out, named).into_owned() } else { SYNC_NAMED.replace_all(&out, named).into_owned() };
+    out = PART.replace_all(&out, |c: &Captures| {
+        let whole = &c[0];
+        if whole == "zynksync" || whole == "zynklink" { return whole.to_string(); }
+        if c[1].eq_ignore_ascii_case("sync") { "ZynkSync".to_string() } else { "ZynkLink".to_string() }
+    }).into_owned();
+    HEY.replace_all(&out, |c: &Captures| format!("{}Zynk", &c[1])).into_owned()
+}
+
+/// The sentences the page's copy of the rule (src/brandName.test.js) is held to as well.
+#[cfg(test)]
+mod brand_name_tests {
+    use super::{normalize_brand_names as typed, normalize_dictated as spoken};
+
+    #[test]
+    fn every_misheard_or_mistyped_form_becomes_the_name() {
+        for wrong in ["Zincbot", "zincbot", "ZincBot", "Zinc bot", "zinc bot", "Zinkbot", "ZinkBot", "Zink Bot", "Zyncbot", "ZyncBot", "Zync bot",
+                      "ZingBot", "Zing bot", "Sinkbot", "sink bot", "ZynkBot", "Zynk bot", "Zynk-bot", "ZYNKBOT", "SyncBot", "Sync Bot", "Syncbot"] {
+            assert_eq!(typed(format!("I could submit {} to it.", wrong)), "I could submit Zynkbot to it.", "{}", wrong);
+        }
+        assert_eq!(typed("ZyncBot's memory, and two Zinkbots".into()), "Zynkbot's memory, and two Zynkbots");
+        assert_eq!(typed("pair with zinc sync, then Zink Link; say hey zinc or Hey, Zync".into()), "pair with ZynkSync, then ZynkLink; say hey Zynk or Hey, Zynk");
     }
-    result
+
+    #[test]
+    fn what_is_right_or_is_something_else_is_left_alone() {
+        for same in ["Zynkbot remembers.", "https://github.com/MSkill1/zynkbot/releases", "zynkbot_rust/src-tauri", "logs/zynkbot.log", "see zynksync.rs and zynklink",
+                     "ZynkSync and ZynkLink", "Hey Zynk, what time is it", "How much zinc is in oysters?", "the kitchen sink both ways", "a zinc bottle", "I wrote a sync bot for Discord"] {
+            assert_eq!(typed(same.to_string()), same);
+        }
+    }
+
+    #[test]
+    fn spoken_words_also_give_up_sync_bot() {
+        assert_eq!(spoken("tell people about sync bot today".into()), "tell people about Zynkbot today");
+        assert_eq!(spoken("the sync both ways".into()), "the sync both ways");
+    }
 }
 
 pub fn blob_to_f32(blob: &[u8]) -> Vec<f32> {

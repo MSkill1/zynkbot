@@ -206,6 +206,9 @@ pub async fn generate_reply(
 
     // Normalize brand name misspellings from voice transcription before any processing
     let message = crate::normalize_brand_names(message);
+    // The question carried apart from an attached file or the hands-free note is what is
+    // stored and shown: it gets the same spelling.
+    let user_query = user_query.map(crate::normalize_brand_names);
 
     // HIPAA mode (Matt, 2026-11-10): a typed message, or an attached file, with an
     // identifier in it is not sent. The user is told what was found, and nothing is

@@ -255,7 +255,8 @@ pub extern "system" fn Java_ai_containai_zynkbot_ZynkCore_nativeSendMessage<'loc
         }
     };
 
-    let transcript = message;
+    // Heard, not typed: the recognizer's spellings of the name are put right first.
+    let transcript = crate::normalize_dictated(message);
     let message = format!("{transcript}\n\n{HANDS_FREE_NOTE}");
     let result = runtime.block_on(async move {
         let history = load_recent_turns(&session_id).await;
