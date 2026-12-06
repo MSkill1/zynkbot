@@ -33,6 +33,8 @@ import KitsPanel from "./components/KitsPanel";
 import GroceryListModal from "./components/GroceryListModal";
 import KitchenModal from "./components/KitchenModal";
 import DietModal from "./components/DietModal";
+import ScanModal from "./components/ScanModal";
+import KitRow from "./components/KitRow";
 import CartReminder from "./components/CartReminder";
 import ZynkClusterModal from "./components/ZynkClusterModal";
 import OnboardingModal from "./components/OnboardingModal";
@@ -548,6 +550,7 @@ export default function App() {
   const [kitsOn, setKitsOn] = useState([]);
   const [listKit, setListKit] = useState(null);
   const [kitchenKit, setKitchenKit] = useState(null);   // the Kitchen kit's window (2026-12-04)
+  const [scanOpen, setScanOpen] = useState(false);     // the Scanner kit's window (2026-12-06)
   const [dietKit, setDietKit] = useState(null);         // the Diet snap-in's food log (2026-12-06)
   const loadKits = useCallback(async () => {
     try { const v = await invoke('list_kits'); setKitsOn((v.kits || []).filter((k) => k.enabled)); } catch (_) { /* no kits */ }
@@ -569,6 +572,7 @@ export default function App() {
     if (prompt.action === 'open_list') { setListKit(kit); return; }
     if (prompt.action === 'open_kitchen') { setKitchenKit(kit); return; }
     if (prompt.action === 'open_diet') { setDietKit(kit); return; }
+    if (prompt.action === 'open_scan') { setScanOpen(true); return; }
     const text = prompt.text || '';
     if (/[:\s]$/.test(text)) { setInput(text); setTimeout(() => inputTextareaRef.current?.focus(), 0); }
     else handleSendMessage(text);
@@ -2638,7 +2642,7 @@ export default function App() {
 
       {controlsPage === 'kits' && (
         <ControlsPage icon="🧰" title="Kits" subtitle="Give your memory a job" accent="#50fa7b" introKey="kits" onClose={() => setControlsPage(null)}
-          intro={<>A kit is a packaged use of Zynkbot's memory, switched on when you want it. The Grocery kit is free and keeps a shopping list you add to by voice and tick off in the store. The Kitchen kit is the first paid kit, a one-time purchase, free for 7 days from the day you first switch it on (and free while Zynkbot is in beta): it knows what is in your kitchen, from the lists you tick when it goes on and from what you buy, and tells you what you can make tonight. A kit is a set of instructions and a place in memory, nothing more: no permissions, nothing leaves the device, and "How it works" under each kit says what it does and where its data lives. Zynkbot itself is free and stays free; buying a kit keeps the companion free for everyone. Turn a kit off and its buttons above the message box go away, but what it kept (the grocery list, for example) stays on your devices. To delete that too, use "Forget everything from this kit" next to the kit below.</>}>
+          intro={<>A kit is a packaged use of Zynkbot's memory, switched on when you want it. The Grocery kit is free and keeps a shopping list you add to by voice and tick off in the store. The Kitchen kit is the first paid kit, a one-time purchase, free for 7 days from the day you first switch it on (and free while Zynkbot is in beta): it knows what is in your kitchen, from the lists you tick when it goes on and from what you buy, and tells you what you can make tonight. The Scanner kit, also paid, reads the barcode on a package. Until a paid kit is yours, tap its card to read what it does and what it costs. Grocery and Kitchen are a set of instructions and a place in memory, nothing more: no permissions, and nothing leaves the device. The Scanner is the one exception, and its page says so: it uses the phone's camera and looks the barcode's number up online, only when you scan. "How it works" under each kit says what it does and where its data lives. Zynkbot itself is free and stays free; buying a kit keeps the companion free for everyone. Turn a kit off and its buttons above the message box go away, but what it kept (the grocery list, for example) stays on your devices. To delete that too, use "Forget everything from this kit" next to the kit below.</>}>
           <KitsPanel userId={userId} notify={notify} onChanged={loadKits} />
         </ControlsPage>
       )}
@@ -2988,35 +2992,8 @@ export default function App() {
                 three buttons for one kit was clutter, two of them rarely needed). A kit with one ready-made message runs
                 it on a tap (Grocery opens its list, which has the add line and the usual items); a kit with several
                 shows them in place, with a way back. */}
-            {kitsOn.length > 0 && !isLoading && (() => {
-              const pill = { flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 12px', borderRadius: '14px', background: '#1e1f29', border: '1px solid #44475a', color: '#f8f8f2', fontSize: '0.8rem', cursor: 'pointer', whiteSpace: 'nowrap' };
-              const openKit = kitsOn.find((k) => k.id === kitOpen);
-              return (
-                <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', marginBottom: '6px', padding: '0 4px 2px' }}>
-                  {openKit ? (
-                    <>
-                      <button type="button" onClick={() => setKitOpen(null)} title="Back to the kits" aria-label="Back to the kits"
-                        style={{ ...pill, padding: '5px 10px', color: '#9aa5c4' }}>
-                        ‹ {openKit.icon}
-                      </button>
-                      {(openKit.prompts || []).map((pr) => (
-                        <button key={`${openKit.id}-${pr.label}`} type="button" onClick={() => kitChip(openKit, pr)} title={`${openKit.name} kit`} style={pill}>
-                          {pr.action ? openKit.icon : ''} {pr.label}
-                        </button>
-                      ))}
-                    </>
-                  ) : kitsOn.map((kit) => {
-                    const only = (kit.prompts || []).length === 1 ? kit.prompts[0] : null;
-                    return (
-                      <button key={kit.id} type="button" onClick={() => (only ? kitChip(kit, only) : setKitOpen(kit.id))}
-                        title={only ? `${kit.name} kit: ${only.label}` : `${kit.name} kit: show its messages`} style={pill}>
-                        {kit.icon} {kit.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })()}
+            {/* Folds into a small tab at its right end (Matt, 2026-12-06); the row itself is KitRow.jsx. */}
+            {!isLoading && <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} />}
             {/* Timer / alarm / stopwatch chips: one each, only while something is set, running or ringing. */}
             {voice.timerState && (() => {
               const ts = voice.timerState;
@@ -3734,6 +3711,7 @@ export default function App() {
       <CartReminder on={kitsOn.some((k) => k.id === 'grocery')} userId={userId} notify={notify} />
       {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
       {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onClose={() => setKitchenKit(null)} />}
+      {scanOpen && <ScanModal userId={userId} notify={notify} groceryOn={kitsOn.some((k) => k.id === 'grocery')} dietOn={kitsOn.some((k) => k.id === 'diet')} onClose={() => setScanOpen(false)} />}
       {dietKit && <DietModal kit={kitsOn.find((k) => k.id === dietKit.id) || dietKit} userId={userId} notify={notify} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} onChanged={loadKits} onClose={() => setDietKit(null)} />}
 
       {/* Einstein demo loading screen: the shared page shell (ui-redo, 2026-11-18); no ✕

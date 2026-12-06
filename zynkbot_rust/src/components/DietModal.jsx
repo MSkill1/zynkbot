@@ -488,7 +488,8 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         Off, the food log sends nothing off this device. On, a food the table inside the app does not know, a brand for example, is looked up
         at Open Food Facts, a free public database kept by a non-profit. A lookup sends the food's name or its barcode number and, as every
         internet request does, your internet address. It sends nothing else: no account, no name, nothing else from your log. Nothing is sent
-        at any other time. If you would rather they not see your internet address, turn on a VPN first. Volunteers type those numbers in and
+        at any other time. What you look up can say something about you, a way of eating or a health condition for example, which is why this
+        stays off until you tick it. If you would rather they not see your internet address, turn on a VPN first. Volunteers type those numbers in and
         some are wrong, so compare a looked-up food with the label on its package. On a phone, turning this on also adds "Scan a barcode"
         under the box at the top: the camera's picture is read inside Zynkbot and only the number under the barcode is looked up.
       </div>

@@ -52,6 +52,14 @@ pub struct Kit {
     /// stays off until a purchase code is entered on the Kits page, or while the kit store
     /// is not live yet (KIT_STORE_LIVE), when it is free for the beta.
     #[serde(default)] pub paid: bool,
+    /// What it costs, as the page that describes it before buying says it ("$3.99, one
+    /// time"); empty for a free kit (2026-12-06).
+    #[serde(default)] pub price: String,
+    /// Kits that come with this one for good when it is bought (Matt, 2026-12-06: buying
+    /// Diet gives the Scanner kit "free permanently as a thank you").
+    #[serde(default)] pub includes: Vec<String>,
+    /// The bonus in words, for the description page.
+    #[serde(default)] pub bonus: String,
     /// "snapin" for a snap-in (Diet), listed on the Snap-ins page instead of the Kits page
     /// (Matt, 2026-12-06); empty for a kit. The mechanism is the same.
     #[serde(default)] pub kind: String,
@@ -61,7 +69,9 @@ pub struct Kit {
     /// the Kits page (Matt, 2026-12-03: the raw instructions read like a system prompt).
     #[serde(default)] pub how: Vec<String>,
     pub namespace: String,
-    pub instructions: String,
+    /// Empty for a kit that has a window and no part in the conversation (Scanner): it
+    /// adds nothing to the prompt.
+    #[serde(default)] pub instructions: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub actions: Option<KitActions>,
     #[serde(default)] pub questions: Vec<KitQuestion>,
     #[serde(default)] pub prompts: Vec<KitPrompt>,
@@ -72,6 +82,7 @@ const KIT_FILES: &[&str] = &[
     include_str!("../kits/grocery.json"),
     include_str!("../kits/kitchen.json"),
     include_str!("../kits/diet.json"),
+    include_str!("../kits/scanner.json"),
 ];
 
 /// Kits that do not exist yet, shown greyed so the shape of the idea is visible.
@@ -202,9 +213,23 @@ pub fn access_from(paid: bool, owned: bool, live: bool, trial_start: Option<chro
     }
 }
 
+/// The kits that bring `id` with them when bought (Diet brings Scanner).
+pub fn brought_by(id: &str) -> Vec<&'static Kit> {
+    all().iter().filter(|k| k.includes.iter().any(|i| i == id)).collect()
+}
+
+/// Bought: its own code was accepted, or the code of a kit that brings it with it.
+async fn owned(pool: &SqlitePool, kit: &Kit) -> bool {
+    if setting(pool, &unlocked_key(&kit.id)).await.as_deref() == Some("1") { return true; }
+    for k in brought_by(&kit.id) {
+        if setting(pool, &unlocked_key(&k.id)).await.as_deref() == Some("1") { return true; }
+    }
+    false
+}
+
 pub async fn access(pool: &SqlitePool, kit: &Kit) -> (Access, i64) {
     if !kit.paid { return (Access::Free, 0); }
-    let owned = setting(pool, &unlocked_key(&kit.id)).await.as_deref() == Some("1");
+    let owned = owned(pool, kit).await;
     let start = setting(pool, &trial_key(&kit.id)).await
         .and_then(|d| chrono::NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
     access_from(true, owned, KIT_STORE_LIVE, start, chrono::Local::now().date_naive())
@@ -215,7 +240,7 @@ pub async fn access(pool: &SqlitePool, kit: &Kit) -> (Access, i64) {
 /// anyone's trial up, and a kit already on when the store opens starts counting then.
 pub async fn start_trial_if_due(pool: &SqlitePool, kit: &Kit) -> Result<(), String> {
     if !kit.paid || !KIT_STORE_LIVE { return Ok(()); }
-    if setting(pool, &unlocked_key(&kit.id)).await.as_deref() == Some("1") { return Ok(()); }
+    if owned(pool, kit).await { return Ok(()); }
     if setting(pool, &trial_key(&kit.id)).await.is_some() { return Ok(()); }
     put_shared_setting(pool, &trial_key(&kit.id), &chrono::Local::now().format("%Y-%m-%d").to_string()).await
 }
@@ -226,8 +251,14 @@ pub async fn is_unlocked(pool: &SqlitePool, kit: &Kit) -> bool {
     access(pool, kit).await.0 != Access::Ended
 }
 
+/// Marks a kit bought, and with it the kits it brings: those are written as bought in
+/// their own right, so they stay ("free permanently") whatever becomes of the first.
 pub async fn set_unlocked(pool: &SqlitePool, id: &str) -> Result<(), String> {
-    put_shared_setting(pool, &unlocked_key(id), "1").await
+    put_shared_setting(pool, &unlocked_key(id), "1").await?;
+    for extra in get(id).map(|k| k.includes.clone()).unwrap_or_default() {
+        put_shared_setting(pool, &unlocked_key(&extra), "1").await?;
+    }
+    Ok(())
 }
 
 /// Checks a purchase code with the kit store and, if it is good, unlocks the kit here and
@@ -291,6 +322,8 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str) -> Option<String> {
     if kits.is_empty() { return None; }
     let mut parts = Vec::new();
     for kit in kits {
+        // A kit with a window and nothing to say to the model (Scanner) is not in the prompt.
+        if kit.instructions.trim().is_empty() { continue; }
         let answers = answers(pool, &kit.id).await;
         // A kit with actions gets its own list; the Kitchen kit gets the grocery list's
         // items as its pantry (what was bought lately, what is out), 2026-12-03.
@@ -304,6 +337,7 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str) -> Option<String> {
             else if kit.id == "kitchen" { list_items(pool, user_id, "grocery").await } else { Vec::new() };
         parts.push(kit_block(kit, &answers, &items));
     }
+    if parts.is_empty() { return None; }
     Some(parts.join("\n\n"))
 }
 
@@ -799,11 +833,11 @@ async fn remove_by_name(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str)
 /// The SQL form: `... WHERE user_id = ? AND {SHOWN_AS_MEMORY}`.
 /// (COALESCE: a row with no source type is a memory; without it SQL's NOT of an unknown
 /// left such a row in the diet namespace out, which the test below caught.)
-pub const SHOWN_AS_MEMORY: &str = "NOT (namespace = 'diet' AND COALESCE(source_type, '') = 'kit')";
+pub const SHOWN_AS_MEMORY: &str = "NOT (namespace IN ('diet', 'scanner') AND COALESCE(source_type, '') = 'kit')";
 
 /// The same test on a row already read.
 pub fn shown_as_memory(namespace: &str, source_type: Option<&str>) -> bool {
-    !(namespace == "diet" && source_type == Some("kit"))
+    !((namespace == "diet" || namespace == "scanner") && source_type == Some("kit"))
 }
 
 pub(crate) async fn delete_rows(pool: &SqlitePool, ids: &[i32]) -> Result<usize, String> {
@@ -871,12 +905,12 @@ mod tests {
     async fn the_two_forms_of_the_kit_rows_rule_agree() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::query("CREATE TABLE memories (namespace TEXT, source_type TEXT)").execute(&pool).await.unwrap();
-        let rows = [("diet", Some("kit")), ("diet", Some("manual")), ("diet", None), ("grocery", Some("kit")), ("personal", Some("conversation")), ("personal", None)];
+        let rows = [("diet", Some("kit")), ("scanner", Some("kit")), ("diet", Some("manual")), ("diet", None), ("grocery", Some("kit")), ("personal", Some("conversation")), ("personal", None)];
         for (n, s) in rows { sqlx::query("INSERT INTO memories VALUES (?, ?)").bind(n).bind(s).execute(&pool).await.unwrap(); }
         let shown: Vec<(String, Option<String>)> = sqlx::query_as(&format!("SELECT namespace, source_type FROM memories WHERE {}", SHOWN_AS_MEMORY)).fetch_all(&pool).await.unwrap();
         let by_fn: Vec<(String, Option<String>)> = rows.iter().filter(|(n, s)| shown_as_memory(n, *s)).map(|(n, s)| (n.to_string(), s.map(str::to_string))).collect();
         assert_eq!(shown, by_fn);
-        assert_eq!(shown.len(), 5, "only the food log's own rows stay out; Grocery items are shown");
+        assert_eq!(shown.len(), 5, "the food log's rows and the scanner's remembered names stay out; Grocery items are shown");
     }
 
     #[test]
@@ -938,7 +972,13 @@ mod tests {
     #[test]
     fn the_shipped_kits_parse() {
         let ids: Vec<&str> = all().iter().map(|k| k.id.as_str()).collect();
-        assert_eq!(ids, vec!["grocery", "kitchen", "diet"]);
+        assert_eq!(ids, vec!["grocery", "kitchen", "diet", "scanner"]);
+        // Scanner: paid once, a window and no part in the conversation, and Diet brings it.
+        let sc = get("scanner").unwrap();
+        assert!(sc.paid && !sc.price.is_empty() && sc.instructions.is_empty() && sc.actions.is_none() && sc.prompts.iter().any(|p| p.action.as_deref() == Some("open_scan")));
+        assert_eq!(brought_by("scanner").iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), vec!["diet"]);
+        assert!(!get("diet").unwrap().bonus.is_empty() && brought_by("diet").is_empty());
+        for k in all().iter().filter(|k| k.paid) { assert!(!k.price.is_empty(), "{} is paid and says no price", k.id); }
         let d = get("diet").unwrap();
         assert!(d.paid && d.actions.is_some() && d.prompts.iter().any(|p| p.action.as_deref() == Some("open_diet")));
         // The Diet block carries goals and the day, not a list, and says nothing of an empty list.

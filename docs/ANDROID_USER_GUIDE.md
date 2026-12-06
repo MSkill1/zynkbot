@@ -194,6 +194,24 @@ Heard hands-free. Memories that came from a "Hey Zynk" exchange are marked separ
 
 A kit gives the memory a job. Open System Controls, tap Kits, and tick Grocery; it asks which store you shop at and that is all. From then on, "Hey Zynk, we're out of milk" or a typed "add bananas and dish soap" puts the item on the list, and Zynkbot answers with one line, "Added milk". "Hey Zynk, got the eggs" ticks one off. In the store, tap the **My list** button above the message box: the list window shows what is still needed, grouped by section, with a tick box each; tick each thing as it goes in your cart and it moves to "In the cart" (untick it there to put it back), then tap **Done shopping** when you have paid, which marks the cart as bought; if you forget, Zynkbot asks "Did you finish shopping?" the next day; a line at the top adds something you just remembered; "Bought before" underneath shows what you have bought and when, with a + to put it back on. Items are memories, so a list made on the phone is on the desktop too, and "Forget everything from this kit" on the Kits page clears it everywhere. The Kitchen kit, the first paid kit (free while Zynkbot is in beta), asks three tick lists when it goes on, what is in your cupboard, fridge and spice rack, and from then on counts what you buy on the Grocery list as in the kitchen and what you say you are out of as gone. Tap the **Kitchen** button above the message box: your kitchen opens, one list of everything in it under the line "Check to add to your Grocery list": check a box when you run out and the item goes on the Grocery list, uncheck it if you have it after all, and it unchecks by itself once you buy it and tap Done shopping; the ✕ beside an item removes it from your kitchen for good, and you can add anything the lists missed; **What can I make tonight?** is at the bottom, which suggests from what you have, within your way of eating, and names what is missing. Give it a recipe and ask for it keto or for two.
 
+### The Scanner kit: what is this package?
+
+Switch on **Scanner** under Kits and a **Scan** button joins the row above the message box. Tap it, tap **Scan a barcode**, and point the phone at the bars on a package. The page shows what it is and, for food, the calories, carbs, fiber, protein and fat in one serving. **Add to the Grocery list** puts it on your list under the name shown, which you can change first. With the Diet snap-in on, **Add to the Food log** logs what you ate of it.
+
+The barcode's number is looked up at Open Food Facts, a free public database of packaged food from most countries, so a jar bought abroad is usually there. It is a food database: soap, batteries and most other things are not in it. When it does not have a barcode, type what the thing is. Zynkbot keeps that name on your devices, and the next scan of that barcode is answered from the phone with nothing sent.
+
+What a scan sends: the barcode number and, as every internet request does, your internet address. Nothing else, and nothing at any other time. The camera's picture is read inside Zynkbot and is never saved or sent. On a computer there is no camera, so the page has a box for the number printed under the bars.
+
+The Scanner kit costs $3.99 once, after 7 free days. It comes free, for good, with the Diet snap-in.
+
+### Before you buy: the description page
+
+A paid kit or snap-in that you have not bought, and that is off, shows no switch. Tap its card and a page opens: what it does, how you use it, any bonus, what it costs, and the button that turns it on (free in the beta, and for 7 days after it). When the store is open the same page has the link to buy it and the box for the code. Once it is on, or bought, the card is the kit itself, with its switch and its links; **About and price** under it opens the page again.
+
+### Folding the row of buttons
+
+The buttons above the message box, one for each kit and snap-in that is on, can be put away. Tap the small puzzle piece at the right end of the row and the row closes into it; tap it again and the row slides back out. The phone remembers which you chose.
+
 ### The Diet snap-in: a food log by voice
 
 Open System Controls, tap Snap-ins, tick Diet and give it your goals: a way of eating if you follow one, and daily numbers such as 2,500 calories or 25 grams of carbs. Leave any of them empty. From then on say what you ate and how much, "Hey Zynk, I had two eggs, three slices of bacon and a cup of hash browns for breakfast", and Zynkbot logs each food and answers with the day so far against your goals. Say the amount when it matters: without one, a usual serving is counted (one egg, one slice, one cup). The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI, and nothing is sent anywhere to look them up.
@@ -215,6 +233,8 @@ Which product? When you name a brand ("Campbell's beef stew"), the app picks the
 **My foods**, near the bottom of the Food log, lists every food the app keeps something for: numbers you typed, another food you picked from the table, or a product you picked online. **Forget** beside one sends that food back to the food table. "Forget my numbers for this food" on an entry does the same and puts that entry back to the table's numbers at once.
 
 **Progress** opens a page of its own: the last thirty days as bars against your calorie goal, how many days you logged, and your averages on those days. **Weight is optional.** Nothing asks for it. If you want it, type today's weight there when you like; with two or more, a line is drawn. **Save the log as a file** writes the whole food log as a spreadsheet file into the folder the Files app shows as "Zynkbot" (on a computer, the Zynkbot folder in Documents). Nothing is sent: hand it to your doctor or dietitian yourself.
+
+Why the lookup is off until you tick it: what a person looks up can say something about them, a way of eating or a health condition for example. That is also why a lookup carries nothing but the food's name or barcode number.
 
 By voice, the phone says what was logged and where the day stands: "Logged 2 eggs and 1 cup broccoli, 186 calories. Today so far: 1,600 of 2,500 calories and 91 of 35 grams of net carbs." The longer line with each food's numbers is in the thread.
 

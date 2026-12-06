@@ -24,10 +24,12 @@ use serde_json::Value;
 pub const SOURCE: &str = "Open Food Facts";
 const SEARCH_URL: &str = "https://search.openfoodfacts.org/search";
 const PRODUCT_URL: &str = "https://world.openfoodfacts.org/api/v2/product";
-const FIELDS: &str = "code,product_name,brands,serving_size,serving_quantity,nutriments,countries_tags";
-/// What the app calls itself to the service. They ask for "AppName/Version (contact address)";
-/// which name and address go here is Matt's to decide and is not decided (asked 2026-12-06).
-const AGENT: &str = concat!("food-log-app/", env!("CARGO_PKG_VERSION"));
+const FIELDS: &str = "code,product_name,product_name_en,generic_name,brands,serving_size,serving_quantity,nutriments,countries_tags";
+/// What the app calls itself to the service, which asks every app for "AppName/Version
+/// (contact address)". The address is the developer's, the same in every copy of the app:
+/// nothing about the person using it is in it (Matt, 2026-12-06: "they can contact me ...
+/// I didn't want everyone who uses Zynkbot to have to send their personal information").
+const AGENT: &str = concat!("Zynkbot/", env!("CARGO_PKG_VERSION"), " (matt@containai.ai)");
 /// Under the service's limit of 10 searches a minute, with room for a retry by hand.
 const PER_MINUTE: usize = 8;
 
@@ -69,12 +71,47 @@ fn text(v: Option<&Value>) -> String {
     }
 }
 
+/// What a product is called: its name, else its English name, its general name, or its brand
+/// (a can scanned in Japan came back with a brand and numbers and no name, 2026-12-06).
+fn name_of(v: &Value) -> String {
+    ["product_name", "product_name_en", "generic_name", "brands"].iter()
+        .map(|k| text(v.get(*k))).find(|s| !s.is_empty()).unwrap_or_default()
+}
+
+/// What a scan found: enough to put the thing on a list, and its numbers when it is a food
+/// the service has numbers for.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Scanned {
+    pub code: String,
+    pub name: String,
+    pub brand: String,
+    pub product: Option<Product>,
+}
+
+/// A barcode's answer read for the scanner: the name and brand even when the entry has no
+/// usable numbers. None when the service does not have the barcode or gives it no name.
+pub fn scanned_from(code: &str, v: &Value) -> Option<Scanned> {
+    let p = v.get("product")?;
+    let name = name_of(p);
+    if name.is_empty() { return None; }
+    let brand = text(p.get("brands"));
+    Some(Scanned { code: code.to_string(), brand: if brand == name { String::new() } else { brand }, name, product: product_from(p) })
+}
+
+/// One barcode for the Scanner kit. One request; the log gets the digit count, never the number.
+pub async fn scan(code: &str) -> Result<Option<Scanned>, String> {
+    let v = get(&format!("{}/{}", PRODUCT_URL, code), &[("fields", FIELDS)]).await?;
+    let found = scanned_from(code, &v);
+    println!("[Scanner] barcode lookup, {} digits: {}", code.len(), match &found { Some(s) if s.product.is_some() => "found, with numbers", Some(_) => "found, name only", None => "not found" });
+    Ok(found)
+}
+
 /// One product from the service's JSON. None when it has no name or no calories, or numbers
 /// that cannot be per 100 g (volunteers type them in; some entries are plainly wrong).
 pub fn product_from(v: &Value) -> Option<Product> {
     let n = v.get("nutriments")?;
     let kcal = num(n.get("energy-kcal_100g")).or_else(|| num(n.get("energy_100g")).map(|kj| kj / 4.184))?;
-    let name = text(v.get("product_name"));
+    let name = name_of(v);
     if name.is_empty() { return None; }
     let g = |k: &str| num(n.get(k)).unwrap_or(0.0);
     let (protein, fat, mut carbs, fiber) = (g("proteins_100g"), g("fat_100g"), g("carbohydrates_100g"), g("fiber_100g"));
@@ -272,6 +309,18 @@ mod tests {
         assert!((p.per100.kcal * 0.28 - 170.0).abs() < 0.1);
         // A barcode it does not have: 404, which get() turns into Null, and that is no product.
         assert!(products_from(&Value::Null).is_empty());
+        // For the scanner the same answer is a name to put on a list, with the numbers beside it.
+        let s = scanned_from("0029000020771", &nuts).unwrap();
+        assert_eq!((s.name.as_str(), s.brand.as_str(), s.product.is_some()), ("Planters, deluxe mixed nuts", "Planters", true));
+        assert!(scanned_from("1", &Value::Null).is_none());
+        // Something that is not food has a name and no numbers: still a thing for the list.
+        let polish = serde_json::json!({ "status": 1, "product": { "code": "5000204689204", "product_name": "Pledge", "brands": "Pledge" } });
+        let s = scanned_from("5000204689204", &polish).unwrap();
+        assert_eq!((s.name.as_str(), s.brand.as_str(), s.product.is_none()), ("Pledge", "", true));
+        // No name in the language asked for: the brand stands in, and the numbers are kept.
+        let cola = serde_json::json!({ "status": 1, "product": { "code": "4902102072618", "product_name": "", "brands": "Coca-Cola", "nutriments": { "energy-kcal_100g": 45, "carbohydrates_100g": 11.3 } } });
+        let s = scanned_from("4902102072618", &cola).unwrap();
+        assert_eq!((s.name.as_str(), s.product.map(|p| p.per100.kcal)), ("Coca-Cola", Some(45.0)));
         assert!(products_from(&serde_json::json!({ "code": "400638133393199", "status": 0, "status_verbose": "product not found" })).is_empty());
         // As typed from under the bars, spaces and all.
         assert_eq!(barcode_in("0 29000 02077 1").as_deref(), Some("029000020771"));

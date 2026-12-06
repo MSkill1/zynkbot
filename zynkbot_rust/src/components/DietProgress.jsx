@@ -139,7 +139,7 @@ export default function DietProgress({ userId, onClose, onOpenDay, notify }) {
       <button type="button" style={btn} onClick={saveFile}>Save the log as a file</button>
       <div style={{ ...small, marginTop: '6px' }}>
         {saved
-          ? <>Saved {whole(saved.entries)} entries as <b>{saved.name}</b>, {saved.on_phone ? 'in Zynkbot in the phone\'s Files app' : 'in the Zynkbot folder of your Documents'}. It opens in any spreadsheet program. Send it yourself, however you like.</>
+          ? <>Saved {whole(saved.entries)} entries as <b>{saved.name}</b>, {saved.on_phone ? 'in Zynkbot in the phone\'s Files app' : `in the Zynkbot folder of your Documents (${saved.path})`}. It opens in any spreadsheet program. Send it yourself, however you like.</>
           : <>A spreadsheet file with every entry and its numbers{weights.length ? ', and your weights' : ''}. It is written on this device and sent nowhere.</>}
       </div>
     </ControlsPage>

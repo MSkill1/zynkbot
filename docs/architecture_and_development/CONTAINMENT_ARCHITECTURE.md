@@ -62,7 +62,7 @@ User Device
 - With a cloud backend (OpenAI, Anthropic, xAI, Mistral): the prompt built for the model. It includes the message, attached file text and images, recalled memories, and Knowledge Base text when the KB button is on.
 - In Child mode: the typed message goes to the OpenAI Moderation API, and the reply comes from OpenAI.
 - A weather question: the place goes to Open-Meteo (`weather.rs`).
-- A packaged food, only with the Diet snap-in's "Look up packaged foods online" ticked: the food's name or a barcode's digits go to Open Food Facts (`diet_online.rs`); in every mode, and never the rest of the log.
+- A packaged food, only with the Diet snap-in's "Look up packaged foods online" ticked: the food's name or a barcode's digits go to Open Food Facts (`diet_online.rs`); in every mode, and never the rest of the log. The Scanner kit, while it is on, sends the digits of a scanned or typed barcode the same way (`scan_lookup`); a barcode the person has named is answered from the device.
 - A web search: the query goes to the search engine, or to the cloud provider's own search tool.
 - Cloud dictation, if chosen: audio goes to OpenAI. Vosk dictation is offline.
 - The encrypted backup, if the user sets it up: one encrypted file goes to the user's own Cloudflare R2 bucket (`commands/backup.rs`).

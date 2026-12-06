@@ -9,7 +9,7 @@
   (activity, permission queue, model unpacking, JavaScript bridges), `WakeWordService.kt`,
   `ZynkAssistantService.kt`, `ZynkAssistantSessionService.kt`, `ZynkAssistantSession.kt`,
   `ZynkRecognitionService.kt`, `NativeVoiceAnswerer.kt`, `OpenAiDictation.kt`, `VoiceCommands.kt`,
-  `WakeVerifier.kt`, `WakeVerifierTrainer.kt`, `ScanActivity.kt` and `BarcodeReader.kt` (the Diet snap-in's barcode scanner), `ZynkCore.kt`, `EnvFile.kt`, `SyncForegroundService.kt`
+  `WakeVerifier.kt`, `WakeVerifierTrainer.kt`, `ScanActivity.kt` and `BarcodeReader.kt` (the barcode scanner of the Scanner kit and the Diet snap-in), `ZynkCore.kt`, `EnvFile.kt`, `SyncForegroundService.kt`
   (the `generated/` subfolder is Tauri's and gitignored)
 - `app/src/main/AndroidManifest.xml` — permissions (legacy READ/WRITE_EXTERNAL_STORAGE with
   maxSdkVersion only; MANAGE_EXTERNAL_STORAGE and READ_MEDIA_IMAGES were removed 2026-09-07 for

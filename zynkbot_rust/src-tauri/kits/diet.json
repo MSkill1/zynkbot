@@ -4,6 +4,9 @@
   "version": 1,
   "icon": "🥗",
   "paid": true,
+  "price": "$4.99 a month, or $39 a year",
+  "includes": ["scanner"],
+  "bonus": "The Scanner kit comes with it, as a thank you. Buy Diet once and the Scanner kit is yours for good, also if you stop Diet later. On its own the Scanner kit is $3.99.",
   "kind": "snapin",
   "tagline": "A food log you keep by saying what you ate, with the day's calories and carbs against your own goals.",
   "intro": [

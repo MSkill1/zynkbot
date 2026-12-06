@@ -326,6 +326,46 @@ fn diet_export_dir() -> std::path::PathBuf {
 #[derive(Serialize)]
 pub struct DietExport { pub name: String, pub path: String, pub entries: usize, pub on_phone: bool }
 
+/// What the Scanner window shows for one barcode.
+#[derive(serde::Serialize)]
+pub struct ScanAnswer {
+    pub code: String,
+    /// "yours": a name the person typed for this barcode before (no request was made);
+    /// "online": Open Food Facts has it; "none": nobody has it yet.
+    pub from: &'static str,
+    pub name: String,
+    pub brand: String,
+    /// The numbers, when it is a food the service has usable numbers for.
+    pub product: Option<crate::diet_online::Product>,
+}
+
+/// One barcode for the Scanner kit, scanned or typed. The kit's switch is the permission:
+/// with it off, or its free days over, nothing leaves the device. A name the person gave
+/// this barcode is answered from the device and no request is made.
+#[tauri::command]
+pub async fn scan_lookup(user_id: String, code: String) -> Result<ScanAnswer, String> {
+    let code = crate::diet_online::barcode_in(&code).ok_or("That is not a barcode number: it has 8 to 14 digits.")?;
+    let pool = pool().await?;
+    let on = crate::kits::is_enabled(&pool, "scanner").await;
+    let mine = if on { crate::scanner::name_for(&pool, &user_id, &code).await } else { None };
+    pool.close().await;
+    if !on { return Err("The Scanner kit is off. Switch it on under Kits first.".into()); }
+    if let Some(name) = mine { return Ok(ScanAnswer { code, from: "yours", name, brand: String::new(), product: None }); }
+    Ok(match crate::diet_online::scan(&code).await? {
+        Some(s) => ScanAnswer { code, from: "online", name: s.name, brand: s.brand, product: s.product },
+        None => ScanAnswer { code, from: "none", name: String::new(), brand: String::new(), product: None },
+    })
+}
+
+/// Keep the person's own name for a barcode, for the next scan of it.
+#[tauri::command]
+pub async fn scan_remember(user_id: String, code: String, name: String) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::scanner::remember(&pool, &user_id, &code, &name).await;
+    pool.close().await;
+    r
+}
+
 /// Save the food log as a spreadsheet file (CSV), every day of it or the last `days`. The
 /// file stays on this device; nothing is sent anywhere.
 #[tauri::command]

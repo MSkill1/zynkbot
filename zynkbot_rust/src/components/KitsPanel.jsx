@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ControlsPage from './ControlsPage';
 
 /**
  * The Kits page in System Controls (2026-11-27; design in labs/kits/KITS_DESIGN.md).
@@ -13,7 +14,14 @@ import { invoke } from '@tauri-apps/api/core';
  * Snap-ins page instead of the kits (Matt, 2026-12-06), with the same switches and links.
  *
  * A paid kit or snap-in is free for 7 days from its first switch-on (2026-12-06). The row
- * says where it stands: free in the beta, days left, or over (then the tick opens the code box).
+ * says where it stands: free in the beta, days left, or over.
+ *
+ * Until a paid kit is bought, its card while it is off has no switch: a tap opens a page
+ * that describes it (what it does, the bonus, the price, the free days, where to buy it and
+ * the box for the code), with the button that turns it on. Bought, or switched on in its
+ * free days, the card is the kit itself (Matt, 2026-12-06: "the button will give the
+ * description and a link to where you can buy it until it's purchased, at which point it
+ * turns into the snap-in itself").
  */
 /** "rice, pasta" -> ["rice", "pasta"]; a tick-list answer is kept as one line. */
 const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -28,6 +36,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
   const [confirmForget, setConfirmForget] = useState(null);
   const [codes, setCodes] = useState({});              // purchase code being typed, per paid kit
   const [redeeming, setRedeeming] = useState(null);
+  const [about, setAbout] = useState(null);            // kit id whose description page is open
 
   const load = async () => {
     try { setView(await invoke('list_kits')); } catch (e) { notify?.(`Could not load the kits: ${e}`); }
@@ -57,7 +66,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
     try {
       await invoke('redeem_kit_code', { kitId: kit.id, code: codes[kit.id] || '' });
       notify?.(`${kit.name} ${word} unlocked on all your devices.`);
-      setAskCode(null);
+      setAskCode(null); setAbout(null);
       await load();
     } catch (e) { notify?.(String(e), 7000); }
     setRedeeming(null);
@@ -97,11 +106,24 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
       {view.kits.filter((k) => (k.kind === 'snapin') === snap).map((kit) => {
         const access = kit.access || (kit.paid ? 'beta' : 'free');
         const days = kit.trial_days_left || 0;
+        // Paid, not bought, and off: the card describes it; the switch is on that page.
+        const locked = !!kit.paid && access !== 'owned' && access !== 'free' && !kit.enabled;
         return (
         // A snap-in is drawn as the same rounded card as the planned ones under it (Matt,
         // 2026-12-06), in green because it exists; a kit keeps its plain row.
         <div key={kit.id} className={snap ? 'controls-menu-btn controls-menu-row' : undefined}
           style={snap ? { borderColor: '#50fa7b', flexDirection: 'column', alignItems: 'stretch', display: 'flex' } : row}>
+          {locked ? (
+            <button type="button" onClick={() => setAbout(kit.id)} aria-label={`${kit.name}: what it does and what it costs`}
+              style={{ display: 'flex', alignItems: 'center', gap: '12px', width: '100%', background: 'none', border: 'none', padding: 0, margin: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}>
+              {snap && <span className="controls-menu-icon">{kit.icon}</span>}
+              <span style={{ flex: 1, minWidth: 0, paddingLeft: snap ? 0 : '26px' }}>
+                {snap ? <b style={{ display: 'block', fontSize: '1rem' }}>{kit.name}</b> : <strong>{kit.icon} {kit.name}</strong>}
+                <div style={small}>{kit.tagline}</div>
+                <div style={{ color: '#8be9fd', fontSize: '0.8rem', marginTop: '3px' }}>What it does and what it costs ›</div>
+              </span>
+            </button>
+          ) : (
           <label style={{ display: 'flex', alignItems: snap ? 'center' : 'flex-start', gap: snap ? '12px' : '10px', cursor: 'pointer' }}>
             {snap && <span className="controls-menu-icon">{kit.icon}</span>}
             {!snap && <input type="checkbox" checked={kit.enabled} onChange={() => toggle(kit)} style={{ width: 'auto', margin: '4px 0 0' }} />}
@@ -111,6 +133,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
             </span>
             {snap && <input type="checkbox" checked={kit.enabled} onChange={() => toggle(kit)} aria-label={`${kit.name} on`} style={{ width: '20px', height: '20px', margin: 0, flexShrink: 0 }} />}
           </label>
+          )}
 
           {access === 'beta' && !kit.enabled && (
             <div style={{ ...small, paddingLeft: '26px', marginTop: '2px' }}>A paid {word}, free while Zynkbot is in beta. After the beta it is free for the first 7 days.</div>
@@ -124,7 +147,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
             </div>
           )}
           {access === 'ended' && askCode !== kit.id && (
-            <div style={{ ...small, paddingLeft: '26px', marginTop: '2px', color: '#ffb86c' }}>Your 7 free days are over. What it kept is still here. Tick the box to enter a purchase code.</div>
+            <div style={{ ...small, paddingLeft: '26px', marginTop: '2px', color: '#ffb86c' }}>Your 7 free days are over. What it kept is still here.</div>
           )}
           {askCode === kit.id && (
             <div style={{ marginTop: '10px', paddingLeft: '26px' }}>
@@ -187,7 +210,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
 
           {showIntro === kit.id && (
             <div style={{ marginTop: '10px', marginLeft: '26px', padding: '10px 12px', borderRadius: '8px', background: '#282a36', borderLeft: '3px solid #50fa7b' }}>
-              <div style={{ fontSize: '0.9rem', marginBottom: '6px' }}><strong>{kit.icon} {kit.name} is on.</strong> What you can say:</div>
+              <div style={{ fontSize: '0.9rem', marginBottom: '6px' }}><strong>{kit.icon} {kit.name} is on.</strong> {kit.id === 'scanner' ? 'How to use it:' : 'What you can say:'}</div>
               {(kit.intro || []).map((t, i) => <div key={i} style={{ ...small, color: '#f8f8f2', marginBottom: '5px' }}>{t}</div>)}
               <button type="button" style={{ ...btn, marginTop: '4px', background: '#50fa7b', color: '#282a36' }} onClick={() => setShowIntro(null)}>Got it</button>
             </div>
@@ -198,8 +221,9 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
           {asking !== kit.id && (
             <div style={{ marginTop: '8px', paddingLeft: '26px', display: 'flex', gap: '14px', flexWrap: 'wrap' }}>
               {kit.enabled && kit.questions.length > 0 && <button type="button" style={linkBtn} onClick={() => { setAnswers(kit.answers || {}); setAsking(kit.id); }}>Your answers</button>}
-              {kit.enabled && (kit.intro || []).length > 0 && showIntro !== kit.id && <button type="button" style={linkBtn} onClick={() => setShowIntro(kit.id)}>What you can say</button>}
-              {(kit.how || []).length > 0 && <button type="button" style={linkBtn} onClick={() => setShowText({ ...showText, [kit.id]: !showText[kit.id] })}>
+              {kit.enabled && (kit.intro || []).length > 0 && showIntro !== kit.id && <button type="button" style={linkBtn} onClick={() => setShowIntro(kit.id)}>{kit.id === 'scanner' ? 'How to use it' : 'What you can say'}</button>}
+              {kit.enabled && kit.paid && access !== 'owned' && <button type="button" style={linkBtn} onClick={() => setAbout(kit.id)}>About and price</button>}
+              {!locked && (kit.how || []).length > 0 && <button type="button" style={linkBtn} onClick={() => setShowText({ ...showText, [kit.id]: !showText[kit.id] })}>
                 {showText[kit.id] ? 'Hide how it works' : 'How it works'}
               </button>}
               {confirmForget === kit.id
@@ -216,6 +240,66 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
         </div>
         );
       })}
+
+      {(() => {
+        const kit = view.kits.find((k) => k.id === about);
+        if (!kit) return null;
+        const access = kit.access || 'beta';
+        const days = kit.trial_days_left || 0;
+        const kindOf = (k) => (k.kind === 'snapin' ? 'snap-in' : 'kit');
+        const w = kindOf(kit);
+        const from = view.kits.filter((k) => (k.includes || []).includes(kit.id));      // what brings this one with it
+        const head = { fontSize: '0.8rem', color: '#9aa5c4', textTransform: 'uppercase', letterSpacing: '0.04em', margin: '16px 0 6px' };
+        const para = { fontSize: '0.9rem', lineHeight: 1.5, marginBottom: '7px' };
+        const start = () => { setAbout(null); toggle(kit); };
+        return (
+          <ControlsPage icon={kit.icon} title={kit.name} subtitle={kit.tagline} accent="#50fa7b" zIndex={1100} closeLabel={`Back to the ${snap ? 'snap-ins' : 'kits'}`} onClose={() => setAbout(null)}>
+            {(kit.intro || []).length > 0 && <div style={{ ...head, marginTop: 0 }}>What you do with it</div>}
+            {(kit.intro || []).map((t, i) => <div key={`i${i}`} style={para}>{t}</div>)}
+
+            {(kit.bonus || from.length > 0) && (
+              <div style={{ margin: '16px 0 4px', padding: '10px 12px', borderRadius: '8px', background: '#282a36', borderLeft: '3px solid #f1fa8c' }}>
+                <div style={{ fontSize: '0.9rem', marginBottom: '4px' }}><strong>🎁 Bonus</strong></div>
+                {kit.bonus && <div style={{ ...para, marginBottom: 0 }}>{kit.bonus}</div>}
+                {from.map((k) => <div key={k.id} style={{ ...para, marginBottom: 0 }}>This {w} comes free with the {k.name} {kindOf(k)}: buy {k.name} and it is yours for good.</div>)}
+              </div>
+            )}
+
+            <div style={head}>What it costs</div>
+            <div style={para}><strong>{kit.price}</strong></div>
+            {access === 'beta' && <div style={para}>Free while Zynkbot is in beta, and there is nothing to buy yet. After the beta the first 7 days are free: no card, no account.</div>}
+            {access === 'trial' && !kit.enabled && <div style={para}>Free for {days} {days === 1 ? 'day' : 'days'} from when you switch it on: no card, no account. What it keeps stays yours either way.</div>}
+            {access === 'trial' && kit.enabled && <div style={para}>Free trial: {days} {days === 1 ? 'day' : 'days'} left.</div>}
+            {access === 'ended' && <div style={{ ...para, color: '#ffb86c' }}>Your 7 free days are over. What it kept is still here.</div>}
+
+            {!kit.enabled && access !== 'ended' && (
+              <button type="button" style={{ ...btn, background: '#50fa7b', color: '#282a36', padding: '10px 16px', fontSize: '0.95rem', fontWeight: 600 }} onClick={start}>
+                {access === 'trial' ? `Try it free for ${days} ${days === 1 ? 'day' : 'days'}` : 'Turn it on'}
+              </button>
+            )}
+
+            {access !== 'beta' && (
+              <>
+                <div style={head}>Buying it</div>
+                <div style={para}>
+                  Buy it at{' '}
+                  <button type="button" style={{ ...linkBtn, fontSize: '0.9rem' }} onClick={() => window.open('https://containai.ai/zynkbot/kits/', '_blank')}>containai.ai/zynkbot/kits</button>
+                  {' '}and enter the code from the thanks page here. The code is checked with containai.ai once; nothing else is sent. It unlocks the {w} on all your devices.
+                </div>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <input type="text" value={codes[kit.id] || ''} placeholder={`${kit.id.toUpperCase()}-XXXX-XXXX-XXXX`} aria-label="Purchase code" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+                    onChange={(e) => setCodes({ ...codes, [kit.id]: e.target.value })}
+                    style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '8px', fontSize: '0.85rem', fontFamily: 'monospace' }} />
+                  <button type="button" disabled={redeeming === kit.id} style={{ ...btn, background: '#50fa7b', color: '#282a36' }} onClick={() => redeem(kit)}>{redeeming === kit.id ? 'Checking…' : 'Unlock'}</button>
+                </div>
+              </>
+            )}
+
+            {(kit.how || []).length > 0 && <div style={head}>How it works, and where your data is</div>}
+            {(kit.how || []).map((t, i) => <div key={`h${i}`} style={para}>{t}</div>)}
+          </ControlsPage>
+        );
+      })()}
 
       {!snap && <div style={{ ...small, margin: '14px 0 6px' }}>Later</div>}
       {!snap && view.future.map(([name, icon]) => (
