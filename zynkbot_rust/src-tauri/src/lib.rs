@@ -100,6 +100,7 @@ mod conversation_history;  // Persistent conversation log with full-text search
 mod seal;  // a seal the user makes: one thread as a signed file (2026-10-27)
 mod chat_modes;  // a mode's block in front of the prompt (2026-10-28)
 pub mod kits;  // opt-in kits: a block in front of the prompt, items as memories (2026-11-27)
+pub mod diet;  // the Diet snap-in's engine: food table lookup and the dated food log (2026-12-06)
 pub mod sync_outbox;  // the ZynkSync outbox: drain and receive (step 2)
 mod db;  // Database connection pool
 mod tls; // TLS certificate management for ZynkSync/ZynkLink/ZChat
@@ -2161,6 +2162,7 @@ pub fn run() {
             commands::kits::kit_remove_item,
             commands::kits::kit_forget_item,
             commands::kits::kit_finish_shopping,
+            commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete, commands::kits::diet_alternatives,
             commands::kits::forget_kit,
             commands::checkin::set_checkin_enabled,
             commands::zynklink::get_linked_devices,

@@ -126,3 +126,84 @@ pub async fn redeem_kit_code(kit_id: String, code: String) -> Result<(), String>
     if r.is_ok() { println!("[Kits] {} unlocked with a purchase code", kit_id); }
     r
 }
+
+// ── the Diet snap-in's food log (crate::diet) ────────────────────────────────
+
+#[derive(Serialize)]
+pub struct DietDay { pub day: String, pub total: crate::diet::Numbers, pub entries: Vec<crate::diet::Entry> }
+
+#[derive(Serialize)]
+pub struct DietView {
+    pub goals: crate::diet::Goals,
+    /// The day asked for.
+    pub day: DietDay,
+    /// The seven days ending on it, oldest first, totals only.
+    pub week: Vec<(String, crate::diet::Numbers)>,
+}
+
+/// The food log for a day (YYYY-MM-DD; empty is today) with the week that ends on it.
+#[tauri::command]
+pub async fn diet_view(user_id: String, day: Option<String>) -> Result<DietView, String> {
+    let pool = pool().await?;
+    let d = crate::diet::resolve_day(day.as_deref().unwrap_or(""), crate::diet::today());
+    let from = d - chrono::Duration::days(6);
+    let fmt = |x: chrono::NaiveDate| x.format("%Y-%m-%d").to_string();
+    let all = crate::diet::entries(&pool, &user_id, &fmt(from), &fmt(d)).await;
+    let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
+    pool.close().await;
+    let of = |day: &str| -> Vec<crate::diet::Entry> { all.iter().filter(|e| e.day == day).cloned().collect() };
+    let week = (0..7).map(|i| { let day = fmt(from + chrono::Duration::days(i)); let t = crate::diet::total(&of(&day)); (day, t) }).collect();
+    let entries = of(&fmt(d));
+    Ok(DietView { goals, day: DietDay { day: fmt(d), total: crate::diet::total(&entries), entries }, week })
+}
+
+/// A line typed into the food log: "2 eggs", "6 oz ribeye", "protein bar 200 kcal 20 g protein".
+#[tauri::command]
+pub async fn diet_log(app: tauri::AppHandle, user_id: String, text: String, meal: Option<String>, day: Option<String>) -> Result<Vec<crate::diet::Entry>, String> {
+    use tauri::Emitter;
+    let pool = pool().await?;
+    let stated = crate::diet::stated_numbers(&text);
+    // With stated numbers the food is what comes before the first of them.
+    let food_part = if stated.is_some() { crate::diet::before_numbers(&text) } else { text.clone() };
+    // Several foods in one line are split first, so each keeps its own amount ("2 eggs and 3 slices of bacon").
+    let parts = if stated.is_some() { vec![food_part.clone()] } else { crate::diet::split_foods(&food_part) };
+    if parts.len() > 1 {
+        let mut out = Vec::new();
+        for part in &parts {
+            let (amount, food) = crate::diet::split_amount(part);
+            match crate::diet::log(&pool, &user_id, &food, &amount, meal.as_deref().unwrap_or(""), day.as_deref().unwrap_or(""), None).await {
+                Ok(es) => out.extend(es),
+                Err(e) => { pool.close().await; return Err(e); }
+            }
+        }
+        pool.close().await;
+        let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] }));
+        return Ok(out);
+    }
+    let (amount, food) = crate::diet::split_amount(&food_part);
+    let r = crate::diet::log(&pool, &user_id, &food, &amount, meal.as_deref().unwrap_or(""), day.as_deref().unwrap_or(""), stated).await;
+    pool.close().await;
+    if r.is_ok() { let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] })); }
+    r
+}
+
+/// A change to an entry: amount, meal, day, which food it is, or its numbers.
+#[tauri::command]
+pub async fn diet_update(memory_id: i32, change: crate::diet::Change) -> Result<crate::diet::Entry, String> {
+    let pool = pool().await?;
+    let r = crate::diet::update(&pool, memory_id, change).await;
+    pool.close().await;
+    r
+}
+
+#[tauri::command]
+pub async fn diet_delete(memory_id: i32) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::diet::delete(&pool, memory_id).await;
+    pool.close().await;
+    r
+}
+
+/// Other foods in the table an entry could be: (id, USDA's name).
+#[tauri::command]
+pub fn diet_alternatives(food: String) -> Vec<(u32, String)> { crate::diet::alternatives(&food, 6) }

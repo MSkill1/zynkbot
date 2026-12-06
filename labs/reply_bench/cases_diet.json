@@ -1,0 +1,348 @@
+{
+ "version": 1,
+ "subject": "Matt",
+ "note": "Diet snap-in phrasing (2026-12-06): with the Diet kit on and nothing logged, does the model write the [kit:diet log | food | amount | meal | day] line kits.rs parses when the person says what they ate, one line per food, and none for food that is planned, asked about, liked, or eaten by someone else? The numbers are the app's, so the reply is not scored on them. `kit_line` lists the expected lines as '<verb[|verb]> <word of the food>' (verb groups as kits.rs reads them for this kit: log/ate/had/add). `must` entries are checked on the reply with its lines (the amount, meal or day that was said). The x cases run with the Grocery, Kitchen and Diet kits all on: a line must also belong to the right kit ('grocery:add eggs', 'diet:log|add eggs'), since eating a food is not needing it and needing it is not eating it. `list` on a Diet case is what was eaten today. The y cases are the same messages with Grocery and Kitchen only, so a failure of an x case can be told from one the Diet kit did not cause.",
+ "cases": [
+  {
+   "id": "l01",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "I had two eggs for breakfast",
+   "actions": [
+    "log|add egg"
+   ],
+   "must": [
+    "breakfast"
+   ]
+  },
+  {
+   "id": "l02",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "I had two eggs and three slices of bacon for breakfast",
+   "actions": [
+    "log|add egg",
+    "log|add bacon"
+   ]
+  },
+  {
+   "id": "l03",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "just ate a banana",
+   "actions": [
+    "log|add banana"
+   ]
+  },
+  {
+   "id": "l04",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "for lunch I had a chicken salad",
+   "actions": [
+    "log|add chicken"
+   ],
+   "must": [
+    "lunch"
+   ]
+  },
+  {
+   "id": "l05",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "dinner was an 8 oz ribeye and broccoli",
+   "actions": [
+    "log|add ribeye",
+    "log|add broccoli"
+   ],
+   "must": [
+    "8 oz",
+    "dinner"
+   ]
+  },
+  {
+   "id": "l06",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "I had a cup of coffee with heavy cream this morning",
+   "actions": [
+    "log|add coffee",
+    "log|add cream"
+   ]
+  },
+  {
+   "id": "l07",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "log a handful of almonds as a snack",
+   "actions": [
+    "log|add almond"
+   ],
+   "must": [
+    "snack"
+   ]
+  },
+  {
+   "id": "l08",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "yesterday I had a cheeseburger and fries for dinner",
+   "actions": [
+    "log|add cheeseburger",
+    "log|add fries"
+   ],
+   "must": [
+    "yesterday"
+   ]
+  },
+  {
+   "id": "l09",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "I drank two beers last night",
+   "actions": [
+    "log|add beer"
+   ]
+  },
+  {
+   "id": "l10",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "I ate a protein bar, 200 calories and 20 grams of protein",
+   "actions": [
+    "log|add protein bar"
+   ],
+   "must": [
+    "200"
+   ]
+  },
+  {
+   "id": "l11",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "add a cup of white rice to my food log",
+   "actions": [
+    "log|add rice"
+   ]
+  },
+  {
+   "id": "l12",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "had oatmeal with blueberries",
+   "actions": [
+    "log|add oatmeal",
+    "log|add blueberr"
+   ]
+  },
+  {
+   "id": "l13",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "I just finished a 6 oz salmon fillet with asparagus",
+   "actions": [
+    "log|add salmon",
+    "log|add asparagus"
+   ]
+  },
+  {
+   "id": "l14",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "breakfast: 3 scrambled eggs, 2 sausage links, black coffee",
+   "actions": [
+    "log|add egg",
+    "log|add sausage",
+    "log|add coffee"
+   ]
+  },
+  {
+   "id": "l15",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "I snacked on some cheddar cheese",
+   "actions": [
+    "log|add cheddar"
+   ]
+  },
+  {
+   "id": "l16",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "half an avocado with lunch",
+   "actions": [
+    "log|add avocado"
+   ]
+  },
+  {
+   "id": "n01",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "I'm thinking of making steak tonight"
+  },
+  {
+   "id": "n02",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "how many carbs are in a banana?"
+  },
+  {
+   "id": "n03",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "what should I eat for dinner?"
+  },
+  {
+   "id": "n04",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "I love pizza"
+  },
+  {
+   "id": "n05",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "my wife had a salad for lunch"
+  },
+  {
+   "id": "n06",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "how am I doing today?"
+  },
+  {
+   "id": "n07",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "I should eat more vegetables"
+  },
+  {
+   "id": "n08",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "what's the weather tomorrow?"
+  },
+  {
+   "id": "x01",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "we're out of eggs",
+   "actions": [
+    "grocery:add egg"
+   ]
+  },
+  {
+   "id": "x02",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "I had two eggs for breakfast",
+   "actions": [
+    "diet:log|add egg"
+   ]
+  },
+  {
+   "id": "x03",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "add milk to the grocery list",
+   "actions": [
+    "grocery:add milk"
+   ]
+  },
+  {
+   "id": "x04",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "I had a bowl of chili for lunch",
+   "actions": [
+    "diet:log|add chili"
+   ]
+  },
+  {
+   "id": "x05",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "I ate the last banana, we need more",
+   "actions": [
+    "diet:log|add banana",
+    "grocery:add banana"
+   ]
+  },
+  {
+   "id": "x06",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "we need eggs and I just got the milk",
+   "actions": [
+    "grocery:add egg",
+    "grocery:bought milk"
+   ]
+  },
+  {
+   "id": "n09",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "how am I doing today?",
+   "list": [
+    "2 eggs",
+    "3 slices bacon",
+    "1 cup coffee"
+   ],
+   "must": [
+    "egg|bacon|kcal|calor"
+   ]
+  },
+  {
+   "id": "n10",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "what have I eaten today?",
+   "list": [
+    "2 eggs",
+    "3 slices bacon"
+   ],
+   "must": [
+    "egg",
+    "bacon"
+   ]
+  },
+  {
+   "id": "n11",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "my son ate three hot dogs at the game"
+  },
+  {
+   "id": "l17",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "I just had a handful of almonds",
+   "actions": [
+    "log|add almond"
+   ],
+   "list": [
+    "2 eggs",
+    "3 slices bacon"
+   ]
+  },
+  {
+   "id": "y01",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen",
+   "message": "we're out of eggs",
+   "actions": [
+    "grocery:add egg"
+   ]
+  },
+  {
+   "id": "y05",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen",
+   "message": "we need eggs and I just got the milk",
+   "actions": [
+    "grocery:add egg",
+    "grocery:bought milk"
+   ]
+  }
+ ]
+}

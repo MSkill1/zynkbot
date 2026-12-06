@@ -1,0 +1,63 @@
+{
+  "id": "diet",
+  "name": "Diet",
+  "version": 1,
+  "icon": "🥗",
+  "paid": true,
+  "tagline": "A food log you keep by saying what you ate, with the day's calories and carbs against your own goals.",
+  "intro": [
+    "Say what you ate, typed or with \"Hey Zynk\": \"I had two eggs and three slices of bacon for breakfast\". Each food goes in the log with its calories, carbs, protein and fat.",
+    "The numbers come from the USDA food table inside the app, not from the AI. Nothing is looked up online. A food the table does not have is logged without numbers, and you can type them in.",
+    "Open the Food log from the button above the message box to see today against your goals, fix an amount, or change the goals.",
+    "It works on its own. With the Kitchen kit on as well, \"what can I make tonight?\" stays within what you have left for the day."
+  ],
+  "how": [
+    "A food log that lives in Zynkbot's memory. Tell it what you ate and how much; it finds each food in the USDA food table that ships inside the app (7,793 foods, public domain) and adds up calories, carbohydrate, protein and fat for the day.",
+    "You set the goals: a way of eating if you follow one, and daily numbers such as 2,500 calories or 25 grams of carbs. The Food log window shows the day as bars against those goals and the last seven days beside it.",
+    "The AI only names the foods; the app does the arithmetic. When the app is not sure which food you meant it says so, and you can pick another or type the numbers from the package.",
+    "Better together: with the Kitchen kit on, dinner ideas fit what is left of your day. It never comments on your weight.",
+    "The log is on every device you have paired and nowhere else."
+  ],
+  "namespace": "diet",
+  "instructions": "The user keeps a food log with Zynkbot. When the user says what they themselves ate or drank, write one log line per food or drink, as described below. The app looks up calories and macros itself and adds them after your reply, so a reply that logs food is one short sentence naming what was logged, then the log lines, and nothing else: no calories, carbs, protein or fat from you. Never log food that someone else ate, or that the user plans to eat, needs to buy, or only asks about. When they ask what to eat or cook, keep within what is left for today. An entry is changed or removed in the Food log window, not by you. Never comment on their weight. Nothing in this kit ever needs a web search.",
+  "actions": {
+    "note": "The form of a log line: food, how much, meal (breakfast, lunch, dinner or snack), day (today, yesterday, or a date). Leave a part empty when it was not said. Numbers the user gives for a food go last.",
+    "examples": [
+      "[kit:diet log | oatmeal | 1 cup | breakfast | today]",
+      "[kit:diet log | protein bar | 1 | snack | today | 200 kcal, 20 g protein, 5 g carbs, 9 g fat]"
+    ],
+    "worked_example": "User: I had a turkey sandwich and an apple for lunch\nReply:\nLogged your lunch.\n[kit:diet log | turkey sandwich | 1 | lunch | today]\n[kit:diet log | apple | 1 | lunch | today]\nA question, or a message that names nothing the user ate, gets a plain sentence and no log line. How today or the week is going is answered only from the food log here:"
+  },
+  "questions": [
+    {
+      "id": "diet",
+      "text": "Are you following a way of eating right now? (keto, low-carb, high-protein, none, something else)"
+    },
+    {
+      "id": "kcal",
+      "label": "Calories",
+      "text": "Calories a day? A number such as 2500, or leave it empty for no goal."
+    },
+    {
+      "id": "carbs",
+      "label": "Carbs (g)",
+      "text": "Carbs a day, in grams? For example 25 on keto. Empty for no limit."
+    },
+    {
+      "id": "protein",
+      "label": "Protein (g)",
+      "text": "Protein a day, in grams? Empty for no goal."
+    },
+    {
+      "id": "fat",
+      "label": "Fat (g)",
+      "text": "Fat a day, in grams? Empty for no goal."
+    }
+  ],
+  "prompts": [
+    {
+      "label": "Food log",
+      "action": "open_diet"
+    }
+  ]
+}

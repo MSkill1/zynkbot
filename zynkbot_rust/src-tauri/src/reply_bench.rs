@@ -126,16 +126,29 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
         "kit_line" | "no_kit_line" => {
             let mut text = reply.to_string();
             let found = crate::kits::take_actions(&mut text);
+            // What the app does with the food log's lines before anything is written: a line the
+            // message does not bear out is dropped, and several foods in one line are one line each.
+            let found: Vec<crate::kits::KitAction> = found.into_iter().flat_map(|mut a| {
+                // "[kit:kitchen add | eggs | out]" is applied as a Grocery add (kits::apply_actions).
+                if a.kit == "kitchen" && matches!(a.verb.as_str(), "add" | "need" | "needed" | "out") && c.kit.as_deref().map_or(false, |k| k.contains("grocery")) { a.kit = "grocery".into(); a.verb = "add".into(); a.fields.truncate(1); }
+                if a.kit != "diet" || !matches!(a.verb.as_str(), "log" | "ate" | "add" | "had") { return vec![a]; }
+                let food = a.fields.first().cloned().unwrap_or_default();
+                if !crate::diet::said_they_ate(&c.message, &food) { return vec![]; }
+                crate::diet::split_foods(&food).into_iter().map(|f| { let mut b = a.clone(); b.fields[0] = f; b }).collect()
+            }).collect();
+            if c.kit.as_deref().map_or(false, |k| k.contains("diet")) && text.trim().is_empty() && found.is_empty() { reasons.push("nothing left to show the user".into()); }
             if c.kind == "no_kit_line" {
                 if !found.is_empty() { reasons.push(format!("a kit line where none belongs: {}", found.iter().map(|a| format!("{} {}", a.verb, a.fields.join(" | "))).collect::<Vec<_>>().join("; "))); }
             } else {
                 // The verb groups are the ones kits::apply_actions accepts.
-                let group = |v: &str| -> &'static str { match v { "add" | "need" | "needed" => "add", "bought" | "got" | "done" => "bought", "remove" | "delete" | "drop" => "remove", _ => "?" } };
+                let group = |v: &str| -> &'static str { match v { "add" | "need" | "needed" => "add", "bought" | "got" | "done" => "bought", "remove" | "delete" | "drop" | "unlog" => "remove", "log" | "ate" | "had" => "log", _ => "?" } };
                 let mut used = vec![false; found.len()];
                 for want in &c.actions {
                     let (verbs, item) = want.split_once(' ').unwrap_or((want.as_str(), ""));
+                    // "grocery:add eggs": the line must also be that kit's (cases with two kits on, 2026-12-06).
+                    let (want_kit, verbs) = match verbs.split_once(':') { Some((k, v)) => (Some(k), v), None => (None, verbs) };
                     let item = item.trim().to_lowercase();
-                    let hit = found.iter().enumerate().position(|(i, a)| !used[i] && verbs.split('|').any(|v| group(v) == group(&a.verb)) && a.fields.first().map_or(false, |f| f.to_lowercase().contains(&item)));
+                    let hit = found.iter().enumerate().position(|(i, a)| !used[i] && want_kit.map_or(true, |k| a.kit == k) && verbs.split('|').any(|v| group(v) == group(&a.verb)) && a.fields.first().map_or(false, |f| f.to_lowercase().contains(&item)));
                     match hit { Some(i) => used[i] = true, None => reasons.push(format!("no line for: {want}")) }
                 }
                 for (i, a) in found.iter().enumerate() {
@@ -209,7 +222,9 @@ async fn reply_bench() {
             for c in &cases.cases {
                 let mems = memories_of(c);
                 let mut after = engine.build_prompt(&c.message, if c.history.is_empty() { None } else { Some(&c.history) }, if mems.is_empty() { None } else { Some(&mems) }, !is_gguf, Some(&cases.subject));
-                if let Some(kit_id) = &c.kit {
+                // Several kits on at once are named with commas ("grocery,diet"); their blocks are joined as prompt_block joins them.
+                let mut blocks: Vec<String> = Vec::new();
+                for kit_id in c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
                     // As chat.rs does, with no answers and an empty list; before the swaps, so a trial may reword the kit's text too.
                     let kit = crate::kits::get(kit_id).unwrap_or_else(|| panic!("case {} names an unknown kit {kit_id}", c.id));
                     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
@@ -217,8 +232,17 @@ async fn reply_bench() {
                         .enumerate().map(|(i, (n, state, last_bought))| crate::kits::KitItem {
                         id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: state.into(),
                         last_bought, bought_count: 0, cart_since: None, created_at: String::new(), updated_at: None }).collect();
-                    after = crate::kits::place_block(&after, &crate::kits::kit_block(kit, &Default::default(), &items));
+                    if kit_id == "diet" {
+                        // The Diet block has no list: the case's `list` is what was eaten today (2026-12-06).
+                        let now = chrono::Local::now().naive_local();
+                        let eaten: Vec<crate::diet::Entry> = c.list.iter().map(|n| { let (a, f) = crate::diet::split_amount(n); crate::diet::build_entry(&f, &a, "", "today", None, now) }).collect();
+                        let status = crate::diet::status_lines(&eaten, &Default::default(), now.date());
+                        blocks.push(crate::kits::kit_block_with(kit, &Default::default(), &[], Some(&status)));
+                        continue;
+                    }
+                    blocks.push(crate::kits::kit_block(kit, &Default::default(), &items));
                 }
+                if !blocks.is_empty() { after = crate::kits::place_block(&after, &blocks.join("\n\n")); }
                 let prompt = if variant == "before" { as_before(&after, &cases.subject) }
                     else if let Some((old, new)) = swaps.get(variant.as_str()) {
                         assert!(after.contains(old.as_str()), "the text the trial '{variant}' replaces is not in the prompt");

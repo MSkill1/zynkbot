@@ -1,0 +1,259 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import ControlsPage from './ControlsPage';
+import { localDay } from './GroceryListModal';
+
+const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
+const whole = (v) => Math.round(v || 0).toLocaleString('en-US');
+const one = (v) => { const r = Math.round((v || 0) * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
+const shift = (day, by) => { const d = new Date(`${day}T12:00:00`); d.setDate(d.getDate() + by); return localDay(d); };
+const dayName = (day) => {
+  const today = localDay();
+  if (day === today) return 'Today';
+  if (day === shift(today, -1)) return 'Yesterday';
+  return new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+};
+/** The four numbers the log shows, in the order they are shown. `limit`: going over is the thing to see. */
+const ROWS = [
+  { id: 'kcal', label: 'Calories', unit: '', fmt: whole, limit: true },
+  { id: 'carbs', label: 'Carbs', unit: ' g', fmt: one, limit: true },
+  { id: 'protein', label: 'Protein', unit: ' g', fmt: one, limit: false },
+  { id: 'fat', label: 'Fat', unit: ' g', fmt: one, limit: false },
+];
+
+/**
+ * The Diet snap-in's window (first cut, 2026-12-06; Matt: "put them in a chart showing the
+ * daily's usage with goals that you set"). A day of the food log as four bars against the
+ * goals, the entries by meal, a box to add one, the last seven days, and the goals.
+ *
+ * - The numbers are the app's: diet.rs looks each food up in the USDA table. An entry found
+ *   only by word overlap says "check this"; one the table does not have says "no numbers
+ *   yet". Tapping an entry opens it: the amount, another food from the table, or numbers
+ *   typed from the package.
+ * - Goals are the kit's answers (kit_diet_answers, which sync), saved the way the Kitchen
+ *   window saves its lists.
+ * - Without the Kitchen kit one line recommends it; nothing here needs it.
+ *
+ * Props: kit (from list_kits), userId, kitchenOn, onClose, onChanged, notify.
+ */
+export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, notify }) {
+  const [day, setDay] = useState(localDay());
+  const [view, setView] = useState(null);
+  const [text, setText] = useState('');
+  const [meal, setMeal] = useState('');
+  const [open, setOpen] = useState(null);          // id of the entry being changed
+  const [edit, setEdit] = useState({});
+  const [alts, setAlts] = useState(null);
+  const [goalsOpen, setGoalsOpen] = useState(false);
+  const [answers, setAnswers] = useState(kit.answers || {});
+  useEffect(() => { setAnswers(kit.answers || {}); }, [kit.answers]);
+
+  const load = useCallback(async () => {
+    try { setView(await invoke('diet_view', { userId, day })); } catch (e) { notify?.(`Could not read the food log: ${e}`); }
+  }, [userId, day, notify]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const uns = [];
+    listen('kit-items-changed', () => load()).then((u) => uns.push(u));
+    listen('zynksync-memories-updated', () => load()).then((u) => uns.push(u));
+    return () => { uns.forEach((u) => u()); };
+  }, [load]);
+
+  const add = async () => {
+    const t = text.trim();
+    if (!t) return;
+    setText('');
+    try { await invoke('diet_log', { userId, text: t, meal: meal || null, day }); await load(); }
+    catch (e) { notify?.(`Could not log ${t}: ${e}`); setText(t); }
+  };
+  const openEntry = (e) => {
+    if (open === e.id) { setOpen(null); return; }
+    setOpen(e.id); setAlts(null);
+    setEdit({ amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(e.numbers.carbs), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
+  };
+  const change = async (e, c) => {
+    try { await invoke('diet_update', { memoryId: e.id, change: c }); setOpen(null); await load(); }
+    catch (err) { notify?.(`Could not change ${e.food}: ${err}`); }
+  };
+  const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : null; };
+  const saveEntry = (e) => {
+    const typed = { kcal: num(edit.kcal), carbs: num(edit.carbs), protein: num(edit.protein), fat: num(edit.fat) };
+    const was = { kcal: Math.round(e.numbers.kcal), carbs: parseFloat(one(e.numbers.carbs)), protein: parseFloat(one(e.numbers.protein)), fat: parseFloat(one(e.numbers.fat)) };
+    const numbersChanged = ROWS.some((r) => typed[r.id] !== null && typed[r.id] !== was[r.id]);
+    // Numbers typed by hand win; otherwise a new amount is worked out from the table again.
+    if (numbersChanged) change(e, { ...typed, amount: edit.amount !== e.amount ? edit.amount : undefined });
+    else if (edit.amount !== e.amount) change(e, { amount: edit.amount });
+    else setOpen(null);
+  };
+  const remove = async (e) => {
+    try { await invoke('diet_delete', { memoryId: e.id }); setOpen(null); await load(); }
+    catch (err) { notify?.(`Could not remove ${e.food}: ${err}`); }
+  };
+  const showAlts = async (e) => { try { setAlts(await invoke('diet_alternatives', { food: e.food })); } catch (_) { setAlts([]); } };
+  const saveGoals = async (next) => {
+    setAnswers(next);
+    try { await invoke('set_kit_enabled', { kitId: kit.id, enabled: true, answers: next }); onChanged?.(); await load(); }
+    catch (e) { notify?.(`Could not save the goals: ${e}`); }
+  };
+
+  const goals = view?.goals || {};
+  const total = view?.day.total || { kcal: 0, carbs: 0, protein: 0, fat: 0 };
+  const entries = view?.day.entries || [];
+  const anyGoal = ROWS.some((r) => goals[r.id]);
+  const weekMax = Math.max(goals.kcal || 0, ...(view?.week || []).map(([, t]) => t.kcal), 1);
+
+  const sec = { color: '#bd93f9', fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '16px 0 6px' };
+  const small = { color: '#9aa5c4', fontSize: '0.8rem' };
+  const field = { background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem', minWidth: 0 };
+  const linkBtn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', fontSize: '0.8rem', padding: 0 };
+  const btn = { background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer' };
+  const arrow = { background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '8px', padding: '6px 14px', fontSize: '1.1rem', cursor: 'pointer' };
+
+  const bar = (r) => {
+    const goal = goals[r.id];
+    const v = total[r.id] || 0;
+    const over = goal && v > goal;
+    const colour = over ? (r.limit ? '#ff5555' : '#50fa7b') : '#8be9fd';
+    return (
+      <div key={r.id} style={{ marginBottom: '10px' }} role="group" aria-label={r.label}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
+          <span>{r.label}</span>
+          <span style={{ color: over && r.limit ? '#ff5555' : undefined }}>
+            {r.fmt(v)}{goal ? ` of ${r.fmt(goal)}` : ''}{r.unit}
+            {goal ? <span style={small}>{over ? `  ${r.fmt(v - goal)}${r.unit} over` : `  ${r.fmt(goal - v)}${r.unit} left`}</span> : null}
+          </span>
+        </div>
+        {goal ? (
+          <div style={{ height: '10px', background: '#2b2d3a', borderRadius: '5px', overflow: 'hidden', marginTop: '3px' }}>
+            <div style={{ width: `${Math.min(100, (v / goal) * 100)}%`, height: '100%', background: colour }} />
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const entryRow = (e) => {
+    const what = e.amount ? `${e.amount} ${e.food}` : e.food;
+    return (
+      <div key={e.id} style={{ borderBottom: '1px solid #2b2d3a', padding: '7px 2px' }}>
+        <button type="button" onClick={() => openEntry(e)} aria-expanded={open === e.id}
+          style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', width: '100%', background: 'none', border: 'none', color: 'inherit', font: 'inherit', textAlign: 'left', padding: 0, cursor: 'pointer' }}>
+          <span style={{ overflowWrap: 'anywhere' }}>{what}</span>
+          <span style={{ whiteSpace: 'nowrap', color: e.source === 'none' ? '#ffb86c' : undefined }}>
+            {e.source === 'none' ? 'no numbers yet' : `${whole(e.numbers.kcal)} kcal · ${one(e.numbers.carbs)} g carbs`}
+          </span>
+        </button>
+        {e.source === 'guess' && <div style={{ ...small, color: '#ffb86c' }}>Check this: counted as "{e.matched}"</div>}
+        {open === e.id && (
+          <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '6px' }}>
+            {e.matched && e.source !== 'guess' && <div style={small}>Counted as: {e.matched}{e.grams ? `, ${whole(e.grams)} g` : ''}</div>}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px', alignItems: 'flex-end' }}>
+              <label style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>How much
+                <input type="text" value={edit.amount ?? ''} onChange={(ev) => setEdit({ ...edit, amount: ev.target.value })} style={{ ...field, width: '110px' }} placeholder="2, 6 oz, 1 cup" />
+              </label>
+              {ROWS.map((r) => (
+                <label key={r.id} style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>{r.label}
+                  <input type="text" inputMode="decimal" aria-label={`${r.label} of this entry`} value={edit[r.id] ?? ''} onChange={(ev) => setEdit({ ...edit, [r.id]: ev.target.value })} style={{ ...field, width: '70px' }} />
+                </label>
+              ))}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', alignItems: 'center', marginTop: '10px' }}>
+              <button type="button" style={btn} onClick={() => saveEntry(e)}>Save</button>
+              <button type="button" style={linkBtn} onClick={() => showAlts(e)}>Not the right food?</button>
+              <button type="button" style={{ ...linkBtn, color: '#ff5555', marginLeft: 'auto' }} onClick={() => remove(e)}>Remove from the log</button>
+            </div>
+            {alts && (
+              <div style={{ marginTop: '8px' }}>
+                {alts.length === 0 && <div style={small}>Nothing else in the food table matches. Type the numbers from the package above.</div>}
+                {alts.map(([id, name]) => (
+                  <button key={id} type="button" onClick={() => change(e, { fdc_id: id, amount: edit.amount })}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '6px 10px', marginTop: '4px', fontSize: '0.85rem', cursor: 'pointer' }}>
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <ControlsPage icon={kit.icon || '🥗'} title="Food log" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
+      subtitle={view ? `${dayName(day)}: ${whole(total.kcal)}${goals.kcal ? ` of ${whole(goals.kcal)}` : ''} kcal` : 'Loading…'}
+      introKey="diet_window"
+      intro={<>This is what you have eaten, added up. <b>Say or type what you ate</b>: "Hey Zynk, I had two eggs and bacon for breakfast", or use the box below. The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI. <b>Tap an entry</b> to fix the amount, pick a different food, or type the numbers from a package. <b>Set your goals</b> at the bottom, for example 25 grams of carbs on keto, and the bars show how much of the day is left.</>}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+        <button type="button" style={arrow} aria-label="The day before" onClick={() => setDay(shift(day, -1))}>‹</button>
+        <div style={{ fontWeight: 'bold' }}>{dayName(day)}</div>
+        <button type="button" style={{ ...arrow, opacity: day >= localDay() ? 0.35 : 1 }} aria-label="The day after" disabled={day >= localDay()} onClick={() => setDay(shift(day, 1))}>›</button>
+      </div>
+
+      <div style={{ marginTop: '14px' }}>{ROWS.map(bar)}</div>
+      {view && !anyGoal && <div style={small}>No goals set yet. <button type="button" style={linkBtn} onClick={() => setGoalsOpen(true)}>Set your goals</button> to see how much of the day is left.</div>}
+
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '14px' }}>
+        <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you eat? 2 eggs, 6 oz steak…" aria-label="What did you eat?"
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} style={{ ...field, flex: 1 }} />
+        <select value={meal} onChange={(e) => setMeal(e.target.value)} aria-label="Meal" style={{ ...field, padding: '8px 6px' }}>
+          <option value="">Meal</option>
+          {MEALS.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <button type="button" onClick={add} disabled={!text.trim()} style={{ ...btn, opacity: text.trim() ? 1 : 0.5 }}>Add</button>
+      </div>
+
+      {view && entries.length === 0 && <div style={{ ...small, marginTop: '12px' }}>Nothing logged for {dayName(day).toLowerCase()}.</div>}
+      {MEALS.filter((m) => entries.some((e) => e.meal === m)).map((m) => (
+        <div key={m}>
+          <div style={sec}>{m}</div>
+          {entries.filter((e) => e.meal === m).map(entryRow)}
+        </div>
+      ))}
+      {entries.some((e) => !MEALS.includes(e.meal)) && (
+        <div><div style={sec}>Other</div>{entries.filter((e) => !MEALS.includes(e.meal)).map(entryRow)}</div>
+      )}
+
+      <div style={sec}>Seven days</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '6px', alignItems: 'end' }}>
+        {(view?.week || []).map(([d, t]) => {
+          const over = goals.kcal && t.kcal > goals.kcal;
+          return (
+            <button key={d} type="button" onClick={() => setDay(d)} aria-label={`${dayName(d)}: ${whole(t.kcal)} kcal, ${one(t.carbs)} g carbs`}
+              style={{ background: 'none', border: 'none', color: 'inherit', font: 'inherit', padding: 0, cursor: 'pointer', textAlign: 'center' }}>
+              <div style={{ height: '60px', display: 'flex', alignItems: 'flex-end', background: '#21222c', borderRadius: '5px', overflow: 'hidden', outline: d === day ? '1px solid #bd93f9' : 'none' }}>
+                <div style={{ width: '100%', height: `${Math.min(100, (t.kcal / weekMax) * 100)}%`, background: over ? '#ff5555' : '#8be9fd' }} />
+              </div>
+              <div style={{ ...small, fontSize: '0.72rem', marginTop: '2px' }}>{new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</div>
+              <div style={{ fontSize: '0.72rem' }}>{t.kcal ? whole(t.kcal) : '–'}</div>
+              <div style={{ ...small, fontSize: '0.7rem', color: goals.carbs && t.carbs > goals.carbs ? '#ff5555' : small.color }}>{t.kcal ? `${one(t.carbs)} g` : ''}</div>
+            </button>
+          );
+        })}
+      </div>
+      <div style={{ ...small, marginTop: '4px' }}>Calories, with carbs under them. Tap a day to see it.</div>
+
+      <div style={sec}>Your goals</div>
+      {!goalsOpen && (
+        <div style={{ fontSize: '0.9rem' }}>
+          {anyGoal || goals.way ? [goals.way, goals.kcal && `${whole(goals.kcal)} kcal`, goals.carbs && `${one(goals.carbs)} g carbs`, goals.protein && `${one(goals.protein)} g protein`, goals.fat && `${one(goals.fat)} g fat`].filter(Boolean).join(' · ') : 'None set.'}
+          {'  '}<button type="button" style={linkBtn} onClick={() => setGoalsOpen(true)}>Change goals</button>
+        </div>
+      )}
+      {goalsOpen && (
+        <div>
+          {(kit.questions || []).map((q) => (
+            <label key={q.id} style={{ ...small, display: 'block', marginBottom: '8px' }}>{q.text}
+              <input type="text" inputMode={q.id === 'diet' ? 'text' : 'decimal'} value={answers[q.id] || ''} aria-label={q.label ? `${q.label} goal` : 'Way of eating'}
+                onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} style={{ ...field, display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '3px' }} />
+            </label>
+          ))}
+          <button type="button" style={btn} onClick={() => { saveGoals(answers); setGoalsOpen(false); }}>Save goals</button>
+        </div>
+      )}
+
+      {!kitchenOn && <div style={{ ...small, marginTop: '18px', borderTop: '1px solid #2b2d3a', paddingTop: '10px' }}>Better together: with the Kitchen kit on, "What can I make tonight?" suggests dinners that fit what is left of your day.</div>}
+    </ControlsPage>
+  );
+}

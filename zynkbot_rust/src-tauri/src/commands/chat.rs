@@ -602,6 +602,9 @@ pub async fn generate_reply(
     } else {
         recalled_memories.into_iter()
             .filter(|m| m.namespace != "_zynkbot")
+            // Food log entries are not recalled as memories: there are several a day, and the
+            // Diet block carries the day and the week when the snap-in is on (2026-12-06).
+            .filter(|m| !(m.namespace == crate::diet::NAMESPACE && m.source_type.as_deref() == Some("kit")))
             .collect()
     };
 
@@ -1587,15 +1590,42 @@ pub async fn generate_reply(
     if kit_acted {
         match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             Ok(pool) => {
-                let applied = crate::kits::apply_actions(&pool, &user_id, &kit_actions).await;
+                let applied = crate::kits::apply_actions(&pool, &user_id, &kit_actions, Some(&message)).await;
                 for line in &applied.log { println!("[Kits] {}", line); }
-                pool.close().await;
                 // A removal is said back in the app's words, with the way to undo it (KI-114, 2026-11-28).
                 if let Some(note) = crate::kits::removal_note(&applied.removed) {
                     let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
                     final_reply_text.push_str(&add);
                     sink.token(&add);
                 }
+                // The food log's numbers are the app's, from the food table: what was logged
+                // and the day so far against the goals, after whatever the model wrote (2026-12-06).
+                let mut diet_notes: Vec<String> = crate::diet::unlogged_note(&applied.unlogged).into_iter().collect();
+                if let Some(first) = applied.logged.first() {
+                    let day_entries = crate::diet::entries(&pool, &user_id, &first.day, &first.day).await;
+                    let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
+                    let today = crate::diet::today().format("%Y-%m-%d").to_string();
+                    diet_notes.extend(crate::diet::logged_note(&applied.logged, &crate::diet::total(&day_entries), &goals, &today));
+                }
+                for note in diet_notes {
+                    let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
+                    final_reply_text.push_str(&add);
+                    sink.token(&add);
+                }
+                // Food log lines the app refused, and nothing logged: the reply must not go on
+                // saying "Logged your lunch" (the model copies its example for a question).
+                if applied.refused > 0 && applied.logged.is_empty() { final_reply_text = crate::diet::without_logged_claim(&final_reply_text); }
+                // The model wrote only food log lines and none stood (a question answered with a
+                // line): the app says where the day is, so the reply is never empty.
+                if final_reply_text.trim().is_empty() && kit_actions.iter().any(|a| a.kit == "diet") {
+                    let today = crate::diet::today().format("%Y-%m-%d").to_string();
+                    let day_entries = crate::diet::entries(&pool, &user_id, &today, &today).await;
+                    let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
+                    let add = crate::diet::day_note(&day_entries, &goals);
+                    final_reply_text.push_str(&add);
+                    sink.token(&add);
+                }
+                pool.close().await;
                 let kits: Vec<&str> = kit_actions.iter().map(|a| a.kit.as_str()).collect();
                 sink.event("kit-items-changed", serde_json::json!({ "kits": kits }));
             }

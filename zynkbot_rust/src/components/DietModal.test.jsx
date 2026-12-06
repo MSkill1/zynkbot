@@ -1,0 +1,124 @@
+/* eslint-disable testing-library/no-node-access, testing-library/prefer-find-by */
+import React from 'react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import DietModal from './DietModal';
+import { localDay } from './GroceryListModal';
+
+// The Tauri bridge as the window sees it: a small food log in memory.
+const store = { entries: [], answers: {}, calls: [] };
+const numbers = (kcal, carbs, protein = 0, fat = 0) => ({ kcal, carbs, protein, fat, fiber: 0 });
+const goalsOf = (a) => ({ kcal: parseFloat(a.kcal) || null, carbs: parseFloat(a.carbs) || null, protein: parseFloat(a.protein) || null, fat: parseFloat(a.fat) || null, way: a.diet || '' });
+const totalOf = (es) => es.reduce((t, e) => ({ kcal: t.kcal + e.numbers.kcal, carbs: t.carbs + e.numbers.carbs, protein: t.protein + e.numbers.protein, fat: t.fat + e.numbers.fat, fiber: 0 }), numbers(0, 0));
+const mockInvoke = jest.fn();
+const bridge = async (cmd, args) => {
+  store.calls.push([cmd, args]);
+  if (cmd === 'diet_view') {
+    const entries = store.entries.filter((e) => e.day === args.day);
+    const week = [];
+    for (let i = 6; i >= 0; i -= 1) { const d = new Date(`${args.day}T12:00:00`); d.setDate(d.getDate() - i); const day = localDay(d); week.push([day, totalOf(store.entries.filter((e) => e.day === day))]); }
+    return { goals: goalsOf(store.answers), day: { day: args.day, total: totalOf(entries), entries }, week };
+  }
+  if (cmd === 'diet_log') {
+    const e = { id: 50 + store.entries.length, food: args.text.replace(/^\d+\s+/, ''), amount: (args.text.match(/^\d+/) || [''])[0], meal: args.meal || 'breakfast', day: args.day, grams: 100, numbers: numbers(196, 0.8, 13.6, 14.8), matched: 'Egg, whole, cooked, fried', fdc_id: 173423, source: 'table' };
+    store.entries.push(e); return e;
+  }
+  if (cmd === 'diet_update') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, amount: args.change.amount ?? e.amount, source: args.change.kcal != null ? 'stated' : 'table', numbers: args.change.kcal != null ? numbers(args.change.kcal, args.change.carbs, args.change.protein, args.change.fat) : e.numbers } : e)); return null; }
+  if (cmd === 'diet_delete') { store.entries = store.entries.filter((e) => e.id !== args.memoryId); return null; }
+  if (cmd === 'diet_alternatives') return [[1, 'Mushrooms, white, raw'], [2, 'Mushrooms, morel, raw']];
+  if (cmd === 'set_kit_enabled') { store.answers = args.answers; return null; }
+  throw new Error('unexpected ' + cmd);
+};
+beforeEach(() => { mockInvoke.mockImplementation(bridge); store.entries = []; store.answers = {}; store.calls = []; });
+jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
+jest.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
+jest.mock('./ControlsPage', () => ({ children, title, subtitle }) => {
+  const R = require('react');
+  return R.createElement('div', null, R.createElement('h1', null, title), R.createElement('div', { 'data-testid': 'subtitle' }, subtitle), children);
+});
+
+const kit = { id: 'diet', name: 'Diet', icon: '🥗', enabled: true, answers: {},
+  questions: [{ id: 'diet', text: 'Way of eating?' }, { id: 'kcal', label: 'Calories', text: 'Calories a day?' }, { id: 'carbs', label: 'Carbs (g)', text: 'Carbs a day?' }, { id: 'protein', label: 'Protein (g)', text: 'Protein?' }, { id: 'fat', label: 'Fat (g)', text: 'Fat?' }] };
+const entry = (over) => ({ id: 1, food: 'eggs', amount: '2', meal: 'breakfast', day: localDay(), grams: 92, numbers: numbers(180, 0.8, 12.5, 13.7), matched: 'Egg, whole, cooked, fried', fdc_id: 173423, source: 'table', ...over });
+
+test('the day shows against the goals, and going over a limit is said', async () => {
+  store.answers = { diet: 'keto', kcal: '2500', carbs: '25' };
+  store.entries = [entry(), entry({ id: 2, food: 'white rice', amount: '1 cup', meal: 'lunch', numbers: numbers(205, 44.5, 4.3, 0.4) })];
+  render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn={false} onClose={() => {}} />);
+  await screen.findByText('2 eggs');
+  expect(screen.getByTestId('subtitle')).toHaveTextContent('Today: 385 of 2,500 kcal');
+  expect(within(screen.getByRole('group', { name: 'Calories' })).getByText(/2,115 left/)).toBeInTheDocument();
+  expect(within(screen.getByRole('group', { name: 'Carbs' })).getByText(/20\.3 g over/)).toBeInTheDocument();
+  expect(within(screen.getByRole('group', { name: 'Protein' })).getByText(/16\.8 g/)).toBeInTheDocument();   // no goal: the number alone
+  expect(screen.getAllByText('breakfast')).toHaveLength(2);   // the section heading and the meal choice
+  expect(screen.getAllByText('lunch')).toHaveLength(2);
+  expect(screen.getByText(/Better together: with the Kitchen kit on/)).toBeInTheDocument();
+  expect(screen.getByText(/keto · 2,500 kcal · 25 g carbs/)).toBeInTheDocument();
+});
+
+test('a typed line is logged for the day shown, and the Kitchen line goes when Kitchen is on', async () => {
+  render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+  await screen.findByText(/Nothing logged for today/);
+  expect(screen.queryByText(/Better together/)).not.toBeInTheDocument();
+  expect(screen.getByText(/No goals set yet/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('What did you eat?'), { target: { value: '2 eggs' } });
+  fireEvent.change(screen.getByLabelText('Meal'), { target: { value: 'dinner' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_log', { userId: 'u', text: '2 eggs', meal: 'dinner', day: localDay() }));
+  await screen.findByText('2 eggs');
+  expect(screen.getByText('196 kcal · 0.8 g carbs')).toBeInTheDocument();
+});
+
+test('an unsure entry says so, and can be given another food, numbers, or removed', async () => {
+  store.entries = [entry({ id: 7, food: 'mushrooms', amount: '', source: 'guess', matched: 'Mushrooms, morel, raw', numbers: numbers(31, 5.1) }), entry({ id: 8, food: 'protein bar', amount: '1', source: 'none', matched: '', numbers: numbers(0, 0), meal: 'snack' })];
+  render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+  await screen.findByText('mushrooms');
+  expect(screen.getByText('Check this: counted as "Mushrooms, morel, raw"')).toBeInTheDocument();
+  expect(screen.getByText('no numbers yet')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText('mushrooms'));
+  fireEvent.click(screen.getByText('Not the right food?'));
+  fireEvent.click(await screen.findByText('Mushrooms, white, raw'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_update', { memoryId: 7, change: { fdc_id: 1, amount: '' } }));
+
+  // Numbers typed from the package.
+  fireEvent.click(await screen.findByText('1 protein bar'));
+  fireEvent.change(screen.getByLabelText('Calories of this entry'), { target: { value: '200' } });
+  fireEvent.change(screen.getByLabelText('Carbs of this entry'), { target: { value: '5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_update', { memoryId: 8, change: { kcal: 200, carbs: 5, protein: 0, fat: 0, amount: undefined } }));
+  await screen.findByText('200 kcal · 5 g carbs');
+
+  fireEvent.click(screen.getByText('1 protein bar'));
+  fireEvent.click(screen.getByText('Remove from the log'));
+  await waitFor(() => expect(screen.queryByText('1 protein bar')).not.toBeInTheDocument());
+});
+
+test('goals are set in the window and saved as the kit answers', async () => {
+  const onChanged = jest.fn();
+  render(<DietModal kit={kit} userId="u" kitchenOn onChanged={onChanged} onClose={() => {}} />);
+  await screen.findByText(/Nothing logged for today/);
+  fireEvent.click(screen.getByText('Change goals'));
+  fireEvent.change(screen.getByLabelText('Way of eating'), { target: { value: 'keto' } });
+  fireEvent.change(screen.getByLabelText('Calories goal'), { target: { value: '2500' } });
+  fireEvent.change(screen.getByLabelText('Carbs (g) goal'), { target: { value: '25' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save goals' }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('set_kit_enabled', { kitId: 'diet', enabled: true, answers: { diet: 'keto', kcal: '2500', carbs: '25' } }));
+  await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  await screen.findByText(/keto · 2,500 kcal · 25 g carbs/);
+});
+
+test('the arrows move through the days and a day of the week strip opens it', async () => {
+  const d = new Date(); d.setDate(d.getDate() - 1); const yesterday = localDay(d);
+  store.entries = [entry({ day: yesterday, food: 'ribeye', amount: '8 oz', meal: 'dinner', numbers: numbers(620, 0, 55, 44) })];
+  render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+  await screen.findByText(/Nothing logged for today/);
+  expect(screen.getByLabelText('The day after')).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('The day before'));
+  await screen.findByText('8 oz ribeye');
+  expect(screen.getByTestId('subtitle')).toHaveTextContent('Yesterday: 620 kcal');
+  fireEvent.click(screen.getByLabelText('The day after'));
+  await screen.findByText(/Nothing logged for today/);
+  fireEvent.click(screen.getByLabelText(/^Yesterday: 620 kcal/));
+  await screen.findByText('8 oz ribeye');
+});

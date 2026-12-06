@@ -68,6 +68,7 @@ pub struct Kit {
 const KIT_FILES: &[&str] = &[
     include_str!("../kits/grocery.json"),
     include_str!("../kits/kitchen.json"),
+    include_str!("../kits/diet.json"),
 ];
 
 /// Kits that do not exist yet, shown greyed so the shape of the idea is visible.
@@ -226,6 +227,12 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str) -> Option<String> {
         let answers = answers(pool, &kit.id).await;
         // A kit with actions gets its own list; the Kitchen kit gets the grocery list's
         // items as its pantry (what was bought lately, what is out), 2026-12-03.
+        // The Diet snap-in keeps a dated log, not a list: its block carries the goals and the
+        // day so far instead (diet.rs, 2026-12-06).
+        if kit.id == "diet" {
+            parts.push(kit_block_with(kit, &answers, &[], Some(&crate::diet::status(pool, user_id).await)));
+            continue;
+        }
         let items = if kit.actions.is_some() { list_items(pool, user_id, &kit.id).await }
             else if kit.id == "kitchen" { list_items(pool, user_id, "grocery").await } else { Vec::new() };
         parts.push(kit_block(kit, &answers, &items));
@@ -236,12 +243,20 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str) -> Option<String> {
 /// One kit's part of the block, from what the database holds (prompt_block) or from
 /// given answers and items (the reply bench, which has no database; 2026-11-28).
 pub fn kit_block(kit: &Kit, answers: &serde_json::Map<String, serde_json::Value>, items: &[KitItem]) -> String {
+    // The Diet block without a database (the reply bench): goals from the answers, nothing logged.
+    let diet = if kit.id == "diet" { Some(crate::diet::status_lines(&[], &crate::diet::goals_from(answers), crate::diet::today())) } else { None };
+    kit_block_with(kit, answers, items, diet.as_deref())
+}
+
+/// `status`: lines that stand where a list kit's "On the list now" goes (the Diet snap-in's
+/// goals and day so far).
+pub fn kit_block_with(kit: &Kit, answers: &serde_json::Map<String, serde_json::Value>, items: &[KitItem], status: Option<&str>) -> String {
     let mut s = format!("{} kit is on. {}", kit.name, kit.instructions.trim());
     let said: Vec<String> = kit.questions.iter().filter_map(|q| {
         let a = answers.get(&q.id)?.as_str()?.trim().to_string();
         if a.is_empty() { None } else { Some(format!("{}: {}", q.id, a)) }
     }).collect();
-    if !said.is_empty() { s.push_str(&format!("\nWhat the user told the kit: {}.", said.join("; "))); }
+    if !said.is_empty() && status.is_none() { s.push_str(&format!("\nWhat the user told the kit: {}.", said.join("; "))); }
     if kit.id == "kitchen" {
         // The pantry the grocery list implies: bought in the last two weeks and not since put
         // back on the list ("we're out of eggs" puts eggs on the list, so eggs are out).
@@ -251,7 +266,7 @@ pub fn kit_block(kit: &Kit, answers: &serde_json::Map<String, serde_json::Value>
         if !have.is_empty() { s.push_str(&format!("\nIn the kitchen now (bought in the last two weeks): {}.", have.join(", "))); }
         if !out.is_empty() { s.push_str(&format!("\nOut of, not in the kitchen (on the grocery list now): {}.", out.join(", "))); }
     }
-    if kit.actions.is_some() {
+    if kit.actions.is_some() && status.is_none() {
         let needed: Vec<&KitItem> = items.iter().filter(|i| i.state == "needed").collect();
         if needed.is_empty() {
             s.push_str("\nThe list is empty right now.");
@@ -272,6 +287,9 @@ pub fn kit_block(kit: &Kit, answers: &serde_json::Map<String, serde_json::Value>
         s.push_str(&format!("\n{}\n{}", a.note.trim(), a.examples.join("\n")));
         if !a.worked_example.trim().is_empty() { s.push_str(&format!("\n{}", a.worked_example.trim())); }
     }
+    // The Diet block ends with the log itself, after the form and its examples: put before
+    // them, the examples were read as the log (reply bench, 2026-12-06).
+    if let Some(st) = status { if !st.trim().is_empty() { s.push_str(&format!("\n{}", st.trim())); } }
     s
 }
 
@@ -326,8 +344,9 @@ fn parse_action(line: &str) -> Option<KitAction> {
 /// "Added milk and eggs. Ticked off bread." Removals are not here: `removal_note` says
 /// them after every reply that took something off, whatever else the model wrote.
 pub fn describe(actions: &[KitAction]) -> String {
+    // The food log's lines are said back by the app with their numbers (diet::logged_note).
     let names = |verbs: &[&str]| -> Vec<String> {
-        actions.iter().filter(|a| verbs.contains(&a.verb.as_str())).filter_map(|a| a.fields.first()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+        actions.iter().filter(|a| a.kit != "diet" && verbs.contains(&a.verb.as_str())).filter_map(|a| a.fields.first()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
     };
     let join = |v: Vec<String>| -> String {
         match v.len() { 0 => String::new(), 1 => v[0].clone(), n => format!("{} and {}", v[..n - 1].join(", "), v[n - 1]) }
@@ -352,16 +371,66 @@ pub fn removal_note(removed: &[String]) -> Option<String> {
 
 /// What `apply_actions` did: a plain line per action for the log, and the items a removal
 /// actually took off (an item that was not on the list is not "taken off").
-pub struct Applied { pub log: Vec<String>, pub removed: Vec<String> }
+pub struct Applied { pub log: Vec<String>, pub removed: Vec<String>,
+    /// What the Diet snap-in logged, with the numbers the food table gave (diet.rs).
+    pub logged: Vec<crate::diet::Entry>,
+    /// Food log entries a reply took out again, by name.
+    pub unlogged: Vec<String>,
+    /// Food log lines the app refused (diet::said_they_ate).
+    pub refused: usize }
 
 /// Apply the actions to the memory rows.
-pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitAction]) -> Applied {
+/// `message`: what the user wrote this turn, when there is one; the food log checks its
+/// lines against it (diet::said_they_ate).
+pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitAction], message: Option<&str>) -> Applied {
     let mut done = Vec::new();
     let mut removed = Vec::new();
+    let mut logged = Vec::new();
+    let mut unlogged = Vec::new();
+    let mut refused = 0;
     for a in actions {
         let Some(kit) = get(&a.kit) else { done.push(format!("unknown kit {}", a.kit)); continue };
         let item = a.fields.first().map(|s| s.trim()).unwrap_or("");
         if item.is_empty() { done.push(format!("{} {}: no item named", kit.id, a.verb)); continue; }
+        // A kit without action lines has nothing to change (the model wrote "[kit:kitchen add | eggs | out]"
+        // beside the Grocery line in the bench, 2026-12-06; it would have made a stray row).
+        // With one exception: "[kit:kitchen add | eggs | out]" for "we're out of eggs" means what the
+        // Kitchen kit says it means, eggs go on the Grocery list, when that kit is on.
+        if kit.actions.is_none() {
+            let grocery = get("grocery").filter(|_| kit.id == "kitchen" && matches!(a.verb.as_str(), "add" | "need" | "needed" | "out"));
+            match grocery {
+                Some(g) if is_enabled(pool, "grocery").await => match add_item(pool, user_id, g, item, None, None, None).await {
+                    Ok(_) => done.push(format!("grocery: added {} (written as a kitchen line)", item)),
+                    Err(e) => done.push(format!("add failed: {}", e)),
+                },
+                _ => done.push(format!("{} {}: this kit takes no action lines", kit.id, a.verb)),
+            }
+            continue;
+        }
+        if kit.id == "diet" {
+            let rest: Vec<&str> = a.fields.iter().skip(1).map(|s| s.as_str()).collect();
+            match a.verb.as_str() {
+                "log" | "ate" | "add" | "had" => {
+                    if let Some(m) = message { if !crate::diet::said_they_ate(m, item) { done.push(format!("diet: not logged, the message does not say {} was eaten", item)); refused += 1; continue; } }
+                    let mut p = crate::diet::read_fields(item, &rest);
+                    if let (Some(m), Some(n)) = (message, &p.stated) { if !crate::diet::stated_by_user(m, n) { p.stated = None; } }
+                    match crate::diet::log(pool, user_id, &p.food, &p.amount, &p.meal, &p.day, p.stated).await {
+                        Ok(es) => for e in es { done.push(format!("diet: logged {} {} as {} ({}, {} kcal)", e.amount, e.food, if e.matched.is_empty() { "nothing in the table" } else { &e.matched }, e.source, e.numbers.kcal.round())); logged.push(e); },
+                        Err(e) => done.push(format!("diet log failed: {}", e)),
+                    }
+                }
+                "remove" | "delete" | "drop" | "unlog" => {
+                    let day = rest.first().copied().unwrap_or("");
+                    match crate::diet::remove_by_name(pool, user_id, item, day).await {
+                        Ok(true) => { done.push(format!("diet: removed {}", item)); unlogged.push(item.to_string()); }
+                        Ok(false) => done.push(format!("diet: {} was not in the log for that day", item)),
+                        Err(e) => done.push(format!("diet remove failed: {}", e)),
+                    }
+                }
+                other => done.push(format!("diet: unknown action '{}'", other)),
+            }
+            continue;
+        }
         let r = match a.verb.as_str() {
             "add" | "need" | "needed" => add_item(pool, user_id, kit, item, a.fields.get(1).map(|s| s.as_str()), a.fields.get(2).map(|s| s.as_str()), a.fields.get(3).map(|s| s.as_str())).await.map(|_| format!("{}: added {}", kit.id, item)),
             "bought" | "got" | "done" => set_state_by_name(pool, user_id, kit, item, "bought").await.map(|n| format!("{}: {} bought ({} row)", kit.id, item, n)),
@@ -370,7 +439,7 @@ pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitActio
         };
         match r { Ok(s) => done.push(s), Err(e) => done.push(format!("{} failed: {}", a.verb, e)) }
     }
-    Applied { log: done, removed }
+    Applied { log: done, removed, logged, unlogged, refused }
 }
 
 // ── items as memory rows ─────────────────────────────────────────────────────
@@ -399,11 +468,11 @@ pub struct KitItem {
 
 fn kit_tag(kit: &Kit) -> String { format!("kit:{}", kit.id) }
 
-fn tag_value<'a>(tags: &'a [String], prefix: &str) -> Option<&'a str> {
+pub(crate) fn tag_value<'a>(tags: &'a [String], prefix: &str) -> Option<&'a str> {
     tags.iter().find_map(|t| t.strip_prefix(prefix))
 }
 
-fn parse_tags(raw: &str) -> Vec<String> { serde_json::from_str(raw).unwrap_or_default() }
+pub(crate) fn parse_tags(raw: &str) -> Vec<String> { serde_json::from_str(raw).unwrap_or_default() }
 
 fn item_from_row(id: i32, title: Option<String>, tags: &[String], created_at: String, updated_at: Option<String>) -> KitItem {
     let state = if tags.iter().any(|t| t == "bought") { "bought" } else if tags.iter().any(|t| t == "removed") { "removed" } else { "needed" };
@@ -456,7 +525,7 @@ async fn find_item(pool: &SqlitePool, user_id: &str, kit: &Kit, name: &str) -> O
     row.map(|(id, tags)| (id, parse_tags(&tags)))
 }
 
-async fn write_tags(pool: &SqlitePool, id: i32, tags: &[String]) -> Result<(), String> {
+pub(crate) async fn write_tags(pool: &SqlitePool, id: i32, tags: &[String]) -> Result<(), String> {
     sqlx::query("UPDATE memories SET tags = ?, updated_at = datetime('now') WHERE id = ?")
         .bind(serde_json::to_string(tags).unwrap_or_else(|_| "[]".into())).bind(id)
         .execute(pool).await.map_err(|e| e.to_string())?;
@@ -540,7 +609,7 @@ async fn remove_by_name(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str)
 }
 
 /// Delete memory rows with the tombstones that keep a synced copy from coming back.
-async fn delete_rows(pool: &SqlitePool, ids: &[i32]) -> Result<usize, String> {
+pub(crate) async fn delete_rows(pool: &SqlitePool, ids: &[i32]) -> Result<usize, String> {
     use sha2::{Digest, Sha256};
     let mut hashes = Vec::new();
     let mut n = 0usize;
@@ -604,7 +673,16 @@ mod tests {
     #[test]
     fn the_shipped_kits_parse() {
         let ids: Vec<&str> = all().iter().map(|k| k.id.as_str()).collect();
-        assert_eq!(ids, vec!["grocery", "kitchen"]);
+        assert_eq!(ids, vec!["grocery", "kitchen", "diet"]);
+        let d = get("diet").unwrap();
+        assert!(d.paid && d.actions.is_some() && d.prompts.iter().any(|p| p.action.as_deref() == Some("open_diet")));
+        // The Diet block carries goals and the day, not a list, and says nothing of an empty list.
+        let mut answers = serde_json::Map::new();
+        answers.insert("kcal".into(), serde_json::json!("2500")); answers.insert("carbs".into(), serde_json::json!("25"));
+        let block = kit_block(d, &answers, &[]);
+        assert!(block.contains("Daily goals: 2,500 kcal, at most 25 g carbs.") && block.contains("nothing logged yet") && block.contains("[kit:diet log | oatmeal | 1 cup | breakfast | today]"), "{}", block);
+        assert!(!block.contains("The list is empty"), "{}", block);
+        assert_eq!(describe(&[KitAction { kit: "diet".into(), verb: "add".into(), fields: vec!["eggs".into()] }]), "", "the app says what the food log took, with its numbers");
         let g = get("grocery").unwrap();
         assert!(g.actions.is_some() && !g.sections.is_empty() && g.prompts.iter().any(|p| p.action.as_deref() == Some("open_list")));
         assert!(get("kitchen").unwrap().actions.is_none());
