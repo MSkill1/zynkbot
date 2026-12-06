@@ -78,6 +78,24 @@ object WakeVerifierTrainer {
     const val MIN_REAL_CLIPS = 20          // fewer positives than this: no profile yet
     const val RETRAIN_EVERY_NEW_REAL = 5   // retrain once this many new real clips have arrived
     const val RETRAIN_EVERY_NEW_FALSE = 10  // ... or this many new false ones (the room's TV, 2026-11-27)
+    /** The most of the owner's clips kept (Matt, 2026-12-06). There was no limit: every accepted
+     *  wake stayed for good, about 75 KB each with its audio, so a year of daily use was some
+     *  200 MB and a voice from a year ago weighed as much as last week's. 200 is about 15 MB
+     *  and three times what the OnePlus's 98% profile was built from. */
+    const val MAX_REAL_CLIPS = 200
+
+    /** Which of the owner's clips go when there are more than [cap]: the oldest. A clip the
+     *  owner vouched for by hand (Yes on "Was that you?", or a question right after a rejected
+     *  wake) is a try the profile got wrong, the most useful kind, so the newest cap/2 of
+     *  those are passed over; only half, so that a phone full of old vouched-for clips still
+     *  makes room for this month's voice. `clips`: stem (a timestamp, so it sorts by age) and
+     *  whether it was vouched for. */
+    fun clipsToDrop(clips: List<Pair<String, Boolean>>, cap: Int): List<String> {
+        val extra = clips.size - cap
+        if (extra <= 0) return emptyList()
+        val kept = clips.filter { it.second }.map { it.first }.sortedDescending().take(cap / 2).toSet()
+        return clips.map { it.first }.filter { it !in kept }.sorted().take(extra)
+    }
     // Held out: keep at least this share of the owner's wakes and stop at least this share of the
     // negatives, to enforce on its own. The keep bar was 90% until 2026-12-05: Matt taught the Pixel
     // three times in a day and the third profile scored 85% kept and 95% stopped, which is a working
@@ -125,13 +143,14 @@ object WakeVerifierTrainer {
             if (!dir.isDirectory) return false
             if (modelDir != null) { backfillFeatures(dir, File(modelDir)); augmentFeatures(dir, File(modelDir)) }
             val pos = ArrayList<Clip>(); val neg = ArrayList<Clip>()
+            val posStems = ArrayList<String>()
             for (f in dir.listFiles { x -> x.name.endsWith(".feat") && !x.name.endsWith(".aug.feat") } ?: emptyArray()) {
                 val stem = f.name.removeSuffix(".feat")
                 val real = File(dir, "$stem.real").exists(); val falseL = File(dir, "$stem.false").exists()
                 if (real == falseL) continue    // unlabelled, or both (KI-076): not training material
                 val row = readFeat(f) ?: continue
                 val clip = Clip(row, readAug(File(dir, "$stem.aug.feat")))
-                if (real) pos.add(clip) else neg.add(clip)
+                if (real) { pos.add(clip); posStems.add(stem) } else neg.add(clip)
             }
             if (pos.size < MIN_REAL_CLIPS) {
                 WakeLog.i(TAG, "Not training: ${pos.size} real clips with features, need $MIN_REAL_CLIPS")
@@ -144,6 +163,17 @@ object WakeVerifierTrainer {
             // taught again once, whatever the clip counts.
             val recipeChanged = state.optInt("aug", 0) < AUG_VERSION || state.optInt("bar", 0) < BAR_VERSION
             if (profileFile(context).isFile && !recipeChanged && pos.size < trainedOn + RETRAIN_EVERY_NEW_REAL && neg.size < trainedOnFalse + RETRAIN_EVERY_NEW_FALSE) return false
+
+            // A training is due. Past the cap the oldest clips go first, all of each (audio,
+            // features, label), so the count this training records is the cap again and five
+            // more wakes bring the next one.
+            val vouched = posStems.map { it to (try { File(dir, "$it.real").readText().contains("confirmed") } catch (_: Exception) { false }) }
+            val drop = clipsToDrop(vouched, MAX_REAL_CLIPS).toSet()
+            if (drop.isNotEmpty()) {
+                for (i in posStems.indices.reversed()) if (posStems[i] in drop) { pos.removeAt(i); posStems.removeAt(i) }
+                for (stem in drop) for (ext in listOf("wav", "scores.txt", "feat", "aug.feat", "real")) File(dir, "$stem.$ext").delete()
+                WakeLog.i(TAG, "Dropped the ${drop.size} oldest of the owner's clips; ${pos.size} kept (the cap is $MAX_REAL_CLIPS)")
+            }
 
             val generic = loadGenericNegatives(context).map { Clip(it, emptyList()) }
             val negAll = ArrayList<Clip>(neg.size + generic.size).apply { addAll(neg); addAll(generic) }

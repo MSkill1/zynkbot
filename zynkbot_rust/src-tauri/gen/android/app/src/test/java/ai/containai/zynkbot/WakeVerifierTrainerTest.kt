@@ -1,5 +1,6 @@
 package ai.containai.zynkbot
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
@@ -37,5 +38,19 @@ class WakeVerifierTrainerTest {
     @Test fun `too few clips for folds gives zero rather than a crash`() {
         val (keep, stop) = WakeVerifierTrainer.heldOut(cloud(3, 1f, 0.1f, 5), cloud(3, -1f, 0.1f, 6))
         assertTrue(keep == 0f && stop == 0f)
+    }
+
+    @Test
+    fun pastTheCapTheOldestClipsGoAndTheNewestVouchedForStay() {
+        // Under the cap: nothing goes.
+        assertEquals(emptyList<String>(), WakeVerifierTrainer.clipsToDrop(listOf("a" to false, "b" to true), 2))
+        // Six clips, room for four: the two oldest go, except that the newest two vouched-for
+        // clips (cap / 2) are passed over, so "1" stays and "2" and "3" go.
+        val clips = listOf("1" to true, "2" to false, "3" to false, "4" to true, "5" to false, "6" to false)
+        assertEquals(listOf("2", "3"), WakeVerifierTrainer.clipsToDrop(clips, 4))
+        // More vouched-for clips than half the cap: the older of them are ordinary clips again,
+        // so a phone full of them still makes room for new ones.
+        val allVouched = (1..6).map { it.toString() to true }
+        assertEquals(listOf("1", "2"), WakeVerifierTrainer.clipsToDrop(allVouched, 4))
     }
 }

@@ -490,7 +490,7 @@ class WakeWordService : Service() {
             val dir = File(filesDir, "zynkbot/wake_triggers")
             if (!File(dir, "$stem.feat").exists()) return   // the features are what the trainer uses
             File(dir, "$stem.false").delete()
-            File(dir, "$stem.real").writeText("real\n")
+            File(dir, "$stem.real").writeText("real confirmed\n")
             WakeLog.i(TAG, "Rejected wake labelled real: a question followed it %.1f s later (%s)".format(Locale.US, age / 1000f, stem))
             trainVerifierInBackground()   // one more real clip: retrain when enough have accumulated
         } catch (e: Exception) { WakeLog.w(TAG, "Could not label the rejected clip: ${e.message}") }
@@ -555,7 +555,7 @@ class WakeWordService : Service() {
             val dir = File(filesDir, "zynkbot/wake_triggers")
             if (File(dir, "$stem.feat").exists()) {   // the features are what the trainer uses
                 File(dir, "$stem.false").delete()
-                File(dir, "$stem.real").writeText("real\n")
+                File(dir, "$stem.real").writeText("real confirmed\n")   // vouched for: kept longest (WakeVerifierTrainer.clipsToDrop)
                 WakeLog.i(TAG, "Rejected wake labelled real: the owner tapped \"Was that you?\" ($stem)")
                 trainVerifierInBackground()   // one more real clip: retrain when enough have accumulated
             }
