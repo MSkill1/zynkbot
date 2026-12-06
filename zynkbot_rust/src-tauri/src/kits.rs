@@ -52,6 +52,9 @@ pub struct Kit {
     /// stays off until a purchase code is entered on the Kits page, or while the kit store
     /// is not live yet (KIT_STORE_LIVE), when it is free for the beta.
     #[serde(default)] pub paid: bool,
+    /// "snapin" for a snap-in (Diet), listed on the Snap-ins page instead of the Kits page
+    /// (Matt, 2026-12-06); empty for a kit. The mechanism is the same.
+    #[serde(default)] pub kind: String,
     /// What you can say to it, shown once when the kit is switched on and behind a link after (Matt, 2026-11-29).
     #[serde(default)] pub intro: Vec<String>,
     /// What the kit does and where its data lives, in plain words, behind "How it works" on
@@ -101,8 +104,15 @@ async fn put_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), St
     Ok(())
 }
 
-/// Off unless switched on.
+/// Off unless switched on. A paid kit whose free days are over and that was not bought is
+/// off whatever its switch says; what it kept stays.
 pub async fn is_enabled(pool: &SqlitePool, id: &str) -> bool {
+    if !switched_on(pool, id).await { return false; }
+    match get(id) { Some(k) => access(pool, k).await.0 != Access::Ended, None => false }
+}
+
+/// The switch alone, whatever the kit's access.
+pub async fn switched_on(pool: &SqlitePool, id: &str) -> bool {
     setting(pool, &enabled_key(id)).await.as_deref() == Some("1")
 }
 
@@ -135,9 +145,10 @@ pub async fn seed_shared_settings(pool: &SqlitePool) -> Result<usize, String> {
     Ok(n)
 }
 
-/// True for the two settings a kit keeps per device: `kit_<id>_enabled` and `kit_<id>_answers`.
+/// True for the settings a kit shares with the user's other devices: `kit_<id>_enabled`,
+/// `kit_<id>_answers`, `kit_<id>_unlocked` and `kit_<id>_trial`.
 pub fn is_kit_setting(name: &str) -> bool {
-    name.starts_with("kit_") && (name.ends_with("_enabled") || name.ends_with("_answers") || name.ends_with("_unlocked"))
+    name.starts_with("kit_") && ["_enabled", "_answers", "_unlocked", "_trial"].iter().any(|s| name.ends_with(s))
 }
 
 // ── paid kits ────────────────────────────────────────────────────────────────
@@ -152,11 +163,67 @@ pub const KIT_STORE_URL: &str = "https://kits.containai.ai";
 
 fn unlocked_key(id: &str) -> String { format!("kit_{}_unlocked", id) }
 
-/// A free kit is always unlocked; a paid one once its code was accepted on any of the
-/// user's devices (the setting syncs like the switch), or while the store is not live.
+fn trial_key(id: &str) -> String { format!("kit_{}_trial", id) }
+
+/// Every paid kit and snap-in is free for this many days from the day it is first switched
+/// on (Matt, 2026-12-06). No card, no account: the day is a setting that travels to the
+/// user's other devices like the switch, so there is one trial, not one per device.
+pub const TRIAL_DAYS: i64 = 7;
+
+/// What stands between the user and a kit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    /// Not a paid kit.
+    Free,
+    /// Paid, and the store is not live: free for the beta, and no trial day is counted.
+    Beta,
+    /// A purchase code was accepted.
+    Owned,
+    /// Within the free days (or not started yet).
+    Trial,
+    /// The free days are over and no code was entered.
+    Ended,
+}
+
+/// The access and the free days left (0 unless Trial). Pure, so the rules can be tested
+/// with the store "live".
+pub fn access_from(paid: bool, owned: bool, live: bool, trial_start: Option<chrono::NaiveDate>, today: chrono::NaiveDate) -> (Access, i64) {
+    if !paid { return (Access::Free, 0); }
+    if owned { return (Access::Owned, 0); }
+    if !live { return (Access::Beta, 0); }
+    match trial_start {
+        None => (Access::Trial, TRIAL_DAYS),
+        // A start day in the future (a clock set back) counts as today.
+        Some(d) => {
+            let left = TRIAL_DAYS - (today - d).num_days().max(0);
+            if left > 0 { (Access::Trial, left) } else { (Access::Ended, 0) }
+        }
+    }
+}
+
+pub async fn access(pool: &SqlitePool, kit: &Kit) -> (Access, i64) {
+    if !kit.paid { return (Access::Free, 0); }
+    let owned = setting(pool, &unlocked_key(&kit.id)).await.as_deref() == Some("1");
+    let start = setting(pool, &trial_key(&kit.id)).await
+        .and_then(|d| chrono::NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
+    access_from(true, owned, KIT_STORE_LIVE, start, chrono::Local::now().date_naive())
+}
+
+/// Starts the free days of a paid kit that is switched on, once: today is written if no day
+/// is held yet. Nothing is written while the store is not live, so the beta does not use
+/// anyone's trial up, and a kit already on when the store opens starts counting then.
+pub async fn start_trial_if_due(pool: &SqlitePool, kit: &Kit) -> Result<(), String> {
+    if !kit.paid || !KIT_STORE_LIVE { return Ok(()); }
+    if setting(pool, &unlocked_key(&kit.id)).await.as_deref() == Some("1") { return Ok(()); }
+    if setting(pool, &trial_key(&kit.id)).await.is_some() { return Ok(()); }
+    put_shared_setting(pool, &trial_key(&kit.id), &chrono::Local::now().format("%Y-%m-%d").to_string()).await
+}
+
+/// A free kit can always be switched on; a paid one while it is owned, in its free days,
+/// or while the store is not live.
 pub async fn is_unlocked(pool: &SqlitePool, kit: &Kit) -> bool {
-    if !kit.paid || !KIT_STORE_LIVE { return true; }
-    setting(pool, &unlocked_key(&kit.id)).await.as_deref() == Some("1")
+    access(pool, kit).await.0 != Access::Ended
 }
 
 pub async fn set_unlocked(pool: &SqlitePool, id: &str) -> Result<(), String> {
@@ -669,6 +736,26 @@ pub async fn forget(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paid_kit_is_free_for_seven_days_then_needs_its_code() {
+        let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+        let today = day("2027-02-10");
+        // Free kits and the beta: no days are counted.
+        assert_eq!(access_from(false, false, true, None, today), (Access::Free, 0));
+        assert_eq!(access_from(true, false, false, Some(day("2026-01-01")), today), (Access::Beta, 0));
+        // Store live: seven days from the first switch-on, the first day included.
+        assert_eq!(access_from(true, false, true, None, today), (Access::Trial, 7));
+        assert_eq!(access_from(true, false, true, Some(today), today), (Access::Trial, 7));
+        assert_eq!(access_from(true, false, true, Some(day("2027-02-04")), today), (Access::Trial, 1));
+        assert_eq!(access_from(true, false, true, Some(day("2027-02-03")), today), (Access::Ended, 0));
+        // A clock set back does not buy more than seven days; a code ends the counting.
+        assert_eq!(access_from(true, false, true, Some(day("2027-03-01")), today), (Access::Trial, 7));
+        assert_eq!(access_from(true, true, true, Some(day("2026-01-01")), today), (Access::Owned, 0));
+        assert!(is_kit_setting("kit_diet_trial") && is_kit_setting("kit_kitchen_unlocked") && !is_kit_setting("kit_diet_other"));
+        assert_eq!(get("diet").unwrap().kind, "snapin");
+        assert_eq!(get("kitchen").unwrap().kind, "");
+    }
 
     #[test]
     fn the_shipped_kits_parse() {

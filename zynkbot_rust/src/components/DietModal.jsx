@@ -147,6 +147,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
           <span style={{ overflowWrap: 'anywhere' }}>{what}</span>
           <span style={{ whiteSpace: 'nowrap', color: e.source === 'none' ? '#ffb86c' : undefined }}>
             {e.source === 'none' ? 'no numbers yet' : `${whole(e.numbers.kcal)} kcal · ${one(e.numbers.carbs)} g carbs`}
+            <span aria-hidden="true" style={{ color: '#6272a4', marginLeft: '8px' }}>{open === e.id ? '▾' : '›'}</span>
           </span>
         </button>
         {e.source === 'guess' && <div style={{ ...small, color: '#ffb86c' }}>Check this: counted as "{e.matched}"</div>}
@@ -189,7 +190,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     <ControlsPage icon={kit.icon || '🥗'} title="Food log" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
       subtitle={view ? `${dayName(day)}: ${whole(total.kcal)}${goals.kcal ? ` of ${whole(goals.kcal)}` : ''} kcal` : 'Loading…'}
       introKey="diet_window"
-      intro={<>This is what you have eaten, added up. <b>Say or type what you ate</b>: "Hey Zynk, I had two eggs and bacon for breakfast", or use the box below. The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI. <b>Tap an entry</b> to fix the amount, pick a different food, or type the numbers from a package. <b>Set your goals</b> at the bottom, for example 25 grams of carbs on keto, and the bars show how much of the day is left.</>}>
+      intro={<>This is what you have eaten, added up. <b>Say or type what you ate, and how much</b>: "Hey Zynk, I had two eggs, three slices of bacon and a cup of hash browns for breakfast", or use the box below. Without an amount, one usual serving is counted. The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI. <b>Tap an entry</b> to change the amount, pick a different food, type the numbers from a package, or remove it. <b>Set your goals</b> at the bottom, for example 25 grams of carbs on keto, and the bars show how much of the day is left.</>}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
         <button type="button" style={arrow} aria-label="The day before" onClick={() => setDay(shift(day, -1))}>‹</button>
         <div style={{ fontWeight: 'bold' }}>{dayName(day)}</div>
@@ -211,6 +212,8 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       </div>
 
       {view && entries.length === 0 && <div style={{ ...small, marginTop: '12px' }}>Nothing logged for {['Today', 'Yesterday'].includes(dayName(day)) ? dayName(day).toLowerCase() : dayName(day)}.</div>}
+      {/* Matt, 2026-12-06: nothing said an entry could be tapped; he found it in a report. */}
+      {entries.length > 0 && <div style={{ ...small, textAlign: 'right', margin: '10px 0 -12px', color: '#8a93b8' }}>Tap an entry to change or remove it</div>}
       {MEALS.filter((m) => entries.some((e) => e.meal === m)).map((m) => (
         <div key={m}>
           <div style={sec}>{m}</div>

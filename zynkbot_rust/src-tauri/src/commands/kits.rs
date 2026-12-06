@@ -13,8 +13,12 @@ pub struct KitView {
     pub kit: crate::kits::Kit,
     pub enabled: bool,
     pub answers: serde_json::Map<String, serde_json::Value>,
-    /// False only for a paid kit with no accepted purchase code while the store is live.
+    /// False only for a paid kit whose free days are over and that has no accepted code.
     pub unlocked: bool,
+    /// free, beta, owned, trial or ended (crate::kits::Access).
+    pub access: crate::kits::Access,
+    /// Free days left, while access is "trial".
+    pub trial_days_left: i64,
 }
 
 #[derive(Serialize)]
@@ -29,10 +33,14 @@ pub async fn list_kits() -> Result<KitsView, String> {
     let pool = pool().await?;
     let mut kits = Vec::new();
     for k in crate::kits::all() {
+        // A paid kit already on when the store opens starts its free days the first time it is listed.
+        if crate::kits::switched_on(&pool, &k.id).await { let _ = crate::kits::start_trial_if_due(&pool, k).await; }
+        let (access, trial_days_left) = crate::kits::access(&pool, k).await;
         kits.push(KitView {
             kit: k.clone(),
             enabled: crate::kits::is_enabled(&pool, &k.id).await,
-            unlocked: crate::kits::is_unlocked(&pool, k).await,
+            unlocked: access != crate::kits::Access::Ended,
+            access, trial_days_left,
             answers: crate::kits::answers(&pool, &k.id).await,
         });
     }
@@ -45,8 +53,9 @@ pub async fn list_kits() -> Result<KitsView, String> {
 pub async fn set_kit_enabled(kit_id: String, enabled: bool, answers: Option<serde_json::Map<String, serde_json::Value>>) -> Result<(), String> {
     let kit = crate::kits::get(&kit_id).ok_or_else(|| "unknown kit".to_string())?;
     let pool = pool().await?;
-    if enabled && !crate::kits::is_unlocked(&pool, kit).await { pool.close().await; return Err("This kit needs a purchase code first.".into()); }
+    if enabled && !crate::kits::is_unlocked(&pool, kit).await { pool.close().await; return Err("The free days are over. Enter a purchase code to switch it on again.".into()); }
     crate::kits::set_enabled(&pool, &kit_id, enabled).await?;
+    if enabled { crate::kits::start_trial_if_due(&pool, kit).await?; }
     if let Some(a) = answers { crate::kits::set_answers(&pool, &kit_id, &a).await?; }
     pool.close().await;
     println!("[Kits] {} {}", kit_id, if enabled { "on" } else { "off" });

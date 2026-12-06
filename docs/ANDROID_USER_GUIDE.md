@@ -31,7 +31,7 @@ To grant the assistant role later: open the phone's Settings, then Apps, then De
 
 Zynkbot does not ask for "all files access" or for access to your photos. Files reach the app through the system file picker, which needs no permission.
 
-The Back gesture puts Zynkbot in the background instead of closing it, so "Hey Zynk" and sync keep running. System Controls (the ⚙️ button) has a "Help and documentation" row that opens these guides on the web.
+The Back gesture puts Zynkbot in the background instead of closing it, so "Hey Zynk" and sync keep running. System Controls (the ⚙️ button) has a "Help and documentation" row under More that opens these guides on the web. Getting Started is the first row until you have been through it or untick its box; after that it is under More too.
 
 
 ## 3. Talking to it hands-free
@@ -196,9 +196,11 @@ A kit gives the memory a job. Open System Controls, tap Kits, and tick Grocery; 
 
 ### The Diet snap-in: a food log by voice
 
-Tick Diet on the Kits page and give it your goals: a way of eating if you follow one, and daily numbers such as 2,500 calories or 25 grams of carbs. Leave any of them empty. From then on say what you ate, "Hey Zynk, I had two eggs and bacon for breakfast", and Zynkbot logs each food and answers with the day so far against your goals. The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI, and nothing is sent anywhere to look them up.
+Open System Controls, tap Snap-ins, tick Diet and give it your goals: a way of eating if you follow one, and daily numbers such as 2,500 calories or 25 grams of carbs. Leave any of them empty. From then on say what you ate and how much, "Hey Zynk, I had two eggs, three slices of bacon and a cup of hash browns for breakfast", and Zynkbot logs each food and answers with the day so far against your goals. Say the amount when it matters: without one, a usual serving is counted (one egg, one slice, one cup). The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI, and nothing is sent anywhere to look them up.
 
-The **Food log** button above the message box shows the day as bars against your goals, what you ate by meal, and the last seven days. Tap an entry to change the amount, pick a different food, or type the numbers from a package. "Check this" under an entry means the app was not sure which food you meant. "No numbers yet" means the food is not in the table, and the entry counts as zero until you type its numbers. You can also say the numbers: "I had a protein bar, 200 calories and 20 grams of protein".
+The **Diet** button above the message box opens the Food log: the day as bars against your goals, what you ate by meal, and the last seven days. Tap any entry to change the amount, pick a different food, type the numbers from a package, or remove it. A change applies to that entry only. "Check this" under an entry means the app was not sure which food you meant. "No numbers yet" means the food is not in the table, and the entry counts as zero until you type its numbers. You can also say the numbers: "I had a protein bar, 200 calories and 20 grams of protein".
+
+Diet is a paid snap-in. Like every paid kit and snap-in it is free for 7 days from the day you first switch it on, with no card and no account, and free for as long as Zynkbot is in beta. When the free days are over it switches off and keeps what you logged.
 
 Diet works on its own. With the Kitchen kit on as well, "What can I make tonight?" suggests dinners that fit what is left of your day.
 

@@ -574,7 +574,8 @@ export default function App() {
     else handleSendMessage(text);
   };
   // Getting Started leads the System Controls list until onboarding has been completed
-  // on this device (or the user unticks it on the Getting Started page); then it sits last.
+  // on this device (or the user unticks it on the Getting Started page); then it sits
+  // under "More" (Matt, 2026-12-06; it used to move to the bottom of the list).
   const [gettingStartedOnTop, setGettingStartedOnTopState] = useState(
     () => localStorage.getItem('zynkbot_getting_started_on_top') !== '0'
   );
@@ -2278,7 +2279,7 @@ export default function App() {
       >
         {/* One button per section; each opens a page of its own (ControlsPage below).
             Getting Started leads the list until onboarding has been completed on this
-            device or the user unticks "keep at top" on its page; then it sits last. */}
+            device or the user unticks "keep at top" on its page; then it sits under More. */}
         {gettingStartedOnTop && gettingStartedButton}
         <ContainmentModeSelector
           currentMode={containmentMode}
@@ -2322,29 +2323,31 @@ export default function App() {
         <ControlsMenuButton
           icon="🧰"
           title="Kits"
-          subtitle={kitsOn.length ? `On: ${kitsOn.map((k) => k.name).join(', ')}` : 'Give your memory a job: groceries, the kitchen'}
+          subtitle={kitsOn.some((k) => k.kind !== 'snapin') ? `On: ${kitsOn.filter((k) => k.kind !== 'snapin').map((k) => k.name).join(', ')}` : 'Give your memory a job: groceries, the kitchen'}
           accent="#50fa7b"
           onClick={() => setControlsPage('kits')}
         />
-        {!gettingStartedOnTop && gettingStartedButton}
+        {/* Snap-ins have their own line again now that one exists (Diet; Matt, 2026-12-06).
+            From 2026-12-03 they sat under More, when all of them were only planned. */}
+        <ControlsMenuButton
+          icon="🧩"
+          title="Snap-ins"
+          subtitle={kitsOn.some((k) => k.kind === 'snapin') ? `On: ${kitsOn.filter((k) => k.kind === 'snapin').map((k) => k.name).join(', ')}` : 'Diet: a food log by voice. More planned'}
+          accent="#ff79c6"
+          onClick={() => setControlsPage('snap')}
+        />
         {/* What a first-time user does not need sits under one "More" line (Matt,
-            2026-12-03, in place of the roadmap's basic/advanced split): the planned
-            snap-ins, the lab's ZynkCluster on the desktop, and the beta's experiments. */}
+            2026-12-03, in place of the roadmap's basic/advanced split): Getting Started once
+            it has left the top, the lab's ZynkCluster on the desktop, the beta's experiments,
+            and the link to the guides (the last two moved in on 2026-12-06). */}
         <ControlsMenuButton
           icon={controlsMore ? '▾' : '▸'}
           title="More"
-          subtitle={isMobile ? 'Snap-ins, Experimental' : 'Snap-ins, ZynkCluster, Experimental'}
+          subtitle={[!gettingStartedOnTop && 'Getting Started', !isMobile && 'ZynkCluster', 'Experimental', 'Help'].filter(Boolean).join(', ')}
           dim={!controlsMore}
           onClick={() => setControlsMore((v) => !v)}
         />
-        {controlsMore && <ControlsMenuButton
-          icon="🧩"
-          title="Snap-ins"
-          subtitle="Planned: therapist, legal, journalist"
-          accent="#ff79c6"
-          dim
-          onClick={() => setControlsPage('snap')}
-        />}
+        {controlsMore && !gettingStartedOnTop && gettingStartedButton}
         {controlsMore && !isMobile && <ControlsMenuButton
           icon="🔬"
           title="ZynkCluster"
@@ -2358,12 +2361,12 @@ export default function App() {
           subtitle="Features under test in this beta"
           onClick={() => setControlsPage('experimental')}
         />}
-        <ControlsMenuButton
+        {controlsMore && <ControlsMenuButton
           icon="📖"
           title="Help and documentation"
           subtitle="The Zynkbot guides, on the web"
           onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
-        />
+        />}
         {/* The once-a-day version check (2026-11-26): one line when a newer release
             exists, and the switch under it. */}
         {updateAvailable && (
@@ -2469,7 +2472,7 @@ export default function App() {
               onChange={(e) => setGettingStartedOnTop(e.target.checked)}
               style={{ width: 'auto', margin: 0 }}
             />
-            Keep Getting Started at the top of System Controls
+            Keep Getting Started at the top of System Controls. Unticked, it is under More.
           </label>
           <p style={{fontSize: '0.9rem', color: '#8be9fd', lineHeight: '1.6', marginBottom: '15px'}}>
             Load the Einstein demo below to see how memory and relationships work.
@@ -2635,13 +2638,15 @@ export default function App() {
 
       {controlsPage === 'kits' && (
         <ControlsPage icon="🧰" title="Kits" subtitle="Give your memory a job" accent="#50fa7b" introKey="kits" onClose={() => setControlsPage(null)}
-          intro={<>A kit is a packaged use of Zynkbot's memory, switched on when you want it. The Grocery kit is free and keeps a shopping list you add to by voice and tick off in the store. The Kitchen kit is the first paid kit, a one-time purchase: it knows what is in your kitchen, from the lists you tick when it goes on and from what you buy, and tells you what you can make tonight. A kit is a set of instructions and a place in memory, nothing more: no permissions, nothing leaves the device, and "How it works" under each kit says what it does and where its data lives. Zynkbot itself is free and stays free; buying a kit keeps the companion free for everyone. Turn a kit off and its buttons above the message box go away, but what it kept (the grocery list, for example) stays on your devices. To delete that too, use "Forget everything from this kit" next to the kit below.</>}>
+          intro={<>A kit is a packaged use of Zynkbot's memory, switched on when you want it. The Grocery kit is free and keeps a shopping list you add to by voice and tick off in the store. The Kitchen kit is the first paid kit, a one-time purchase, free for 7 days from the day you first switch it on (and free while Zynkbot is in beta): it knows what is in your kitchen, from the lists you tick when it goes on and from what you buy, and tells you what you can make tonight. A kit is a set of instructions and a place in memory, nothing more: no permissions, nothing leaves the device, and "How it works" under each kit says what it does and where its data lives. Zynkbot itself is free and stays free; buying a kit keeps the companion free for everyone. Turn a kit off and its buttons above the message box go away, but what it kept (the grocery list, for example) stays on your devices. To delete that too, use "Forget everything from this kit" next to the kit below.</>}>
           <KitsPanel userId={userId} notify={notify} onChanged={loadKits} />
         </ControlsPage>
       )}
 
       {controlsPage === 'snap' && (
-        <ControlsPage icon="🧩" title="Snap-ins" subtitle="Planned: therapist, legal, journalist" accent="#ff79c6" onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🧩" title="Snap-ins" subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)}
+          intro={<>A snap-in is a bigger piece than a kit: a tool of its own inside Zynkbot, with its own window. Diet is the first, a food log you keep by saying what you ate. Tick it to switch it on, answer its questions, and a Diet button appears above the message box. Snap-ins are paid; each is free for 7 days from the day you first switch it on, and all of them are free while Zynkbot is in beta. Zynkbot itself stays free.</>}>
+          <KitsPanel kind="snapin" userId={userId} notify={notify} onChanged={loadKits} />
           <SnapInPlans onTrySample={() => setShowSnapInModal(true)} />
         </ControlsPage>
       )}

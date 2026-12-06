@@ -9,12 +9,18 @@ import { invoke } from '@tauri-apps/api/core';
  * memories on every device. Kits that do not exist yet are listed greyed, labels only.
  *
  * Props: userId; onChanged() after any switch or forget, so the buttons above the message
- * box follow; notify(text) for errors.
+ * box follow; notify(text) for errors; kind "snapin" lists the snap-ins (Diet) for the
+ * Snap-ins page instead of the kits (Matt, 2026-12-06), with the same switches and links.
+ *
+ * A paid kit or snap-in is free for 7 days from its first switch-on (2026-12-06). The row
+ * says where it stands: free in the beta, days left, or over (then the tick opens the code box).
  */
 /** "rice, pasta" -> ["rice", "pasta"]; a tick-list answer is kept as one line. */
 const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 
-export default function KitsPanel({ userId, onChanged, notify }) {
+export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
+  const snap = kind === 'snapin';
+  const word = snap ? 'snap-in' : 'kit';
   const [view, setView] = useState(null);
   const [asking, setAsking] = useState(null);        // kit id whose questions are open
   const [answers, setAnswers] = useState({});
@@ -50,7 +56,7 @@ export default function KitsPanel({ userId, onChanged, notify }) {
     setRedeeming(kit.id);
     try {
       await invoke('redeem_kit_code', { kitId: kit.id, code: codes[kit.id] || '' });
-      notify?.(`${kit.name} kit unlocked on all your devices.`);
+      notify?.(`${kit.name} ${word} unlocked on all your devices.`);
       setAskCode(null);
       await load();
     } catch (e) { notify?.(String(e), 7000); }
@@ -73,7 +79,7 @@ export default function KitsPanel({ userId, onChanged, notify }) {
     try {
       const n = await invoke('forget_kit', { kitId: kit.id, userId });
       setConfirmForget(null);
-      notify?.(n === 0 ? 'Nothing to forget yet.' : `Forgot ${n} ${n === 1 ? 'memory' : 'memories'} from the ${kit.name} kit.`);
+      notify?.(n === 0 ? 'Nothing to forget yet.' : `Forgot ${n} ${n === 1 ? 'memory' : 'memories'} from the ${kit.name} ${word}.`);
       await load();
       onChanged?.();
     } catch (e) { notify?.(`Could not forget: ${e}`); }
@@ -88,7 +94,10 @@ export default function KitsPanel({ userId, onChanged, notify }) {
 
   return (
     <div>
-      {view.kits.map((kit) => (
+      {view.kits.filter((k) => (k.kind === 'snapin') === snap).map((kit) => {
+        const access = kit.access || (kit.paid ? 'beta' : 'free');
+        const days = kit.trial_days_left || 0;
+        return (
         <div key={kit.id} style={row}>
           <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }}>
             <input type="checkbox" checked={kit.enabled} onChange={() => toggle(kit)} style={{ width: 'auto', margin: '4px 0 0' }} />
@@ -98,18 +107,29 @@ export default function KitsPanel({ userId, onChanged, notify }) {
             </span>
           </label>
 
-          {kit.paid && kit.unlocked !== false && !kit.enabled && (
-            <div style={{ ...small, paddingLeft: '26px', marginTop: '2px' }}>A paid kit, free while Zynkbot is in beta.</div>
+          {access === 'beta' && !kit.enabled && (
+            <div style={{ ...small, paddingLeft: '26px', marginTop: '2px' }}>A paid {word}, free while Zynkbot is in beta. After the beta it is free for the first 7 days.</div>
+          )}
+          {access === 'trial' && !kit.enabled && (
+            <div style={{ ...small, paddingLeft: '26px', marginTop: '2px' }}>A paid {word}. Free for {days} {days === 1 ? 'day' : 'days'} from when you switch it on: no card, no account.</div>
+          )}
+          {access === 'trial' && kit.enabled && askCode !== kit.id && (
+            <div style={{ ...small, paddingLeft: '26px', marginTop: '2px' }}>
+              Free trial: {days} {days === 1 ? 'day' : 'days'} left. <button type="button" style={linkBtn} onClick={() => setAskCode(kit.id)}>Enter a purchase code</button>
+            </div>
+          )}
+          {access === 'ended' && askCode !== kit.id && (
+            <div style={{ ...small, paddingLeft: '26px', marginTop: '2px', color: '#ffb86c' }}>Your 7 free days are over. What it kept is still here. Tick the box to enter a purchase code.</div>
           )}
           {askCode === kit.id && (
             <div style={{ marginTop: '10px', paddingLeft: '26px' }}>
               <div style={{ ...small, marginBottom: '6px' }}>
-                The {kit.name} kit is a one-time purchase that keeps Zynkbot free for everyone. Buy it at{' '}
+                The {kit.name} {word} is {snap ? 'paid for separately, and that' : 'a one-time purchase that'} keeps Zynkbot free for everyone. Buy it at{' '}
                 <button type="button" style={linkBtn} onClick={() => window.open('https://containai.ai/zynkbot/kits/', '_blank')}>containai.ai/zynkbot/kits</button>
                 {' '}and enter the code from the thanks page here. It is checked with containai.ai once; nothing else is sent.
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <input type="text" value={codes[kit.id] || ''} placeholder="KITCHEN-XXXX-XXXX-XXXX" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+                <input type="text" value={codes[kit.id] || ''} placeholder={`${kit.id.toUpperCase()}-XXXX-XXXX-XXXX`} autoCapitalize="characters" autoCorrect="off" spellCheck={false}
                   onChange={(e) => setCodes({ ...codes, [kit.id]: e.target.value })}
                   style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '6px 8px', fontSize: '0.85rem', fontFamily: 'monospace' }} />
                 <button type="button" disabled={redeeming === kit.id} style={{ ...btn, background: '#50fa7b', color: '#282a36' }} onClick={() => redeem(kit)}>{redeeming === kit.id ? 'Checking…' : 'Unlock'}</button>
@@ -120,7 +140,7 @@ export default function KitsPanel({ userId, onChanged, notify }) {
 
           {asking === kit.id && (
             <div style={{ marginTop: '10px', paddingLeft: '26px' }}>
-              <div style={{ ...small, marginBottom: '6px' }}>A couple of questions first. Zynkbot keeps the answers in mind while the kit is on. Leave one blank if you like.</div>
+              <div style={{ ...small, marginBottom: '6px' }}>A couple of questions first. Zynkbot keeps the answers in mind while the {word} is on. Leave one blank if you like.</div>
               {kit.questions.map((q) => (
                 <div key={q.id} style={{ marginBottom: '8px' }}>
                   <div style={{ fontSize: '0.85rem', marginBottom: '3px' }}>{q.text}</div>
@@ -179,7 +199,7 @@ export default function KitsPanel({ userId, onChanged, notify }) {
               </button>}
               {confirmForget === kit.id
                 ? <span style={{ fontSize: '0.8rem' }}>Delete every {kit.name} memory on every device? <button type="button" style={{ ...linkBtn, color: '#ff5555' }} onClick={() => forget(kit)}>Yes, forget it all</button> · <button type="button" style={linkBtn} onClick={() => setConfirmForget(null)}>No</button></span>
-                : <button type="button" style={{ ...linkBtn, color: '#ffb86c' }} onClick={() => setConfirmForget(kit.id)}>Forget everything from this kit</button>}
+                : <button type="button" style={{ ...linkBtn, color: '#ffb86c' }} onClick={() => setConfirmForget(kit.id)}>Forget everything from this {word}</button>}
             </div>
           )}
 
@@ -189,10 +209,11 @@ export default function KitsPanel({ userId, onChanged, notify }) {
             </div>
           )}
         </div>
-      ))}
+        );
+      })}
 
-      <div style={{ ...small, margin: '14px 0 6px' }}>Later</div>
-      {view.future.map(([name, icon]) => (
+      {!snap && <div style={{ ...small, margin: '14px 0 6px' }}>Later</div>}
+      {!snap && view.future.map(([name, icon]) => (
         <div key={name} style={{ ...row, opacity: 0.45, padding: '8px 12px' }}>
           <span>{icon} {name}</span>
         </div>

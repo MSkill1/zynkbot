@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import '../styles/ControlsPage.css';
 
 /**
- * The Snap-ins page (ui-redo, 2026-10-25). Snap-ins come after 1.0; the first three are
- * named here, each with a description that opens on tap: what it would look like and
- * why it helps in that profession. Nothing here is built; the wording says so.
+ * The planned snap-ins on the Snap-ins page (ui-redo, 2026-10-25), under the ones that
+ * exist (Diet, since 2026-12-06, listed by KitsPanel kind="snapin"). Three are named here,
+ * each with a description that opens on tap: what it would look like and why it helps in
+ * that profession. Nothing here is built; the wording says so.
  */
 const PLANS = [
   {
@@ -29,8 +30,8 @@ export default function SnapInPlans({ onTrySample }) {
   return (
     <div>
       <p style={{ fontSize: '0.9rem', color: '#e6e6e6', lineHeight: 1.6, margin: '0 0 14px' }}>
-        A snap-in is a workspace for one kind of work, built on Zynkbot's memory and knowledge base.
-        They come after version 1.0. The first three are planned; tap one to see what it will do.
+        Planned, after version 1.0: a workspace for one kind of work, built on Zynkbot's memory
+        and knowledge base. Tap one to see what it will do.
       </p>
       {PLANS.map(p => {
         const isOpen = open === p.key;
