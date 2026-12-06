@@ -439,6 +439,46 @@ pub fn out_of(message: &str) -> Vec<String> {
     }).filter(|i| !i.is_empty() && i.split_whitespace().count() <= 4 && !NOT_GROCERIES.contains(&i.split_whitespace().next().unwrap_or(""))).collect()
 }
 
+/// Food a message says has gone bad or was thrown out: "the chicken went bad", "I was wrong,
+/// the chicken is bad", "the milk has spoiled", "I threw out the lettuce" (Matt, 2026-12-06,
+/// with his own chicken: "yes, go ahead and fix the chicken is bad"). It is gone from the
+/// kitchen, so it is handled as "we're out of it". These words are said of many things
+/// ("the weather is bad", "I threw out my back"), so the thing must be a food the table
+/// inside the app is sure of; a question, "not bad" and "bad for you" give nothing.
+pub fn gone_bad(message: &str) -> Vec<String> {
+    let m = message.trim().to_lowercase().replace('\u{2019}', "'");
+    if m.ends_with('?') { return vec![]; }
+    const DET: &[&str] = &["the", "my", "our", "this", "that", "these", "those", "some"];
+    const BAD: &[&[&str]] = &[&["went", "bad"], &["has", "gone", "bad"], &["have", "gone", "bad"], &["is", "bad"], &["are", "bad"], &["went", "off"], &["has", "gone", "off"],
+        &["is", "spoiled"], &["are", "spoiled"], &["has", "spoiled"], &["have", "spoiled"], &["spoiled"], &["is", "rotten"], &["are", "rotten"], &["is", "moldy"], &["are", "moldy"],
+        &["is", "expired"], &["are", "expired"], &["has", "expired"], &["have", "expired"], &["expired"], &["is", "no", "good"], &["are", "no", "good"]];
+    const THREW: &[&str] = &["threw", "tossed", "dumped", "trashed", "throw", "toss"];
+    let is_food = |item: &str| !item.is_empty() && item.split_whitespace().count() <= 3 && crate::diet::lookup(item, "").map_or(false, |f| f.sure);
+    let mut out: Vec<String> = Vec::new();
+    for clause in m.split(|c: char| matches!(c, ',' | '.' | ';' | '!')) {
+        let words: Vec<&str> = clause.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')).filter(|w| !w.is_empty()).collect();
+        // "the chicken went bad": the words between "the" (or the start) and the verdict.
+        for (i, _) in words.iter().enumerate() {
+            let Some(pat) = BAD.iter().find(|p| words[i..].starts_with(p)) else { continue };
+            if words.get(i + pat.len()) == Some(&"for") { continue; }
+            let from = words[..i].iter().rposition(|w| DET.contains(w)).map(|d| d + 1).unwrap_or(0);
+            let item = words[from..i].join(" ");
+            if is_food(&item) && !out.contains(&item) { out.push(item); }
+            break;
+        }
+        // "I threw out the lettuce", "I had to toss the milk", "threw the chicken away".
+        if let Some(t) = words.iter().position(|w| THREW.contains(w)) {
+            let rest: Vec<&str> = words[t + 1..].iter().copied().filter(|w| !matches!(*w, "out" | "away")).collect();
+            if let Some(d) = rest.iter().position(|w| DET.contains(w)) {
+                let stop = rest[d + 1..].iter().position(|w| matches!(*w, "because" | "since" | "so" | "and" | "today" | "yesterday" | "this" | "last" | "it" | "in" | "into")).map(|n| d + 1 + n).unwrap_or(rest.len());
+                let item = rest[d + 1..stop].join(" ");
+                if is_food(&item) && !out.contains(&item) { out.push(item); }
+            }
+        }
+    }
+    out
+}
+
 /// The app's own catch for the Grocery kit's plainest sentence (2026-12-06): the 4B model
 /// answered "we're out of chicken" with a remark and no line in two of three kit set-ups on
 /// the bench, though "we're out of eggs" passed. Whatever the message says the household is
@@ -446,7 +486,9 @@ pub fn out_of(message: &str) -> Vec<String> {
 pub fn add_missed_out_of(message: &str, actions: &mut Vec<KitAction>) -> Vec<String> {
     let key = |s: &str| s.trim().to_lowercase().trim_end_matches('s').to_string();
     let named: Vec<String> = actions.iter().filter(|a| a.kit == "grocery" || a.kit == "kitchen").filter_map(|a| a.fields.first()).map(|f| key(f)).collect();
-    let missed: Vec<String> = out_of(message).into_iter().filter(|i| { let k = key(i); !named.iter().any(|n| n.contains(&k) || k.contains(n.as_str())) }).collect();
+    let mut said = out_of(message);
+    for i in gone_bad(message) { if !said.contains(&i) { said.push(i); } }
+    let missed: Vec<String> = said.into_iter().filter(|i| { let k = key(i); !named.iter().any(|n| n.contains(&k) || k.contains(n.as_str())) }).collect();
     for i in &missed { actions.push(KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec![i.clone()] }); }
     missed
 }
@@ -746,6 +788,24 @@ async fn remove_by_name(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str)
 }
 
 /// Delete memory rows with the tombstones that keep a synced copy from coming back.
+// ── kit rows that stay out of the memory screens ─────────────────────────────
+// A kit's rows live in the `memories` table beside real memories. The Grocery list's items
+// are shown in the Memory Manager like any memory (decided 2026-11); the food log's rows
+// (several a day, and the corrections and weights kept with them) are not: they belong to
+// the Food log window. Until 2026-12-06 each screen carried its own copy of that test; this
+// is the one place for it, in both forms a caller needs. A new kit whose rows should stay
+// out is added here and nowhere else. A test holds the two forms to the same answer.
+
+/// The SQL form: `... WHERE user_id = ? AND {SHOWN_AS_MEMORY}`.
+/// (COALESCE: a row with no source type is a memory; without it SQL's NOT of an unknown
+/// left such a row in the diet namespace out, which the test below caught.)
+pub const SHOWN_AS_MEMORY: &str = "NOT (namespace = 'diet' AND COALESCE(source_type, '') = 'kit')";
+
+/// The same test on a row already read.
+pub fn shown_as_memory(namespace: &str, source_type: Option<&str>) -> bool {
+    !(namespace == "diet" && source_type == Some("kit"))
+}
+
 pub(crate) async fn delete_rows(pool: &SqlitePool, ids: &[i32]) -> Result<usize, String> {
     use sha2::{Digest, Sha256};
     let mut hashes = Vec::new();
@@ -807,6 +867,18 @@ pub async fn forget(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<us
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn the_two_forms_of_the_kit_rows_rule_agree() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE memories (namespace TEXT, source_type TEXT)").execute(&pool).await.unwrap();
+        let rows = [("diet", Some("kit")), ("diet", Some("manual")), ("diet", None), ("grocery", Some("kit")), ("personal", Some("conversation")), ("personal", None)];
+        for (n, s) in rows { sqlx::query("INSERT INTO memories VALUES (?, ?)").bind(n).bind(s).execute(&pool).await.unwrap(); }
+        let shown: Vec<(String, Option<String>)> = sqlx::query_as(&format!("SELECT namespace, source_type FROM memories WHERE {}", SHOWN_AS_MEMORY)).fetch_all(&pool).await.unwrap();
+        let by_fn: Vec<(String, Option<String>)> = rows.iter().filter(|(n, s)| shown_as_memory(n, *s)).map(|(n, s)| (n.to_string(), s.map(str::to_string))).collect();
+        assert_eq!(shown, by_fn);
+        assert_eq!(shown.len(), 5, "only the food log's own rows stay out; Grocery items are shown");
+    }
+
     #[test]
     fn what_a_message_says_we_are_out_of() {
         let o = |m: &str| out_of(m);
@@ -818,6 +890,19 @@ mod tests {
         for no in ["are we out of milk?", "we're not out of milk", "we are not out of eggs", "I'm out of time", "take the trash out of the kitchen", "we're out of town this week", "I had two eggs"] {
             assert!(o(no).is_empty(), "{}", no);
         }
+        // Food that went bad or was thrown out is gone from the kitchen too.
+        assert_eq!(gone_bad("the chicken went bad"), vec!["chicken"]);
+        assert_eq!(gone_bad("I was wrong, the chicken is bad."), vec!["chicken"]);
+        assert_eq!(gone_bad("Our milk has spoiled"), vec!["milk"]);
+        assert_eq!(gone_bad("I threw out the lettuce because it was slimy"), vec!["lettuce"]);
+        assert_eq!(gone_bad("had to toss the ground beef"), vec!["ground beef"]);
+        assert_eq!(gone_bad("the eggs expired and I threw the bacon away"), vec!["eggs", "bacon"]);
+        for no in ["is the chicken bad?", "the chicken is not bad", "the weather is bad", "I threw out my back", "sugar is bad for you", "that movie was bad", "the chicken was good", "my day went bad"] {
+            assert!(gone_bad(no).is_empty(), "{}", no);
+        }
+        let mut gone = Vec::new();
+        assert_eq!(add_missed_out_of("I was wrong, the chicken is bad", &mut gone), vec!["chicken"]);
+        assert_eq!((gone[0].kit.as_str(), gone[0].verb.as_str()), ("grocery", "add"));
         // A line the model wrote for the item is left alone; one it missed is added.
         let line = |kit: &str, item: &str| KitAction { kit: kit.into(), verb: "add".into(), fields: vec![item.into()] };
         let mut a = vec![line("grocery", "Eggs")];

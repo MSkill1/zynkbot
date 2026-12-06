@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
+import DietProgress from './DietProgress';
 import { localDay } from './GroceryListModal';
 
 const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
@@ -46,6 +47,14 @@ const ROWS = [
  * - On the phone, with the lookup on, "Scan a barcode" opens the app's own scanner
  *   (ScanActivity.kt through window.AndroidBarcode; the picture is read inside the app).
  *   The number goes to the same lookup, the product is shown, and Add logs it by servings.
+ *   A number typed into the add box is looked up the same way (it used to be logged as a
+ *   food named after the number). The card always shows the number that was read.
+ * - A food logged with no brand named is not given a product by the app: the entry says
+ *   how many match online and a tap opens them to choose. With the lookup off, an entry
+ *   without sure numbers offers "Look this up online?", which shows what a lookup sends
+ *   and turns it on (the tick box itself stays at the bottom, in one place).
+ * - "My foods" lists what is kept for foods (corrections, products) with a way to forget
+ *   each; "Progress" opens DietProgress.jsx (thirty days, optional weight, the log as a file).
  * - Without the Kitchen kit one line recommends it; nothing here needs it.
  *
  * Props: kit (from list_kits), userId, kitchenOn, onClose, onChanged, notify.
@@ -61,6 +70,9 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const [scanned, setScanned] = useState(null);    // a barcode just scanned: { code, busy } then { product, amount } or { error }
   const canScan = typeof window !== 'undefined' && !!window.AndroidBarcode;
   const [look, setLook] = useState(null);          // the online lookup of the open entry: { text, busy, found, error }
+  const [offer, setOffer] = useState(null);        // id of the entry whose "Look this up online?" is open (lookup off)
+  const [myFoods, setMyFoods] = useState(null);    // null: closed; a list: open
+  const [progressOpen, setProgressOpen] = useState(false);
   const [goalsOpen, setGoalsOpen] = useState(false);
   const [answers, setAnswers] = useState(kit.answers || {});
   useEffect(() => { setAnswers(kit.answers || {}); }, [kit.answers]);
@@ -79,9 +91,24 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     return () => { uns.forEach((u) => u()); };
   }, [load]);
 
+  // The number under a barcode, as typed or scanned: 8 to 14 digits, spaces and dashes aside.
+  const barcodeIn = (t) => { const d = t.replace(/[\s-]/g, ''); return /^\d{8,14}$/.test(d) ? d : null; };
+  const lookUpCode = async (code) => {
+    setScanned({ code, busy: true });
+    try {
+      const found = await invoke('diet_online_search', { text: code });
+      setScanned(found.length ? { code, product: found[0], amount: '1' }
+        : { code, error: `Open Food Facts does not have the barcode ${code}. If that is not the number under the bars, scan again; otherwise type the food's name in the box above.` });
+    } catch (err) { setScanned({ code, error: String(err) }); }
+  };
   const add = async () => {
     const t = text.trim();
     if (!t) return;
+    const code = barcodeIn(t);
+    if (code) {
+      if (!goals.online) { notify?.('That looks like the number under a barcode. Tick "Look up packaged foods online" at the bottom of this page and it will be looked up.'); return; }
+      setText(''); lookUpCode(code); return;
+    }
     setText('');
     try { await invoke('diet_log', { userId, text: t, meal: meal || null, day }); await load(); }
     catch (e) { notify?.(`Could not log ${t}: ${e}`); setText(t); }
@@ -89,12 +116,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const scan = async () => {
     const code = await new Promise((resolve) => { window.__scanResolve = resolve; try { window.AndroidBarcode.scan(); } catch (_) { resolve(null); } });
     if (!code) return;                                // cancelled, or the camera was refused
-    setScanned({ code, busy: true });
-    try {
-      const found = await invoke('diet_online_search', { text: code });
-      setScanned(found.length ? { code, product: found[0], amount: '1' }
-        : { code, error: `Open Food Facts does not have the barcode ${code}. Type the food's name in the box above instead.` });
-    } catch (err) { setScanned({ code, error: String(err) }); }
+    lookUpCode(code);
   };
   const addScanned = async () => {
     try { await invoke('diet_log_product', { userId, product: scanned.product, amount: scanned.amount || '1', meal: meal || null, day }); setScanned(null); await load(); }
@@ -102,7 +124,9 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   };
   const openEntry = (e) => {
     if (open === e.id) { setOpen(null); return; }
-    setOpen(e.id); setAlts(null); setLook(null);
+    setOpen(e.id); setAlts(null); setOffer(null);
+    // Products to choose from were found when this was logged: open them at once.
+    if (goals.online && e.choices > 0 && (e.source === 'none' || e.source === 'guess')) lookUpText(e.food); else setLook(null);
     setEdit({ amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(carbsOf(e.numbers)), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
   };
   const change = async (e, c) => {
@@ -130,7 +154,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     catch (err) { notify?.(`Could not remove ${e.food}: ${err}`); }
   };
   const forgetOwn = async (e) => {
-    try { await invoke('diet_forget_own', { userId, food: e.food }); notify?.(`The food table decides for ${e.food} again, from the next time you log it.`); setOpen(null); }
+    try { await invoke('diet_forget_own', { userId, food: e.food, memoryId: e.id }); notify?.(`Forgotten. ${e.food} is counted from the food table again, this entry included.`); setOpen(null); await load(); }
     catch (err) { notify?.(`Could not forget the numbers for ${e.food}: ${err}`); }
   };
   // One request for each press of Search, never as the person types (the service asks for that).
@@ -140,6 +164,26 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     setLook({ ...look, busy: true, error: null });
     try { const found = await invoke('diet_online_search', { text: t }); setLook((l) => (l ? { ...l, busy: false, found } : l)); }
     catch (err) { setLook((l) => (l ? { ...l, busy: false, found: null, error: String(err) } : l)); }
+  };
+  const lookUpText = async (t) => {
+    setLook({ text: t, busy: true, found: null, error: null });
+    try { const found = await invoke('diet_online_search', { text: t }); setLook((l) => (l ? { ...l, busy: false, found } : l)); }
+    catch (err) { setLook((l) => (l ? { ...l, busy: false, found: null, error: String(err) } : l)); }
+  };
+  // "Look this up online?" on an entry while the lookup is off: yes turns it on and looks.
+  const turnOnAndLookUp = async (e) => {
+    await saveGoals({ ...answers, online: 'yes' });
+    setOffer(null); setOpen(e.id); setAlts(null);
+    setEdit({ amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(carbsOf(e.numbers)), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
+    lookUpText(e.food);
+  };
+  const openMyFoods = async () => {
+    if (myFoods) { setMyFoods(null); return; }
+    try { setMyFoods(await invoke('diet_own_foods', { userId })); } catch (err) { notify?.(`Could not read your foods: ${err}`); }
+  };
+  const forgetFood = async (f) => {
+    try { await invoke('diet_forget_own', { userId, food: f.food, memoryId: null }); setMyFoods(await invoke('diet_own_foods', { userId })); }
+    catch (err) { notify?.(`Could not forget ${f.food}: ${err}`); }
   };
   const pickProduct = async (e, product) => {
     try { await invoke('diet_online_apply', { memoryId: e.id, product }); setOpen(null); await load(); }
@@ -169,6 +213,9 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const btn = { background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer' };
   const opt = { background: '#282a36', color: '#f8f8f2' };
   const arrow = { background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '8px', padding: '6px 14px', fontSize: '1.1rem', cursor: 'pointer' };
+
+  /** An entry whose numbers are missing or a guess: the ones a lookup would help. */
+  const unsure = (e) => e.source === 'none' || e.source === 'guess';
 
   const bar = (r) => {
     const goal = goals[r.id];
@@ -207,6 +254,25 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
           </span>
         </button>
         {e.source === 'guess' && <div style={{ ...small, color: '#ffb86c' }}>Check this: counted as "{e.matched}"</div>}
+        {unsure(e) && goals.online && e.choices > 0 && open !== e.id && (
+          <div style={{ ...small, color: '#ffb86c' }}>{e.choices === 1 ? 'One product online matches.' : 'Several products online match.'} Tap to choose.</div>
+        )}
+        {unsure(e) && !goals.online && offer !== e.id && (
+          <button type="button" style={linkBtn} onClick={() => setOffer(e.id)}>Look this up online?</button>
+        )}
+        {offer === e.id && !goals.online && (
+          <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '6px' }}>
+            <div style={small}>
+              The food table inside the app does not know brands and packaged foods. Open Food Facts, a free public database kept by a non-profit, does.
+              A lookup sends the food's name or barcode number and, as every internet request does, your internet address. Nothing else is sent, and nothing at any other time.
+              A VPN hides the address. You can turn this off again at the bottom of this page.
+            </div>
+            <div style={{ display: 'flex', gap: '14px', alignItems: 'center', marginTop: '8px' }}>
+              <button type="button" style={btn} onClick={() => turnOnAndLookUp(e)}>Turn it on and look up {e.food}</button>
+              <button type="button" style={linkBtn} onClick={() => setOffer(null)}>Not now</button>
+            </div>
+          </div>
+        )}
         {e.source === 'online' && <div style={{ ...small, color: '#ffb86c' }}>Looked up online as {e.matched.replace(/^Open Food Facts:\s*/, '')}{e.grams ? `, ${whole(e.grams)} g` : ''}. If that is not what you ate, tap to pick another.</div>}
         {open === e.id && (
           <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '6px' }}>
@@ -307,13 +373,14 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       )}
       {scanned && (
         <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '8px' }}>
-          {scanned.busy && <div style={small}>Looking up {scanned.code}…</div>}
+          {scanned.busy && <div style={small}>Looking up barcode {scanned.code}…</div>}
           {scanned.error && <div style={{ ...small, color: '#ffb86c' }}>{scanned.error} <button type="button" style={linkBtn} onClick={() => setScanned(null)}>Close</button></div>}
           {scanned.product && (() => {
             const p = scanned.product;
             const serving = p.serving_g > 0 ? p.serving_g : 100;
             return (
               <>
+                <div style={small}>Barcode {scanned.code}</div>
                 <div style={{ fontSize: '0.95rem' }}>{p.name}{p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? ` · ${p.brand}` : ''}</div>
                 <div style={small}>One serving{p.serving ? `, ${p.serving}` : ' of 100 g'}: {whole(p.per100.kcal * serving / 100)} kcal, {one(p.per100.carbs * serving / 100)} g carbs. Compare with the label.</div>
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-end', marginTop: '8px' }}>
@@ -361,6 +428,11 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       </div>
       <div style={{ ...small, marginTop: '4px' }}>Calories, with {carbWord} under them. Tap a day to see it.</div>
 
+      <button type="button" onClick={() => setProgressOpen(true)}
+        style={{ display: 'flex', justifyContent: 'space-between', width: '100%', background: '#21222c', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', marginTop: '14px', font: 'inherit', fontSize: '0.9rem', cursor: 'pointer' }}>
+        <span>📈 Progress: thirty days, weight if you want it, and the log as a file</span><span aria-hidden="true" style={{ color: '#6272a4' }}>›</span>
+      </button>
+
       <div style={sec}>Your goals</div>
       {!goalsOpen && (
         <div style={{ fontSize: '0.9rem' }}>
@@ -387,6 +459,26 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         </div>
       )}
 
+      <div style={sec}>My foods</div>
+      <div style={small}>
+        When you type your own numbers for a food, pick another food for it, or pick a product online, that is kept and used the next time you log it.{' '}
+        <button type="button" style={linkBtn} aria-expanded={!!myFoods} onClick={openMyFoods}>{myFoods ? 'Hide the list' : 'Show what is kept'}</button>
+      </div>
+      {myFoods && myFoods.length === 0 && <div style={{ ...small, marginTop: '6px' }}>Nothing is kept yet. Every food is counted from the food table.</div>}
+      {(myFoods || []).map((f) => (
+        <div key={f.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', borderBottom: '1px solid #2b2d3a', padding: '6px 2px', fontSize: '0.85rem' }}>
+          <span style={{ overflowWrap: 'anywhere' }}>
+            {f.food}
+            <span style={{ ...small, display: 'block' }}>
+              {f.label ? `${f.label.replace(/^Open Food Facts:\s*/, 'Looked up online: ')}, ${whole(f.numbers.kcal)} kcal in 100 g`
+                : f.fdc_id ? 'Another food from the table, picked by you'
+                : `Your numbers for ${f.amount || 'one serving'}: ${whole(f.numbers.kcal)} kcal, ${one(f.numbers.carbs)} g carbs`}
+            </span>
+          </span>
+          <button type="button" style={{ ...linkBtn, color: '#ff5555', whiteSpace: 'nowrap' }} aria-label={`Forget what is kept for ${f.food}`} onClick={() => forgetFood(f)}>Forget</button>
+        </div>
+      ))}
+
       <div style={sec}>Packaged foods</div>
       <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', cursor: 'pointer' }}>
         <input type="checkbox" style={{ width: 'auto', margin: 0 }} checked={!!goals.online} onChange={(ev) => saveGoals({ ...answers, online: ev.target.checked ? 'yes' : 'no' })} />
@@ -402,6 +494,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       </div>
       {goals.online && <div style={{ ...small, marginTop: '4px' }}>Packaged food numbers come from Open Food Facts, under the Open Database License.</div>}
 
+      {progressOpen && <DietProgress userId={userId} notify={notify} onClose={() => setProgressOpen(false)} onOpenDay={(d) => { setDay(d); setProgressOpen(false); }} />}
       {!kitchenOn && <div style={{ ...small, marginTop: '18px', borderTop: '1px solid #2b2d3a', paddingTop: '10px' }}>Better together: with the Kitchen kit on, "What can I make tonight?" suggests dinners that fit what is left of your day.</div>}
     </ControlsPage>
   );

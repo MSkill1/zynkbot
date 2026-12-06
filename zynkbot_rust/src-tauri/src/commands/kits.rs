@@ -173,6 +173,9 @@ pub async fn diet_view(user_id: String, day: Option<String>, week_end: Option<St
 pub async fn diet_log(app: tauri::AppHandle, user_id: String, text: String, meal: Option<String>, day: Option<String>) -> Result<Vec<crate::diet::Entry>, String> {
     use tauri::Emitter;
     let pool = pool().await?;
+    // The number under a barcode is not a food: the window looks it up before it comes here
+    // (Matt typed one into the box, 2026-12-06, and got an entry named after the number).
+    if crate::diet_online::barcode_in(&text).is_some() { return Err("That is a barcode number. With \"Look up packaged foods online\" ticked, the food log looks it up.".into()); }
     let stated = crate::diet::stated_numbers(&text);
     // With stated numbers the food is what comes before the first of them.
     let food_part = if stated.is_some() { crate::diet::before_numbers(&text) } else { text.clone() };
@@ -240,13 +243,109 @@ pub async fn diet_online_apply(memory_id: i32, product: crate::diet_online::Prod
     r
 }
 
-/// "Forget my numbers for this food": the next time it is logged, the food table decides again.
+/// "Forget my numbers for this food": the food table decides again, the next time it is
+/// logged and, when pressed on an entry (`memory_id`), for that entry at once.
 #[tauri::command]
-pub async fn diet_forget_own(user_id: String, food: String) -> Result<bool, String> {
+pub async fn diet_forget_own(app: tauri::AppHandle, user_id: String, food: String, memory_id: Option<i32>) -> Result<bool, String> {
     let pool = pool().await?;
-    let r = crate::diet::forget_own(&pool, &user_id, &food).await;
+    let r = match memory_id {
+        Some(id) => crate::diet::forget_own_on_entry(&pool, &user_id, id).await.map(|_| true),
+        None => crate::diet::forget_own(&pool, &user_id, &food).await,
+    };
     pool.close().await;
+    if r.is_ok() { let _ = tauri::Emitter::emit(&app, "kit-items-changed", ()); }
     r
+}
+
+/// "My foods": the foods whose numbers the person corrected or looked up, newest first.
+#[tauri::command]
+pub async fn diet_own_foods(user_id: String) -> Result<Vec<crate::diet::OwnFood>, String> {
+    let pool = pool().await?;
+    let mut all = crate::diet::own_foods(&pool, &user_id).await;
+    pool.close().await;
+    all.reverse();
+    Ok(all)
+}
+
+#[derive(Serialize)]
+pub struct DietProgress {
+    pub goals: crate::diet::Goals,
+    /// Each of the last `days` days, oldest first, with its totals and how many entries it has.
+    pub days: Vec<(String, crate::diet::Numbers, usize)>,
+    /// Every weight written down, oldest first. Empty for someone who does not track it.
+    pub weights: Vec<crate::diet::Weight>,
+}
+
+/// The Progress page: the last days of the log against the goals, and the weights.
+#[tauri::command]
+pub async fn diet_progress(user_id: String, days: Option<i64>) -> Result<DietProgress, String> {
+    let pool = pool().await?;
+    let n = days.unwrap_or(30).clamp(7, 366);
+    let end = crate::diet::today();
+    let fmt = |x: chrono::NaiveDate| x.format("%Y-%m-%d").to_string();
+    let all = crate::diet::entries(&pool, &user_id, &fmt(end - chrono::Duration::days(n - 1)), &fmt(end)).await;
+    let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
+    let weights = crate::diet::weights(&pool, &user_id).await;
+    pool.close().await;
+    let days = (0..n).map(|i| {
+        let day = fmt(end - chrono::Duration::days(n - 1 - i));
+        let of: Vec<crate::diet::Entry> = all.iter().filter(|e| e.day == day).cloned().collect();
+        (day, crate::diet::total(&of), of.len())
+    }).collect();
+    Ok(DietProgress { goals, days, weights })
+}
+
+#[tauri::command]
+pub async fn diet_weight_set(app: tauri::AppHandle, user_id: String, day: Option<String>, value: f32, unit: Option<String>) -> Result<crate::diet::Weight, String> {
+    let pool = pool().await?;
+    let r = crate::diet::set_weight(&pool, &user_id, day.as_deref().unwrap_or(""), value, unit.as_deref().unwrap_or("lb")).await;
+    pool.close().await;
+    if r.is_ok() { let _ = tauri::Emitter::emit(&app, "kit-items-changed", ()); }
+    r
+}
+
+#[tauri::command]
+pub async fn diet_weight_delete(app: tauri::AppHandle, user_id: String, memory_id: i32) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::diet::delete_weight(&pool, &user_id, memory_id).await;
+    pool.close().await;
+    if r.is_ok() { let _ = tauri::Emitter::emit(&app, "kit-items-changed", ()); }
+    r
+}
+
+/// Where the food log is saved as a file: the Zynkbot folder in the person's Documents on a
+/// computer; on a phone the folder the Files app shows as "Zynkbot" (the same places a
+/// sealed thread goes, seal::seals_dir).
+fn diet_export_dir() -> std::path::PathBuf {
+    #[cfg(target_os = "android")]
+    { let data = crate::db::get_app_data_dir(); data.parent().map(|p| p.join("ZynkbotShare")).unwrap_or(data) }
+    #[cfg(not(target_os = "android"))]
+    { dirs::document_dir().unwrap_or_else(crate::db::get_app_data_dir).join("Zynkbot") }
+}
+
+#[derive(Serialize)]
+pub struct DietExport { pub name: String, pub path: String, pub entries: usize, pub on_phone: bool }
+
+/// Save the food log as a spreadsheet file (CSV), every day of it or the last `days`. The
+/// file stays on this device; nothing is sent anywhere.
+#[tauri::command]
+pub async fn diet_export(user_id: String, days: Option<i64>) -> Result<DietExport, String> {
+    let pool = pool().await?;
+    let end = crate::diet::today();
+    let fmt = |x: chrono::NaiveDate| x.format("%Y-%m-%d").to_string();
+    let from = days.map(|n| fmt(end - chrono::Duration::days(n.clamp(1, 3660) - 1))).unwrap_or_else(|| "0000-00-00".into());
+    let entries = crate::diet::entries(&pool, &user_id, &from, &fmt(end)).await;
+    let weights: Vec<crate::diet::Weight> = crate::diet::weights(&pool, &user_id).await.into_iter().filter(|w| w.day >= from).collect();
+    pool.close().await;
+    if entries.is_empty() && weights.is_empty() { return Err("There is nothing in the food log to save yet.".into()); }
+    let first = entries.iter().map(|e| e.day.clone()).min().unwrap_or_else(|| fmt(end));
+    let name = format!("food-log-{}-to-{}.csv", first, fmt(end));
+    let dir = diet_export_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make the folder: {}", e))?;
+    let path = dir.join(&name);
+    std::fs::write(&path, crate::diet::csv(&entries, &weights)).map_err(|e| format!("Could not write the file: {}", e))?;
+    println!("[Diet] food log saved as a file: {} entries", entries.len());
+    Ok(DietExport { name, path: path.to_string_lossy().to_string(), entries: entries.len(), on_phone: cfg!(target_os = "android") })
 }
 
 #[tauri::command]

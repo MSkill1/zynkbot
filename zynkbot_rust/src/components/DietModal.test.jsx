@@ -24,7 +24,12 @@ const bridge = async (cmd, args) => {
     store.entries.push(e); return e;
   }
   if (cmd === 'diet_update') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, amount: args.change.amount ?? e.amount, source: args.change.kcal != null ? 'stated' : 'table', numbers: args.change.kcal != null ? numbers(args.change.kcal, args.change.carbs, args.change.protein, args.change.fat) : e.numbers } : e)); return null; }
-  if (cmd === 'diet_forget_own') return true;
+  if (cmd === 'diet_forget_own') { store.own = (store.own || []).filter((f) => f.food !== args.food); return true; }
+  if (cmd === 'diet_own_foods') return store.own || [];
+  if (cmd === 'diet_progress') return { goals: goalsOf(store.answers), days: store.progress || [], weights: store.weights || [] };
+  if (cmd === 'diet_weight_set') { store.weights = [...(store.weights || []).filter((w) => w.day !== args.day), { id: 70 + (store.weights || []).length, day: args.day, value: args.value, unit: args.unit }]; return null; }
+  if (cmd === 'diet_weight_delete') { store.weights = store.weights.filter((w) => w.id !== args.memoryId); return null; }
+  if (cmd === 'diet_export') return { name: 'food-log-2026-11-07-to-2026-12-06.csv', path: '/x/food-log.csv', entries: 42, on_phone: false };
   if (cmd === 'diet_online_search') return args.text === 'nothing' ? [] : [{ code: '0037600223188', name: 'Hormel Chili with Beans', brand: 'Hormel', serving: '1 serving (247 g)', serving_g: 247, per100: numbers(109.3, 12.6, 6.1, 4, 2.8) }];
   if (cmd === 'diet_log_product') { store.entries.push({ id: 90, food: args.product.name, amount: args.amount, meal: 'lunch', day: args.day, grams: 494, numbers: numbers(540, 62, 30, 20, 14), matched: `Open Food Facts: ${args.product.name}`, source: 'online', fdc_id: null }); return null; }
   if (cmd === 'diet_online_apply') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, source: 'online', matched: `Open Food Facts: ${args.product.name}`, grams: 247, numbers: numbers(270, 31, 15, 10, 7) } : e)); return null; }
@@ -33,7 +38,7 @@ const bridge = async (cmd, args) => {
   if (cmd === 'set_kit_enabled') { store.answers = args.answers; return null; }
   throw new Error('unexpected ' + cmd);
 };
-beforeEach(() => { mockInvoke.mockImplementation(bridge); store.entries = []; store.answers = {}; store.calls = []; });
+beforeEach(() => { mockInvoke.mockImplementation(bridge); store.entries = []; store.answers = {}; store.calls = []; store.own = []; store.weights = []; store.progress = []; });
 jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
 jest.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 jest.mock('./ControlsPage', () => ({ children, title, subtitle }) => {
@@ -100,7 +105,7 @@ test('numbers of your own say so and can be forgotten', async () => {
   fireEvent.click(await screen.findByText('1 cup bone broth'));
   expect(screen.getByText(/These are your numbers for bone broth, used each time you log it/)).toBeInTheDocument();
   fireEvent.click(screen.getByText('Forget my numbers for this food'));
-  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_forget_own', { userId: 'u', food: 'bone broth' }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_forget_own', expect.objectContaining({ userId: 'u', food: 'bone broth' })));
 });
 
 test('a typed line is logged for the day shown, and the Kitchen line goes when Kitchen is on', async () => {
@@ -226,4 +231,92 @@ test('no scan button on a computer, or with the lookup off', async () => {
     await screen.findByText(/Off, the food log sends nothing off this device/);
     expect(screen.queryByRole('button', { name: /Scan a barcode/ })).not.toBeInTheDocument();
   } finally { delete window.AndroidBarcode; }
+});
+
+test('a barcode number typed into the add box is looked up, not logged as a food', async () => {
+  store.answers = { online: 'yes' };
+  const notify = jest.fn();
+  const { unmount } = render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn notify={notify} onClose={() => {}} />);
+  const box = await screen.findByLabelText('What did you eat?');
+  fireEvent.change(box, { target: { value: '0 29000 02077 1' } });
+  fireEvent.click(screen.getByText('Add'));
+  await screen.findByText('Barcode 029000020771');
+  expect(mockInvoke).toHaveBeenCalledWith('diet_online_search', { text: '029000020771' });
+  expect(mockInvoke).not.toHaveBeenCalledWith('diet_log', expect.anything());
+  unmount();
+  // With the lookup off it says what to tick, and still logs nothing.
+  store.answers = {}; mockInvoke.mockClear();
+  render(<DietModal kit={kit} userId="u" kitchenOn notify={notify} onClose={() => {}} />);
+  fireEvent.change(await screen.findByLabelText('What did you eat?'), { target: { value: '029000020771' } });
+  fireEvent.click(screen.getByText('Add'));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringContaining('number under a barcode')));
+  expect(mockInvoke).not.toHaveBeenCalledWith('diet_log', expect.anything());
+  expect(mockInvoke).not.toHaveBeenCalledWith('diet_online_search', expect.anything());
+});
+
+test('a food with no brand named says products match, and a tap opens them to choose', async () => {
+  store.answers = { online: 'yes' };
+  store.entries = [entry({ id: 7, food: 'bone broth', amount: '1 cup', source: 'none', matched: '', numbers: numbers(0, 0), choices: 7 })];
+  render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn onClose={() => {}} />);
+  fireEvent.click(await screen.findByText('Several products online match. Tap to choose.'));
+  fireEvent.click(screen.getByText('1 cup bone broth'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_online_search', { text: 'bone broth' }));
+  fireEvent.click(await screen.findByText('Hormel Chili with Beans'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_online_apply', expect.objectContaining({ memoryId: 7 })));
+});
+
+test('with the lookup off an entry without numbers offers it, says what it sends, and turns it on', async () => {
+  store.entries = [entry({ id: 8, food: 'bone broth', amount: '1 cup', source: 'none', matched: '', numbers: numbers(0, 0) })];
+  function Host() {
+    const [k, setK] = React.useState(kit);
+    return <DietModal kit={k} userId="u" kitchenOn onClose={() => {}} onChanged={() => setK({ ...kit, answers: store.answers })} />;
+  }
+  render(<Host />);
+  fireEvent.click(await screen.findByText('Look this up online?'));
+  expect(screen.getByText(/A lookup sends the food's name or barcode number and, as every internet request does, your internet address\. Nothing else is sent/)).toBeInTheDocument();
+  expect(mockInvoke).not.toHaveBeenCalledWith('diet_online_search', expect.anything());   // nothing is sent by asking
+  fireEvent.click(screen.getByText('Turn it on and look up bone broth'));
+  await waitFor(() => expect(store.answers.online).toBe('yes'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_online_search', { text: 'bone broth' }));
+  await screen.findByText('Hormel Chili with Beans');
+});
+
+test('My foods lists what is kept and forgets one; forgetting on an entry names the entry', async () => {
+  store.own = [
+    { id: 31, key: 'broccoli', food: 'broccoli', fdc_id: null, amount: '1 cup', grams: 91, numbers: numbers(31, 3), label: '', serving_g: 0 },
+    { id: 32, key: 'beef campbell stew', food: "Campbell's beef stew", fdc_id: null, amount: '', grams: 100, numbers: numbers(68, 7.7), label: "Open Food Facts: Campbell's slow kettle soup beef stew", serving_g: 440 },
+  ];
+  store.entries = [entry({ id: 9, food: 'broccoli', amount: '1 cup', source: 'stated', matched: 'your numbers', numbers: numbers(31, 3) })];
+  render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+  fireEvent.click(await screen.findByText('Show what is kept'));
+  await screen.findByText('Your numbers for 1 cup: 31 kcal, 3 g carbs');
+  expect(screen.getByText("Looked up online: Campbell's slow kettle soup beef stew, 68 kcal in 100 g")).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Forget what is kept for Campbell's beef stew"));
+  await waitFor(() => expect(screen.queryByText(/slow kettle/)).not.toBeInTheDocument());
+  // On an entry, the forgetting is told which entry, so that entry goes back to the table too.
+  fireEvent.click(screen.getByText('1 cup broccoli'));
+  fireEvent.click(screen.getByText('Forget my numbers for this food'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_forget_own', { userId: 'u', food: 'broccoli', memoryId: 9 }));
+});
+
+test('Progress shows the days, takes a weight only when given one, and saves the log as a file', async () => {
+  store.answers = { kcal: '2000', carbs: '30', diet: 'keto' };
+  const day = (n) => { const d = new Date(`${localDay()}T12:00:00`); d.setDate(d.getDate() - n); return localDay(d); };
+  store.progress = [[day(2), numbers(1800, 40, 90, 100, 10), 4], [day(1), numbers(0, 0), 0], [day(0), numbers(2200, 30, 110, 120, 10), 5]];
+  store.weights = [{ id: 60, day: day(9), value: 190, unit: 'lb' }];
+  render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn onClose={() => {}} />);
+  fireEvent.click(await screen.findByText(/Progress: thirty days/));
+  // The empty day is left out of the averages: (1800 + 2200) / 2, and net carbs (30 + 20) / 2.
+  await screen.findByText('2,000 kcal');
+  expect(screen.getByText('25 g net carbs')).toBeInTheDocument();
+  expect(screen.getByText(/This part is optional, and nothing here will ask you for it/)).toBeInTheDocument();
+  expect(screen.queryByRole('img')).not.toBeInTheDocument();          // one weight draws no line
+  fireEvent.change(screen.getByLabelText('Weight today'), { target: { value: '186.5' } });
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_weight_set', { userId: 'u', day: localDay(), value: 186.5, unit: 'lb' }));
+  await screen.findByRole('img', { name: 'Weight from 190 to 186.5 lb' });
+  expect(screen.getByText(/3\.5 lb down\./)).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Save the log as a file'));
+  await screen.findByText('food-log-2026-11-07-to-2026-12-06.csv');
+  expect(screen.getByText(/in the Zynkbot folder of your Documents/)).toBeInTheDocument();
 });

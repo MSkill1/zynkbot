@@ -171,7 +171,7 @@ object NativeVoiceAnswerer {
 
     private fun answerInner(context: Context, transcript: String): Boolean {
         val engine = engine(context) ?: return false
-        val speaker = SentenceSpeaker(engine)
+        val speaker = SentenceSpeaker(engine, leadInMs(context))
         currentSpeaker = speaker
         var failure: String? = null
         var sessionId = ""
@@ -200,6 +200,14 @@ object NativeVoiceAnswerer {
                             Log.i(TAG, "Speaking search filler: \"$SEARCHING_LINE\"")
                             speaker.speakNow(SEARCHING_LINE)
                             Log.i(TAG, "Search filler call returned (spokeAnything=${speaker.spokeAnything()})")
+                            return
+                        }
+                        // What the app itself adds after a kit's lines ("Logged 2 eggs, 155
+                        // calories. Today so far ..."): the spoken part ends at the first
+                        // line, so until 2026-12-06 this was shown and never said.
+                        if (name == "reply-note") {
+                            val text = try { org.json.JSONObject(payloadJson).optString("text", "") } catch (_: Exception) { "" }
+                            if (text.isNotBlank()) speaker.note(text)
                             return
                         }
                         if (name == "voice-session") {
@@ -353,7 +361,21 @@ object NativeVoiceAnswerer {
      * the next behind it. finish() speaks any remainder (or the whole reply if nothing
      * ever streamed, e.g. a non-streaming backend) and blocks until playback ends.
      */
-    private class SentenceSpeaker(private val engine: TextToSpeech) {
+    /** A Bluetooth speaker or car that has gone quiet swallows the start of the next sound
+     *  while its link wakes: "Logged your lunch" was heard as "of your lunch" on the Pixel
+     *  playing through one (Matt, 2026-12-06; the text of the reply was whole). A short
+     *  silence ahead of the first sentence takes that loss instead. Not confirmed on his
+     *  speaker yet. */
+    private fun leadInMs(context: Context): Long = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val bluetooth = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any {
+            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                it.type == android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER || it.type == android.media.AudioDeviceInfo.TYPE_HEARING_AID
+        }
+        if (bluetooth) 400L else 0L
+    } catch (_: Exception) { 0L }
+
+    private class SentenceSpeaker(private val engine: TextToSpeech, private val leadInMs: Long = 0) {
         private val buffer = StringBuilder()
         private val pending = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         private val allDone = Object()
@@ -397,6 +419,17 @@ object NativeVoiceAnswerer {
             }
             drainSentences(force = true)
             awaitIdle(60_000)
+        }
+
+        /** A sentence of the app's own, said after whatever of the model's reply was
+         *  spoken, whether or not a marker has ended that part. A lone NO_QUERY waiting in
+         *  the buffer is dropped: the app has decided the message deserves an answer. */
+        @Synchronized fun note(text: String) {
+            if (abortRequested) return
+            if (buffer.trim().startsWith("NO_QUERY")) buffer.setLength(0)
+            drainSentences(force = true)
+            enqueue(text, flush = utterances == 0)
+            stopped = true
         }
 
         fun speakNow(text: String) {
@@ -466,7 +499,8 @@ object NativeVoiceAnswerer {
             if (spoken.isBlank()) return
             val id = "zynk-${System.nanoTime()}"
             pending.add(id)
-            val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            var mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            if (utterances == 0 && leadInMs > 0 && engine.playSilentUtterance(leadInMs, mode, "zynk-leadin") == TextToSpeech.SUCCESS) mode = TextToSpeech.QUEUE_ADD
             val r = engine.speak(spoken, mode, null, id)
             if (r == TextToSpeech.SUCCESS) { utterances++; spokeSomething = true } else pending.remove(id)
         }

@@ -604,7 +604,7 @@ pub async fn generate_reply(
             .filter(|m| m.namespace != "_zynkbot")
             // Food log entries are not recalled as memories: there are several a day, and the
             // Diet block carries the day and the week when the snap-in is on (2026-12-06).
-            .filter(|m| !(m.namespace == crate::diet::NAMESPACE && m.source_type.as_deref() == Some("kit")))
+            .filter(|m| crate::kits::shown_as_memory(&m.namespace, m.source_type.as_deref()))
             .collect()
     };
 
@@ -1582,26 +1582,34 @@ pub async fn generate_reply(
     // A kit's action lines (kits.rs): off the reply, onto the list. A turn that changed a
     // list is not also sent through the memory extractor: the item is the memory.
     let mut kit_actions = if kit_block.is_some() { crate::kits::take_actions(&mut final_reply_text) } else { Vec::new() };
+    // The app's own checks read what the person said (`query`), not `message`: on the phone's
+    // voice path `message` carries the hands-free preface after the words, and until
+    // 2026-12-06 "we're out of chicken" said to the phone was read with that preface as the
+    // thing they were out of, so the catch below never fired there.
+    // What the app adds after a kit's lines is also sent as a `reply-note` event in a form
+    // for the ear: the phone's voice stops reading at the first line, so until 2026-12-06
+    // "Logged: 2 eggs ... Today so far ..." was shown and never said.
+    let say = |text: &str| { if !text.trim().is_empty() { sink.event("reply-note", serde_json::json!({ "text": text })); } };
     // "We're out of chicken" with the Grocery kit on is an add whether or not the model wrote
     // the line (kits::add_missed_out_of). When it wrote none at all, its remark ("No chicken
     // in the kitchen. You can add it to the list if you want") is replaced by what was done.
     if kit_block.as_deref().map_or(false, |b| b.contains("Grocery kit is on.")) {
         let had_lines = !kit_actions.is_empty();
-        let missed = crate::kits::add_missed_out_of(&message, &mut kit_actions);
+        let missed = crate::kits::add_missed_out_of(&query, &mut kit_actions);
         if !missed.is_empty() {
-            println!("[Kits] grocery: the message says out of {}; the reply had no line for it, added by the app", missed.join(", "));
+            println!("[Kits] grocery: the message says {} is out or gone bad; the reply had no line for it, added by the app", missed.join(", "));
             if !had_lines { final_reply_text = String::new(); }
-            else { let add = format!("\n\nAdded {}.", missed.join(" and ")); final_reply_text.push_str(&add); sink.token(&add); }
+            else { let add = format!("\n\nAdded {}.", missed.join(" and ")); final_reply_text.push_str(&add); say(add.trim()); sink.token(&add); }
         }
     }
     // The same for the food log: a food in today's log that the message takes back by name,
     // with no line about it in the reply, is removed (diet::missed_removals).
-    if kit_block.as_deref().map_or(false, |b| b.contains("Diet kit is on.")) && crate::diet::intent_of(&message) == crate::diet::Intent::Remove {
+    if kit_block.as_deref().map_or(false, |b| b.contains("Diet kit is on.")) && crate::diet::intent_of(&query) == crate::diet::Intent::Remove {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             let today = crate::diet::today().format("%Y-%m-%d").to_string();
             let logged: Vec<String> = crate::diet::entries(&pool, &user_id, &today, &today).await.into_iter().map(|e| e.food).collect();
             pool.close().await;
-            for food in crate::diet::missed_removals(&message, &logged, &kit_actions) {
+            for food in crate::diet::missed_removals(&query, &logged, &kit_actions) {
                 println!("[Kits] diet: the message takes back a food in today's log and the reply had no line for it; removed by the app");
                 kit_actions.push(crate::kits::KitAction { kit: "diet".into(), verb: "remove".into(), fields: vec![food, "today".into()] });
             }
@@ -1615,26 +1623,30 @@ pub async fn generate_reply(
     if kit_acted {
         match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             Ok(pool) => {
-                let applied = crate::kits::apply_actions(&pool, &user_id, &kit_actions, Some(&message)).await;
+                let applied = crate::kits::apply_actions(&pool, &user_id, &kit_actions, Some(&query)).await;
                 for line in &applied.log { println!("[Kits] {}", line); }
                 // A removal is said back in the app's words, with the way to undo it (KI-114, 2026-11-28).
                 if let Some(note) = crate::kits::removal_note(&applied.removed) {
                     let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
                     final_reply_text.push_str(&add);
+                    say(add.trim());
                     sink.token(&add);
                 }
                 // The food log's numbers are the app's, from the food table: what was logged
                 // and the day so far against the goals, after whatever the model wrote (2026-12-06).
                 let mut diet_notes: Vec<String> = crate::diet::unlogged_note(&applied.unlogged).into_iter().collect();
+                let mut spoken: Vec<String> = diet_notes.clone();
                 if !applied.changed.is_empty() || !applied.not_in_log.is_empty() || !applied.unlogged.is_empty() {
                     let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
                     diet_notes.extend(crate::diet::changed_note(&applied.changed, &goals));
-                    if !applied.not_in_log.is_empty() { diet_notes.push(format!("Not in the food log for that day: {}.", applied.not_in_log.join(", "))); }
+                    spoken.extend(crate::diet::changed_spoken(&applied.changed));
+                    if !applied.not_in_log.is_empty() { let n = format!("Not in the food log for that day: {}.", applied.not_in_log.join(", ")); spoken.push(n.clone()); diet_notes.push(n); }
                     // A change or a removal moves the day: say where it stands now (today's, the usual case).
                     if applied.logged.is_empty() && (!applied.changed.is_empty() || !applied.unlogged.is_empty()) {
                         let today = crate::diet::today().format("%Y-%m-%d").to_string();
                         let day_entries = crate::diet::entries(&pool, &user_id, &today, &today).await;
                         diet_notes.push(format!("Today so far: {}.", crate::diet::against_goals(&crate::diet::total(&day_entries), &goals)));
+                        spoken.push(format!("Today so far: {}.", crate::diet::spoken_day(&crate::diet::total(&day_entries), &goals)));
                     }
                 }
                 if let Some(first) = applied.logged.first() {
@@ -1642,7 +1654,9 @@ pub async fn generate_reply(
                     let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
                     let today = crate::diet::today().format("%Y-%m-%d").to_string();
                     diet_notes.extend(crate::diet::logged_note(&applied.logged, &crate::diet::total(&day_entries), &goals, &today));
+                    spoken.extend(crate::diet::logged_spoken(&applied.logged, &crate::diet::total(&day_entries), &goals, &today));
                 }
+                say(&spoken.join(" "));
                 for note in diet_notes {
                     let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
                     final_reply_text.push_str(&add);
@@ -1653,8 +1667,9 @@ pub async fn generate_reply(
                 if applied.refused > 0 && applied.logged.is_empty() { final_reply_text = crate::diet::without_logged_claim(&final_reply_text); }
                 // The model wrote only food log lines and none stood (a question answered with a
                 // line): the app says where the day is, so the reply is never empty.
-                if final_reply_text.trim().is_empty() && applied.refused > 0 && crate::diet::about_someone_else(&message) {
+                if final_reply_text.trim().is_empty() && applied.refused > 0 && crate::diet::about_someone_else(&query) {
                     final_reply_text.push_str(crate::diet::NOT_YOURS_NOTE);
+                    say(crate::diet::NOT_YOURS_NOTE);
                     sink.token(crate::diet::NOT_YOURS_NOTE);
                 }
                 if final_reply_text.trim().is_empty() && kit_actions.iter().any(|a| a.kit == "diet") {
@@ -1663,6 +1678,7 @@ pub async fn generate_reply(
                     let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
                     let add = crate::diet::day_note(&day_entries, &goals);
                     final_reply_text.push_str(&add);
+                    say(&format!("Today so far: {}.", crate::diet::spoken_day(&crate::diet::total(&day_entries), &goals)));
                     sink.token(&add);
                 }
                 pool.close().await;
@@ -1694,6 +1710,17 @@ pub async fn generate_reply(
         kb_note: kb_note.clone(),
         web_search_results: answer_sources.clone(),
     };
+
+    // Said to the phone by voice, "my son ate three hot dogs" is a statement, and the model
+    // answers statements heard hands-free with NO_QUERY: silence (Matt, 2026-12-06: "it just
+    // responded, no query"). With the Diet snap-in on, food someone else ate gets the app's
+    // one line instead, so the person knows it was heard and why nothing was logged.
+    if final_reply_text.trim().starts_with("NO_QUERY") && kit_block.as_deref().map_or(false, |b| b.contains("Diet kit is on.")) && crate::diet::someone_elses_food(&query) {
+        println!("[Kits] diet: someone else's food, answered NO_QUERY by the model; the app says it is not logged");
+        final_reply_text = crate::diet::NOT_YOURS_NOTE.to_string();
+        sink.event("reply-note", serde_json::json!({ "text": crate::diet::NOT_YOURS_NOTE }));
+        sink.token(crate::diet::NOT_YOURS_NOTE);
+    }
 
     // STEP 10: LOG EXCHANGE TO CONVERSATION HISTORY (non-blocking, skipped in HIPAA mode,
     // and skipped when the model answered NO_QUERY to a hands-free fragment — see

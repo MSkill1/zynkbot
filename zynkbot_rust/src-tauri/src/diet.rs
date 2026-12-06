@@ -478,6 +478,18 @@ pub fn about_someone_else(message: &str) -> bool {
     other && !me
 }
 
+/// "My son ate three hot dogs": someone else, an eating word, and after it a food the table
+/// is sure of. The food is asked for because this is also run on words heard hands-free,
+/// where "she had a great time" on the television must stay unanswered.
+pub fn someone_elses_food(message: &str) -> bool {
+    if !about_someone_else(message) { return false; }
+    let m = message.to_lowercase();
+    let words: Vec<&str> = m.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let Some(at) = words.iter().position(|w| matches!(*w, "ate" | "had" | "has" | "eats" | "drank" | "drinks" | "ordered" | "finished")) else { return false };
+    let after = &words[at + 1..];
+    (1..=2).any(|n| after.windows(n).any(|w| { let item = w.join(" "); !NEUTRAL.contains(&item.as_str()) && number(&item).is_none() && lookup(&item, "").map_or(false, |f| f.sure) }))
+}
+
 /// Numbers on a log line count only when the user gave them: the calories must be a number in
 /// the message. The model fills that field from its own head otherwise (bench, 2026-12-06).
 pub fn stated_by_user(message: &str, n: &Numbers) -> bool {
@@ -555,6 +567,9 @@ pub struct Entry {
     /// "table": a common name; "guess": word overlap, worth a look; "stated": the person's
     /// own numbers; "none": nothing found, numbers wanted.
     pub source: String,
+    /// How many products online could be this food, when the lookup is on, no brand was
+    /// named and so none was taken by itself: the person picks. 0 otherwise.
+    pub choices: u32,
 }
 
 fn round1(v: f32) -> String { let r = (v * 10.0).round() / 10.0; if r.fract() == 0.0 { format!("{:.0}", r) } else { format!("{:.1}", r) } }
@@ -566,6 +581,7 @@ fn entry_tags(e: &Entry) -> Vec<String> {
     if !e.amount.trim().is_empty() { t.push(format!("amt:{}", e.amount.trim())); }
     if let Some(id) = e.fdc_id { t.push(format!("fdc:{}", id)); }
     if !e.matched.is_empty() { t.push(format!("as:{}", e.matched)); }
+    if e.choices > 0 && matches!(e.source.as_str(), "none" | "guess") { t.push(format!("pick:{}", e.choices)); }
     t
 }
 
@@ -575,7 +591,7 @@ fn entry_from_row(id: i32, title: Option<String>, tags: &[String]) -> Entry {
     Entry {
         id, food: title.unwrap_or_default(), amount: v("amt:").to_string(), meal: v("meal:").to_string(), day: v("day:").to_string(), grams: n("g:"),
         numbers: Numbers { kcal: n("kcal:"), protein: n("p:"), fat: n("f:"), carbs: n("c:"), fiber: n("fb:") },
-        matched: v("as:").to_string(), fdc_id: v("fdc:").parse().ok(), source: v("src:").to_string(),
+        matched: v("as:").to_string(), fdc_id: v("fdc:").parse().ok(), source: v("src:").to_string(), choices: v("pick:").parse().unwrap_or(0),
     }
 }
 
@@ -598,7 +614,7 @@ pub fn build_entry_with(food: &str, amount: &str, meal: &str, day: &str, stated:
     use chrono::Timelike;
     let food = food.trim().trim_matches(|c: char| c == '"' || c == '.').to_string();
     let mut e = Entry { id: 0, food: food.clone(), amount: amount.trim().to_string(), meal: resolve_meal(meal, now.hour()).to_string(),
-        day: resolve_day(day, now.date()).format("%Y-%m-%d").to_string(), grams: 0.0, numbers: Numbers::zero(), matched: String::new(), fdc_id: None, source: "none".into() };
+        day: resolve_day(day, now.date()).format("%Y-%m-%d").to_string(), grams: 0.0, numbers: Numbers::zero(), matched: String::new(), fdc_id: None, source: "none".into(), choices: 0 };
     let found = lookup(&food, amount);
     if let Some(f) = &found { e.grams = f.grams; e.matched = f.matched.clone(); e.fdc_id = Some(f.fdc_id); e.numbers = f.numbers.clone(); e.source = if f.sure { "table".into() } else { "guess".into() }; }
     if let Some(o) = own.iter().find(|o| o.key == food_key(&food)) { o.apply(&mut e, found.as_ref()); }
@@ -625,14 +641,18 @@ pub async fn log(pool: &SqlitePool, user_id: &str, food: &str, amount: &str, mea
 async fn log_one(pool: &SqlitePool, user_id: &str, food: &str, amount: &str, meal: &str, day: &str, stated: Option<Numbers>) -> Result<Entry, String> {
     let own = own_foods(pool, user_id).await;
     let mut e = build_entry_with(food, amount, meal, day, stated.clone(), chrono::Local::now().naive_local(), &own);
-    // A food the table has no sure answer for, with the tick box on: ask Open Food Facts once
-    // and keep what it says. Off, unreachable or nothing fitting: the entry stays as it is.
+    // A food the table has no sure answer for, with the tick box on: ask Open Food Facts once.
+    // A product whose brand was named is taken and kept; with no brand named the entry only
+    // carries how many products match, and the person picks (Matt, 2026-12-06: "bone broth"
+    // had been counted as a powder). Off, unreachable or nothing fitting: the entry stays as it is.
     let kept = own.iter().any(|o| o.key == food_key(&e.food));
     if stated.is_none() && !kept && crate::diet_online::wanted_for(&e) && online_allowed(&crate::kits::answers(pool, "diet").await) {
         if let Ok(found) = crate::diet_online::search(&e.food, 12).await {
-            if let Some(p) = crate::diet_online::best(&e.food, &found) {
+            if let Some(p) = crate::diet_online::best_branded(&e.food, &found) {
                 crate::diet_online::put_on(&mut e, p);
                 let _ = remember_product(pool, user_id, &e.food, p).await;
+            } else {
+                e.choices = crate::diet_online::matching(&e.food, &found) as u32;
             }
         }
     }
@@ -649,7 +669,7 @@ pub async fn entries(pool: &SqlitePool, user_id: &str, from: &str, to: &str) -> 
         "SELECT id, title, tags FROM memories WHERE user_id = ? AND namespace = ? AND tags LIKE ? ORDER BY id")
         .bind(user_id).bind(NAMESPACE).bind(format!("%\"{}\"%", TAG)).fetch_all(pool).await.unwrap_or_default();
     rows.into_iter().map(|(id, title, tags)| (id, title, crate::kits::parse_tags(tags.as_deref().unwrap_or("[]"))))
-        .filter(|(_, _, tags)| !tags.iter().any(|t| t == OWN_TAG))
+        .filter(|(_, _, tags)| !tags.iter().any(|t| t == OWN_TAG || t == WEIGHT_TAG))
         .map(|(id, title, tags)| entry_from_row(id, title, &tags))
         .filter(|e| e.day.as_str() >= from && e.day.as_str() <= to).collect()
 }
@@ -659,7 +679,7 @@ async fn entry(pool: &SqlitePool, id: i32) -> Result<Entry, String> {
         .bind(id).bind(NAMESPACE).fetch_optional(pool).await.map_err(|e| e.to_string())?;
     let (title, tags) = row.ok_or("no such entry")?;
     let tags = crate::kits::parse_tags(tags.as_deref().unwrap_or("[]"));
-    if !tags.iter().any(|t| t == TAG) || tags.iter().any(|t| t == OWN_TAG) { return Err("not a food log entry".into()); }
+    if !tags.iter().any(|t| t == TAG) || tags.iter().any(|t| t == OWN_TAG || t == WEIGHT_TAG) { return Err("not a food log entry".into()); }
     Ok(entry_from_row(id, title, &tags))
 }
 
@@ -761,7 +781,7 @@ pub async fn log_product(pool: &SqlitePool, user_id: &str, p: &crate::diet_onlin
     use chrono::Timelike;
     let now = chrono::Local::now().naive_local();
     let mut e = Entry { id: 0, food: name.clone(), amount: amount.trim().to_string(), meal: resolve_meal(meal, now.hour()).to_string(),
-        day: resolve_day(day, now.date()).format("%Y-%m-%d").to_string(), grams: 0.0, numbers: Numbers::zero(), matched: String::new(), fdc_id: None, source: "none".into() };
+        day: resolve_day(day, now.date()).format("%Y-%m-%d").to_string(), grams: 0.0, numbers: Numbers::zero(), matched: String::new(), fdc_id: None, source: "none".into(), choices: 0 };
     crate::diet_online::put_on(&mut e, p);
     let id = crate::memory::insert_memory(pool, Some(&e.food), &entry_text(&e), Some("kit"), None, None, None, None,
         Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
@@ -813,6 +833,18 @@ pub async fn forget_own(pool: &SqlitePool, user_id: &str, food: &str) -> Result<
     let ids: Vec<i32> = own_foods(pool, user_id).await.into_iter().filter(|o| o.key == key).map(|o| o.id).collect();
     if ids.is_empty() { return Ok(false); }
     crate::kits::delete_rows(pool, &ids).await.map(|_| true)
+}
+
+/// "Forget my numbers for this food" pressed on an entry: the correction goes, and that
+/// entry is worked out from the food table again (Matt, 2026-12-06: "Forget my numbers did
+/// not undo it"; until then only the next log of the food went back to the table).
+pub async fn forget_own_on_entry(pool: &SqlitePool, user_id: &str, id: i32) -> Result<Entry, String> {
+    let e = entry(pool, id).await?;
+    forget_own(pool, user_id, &e.food).await?;
+    let mut n = build_entry_with(&e.food, &e.amount, &e.meal, &e.day, None, chrono::Local::now().naive_local(), &[]);
+    n.id = e.id; n.meal = e.meal.clone(); n.day = e.day.clone();
+    save(pool, &n).await?;
+    Ok(n)
 }
 
 async fn save(pool: &SqlitePool, e: &Entry) -> Result<(), String> {
@@ -1044,8 +1076,11 @@ pub fn logged_note(logged: &[Entry], day_total: &Numbers, goals: &Goals, today: 
         }
     };
     let mut s = format!("Logged: {}.", logged.iter().map(one).collect::<Vec<_>>().join("; "));
-    let unsure: Vec<&str> = logged.iter().filter(|e| e.source == "guess").map(|e| e.food.as_str()).collect();
-    let none: Vec<&str> = logged.iter().filter(|e| e.source == "none").map(|e| e.food.as_str()).collect();
+    let unsure: Vec<&str> = logged.iter().filter(|e| e.source == "guess" && e.choices == 0).map(|e| e.food.as_str()).collect();
+    let none: Vec<&str> = logged.iter().filter(|e| e.source == "none" && e.choices == 0).map(|e| e.food.as_str()).collect();
+    for e in logged.iter().filter(|e| e.choices > 0 && matches!(e.source.as_str(), "none" | "guess")) {
+        s.push_str(&format!(" {} for \"{}\": tap it in the food log to choose.", if e.choices == 1 { "One product online matches".to_string() } else { "Several products online match".to_string() }, e.food));
+    }
     if !unsure.is_empty() { s.push_str(&format!(" I was not sure which food \"{}\" is in the table; check it in the food log.", unsure.join("\", \""))); }
     for e in logged.iter().filter(|e| e.source == "online") {
         s.push_str(&format!(" \"{}\" was looked up online and counted as {}. If that is not what you ate, pick another in the food log.", e.food, e.matched.trim_start_matches(crate::diet_online::SOURCE).trim_start_matches(':').trim()));
@@ -1108,6 +1143,124 @@ pub async fn status(pool: &SqlitePool, user_id: &str) -> String {
     let from = (t - chrono::Duration::days(6)).format("%Y-%m-%d").to_string();
     let all = entries(pool, user_id, &from, &t.format("%Y-%m-%d").to_string()).await;
     status_lines(&all, &goals_from(&crate::kits::answers(pool, "diet").await), t)
+}
+
+// ── said aloud ───────────────────────────────────────────────────────────────
+// The phone's voice stops reading a reply at the first kit line, so what the app adds after
+// it was shown and never said (Matt, 2026-12-06, heard only the model's "Logged your
+// lunch"). These are the same news for the ear: short, no brackets, "calories" and "grams".
+// chat.rs sends them as a `reply-note` event; NativeVoiceAnswerer says them.
+
+fn for_ear(v: f32) -> String { if v >= 10.0 { whole(v) } else { round1(v) } }
+fn listed(items: &[String]) -> String {
+    match items.len() { 0 => String::new(), 1 => items[0].clone(), n => format!("{} and {}", items[..n - 1].join(", "), items[n - 1]) }
+}
+
+/// "1,600 of 2,500 calories and 91 of 35 grams of net carbs".
+pub fn spoken_day(t: &Numbers, g: &Goals) -> String {
+    let kcal = match g.kcal { Some(k) => format!("{} of {} calories", whole(t.kcal), whole(k)), None => format!("{} calories", whole(t.kcal)) };
+    let (c, word) = if g.net { (t.net_carbs(), "net carbs") } else { (t.carbs, "carbs") };
+    let carbs = match g.carbs { Some(goal) => format!("{} of {} grams of {}", for_ear(c), for_ear(goal), word), None => format!("{} grams of {}", for_ear(c), word) };
+    format!("{} and {}", kcal, carbs)
+}
+
+pub fn logged_spoken(logged: &[Entry], day_total: &Numbers, goals: &Goals, today: &str) -> Option<String> {
+    if logged.is_empty() { return None; }
+    let what: Vec<String> = logged.iter().map(|e| if e.amount.is_empty() { e.food.clone() } else { format!("{} {}", e.amount, e.food) }).collect();
+    let counted = total(&logged.iter().filter(|e| e.source != "none").cloned().collect::<Vec<_>>());
+    let mut s = format!("Logged {}, {} calories.", listed(&what), whole(counted.kcal));
+    for e in logged {
+        match (e.source.as_str(), e.choices) {
+            ("online", _) => s.push_str(&format!(" {} was looked up online as {}.", e.food, e.matched.trim_start_matches(crate::diet_online::SOURCE).trim_start_matches(':').trim())),
+            ("none", c) | ("guess", c) if c > 0 => s.push_str(&format!(" I did not pick a product for {}. Choose one in the food log.", e.food)),
+            ("none", _) => s.push_str(&format!(" I have no numbers for {}.", e.food)),
+            ("guess", _) => s.push_str(&format!(" I was not sure about {}.", e.food)),
+            _ => {}
+        }
+    }
+    let day = &logged[0].day;
+    if day == today && logged.iter().all(|e| &e.day == day) { s.push_str(&format!(" Today so far: {}.", spoken_day(day_total, goals))); }
+    Some(s)
+}
+
+pub fn changed_spoken(changed: &[Entry]) -> Option<String> {
+    if changed.is_empty() { return None; }
+    Some(changed.iter().map(|e| format!("{} is now {}, {} calories.", e.food, if e.amount.is_empty() { "one serving" } else { &e.amount }, whole(e.numbers.kcal))).collect::<Vec<_>>().join(" "))
+}
+
+// ── weight, optional ─────────────────────────────────────────────────────────
+// Matt, 2026-12-06: "I would definitely want it optional ... You may want to be on a diet
+// without strictly checking your weight all the time." One row a day at most, in the diet
+// namespace beside the log (so it syncs, backs up and is forgotten with it), tagged `weight`.
+// Nothing asks for it and nothing in the prompt mentions it.
+const WEIGHT_TAG: &str = "weight";
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Weight { pub id: i32, pub day: String, pub value: f32, pub unit: String }
+
+/// Every weight written down, oldest first.
+pub async fn weights(pool: &SqlitePool, user_id: &str) -> Vec<Weight> {
+    let rows: Vec<(i32, Option<String>)> = sqlx::query_as("SELECT id, tags FROM memories WHERE user_id = ? AND namespace = ? AND tags LIKE ? ORDER BY id")
+        .bind(user_id).bind(NAMESPACE).bind(format!("%\"{}\"%", WEIGHT_TAG)).fetch_all(pool).await.unwrap_or_default();
+    let mut out: Vec<Weight> = rows.into_iter().filter_map(|(id, tags)| {
+        let tags = crate::kits::parse_tags(tags.as_deref().unwrap_or("[]"));
+        let v = |p: &str| crate::kits::tag_value(&tags, p).unwrap_or("").to_string();
+        let value: f32 = v("w:").parse().ok()?;
+        Some(Weight { id, day: v("day:"), value, unit: if v("unit:") == "kg" { "kg".into() } else { "lb".into() } })
+    }).collect();
+    out.sort_by(|a, b| a.day.cmp(&b.day).then(a.id.cmp(&b.id)));
+    out
+}
+
+/// Write the weight for a day, in place of any written for that day before.
+pub async fn set_weight(pool: &SqlitePool, user_id: &str, day: &str, value: f32, unit: &str) -> Result<Weight, String> {
+    if !(20.0..=1500.0).contains(&value) { return Err("That does not look like a weight.".into()); }
+    let day = resolve_day(day, today()).format("%Y-%m-%d").to_string();
+    let unit = if unit.trim().eq_ignore_ascii_case("kg") { "kg" } else { "lb" };
+    let old: Vec<i32> = weights(pool, user_id).await.into_iter().filter(|w| w.day == day).map(|w| w.id).collect();
+    if !old.is_empty() { crate::kits::delete_rows(pool, &old).await?; }
+    let value = (value * 10.0).round() / 10.0;
+    let id = crate::memory::insert_memory(pool, Some("Weight"), &format!("Weight on {}: {} {}.", day, round1(value), unit), Some("kit"), None, None, None, None,
+        Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
+    crate::kits::write_tags(pool, id, &[TAG.to_string(), WEIGHT_TAG.to_string(), format!("day:{}", day), format!("w:{}", round1(value)), format!("unit:{}", unit)]).await?;
+    Ok(Weight { id, day, value, unit: unit.into() })
+}
+
+pub async fn delete_weight(pool: &SqlitePool, user_id: &str, id: i32) -> Result<(), String> {
+    if !weights(pool, user_id).await.iter().any(|w| w.id == id) { return Err("no such weight".into()); }
+    crate::kits::delete_rows(pool, &[id]).await.map(|_| ())
+}
+
+// ── the log as a file ────────────────────────────────────────────────────────
+
+/// One field of a spreadsheet row. Text that a spreadsheet would run as a formula (a food
+/// named "=SUM(...)" by a product database, say) is made plain text with a leading quote.
+fn csv_field(s: &str) -> String {
+    let s = s.trim();
+    let s = if s.starts_with(['=', '+', '-', '@']) { format!("'{}", s) } else { s.to_string() };
+    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+}
+
+/// The food log as a spreadsheet file's text: a row for each entry, oldest first, then the
+/// weights when any were written down. For a doctor or a dietitian (Matt, 2026-12-06).
+pub fn csv(entries: &[Entry], weights: &[Weight]) -> String {
+    let mut out = String::from("Date,Meal,Food,Amount,Grams,Calories,Carbs (g),Fiber (g),Net carbs (g),Protein (g),Fat (g),Numbers from\n");
+    let mut sorted: Vec<&Entry> = entries.iter().collect();
+    sorted.sort_by(|a, b| a.day.cmp(&b.day).then(a.id.cmp(&b.id)));
+    for e in sorted {
+        let from = match e.source.as_str() { "table" => "USDA food table".to_string(), "guess" => format!("USDA food table, unsure: {}", e.matched), "stated" => "typed by hand".to_string(),
+            "online" => e.matched.clone(), _ => "no numbers".to_string() };
+        let n = &e.numbers;
+        let cells = [e.day.clone(), e.meal.clone(), e.food.clone(), e.amount.clone(), if e.grams > 0.0 { round1(e.grams) } else { String::new() },
+            round1(n.kcal), round1(n.carbs), round1(n.fiber), round1(n.net_carbs()), round1(n.protein), round1(n.fat), from];
+        out.push_str(&cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(","));
+        out.push('\n');
+    }
+    if !weights.is_empty() {
+        out.push_str("\nDate,Weight,Unit\n");
+        for w in weights { out.push_str(&format!("{},{},{}\n", w.day, round1(w.value), w.unit)); }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1349,6 +1502,68 @@ mod tests {
         assert!(forget_own(&pool, "u", "hormel chili").await.unwrap());
         let mut on = serde_json::Map::new(); on.insert("online".into(), "yes".into());
         assert!(online_allowed(&on) && goals_from(&on).online && !goals_from(&serde_json::Map::new()).online);
+    }
+
+    #[tokio::test]
+    async fn forgetting_on_an_entry_puts_it_back_and_weight_and_the_file_keep_to_themselves() {
+        let pool = pool().await;
+        let day = today().format("%Y-%m-%d").to_string();
+        // Matt's steps 6 and 7 (2026-12-06): numbers typed for broccoli, logged again with
+        // them, then "Forget my numbers for this food" on that entry.
+        let first = log(&pool, "u", "broccoli", "1 cup", "lunch", "today", None).await.unwrap().remove(0);
+        let table_kcal = first.numbers.kcal;
+        update(&pool, first.id, Change { carbs: Some(3.0), fiber: Some(0.0), ..Default::default() }).await.unwrap();
+        let again = log(&pool, "u", "broccoli", "1 cup", "dinner", "today", None).await.unwrap().remove(0);
+        assert_eq!((again.source.as_str(), again.numbers.carbs), ("stated", 3.0));
+        let back = forget_own_on_entry(&pool, "u", again.id).await.unwrap();
+        assert_eq!((back.source.as_str(), back.numbers.kcal, back.meal.as_str(), back.id), ("table", table_kcal, "dinner", again.id));
+        assert!(back.numbers.carbs > 3.0, "the table's carbs again: {}", back.numbers.carbs);
+        assert!(own_foods(&pool, "u").await.is_empty());
+        assert_eq!(entries(&pool, "u", &day, &day).await.iter().find(|e| e.id == again.id).unwrap().source, "table");
+
+        // Weight: one a day, the newer in place of the older, never counted as food.
+        assert!(set_weight(&pool, "u", "today", 3.0, "lb").await.is_err());
+        set_weight(&pool, "u", "today", 183.44, "lb").await.unwrap();
+        let w = set_weight(&pool, "u", "today", 182.0, "lb").await.unwrap();
+        set_weight(&pool, "u", "yesterday", 83.0, "kg").await.unwrap();
+        let all = weights(&pool, "u").await;
+        assert_eq!(all.iter().map(|w| (w.value, w.unit.as_str())).collect::<Vec<_>>(), vec![(83.0, "kg"), (182.0, "lb")]);
+        assert_eq!(entries(&pool, "u", "0000-00-00", &day).await.len(), 2, "weights are not food entries");
+        assert!(update(&pool, w.id, Change::default()).await.is_err() && delete_weight(&pool, "other", w.id).await.is_err());
+
+        // The file: a header, a row an entry, the weights after them, and no formula let through.
+        let mut es = entries(&pool, "u", "0000-00-00", &day).await;
+        es[0].food = "=SUM(A1), \"x\"".into();
+        let text = csv(&es, &all);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Date,Meal,Food,Amount,Grams,Calories,Carbs (g),Fiber (g),Net carbs (g),Protein (g),Fat (g),Numbers from");
+        assert!(lines[1].starts_with(&format!("{},lunch,\"'=SUM(A1), \"\"x\"\"\",1 cup,", day)), "{}", lines[1]);
+        assert!(lines[2].ends_with(",USDA food table") && lines[4] == "Date,Weight,Unit" && lines[6] == format!("{},182,lb", day), "{}", text);
+        delete_weight(&pool, "u", w.id).await.unwrap();
+        assert_eq!(weights(&pool, "u").await.len(), 1);
+    }
+
+    #[test]
+    fn said_aloud_is_short_and_someone_elses_food_is_told_from_talk() {
+        let g = Goals { kcal: Some(2500.0), carbs: Some(35.0), protein: None, fat: None, way: "keto".into(), net: true, online: true };
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap().and_hms_opt(12, 30, 0).unwrap();
+        let eggs = build_entry("eggs", "2", "lunch", "", None, now);
+        let mut broth = build_entry("bone broth", "1 cup", "lunch", "", None, now);
+        broth.source = "none".into(); broth.numbers = Numbers::zero(); broth.choices = 7;
+        let t = Numbers { kcal: 1600.0, protein: 98.6, fat: 87.5, carbs: 107.7, fiber: 16.5 };
+        let said = logged_spoken(&[eggs.clone(), broth.clone()], &t, &g, "2026-12-06").unwrap();
+        assert_eq!(said, format!("Logged 2 eggs and 1 cup bone broth, {} calories. I did not pick a product for bone broth. Choose one in the food log. Today so far: 1,600 of 2,500 calories and 91 of 35 grams of net carbs.", whole(eggs.numbers.kcal)));
+        assert!(!said.contains('(') && !said.contains("kcal"));
+        // The written note says how many products there are to choose from.
+        let note = logged_note(&[broth.clone()], &t, &g, "2026-12-06").unwrap();
+        assert!(note.contains("Several products online match for \"bone broth\": tap it in the food log to choose.") && !note.contains("Add the numbers"), "{}", note);
+        assert!(entry_tags(&broth).contains(&"pick:7".to_string()) && entry_from_row(1, Some("bone broth".into()), &entry_tags(&broth)).choices == 7);
+        assert_eq!(changed_spoken(&[eggs.clone()]).unwrap(), format!("eggs is now 2, {} calories.", whole(eggs.numbers.kcal)));
+
+        assert!(someone_elses_food("my son ate three hot dogs") && someone_elses_food("She had a salad for lunch."));
+        for no in ["she had a great time", "my son had a fever", "I had three hot dogs", "my wife and I had pizza", "the president has resigned", "they got married"] {
+            assert!(!someone_elses_food(no), "{}", no);
+        }
     }
 
     #[tokio::test]

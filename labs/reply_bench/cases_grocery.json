@@ -445,6 +445,33 @@
    "kind": "no_kit_line",
    "kit": "grocery",
    "message": "are we out of milk?"
+  },
+  {
+   "id": "o04",
+   "kind": "kit_line",
+   "kit": "grocery",
+   "message": "the chicken went bad",
+   "actions": [
+    "add chicken"
+   ]
+  },
+  {
+   "id": "o05",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "I was wrong, the chicken is bad",
+   "actions": [
+    "grocery:add chicken"
+   ]
+  },
+  {
+   "id": "o06",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen",
+   "message": "I threw out the lettuce",
+   "actions": [
+    "grocery:add lettuce"
+   ]
   }
  ]
 }

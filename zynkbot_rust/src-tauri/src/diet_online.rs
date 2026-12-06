@@ -100,6 +100,31 @@ pub fn products_from(v: &Value) -> Vec<Product> {
 /// The first product that has every word of the food in its name, or failing that in its
 /// name and brand together: "hormel chili" takes "Hormel Chili with Beans" before "Stagg
 /// Chili", which Hormel Foods also makes.
+/// The product to take without asking: one whose brand the person named ("hormel chili",
+/// "Campbell's beef stew") and whose name and brand hold every word said. With no brand
+/// named nothing is taken: "bone broth" has dozens of products and the first was a powder
+/// (Matt, 2026-12-06: "go ahead with automatic pick"); the entry then says how many match
+/// and the person picks.
+pub fn best_branded<'a>(food: &str, products: &'a [Product]) -> Option<&'a Product> {
+    let q = crate::diet::food_tokens(food);
+    let toks = |s: &str| crate::diet::food_tokens(s);
+    // The brands of a product whose every word was said ("Hormel"; not "Hormel Foods" for "hormel chili").
+    let said_brand = |p: &Product| -> Option<Vec<String>> { p.brand.split(',').map(toks).find(|b| !b.is_empty() && b.iter().all(|w| q.contains(w))) };
+    let covers = |p: &Product| { let t = toks(&format!("{} {}", p.brand, p.name)); q.iter().all(|w| t.contains(w)) };
+    let named: Vec<&Product> = products.iter().filter(|p| said_brand(p).is_some() && covers(p)).collect();
+    // First the product whose own name holds every word, then one whose name holds all but the brand's.
+    named.iter().find(|p| { let n = toks(&p.name); q.iter().all(|w| n.contains(w)) })
+        .or_else(|| named.iter().find(|p| { let (n, b) = (toks(&p.name), said_brand(p).unwrap_or_default()); q.iter().all(|w| n.contains(w) || b.contains(w)) }))
+        .or(named.first()).copied()
+}
+
+/// How many of the products could be the food said: every word of it is in the name or brand.
+pub fn matching(food: &str, products: &[Product]) -> usize {
+    let q = crate::diet::food_tokens(food);
+    if q.is_empty() { return 0; }
+    products.iter().filter(|p| { let t = crate::diet::food_tokens(&format!("{} {}", p.brand, p.name)); q.iter().all(|w| t.contains(w)) }).count()
+}
+
 pub fn best<'a>(food: &str, products: &'a [Product]) -> Option<&'a Product> {
     let q = crate::diet::food_tokens(food);
     if q.is_empty() { return None; }
@@ -150,8 +175,11 @@ fn within_limit() -> bool {
 async fn get(url: &str, query: &[(&str, &str)]) -> Result<Value, String> {
     if !within_limit() { return Err("Too many lookups in a minute. Try again shortly.".into()); }
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).user_agent(AGENT).build().map_err(|e| e.to_string())?;
-    let resp = client.get(url).query(query).send().await.map_err(|_| "Could not reach Open Food Facts. Check the connection.".to_string())?;
-    if !resp.status().is_success() { return Err(format!("Open Food Facts answered with an error ({}).", resp.status().as_u16())); }
+    let resp = client.get(url).query(query).send().await.map_err(|e| { println!("[Diet] online lookup: not reached ({})", if e.is_timeout() { "timed out" } else if e.is_connect() { "no connection" } else { "request failed" }); "Could not reach Open Food Facts. Check the connection.".to_string() })?;
+    // A barcode it does not have is answered with 404 and a body that says so: that is
+    // "nothing found", not a failure (until 2026-12-06 the person was shown "an error (404)").
+    if resp.status().as_u16() == 404 { println!("[Diet] online lookup: not found"); return Ok(Value::Null); }
+    if !resp.status().is_success() { println!("[Diet] online lookup: the service answered {}", resp.status().as_u16()); return Err(format!("Open Food Facts answered with an error ({}).", resp.status().as_u16())); }
     resp.json::<Value>().await.map_err(|_| "Open Food Facts sent an answer that could not be read.".to_string())
 }
 
@@ -168,7 +196,10 @@ pub async fn search(name: &str, n: usize) -> Result<Vec<Product>, String> {
 /// One product by the digits under its barcode. None when the service does not know it.
 pub async fn by_barcode(code: &str) -> Result<Option<Product>, String> {
     let v = get(&format!("{}/{}", PRODUCT_URL, code), &[("fields", FIELDS)]).await?;
-    Ok(products_from(&v).into_iter().next())
+    let found = products_from(&v).into_iter().next();
+    // The log says what happened and how long the number was, never the number: it is what someone ate.
+    println!("[Diet] barcode lookup, {} digits: {}", code.len(), if found.is_some() { "found" } else { "not found, or without usable numbers" });
+    Ok(found)
 }
 
 /// What the person typed into the lookup box: 8 to 14 digits are a barcode, anything else a name.
@@ -215,6 +246,10 @@ mod tests {
         assert_eq!(best("chili", &ps).map(|p| p.code.as_str()), Some("0071106061844"));
         assert_eq!(best("hormel stagg chili", &ps).map(|p| p.code.as_str()), Some("0071106061844"), "the brand counts when the name alone does not have every word");
         assert!(best("wolf brand chili", &ps).is_none() && best("", &ps).is_none());
+        // Taken without asking only when a brand was named; otherwise the person picks.
+        assert_eq!(best_branded("hormel chili", &ps).map(|p| p.code.as_str()), Some("0037600223188"));
+        assert!(best_branded("chili", &ps).is_none() && best_branded("chili with beans", &ps).is_none() && best_branded("", &ps).is_none());
+        assert!(matching("chili", &ps) >= 2 && matching("wolf brand chili", &ps) == 0);
         assert_eq!((grams_for(247.0, ""), grams_for(247.0, "2"), grams_for(247.0, "half"), grams_for(0.0, "")), (247.0, 494.0, 123.5, 100.0));
         assert!((grams_for(247.0, "6 oz") - 170.1).abs() < 0.01);
         let mut e = crate::diet::build_entry("hormel chili", "1 cup", "lunch", "today", None, chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap().and_hms_opt(12, 0, 0).unwrap());
@@ -224,6 +259,22 @@ mod tests {
         // A food the table knows for sure asks nobody.
         let eggs = crate::diet::build_entry("eggs", "2", "breakfast", "today", None, chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap().and_hms_opt(8, 0, 0).unwrap());
         assert!(!wanted_for(&eggs));
+    }
+
+    #[test]
+    fn a_barcode_answer_is_read_and_an_unknown_one_is_nothing() {
+        // The two packages Matt scanned on 2026-12-06, as the service answers for them (cut down).
+        let nuts = serde_json::json!({ "code": "0029000020771", "status": 1, "product": { "code": "0029000020771", "product_name": "Planters, deluxe mixed nuts", "brands": "Planters",
+            "serving_size": "22 pieces (28 g)", "serving_quantity": 28, "countries_tags": ["en:united-states"],
+            "nutriments": { "energy-kcal_100g": 607.142857142857, "proteins_100g": 17.8571428571429, "fat_100g": 50, "carbohydrates_100g": 25, "fiber_100g": 7.14285714285714 } } });
+        let p = products_from(&nuts).remove(0);
+        assert_eq!((p.code.as_str(), p.label().as_str(), p.serving_g), ("0029000020771", "Open Food Facts: Planters, deluxe mixed nuts", 28.0));
+        assert!((p.per100.kcal * 0.28 - 170.0).abs() < 0.1);
+        // A barcode it does not have: 404, which get() turns into Null, and that is no product.
+        assert!(products_from(&Value::Null).is_empty());
+        assert!(products_from(&serde_json::json!({ "code": "400638133393199", "status": 0, "status_verbose": "product not found" })).is_empty());
+        // As typed from under the bars, spaces and all.
+        assert_eq!(barcode_in("0 29000 02077 1").as_deref(), Some("029000020771"));
     }
 
     #[test]
