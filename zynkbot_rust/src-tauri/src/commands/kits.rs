@@ -88,6 +88,14 @@ pub async fn kit_remove_item(memory_id: i32) -> Result<(), String> {
     r
 }
 
+#[tauri::command]
+pub async fn kit_forget_item(memory_id: i32) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::kits::forget_item(&pool, memory_id).await;
+    pool.close().await;
+    r
+}
+
 /// "Forget everything from this kit": returns how many memories went.
 #[tauri::command]
 pub async fn forget_kit(kit_id: String, user_id: String) -> Result<usize, String> {

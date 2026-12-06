@@ -2159,6 +2159,7 @@ pub fn run() {
             commands::kits::kit_add_item,
             commands::kits::kit_set_item_state,
             commands::kits::kit_remove_item,
+            commands::kits::kit_forget_item,
             commands::kits::forget_kit,
             commands::checkin::set_checkin_enabled,
             commands::zynklink::get_linked_devices,

@@ -86,7 +86,9 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   };
 
   return (
-    <ControlsPage icon={kit.icon || '🍳'} title="Your kitchen" subtitle={count ? `${count} things in it` : 'Nothing in it yet'} accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}>
+    <ControlsPage icon={kit.icon || '🍳'} title="Your kitchen" subtitle={count ? `${count} things in it` : 'Nothing in it yet'} accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
+      introKey="kitchen_window"
+      intro={<>This is what Zynkbot believes is in your kitchen when you ask what you can make. It comes from two places. <b>The lists you ticked</b> when the kit went on: cupboard, fridge and freezer, spices. Untick what is gone and add what the lists missed. <b>The Grocery list:</b> anything you tick there counts as in the kitchen for two weeks and shows under "Got lately", and anything still on that list shows under "Out". If something under "Out" is in fact at home, tick it here. It comes off the Grocery list and shows there under "Got today".</>}>
       <div style={small}>What Zynkbot counts as in the kitchen. Untick what is gone, add what the lists missed; what you buy on the Grocery list joins by itself.</div>
 
       {lists.map((q) => {

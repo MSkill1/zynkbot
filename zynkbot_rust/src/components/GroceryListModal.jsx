@@ -10,7 +10,10 @@ import ControlsPage from './ControlsPage';
  * with when, and a + to put it back on the list. Items are memories, so a change made here
  * reaches the other devices like any other memory. A removal, by a reply or by the ✕ here,
  * keeps the item for a week under "Taken off the list" with a Put back button, so a wrong
- * one is caught (KI-114, Matt 2026-11-28).
+ * one is caught (KI-114, Matt 2026-11-28); the ✕ on a row there forgets the item for good
+ * (2026-12-06). The "What is this?" card says how the list works and how it and the
+ * Kitchen kit feed each other (Matt, 2026-12-06: ticks made in the Kitchen window showed
+ * here under "Got today" and nothing said why).
  *
  * Props: kit (from list_kits), userId, onClose, notify.
  */
@@ -40,6 +43,10 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
   const remove = async (item) => {
     try { await invoke('kit_remove_item', { memoryId: item.id }); await load(); }
     catch (e) { notify?.(`Could not remove ${item.name}: ${e}`); }
+  };
+  const forget = async (item) => {
+    try { await invoke('kit_forget_item', { memoryId: item.id }); await load(); }
+    catch (e) { notify?.(`Could not forget ${item.name}: ${e}`); }
   };
   const add = async () => {
     const name = newItem.trim();
@@ -73,7 +80,9 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
   };
 
   return (
-    <ControlsPage icon={kit.icon || '🛒'} title={`${kit.name} list`} subtitle={needed.length ? `${needed.length} to get` : 'Nothing to get'} accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}>
+    <ControlsPage icon={kit.icon || '🛒'} title={`${kit.name} list`} subtitle={needed.length ? `${needed.length} to get` : 'Nothing to get'} accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
+      introKey="grocery_list"
+      intro={<>This is your shopping list. Add an item in the box, or say it: "Hey Zynk, we're out of milk." <b>Tick an item when you have it</b>, in the store or at home. It moves to "Got today", and a tap there puts it back if the tick was a mistake. "Usual items" are things you have got before; the + puts one back on the list. "Taken off the list" keeps what was removed in the last week in case it was a mistake: "Put back" restores it and ✕ forgets it. <b>The Kitchen kit reads this list.</b> If you use it, whatever you tick here counts as in your kitchen for two weeks, and whatever is still on the list counts as out. A tick made in the Kitchen window shows here too.</>}>
       <div style={{ display: 'flex', gap: '8px', marginBottom: '6px' }}>
         <input type="text" value={newItem} onChange={(e) => setNewItem(e.target.value)} placeholder="Add something…"
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
@@ -119,6 +128,7 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
               <button type="button" title="Put it back on the list" onClick={() => setState(i, 'needed')}
                 style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '0 10px', height: '26px', cursor: 'pointer', flexShrink: 0 }}>Put back</button>
               <span>{i.name} <span style={small}>· removed {when((i.updated_at || '').slice(0, 10))}</span></span>
+              <button type="button" style={x} title="Forget this item" aria-label={`Forget ${i.name}`} onClick={() => forget(i)}>✕</button>
             </div>
           ))}
         </div>

@@ -551,6 +551,16 @@ pub async fn remove_item(pool: &SqlitePool, memory_id: i32) -> Result<(), String
     set_state(pool, memory_id, "removed").await
 }
 
+/// The ✕ on a row under "Taken off the list": the item goes for good, on every device
+/// (Matt, 2026-12-06: the rows had Put back and no way to clear one).
+pub async fn forget_item(pool: &SqlitePool, memory_id: i32) -> Result<(), String> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT tags FROM memories WHERE id = ?").bind(memory_id)
+        .fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    let Some(raw) = raw else { return Ok(()) };
+    if !parse_tags(&raw).iter().any(|t| t.starts_with("kit:")) { return Err("not a kit item".into()); }
+    delete_rows(pool, &[memory_id]).await.map(|_| ())
+}
+
 /// "Forget everything from this kit": every memory in its namespace, on every device.
 pub async fn forget(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<usize, String> {
     let Some(kit) = get(kit_id) else { return Err("unknown kit".into()) };
