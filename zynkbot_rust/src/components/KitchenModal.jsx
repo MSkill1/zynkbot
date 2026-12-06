@@ -8,6 +8,7 @@ const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(
 const key = (name) => String(name || '').trim().toLowerCase();
 /** How long a bought grocery item counts as in the kitchen; the same number as kits.rs. */
 const PANTRY_DAYS = 14;
+const OPEN_KEY = 'zynkbot_kitchen_open';
 
 /**
  * The Kitchen kit's window: one list of everything in the kitchen, and the way things get
@@ -29,6 +30,12 @@ const PANTRY_DAYS = 14;
  *   about the newest one, "Last time: chili. How did it go?", with three answers, then asks
  *   for anything to change next time. Every dish stays in the section with its answer and
  *   its note, both of which can be changed there. Zynkbot is told them (meals.rs).
+ * - Every section folds (Matt, 2026-12-06, on his phone: the dishes were "at the very bottom
+ *   after all these lists", and a note he typed had "no way to save"). "Meals you made" is
+ *   first and open; the lists start closed, each heading saying how many things it holds
+ *   and how many are on the Grocery list; what was opened is remembered on the device. A
+ *   dish's note has a Save button that answers "Saved" (it was kept on leaving the box,
+ *   which nothing said).
  *
  * Props: kit (from list_kits), userId, onClose, onAsk(text), onChanged, notify.
  */
@@ -59,6 +66,16 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const [mealName, setMealName] = useState('');
   const [rated, setRated] = useState(null);
   const [notes, setNotes] = useState({});     // dish id -> the note as it is being typed
+  const [kept, setKept] = useState({});       // dish id -> its note was just saved
+  // Which sections are open: remembered on this device. Meals open, the lists closed.
+  const [open, setOpen] = useState(() => {
+    try { return { meals: true, ...JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') }; } catch (_) { return { meals: true }; }
+  });
+  const toggle = (id) => setOpen((o) => {
+    const next = { ...o, [id]: !o[id] };
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)); } catch (_) {}
+    return next;
+  });
   const loadMeals = useCallback(async () => {
     try { setMeals(await invoke('kitchen_meals', { userId })); } catch (_) { setMeals([]); }
   }, [userId]);
@@ -81,8 +98,12 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const noteOf = (m) => (notes[m.id] !== undefined ? notes[m.id] : (m.note || ''));
   const saveNote = async (m) => {
     if (notes[m.id] === undefined || notes[m.id].trim() === (m.note || '')) return;
-    if (await meal('save that', () => invoke('kitchen_meal_set', { memoryId: m.id, verdict: null, note: notes[m.id] }))) setNotes((n) => { const next = { ...n }; delete next[m.id]; return next; });
+    if (await meal('save that', () => invoke('kitchen_meal_set', { memoryId: m.id, verdict: null, note: notes[m.id] }))) {
+      setNotes((n) => { const next = { ...n }; delete next[m.id]; return next; });
+      setKept((k) => ({ ...k, [m.id]: true }));
+    }
   };
+  const changed = (m) => notes[m.id] !== undefined && notes[m.id].trim() !== (m.note || '');
   const asking = (meals || []).find((m) => m.id === rated) || ((meals || [])[0] && !meals[0].verdict ? meals[0] : null);
 
   const save = async (next) => {
@@ -168,6 +189,18 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     </div>
   );
 
+  // A section's heading: a button that opens and closes it, with what it holds at the right.
+  const fold = (id, title, holds) => (
+    <button type="button" aria-expanded={!!open[id]} onClick={() => toggle(id)}
+      style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', background: '#343746', border: 'none', borderRadius: '8px', padding: '12px 10px', marginTop: '8px', cursor: 'pointer', textAlign: 'left' }}>
+      <span aria-hidden="true" style={{ color: '#bd93f9', width: '14px', flexShrink: 0 }}>{open[id] ? '▾' : '▸'}</span>
+      <span style={{ ...sec, margin: 0, fontSize: '0.8rem', fontWeight: 'bold' }}>{title}</span>
+      {holds && <span style={{ ...small, marginLeft: 'auto', textAlign: 'right' }}>{holds}</span>}
+    </button>
+  );
+  const holding = (n, out) => (n ? `${n}` : 'none') + (out ? `, ${out} on the Grocery list` : '');
+  const body = { padding: '4px 4px 8px' };
+
   return (
     <ControlsPage icon={kit.icon || '🍳'} title="Your kitchen" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
       subtitle={(count ? `${count} things in it` : 'Nothing in it yet') + (outCount ? `, ${outCount} on the Grocery list` : '')}
@@ -198,15 +231,54 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
         </div>
       )}
 
-      <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>Check to add to your Grocery list.</div>
-      <div style={small}>Uncheck if you have it after all. ✕ removes it from your kitchen for good.</div>
+      {fold('meals', 'Meals you made', (meals || []).length ? `${meals.length}` : 'none yet')}
+      {open.meals && (
+        <div style={body}>
+          <div style={small}>Type a dish after you cook it. Zynkbot asks how it went, and uses your answers the next time you ask what to make.</div>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
+            <input type="text" value={mealName} onChange={(e) => setMealName(e.target.value)} placeholder="What did you make?" aria-label="What did you make?"
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addMeal(); } }} style={field} />
+            <button type="button" onClick={addMeal} disabled={!mealName.trim()}
+              style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer', opacity: mealName.trim() ? 1 : 0.5 }}>Add</button>
+          </div>
+          {(meals || []).map((m) => (
+            <div key={m.id} data-testid={`meal-${m.id}`} style={{ padding: '10px 2px', borderBottom: '1px solid #2b2d3a' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 'bold', fontSize: '0.92rem', overflowWrap: 'anywhere' }}>{m.name}</span>
+                <span style={small}>{madeOn(m)}</span>
+                <button type="button" style={x} title="Take this dish off the list for good" aria-label={`Forget ${m.name}`} onClick={() => meal('remove that', () => invoke('kitchen_meal_forget', { memoryId: m.id }))}>✕</button>
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '6px 0' }}>
+                {VERDICTS.map(([v, label, color]) => (
+                  <button key={v} type="button" aria-pressed={m.verdict === v} aria-label={`${m.name}: ${label}`} style={pill(m.verdict === v, color, false)}
+                    onClick={() => setVerdict(m, m.verdict === v ? '' : v)}>{label}</button>
+                ))}
+              </div>
+              {/* The note is kept on leaving the box as well, so a tap on Save finds it saved
+                  already and the button only has to say so. */}
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <input type="text" value={noteOf(m)} onChange={(e) => { setNotes({ ...notes, [m.id]: e.target.value }); setKept((k) => ({ ...k, [m.id]: false })); }} onBlur={() => saveNote(m)} placeholder="Change next time…" aria-label={`What to change next time you make ${m.name}`}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} style={field} />
+                <button type="button" aria-label={`Save the note for ${m.name}`} disabled={!changed(m)} onClick={() => saveNote(m)}
+                  style={{ background: kept[m.id] && !changed(m) ? 'none' : '#50fa7b', color: kept[m.id] && !changed(m) ? '#50fa7b' : '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: changed(m) ? 'pointer' : 'default', opacity: changed(m) || kept[m.id] ? 1 : 0.5, whiteSpace: 'nowrap' }}>
+                  {kept[m.id] && !changed(m) ? 'Saved ✓' : 'Save'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={{ fontWeight: 'bold', fontSize: '0.95rem', marginTop: '16px' }}>Check to add to your Grocery list.</div>
+      <div style={small}>Tap a section to open it. Uncheck if you have it after all. ✕ removes it from your kitchen for good.</div>
 
       {lists.map((q) => {
         const have = splitList(answers[q.id]);
         const rest = q.options.filter((o) => !have.includes(o));
         return (
           <div key={q.id}>
-            <div style={sec}>{q.label || q.text}</div>
+            {fold(q.id, q.label || q.text, holding(have.length, have.filter(onList).length))}
+            {open[q.id] && (<div style={body}>
             <div style={grid}>
               {have.map((name) => row(name, name, onList(name), () => (onList(name) ? haveListed(name) : need(name)), () => dropListed(q, name)))}
             </div>
@@ -238,42 +310,21 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
                 })}
               </div>
             )}
+            </div>)}
           </div>
         );
       })}
 
-      <div style={sec}>From the Grocery list</div>
-      {grocery === null && <div style={small}>Loading…</div>}
-      {grocery !== null && fromGrocery.length === 0 && <div style={small}>Nothing else bought in the last two weeks, and nothing else on the list.</div>}
-      <div style={grid}>
-        {fromGrocery.map((i) => row(i.id, i.name, i.state === 'needed', () => (i.state === 'needed' ? haveRow(i) : need(i.name)), () => dropRow(i)))}
-      </div>
-
-      <div style={sec}>Meals you made</div>
-      <div style={small}>Type a dish after you cook it. Zynkbot asks how it went, and uses your answers the next time you ask what to make.</div>
-      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
-        <input type="text" value={mealName} onChange={(e) => setMealName(e.target.value)} placeholder="What did you make?" aria-label="What did you make?"
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addMeal(); } }} style={field} />
-        <button type="button" onClick={addMeal} disabled={!mealName.trim()}
-          style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer', opacity: mealName.trim() ? 1 : 0.5 }}>Add</button>
-      </div>
-      {(meals || []).map((m) => (
-        <div key={m.id} data-testid={`meal-${m.id}`} style={{ padding: '10px 2px', borderBottom: '1px solid #2b2d3a' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span style={{ fontWeight: 'bold', fontSize: '0.92rem', overflowWrap: 'anywhere' }}>{m.name}</span>
-            <span style={small}>{madeOn(m)}</span>
-            <button type="button" style={x} title="Take this dish off the list for good" aria-label={`Forget ${m.name}`} onClick={() => meal('remove that', () => invoke('kitchen_meal_forget', { memoryId: m.id }))}>✕</button>
+      {fold('grocery', 'From the Grocery list', grocery === null ? '' : holding(fromGrocery.length, fromGrocery.filter((i) => i.state === 'needed').length))}
+      {open.grocery && (
+        <div style={body}>
+          {grocery === null && <div style={small}>Loading…</div>}
+          {grocery !== null && fromGrocery.length === 0 && <div style={small}>Nothing else bought in the last two weeks, and nothing else on the list.</div>}
+          <div style={grid}>
+            {fromGrocery.map((i) => row(i.id, i.name, i.state === 'needed', () => (i.state === 'needed' ? haveRow(i) : need(i.name)), () => dropRow(i)))}
           </div>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '6px 0' }}>
-            {VERDICTS.map(([v, label, color]) => (
-              <button key={v} type="button" aria-pressed={m.verdict === v} aria-label={`${m.name}: ${label}`} style={pill(m.verdict === v, color, false)}
-                onClick={() => setVerdict(m, m.verdict === v ? '' : v)}>{label}</button>
-            ))}
-          </div>
-          <input type="text" value={noteOf(m)} onChange={(e) => setNotes({ ...notes, [m.id]: e.target.value })} onBlur={() => saveNote(m)} placeholder="Change next time…" aria-label={`What to change next time you make ${m.name}`}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} style={{ ...field, width: '100%', boxSizing: 'border-box' }} />
         </div>
-      ))}
+      )}
 
       <button type="button" onClick={() => { onClose(); onAsk?.(ask); }}
         style={{ width: '100%', marginTop: '18px', padding: '14px', borderRadius: '10px', border: 'none', background: '#50fa7b', color: '#282a36', fontSize: '1rem', fontWeight: 'bold', cursor: 'pointer' }}>

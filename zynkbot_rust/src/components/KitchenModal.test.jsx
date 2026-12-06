@@ -31,7 +31,12 @@ const bridge = async (cmd, args) => {
   if (cmd === 'list_kits') return { kits: [{ ...baseKit, answers: store.answers }], future: [] };
   throw new Error('unexpected ' + cmd);
 };
-beforeEach(() => { mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; });
+// The lists start closed; most tests work inside them, so they start with every section open.
+const ALL_OPEN = JSON.stringify({ meals: true, cupboard: true, grocery: true });
+beforeEach(() => {
+  mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = [];
+  localStorage.setItem('zynkbot_kitchen_open', ALL_OPEN);
+});
 jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
 jest.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 jest.mock('./ControlsPage', () => ({ children, title, subtitle }) => {
@@ -185,4 +190,36 @@ test('an answered dish is not asked about again; its answer and note can be chan
   fireEvent.click(screen.getByLabelText('Forget Meatloaf'));
   await waitFor(() => expect(screen.queryByTestId('meal-2')).not.toBeInTheDocument());
   expect(store.meals).toHaveLength(1);
+});
+
+test('the lists start closed with what they hold in the heading; meals are first and open; an opened section is remembered', async () => {
+  localStorage.removeItem('zynkbot_kitchen_open');
+  store.answers = { cupboard: 'rice, flour' };
+  store.grocery = [{ id: 1, name: 'rice', state: 'needed', last_bought: null, bought_count: 0 }];
+  const view = render(<Host />);
+  expect(screen.getByLabelText('What did you make?')).toBeInTheDocument();
+  expect(screen.queryByText('flour')).not.toBeInTheDocument();
+  const heading = screen.getByRole('button', { name: /Cupboard/ });
+  expect(heading).toHaveAttribute('aria-expanded', 'false');
+  await waitFor(() => expect(heading).toHaveTextContent('2, 1 on the Grocery list'));
+  fireEvent.click(heading);
+  expect(screen.getByText('flour')).toBeInTheDocument();
+  view.unmount();
+  render(<Host />);
+  expect(screen.getByText('flour')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Meals you made/ }));
+  expect(screen.queryByLabelText('What did you make?')).not.toBeInTheDocument();
+});
+
+test('a note typed under a dish has a Save button, which says when it is saved', async () => {
+  store.meals = [{ id: 7, name: 'Brisket', made: localDay(), verdict: 'good', note: '', times: 1 }];
+  render(<Host />);
+  const dish = await screen.findByTestId('meal-7');
+  const save = within(dish).getByLabelText('Save the note for Brisket');
+  expect(save).toBeDisabled();
+  fireEvent.change(within(dish).getByLabelText('What to change next time you make Brisket'), { target: { value: 'trim more fat' } });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await waitFor(() => expect(store.meals[0].note).toBe('trim more fat'));
+  await waitFor(() => expect(within(screen.getByTestId('meal-7')).getByLabelText('Save the note for Brisket')).toHaveTextContent('Saved ✓'));
 });

@@ -616,6 +616,10 @@ Deletions are not propagated at all (no tombstones), which is #12.
 **Cause:** on the voice path the message carries the hands-free preface after the words, and `chat.rs` gave that whole text to `kits::add_missed_out_of`, `diet::intent_of`, `diet::missed_removals` and `kits::apply_actions`. The thing they were "out of" became "chicken [hands-free voice input ...", which is too long to be an item. Typed messages and the bench were not affected, which is why e8a5b45 measured 6 of 6.  
 **Fix:** those four read `query`, the person's words alone.
 
+### KI-123 — A note typed under a dish in the Kitchen had no way to save it, and the dishes were under every list (fixed on `v1` 2026-12-06; Matt's check pending)
+
+Matt, on his phone, the day "Meals you made" was built: he added a dish, typed a note under it, and "there was no way to save that"; the section was "at the very bottom after all these lists". The note was in fact kept when he left the box (the row on the desktop had it after a sync), but nothing on the page said so, and a phone's keyboard gives no reason to believe it. Fix: a **Save** button beside every dish's note that answers "Saved ✓"; "Meals you made" is the first section; every section folds, the lists closed to begin with, each heading giving how many things it holds and how many are on the Grocery list, the open ones remembered on the device (`KitchenModal.jsx`). Seen in the test copy. The lesson for the next window: a text box that saves on leaving it needs a visible button on a phone.
+
 ### KI-122 — A barcode Open Food Facts does not have was shown as "an error (404)" (fixed on `v1` 2026-12-06)
 **Fix:** `diet_online::get` reads 404 as nothing found; the card says the service does not have that barcode and shows the number.
 
