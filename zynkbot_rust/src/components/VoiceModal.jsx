@@ -202,7 +202,7 @@ export default function VoiceModal({
         closeLabel="Close"
         onClose={onClose}
         introKey="voice"
-        intro={<>Dictation types what you say into the message box. "Hey Zynk" asks a question hands-free: one question per wake, and it never listens on its own. Spoken replies read the answers aloud. <b>Try this:</b> turn on Hey Zynk and wait a few seconds for the microphone to turn green and shrink to a dot. Then say it, wait for the tone, and ask something short. If it does not answer and a "Was that you?" button appears, tap it: Zynkbot listens, and learns your voice from that try.</>}
+        intro={<>Dictation types what you say into the message box. "Hey Zynk" asks a question hands-free: one question per wake, and it never listens on its own. Spoken replies read the answers aloud. <b>Try this:</b> turn on Hey Zynk and wait a few seconds for the microphone to turn green and shrink to a dot. Then say it, wait for the tone, and ask something short. If it does not answer and a "Was that you?" card appears, tap Yes: Zynkbot listens, and learns your voice from that try. Tap No if it was not you.</>}
       >
 
         {/* Hey Zynk first: the switch people open this screen for was below the fold,
@@ -262,7 +262,7 @@ export default function VoiceModal({
                   <li>Speak your question or command.</li>
                   <li>Stop talking. After 1.5 seconds of silence you'll hear a second tone confirming your message was sent.</li>
                   <li>Say <span style={{ color: '#50fa7b', fontFamily: 'monospace' }}>"Hey Zynk"</span> again after each response to continue the conversation.</li>
-                  <li>If it does not answer and the screen is on, a <span style={{ color: '#50fa7b' }}>"Was that you?"</span> button appears for ten seconds. Tap it: Zynkbot listens, and that try is added to what it knows of your voice. This is how it gets better at hearing you, and the better it gets, the less the button appears.</li>
+                  <li>If it does not answer and the screen is on, a <span style={{ color: '#50fa7b' }}>"Was that you?"</span> card appears for ten seconds with a green Yes and a red No. Tap Yes if it was you: Zynkbot listens, and that try is added to what it knows of your voice. Tap No if it was not, and it learns that too. This is how it gets better at hearing you, and the better it gets, the less the card appears.</li>
                 </ol>
               </div>
 
@@ -311,7 +311,7 @@ export default function VoiceModal({
                               ? `The voice profile here was taught on another phone (${enroll.device}), and that phone's microphone sounds different, so "Hey Zynk" is ignored on this one. Tap Teach again, then say it twenty times.`
                               : 'The voice profile here is from before each phone kept its own, so it may have been taught on another microphone. "Hey Zynk" is ignored on this phone until you teach it. Tap Teach again, then say it twenty times, about two minutes.')
                         : done
-                          ? 'Done. A "Hey Zynk" that does not sound like you is ignored. When it misses you and the screen is on, a "Was that you?" button appears: tap it each time and it learns the ways of saying it that it missed. The better it knows you, the less often the button appears.'
+                          ? 'Done. A "Hey Zynk" that does not sound like you is ignored. When it misses you and the screen is on, a "Was that you?" card appears: tap Yes each time it was you and it learns the ways of saying it that it missed; tap No when it was not. The better it knows you, the less often the card appears.'
                           : needsAnother
                             ? 'Those twenty were not clear enough to tell you from other sounds, so "Hey Zynk" stays off. Tap Teach again and say it somewhere quieter, slower, and in more ways.'
                             : 'Until you do, "Hey Zynk" is ignored. Say it twenty times so it learns to tell you from the TV. Take your time; the count is kept. Each phone learns your voice through its own microphone, so teach each one once.'}
@@ -357,10 +357,11 @@ export default function VoiceModal({
                     </p>
                     <p style={{ margin: '0 0 10px 0' }}>
                       The twenty are a start. Afterwards, when "Hey Zynk" does not answer you and the screen
-                      is on, a "Was that you?" button appears in the middle of the screen for ten seconds.
-                      Tap it and Zynkbot listens, and adds that try to what it knows of your voice. Those
-                      taps are what make it better. Expect the button often in the first days and less and
-                      less after that: once it knows you, it has no reason to ask.
+                      is on, a "Was that you?" card appears in the middle of the screen for ten seconds, with
+                      a green Yes and a red No. Tap Yes and Zynkbot listens, and adds that try to what it
+                      knows of your voice. Tap No if it was the television or someone else, and it learns
+                      that as well. Those taps are what make it better. Expect the card often in the first
+                      days and less and less after that: once it knows you, it has no reason to ask.
                     </p>
                     {teachInfo === 'again' && (
                       <p style={{ margin: '0 0 10px 0', color: '#ffb86c' }}>Starting over clears the voice clips already on this phone.</p>

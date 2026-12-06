@@ -99,27 +99,44 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         root.addView(z, lp)
         zView = z
 
-        // "Was that you?": one large button in the middle of the screen, easy to hit in
-        // the ten seconds it is there (Matt, 2026-12-06).
+        // "Was that you?": a card in the middle of the screen with a green Yes and a red No,
+        // easy to hit in the ten seconds it is there (Matt, 2026-12-06; the first cut had
+        // one button and no way to say no, so a false one sat there for its ten seconds).
+        fun answer(label: String, colour: Int, onTap: () -> Unit) = TextView(context).apply {
+            text = label
+            setTextColor(0xFF282A36.toInt()); textSize = 24f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { setColor(colour); cornerRadius = 18 * density }
+            isClickable = true
+            contentDescription = label
+            setOnClickListener { onTap() }
+        }
         val confirm = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply { setColor(0xFF50FA7B.toInt()); cornerRadius = 28 * density }
+            background = GradientDrawable().apply { setColor(0xFF282A36.toInt()); cornerRadius = 28 * density; setStroke((2 * density).toInt(), 0xFF50FA7B.toInt()) }
             elevation = 12 * density
-            isClickable = true
-            contentDescription = "Was that you? Tap if you said Hey Zynk"
-            setOnClickListener { confirmYes() }
+            val pad = (16 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            isClickable = true   // a touch between the buttons does nothing and does not fall through
             visibility = View.GONE
             addView(TextView(context).apply {
                 text = "Was that you?"
-                setTextColor(0xFF282A36.toInt()); textSize = 26f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+                setTextColor(0xFFF8F8F2.toInt()); textSize = 24f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
             })
             addView(TextView(context).apply {
-                text = "Tap if you said \"Hey Zynk\""
-                setTextColor(0xFF282A36.toInt()); textSize = 15f; gravity = Gravity.CENTER
+                text = "Did you say \"Hey Zynk\"?"
+                setTextColor(0xFF9AA5C4.toInt()); textSize = 14f; gravity = Gravity.CENTER
             })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                val gap = (6 * density).toInt()
+                addView(answer("Yes", 0xFF50FA7B.toInt()) { confirmYes() },
+                    LinearLayout.LayoutParams(0, (72 * density).toInt(), 1f).apply { setMargins(0, 0, gap, 0) })
+                addView(answer("No", 0xFFFF5555.toInt()) { confirmNo() },
+                    LinearLayout.LayoutParams(0, (72 * density).toInt(), 1f).apply { setMargins(gap, 0, 0, 0) })
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (14 * density).toInt() })
         }
-        root.addView(confirm, FrameLayout.LayoutParams((290 * density).toInt(), (140 * density).toInt(), Gravity.CENTER))
+        root.addView(confirm, FrameLayout.LayoutParams((310 * density).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         confirmView = confirm
         return root
     }
@@ -289,6 +306,16 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         confirming = false
         main.removeCallbacks(confirmTimeout)
         confirmView?.visibility = View.GONE
+    }
+
+    /** No: it was not the owner (the television, someone else, a word that sounded like it).
+     *  The clip becomes a negative, which is the best teaching there is, and the card goes. */
+    private fun confirmNo() {
+        if (!confirming) return
+        endConfirm()
+        Log.i(TAG, "\"Was that you?\" answered no")
+        WakeWordService.confirmDenied()
+        hide()
     }
 
     /** The tap: the wake was the owner's. The service keeps the clip as theirs and starts

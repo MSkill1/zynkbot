@@ -151,6 +151,9 @@ class WakeWordService : Service() {
          *  should have started starts now. False when there is nothing to confirm. */
         @JvmStatic fun confirmRejected(): Boolean = instance?.confirmRejectedWake() ?: false
 
+        /** The owner tapped No on "Was that you?": the clip is not theirs, whatever it scored. */
+        @JvmStatic fun confirmDenied() { instance?.confirmDeniedWake() }
+
         /** "Was that you?" went unanswered for its ten seconds. */
         @JvmStatic fun confirmIgnored() { instance?.confirmIgnoredWake() }
 
@@ -525,6 +528,13 @@ class WakeWordService : Service() {
         val stem = lastRejectedStem ?: return
         lastRejectedStem = null
         labelFalse(stem, "\"Was that you?\" went unanswered")
+    }
+
+    private fun confirmDeniedWake() {
+        lastRejectedSure = false
+        val stem = lastRejectedStem ?: return
+        lastRejectedStem = null
+        labelFalse(stem, "the owner tapped No")
     }
 
     private fun labelFalse(stem: String, why: String) {
