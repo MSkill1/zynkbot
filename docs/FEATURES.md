@@ -404,6 +404,12 @@ See [NETWORKING_FEATURES.md](NETWORKING_FEATURES.md) for detailed documentation:
 
 ---
 
+### 🗣️ Hey Zynk: a wake word that learns your voice (Android)
+
+"Hey Zynk" asks a question hands-free, one question per wake. Two checks run on the phone, with no audio leaving it: a wake-word model decides whether the words were said, and a personal voice profile decides whether it was you, so a television or another person does not set it off. The profile is taught on the Voice page: say "Hey Zynk" twenty times, a score shows from the tenth, and if the twenty are not enough it keeps them and asks for ten more. Each phone is taught once, through its own microphone.
+
+It gets better with use, and mostly through one button (2026-12-06). When the phone hears the words but does not take the voice for yours, and the screen is on, a large **"Was that you?"** button appears in the middle of the screen for ten seconds, silently. A tap starts listening at once and keeps that recording as yours, so the profile learns the very try it missed; it is rebuilt after every five new recordings. Everyday use adds only wakes the profile already recognised with confidence, so the taps are what widen it. A profile built from fewer than forty recordings never files a rejected wake as "not you" by its score alone. The full account is in the [Android guide](ANDROID_USER_GUIDE.md), sections 3 and 5.
+
 ### ⏱️ Timer, alarm and stopwatch
 
 Zynkbot's own, on Android since 2026-10-25: "set a timer for ten minutes", "set an alarm for 7 30 AM", "start stopwatch", typed or hands-free after "Hey Zynk". A timer rings with the screen off or the app closed, says what it is, and rings for 30 seconds unless stopped (tap the Stop button, or Stop on the notification; "Hey Zynk" cannot be heard over the ring). Several at once; each shows as a chip above the message box and a notification, both with Cancel. "Check timer", "cancel timer" (or "cancel the ten minute timer"), "check alarms", "cancel the 7 30 alarm", "stop stopwatch", "reset stopwatch", "check stopwatch". Needs Android's "Alarms & reminders" switch for Zynkbot, offered on the Voice page; without it the phone's clock app takes the command. On the desktop, timers run inside the app and ring only while it is open; alarms are phone-only. Details: `docs/ANDROID_USER_GUIDE.md` section 4, `docs/architecture_and_development/ANDROID_ARCHITECTURE.md` section 6a.
