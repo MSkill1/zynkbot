@@ -85,6 +85,13 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.29.0")
     // The WebSocket for live OpenAI dictation (OpenAiRealtime.kt, 2026-10-28).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // The Diet snap-in's barcode scanner (ScanActivity.kt, BarcodeReader.kt, 2026-12-06): the
+    // camera through CameraX and the decoding by ZXing, both inside the app. Not Google's code
+    // scanner, which runs in Play services and is missing on a phone without them.
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

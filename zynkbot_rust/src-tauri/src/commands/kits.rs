@@ -221,6 +221,16 @@ pub async fn diet_online_search(text: String) -> Result<Vec<crate::diet_online::
     }
 }
 
+/// Log a product found by scanning its barcode, for the day and meal the window shows.
+#[tauri::command]
+pub async fn diet_log_product(app: tauri::AppHandle, user_id: String, product: crate::diet_online::Product, amount: Option<String>, meal: Option<String>, day: Option<String>) -> Result<crate::diet::Entry, String> {
+    let pool = pool().await?;
+    let r = crate::diet::log_product(&pool, &user_id, &product, amount.as_deref().unwrap_or(""), meal.as_deref().unwrap_or(""), day.as_deref().unwrap_or("")).await;
+    pool.close().await;
+    if r.is_ok() { let _ = tauri::Emitter::emit(&app, "kit-items-changed", ()); }
+    r
+}
+
 /// Give an entry the numbers of the product the person picked from a lookup.
 #[tauri::command]
 pub async fn diet_online_apply(memory_id: i32, product: crate::diet_online::Product) -> Result<crate::diet::Entry, String> {

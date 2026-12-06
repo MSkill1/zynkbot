@@ -752,6 +752,25 @@ pub async fn remember_product(pool: &SqlitePool, user_id: &str, food: &str, p: &
     crate::kits::write_tags(pool, id, &tags).await
 }
 
+/// Log a product found by its barcode: the entry is named as the package is, counted for
+/// the amount in servings (or a weight), and the product is kept for that name.
+pub async fn log_product(pool: &SqlitePool, user_id: &str, p: &crate::diet_online::Product, amount: &str, meal: &str, day: &str) -> Result<Entry, String> {
+    let label = p.label();
+    let name = label.trim_start_matches(crate::diet_online::SOURCE).trim_start_matches(':').trim().to_string();
+    if toks(&name).is_empty() { return Err("the product has no name".into()); }
+    use chrono::Timelike;
+    let now = chrono::Local::now().naive_local();
+    let mut e = Entry { id: 0, food: name.clone(), amount: amount.trim().to_string(), meal: resolve_meal(meal, now.hour()).to_string(),
+        day: resolve_day(day, now.date()).format("%Y-%m-%d").to_string(), grams: 0.0, numbers: Numbers::zero(), matched: String::new(), fdc_id: None, source: "none".into() };
+    crate::diet_online::put_on(&mut e, p);
+    let id = crate::memory::insert_memory(pool, Some(&e.food), &entry_text(&e), Some("kit"), None, None, None, None,
+        Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
+    crate::kits::write_tags(pool, id, &entry_tags(&e)).await?;
+    e.id = id;
+    remember_product(pool, user_id, &name, p).await?;
+    Ok(e)
+}
+
 /// Whether the person ticked "Look up packaged foods online" in the snap-in.
 pub fn online_allowed(answers: &serde_json::Map<String, serde_json::Value>) -> bool {
     matches!(answers.get("online").and_then(|v| v.as_str()).map(|s| s.trim().to_lowercase()).as_deref(), Some("yes" | "on" | "true" | "1"))
@@ -1320,9 +1339,13 @@ mod tests {
         assert_eq!((half.grams, half.numbers.kcal, half.source.as_str()), (123.5, 135.0, "online"));
         let note = logged_note(&[two.clone()], &total(&[two]), &goals_from(&serde_json::Map::new()), &day).unwrap();
         assert!(note.contains("\"Hormel chili\" was looked up online and counted as Hormel Chili with Beans. If that is not what you ate, pick another in the food log."), "{}", note);
+        // A product scanned by its barcode is logged under the package's own name.
+        let scanned = log_product(&pool, "u", &p, "2", "", "today").await.unwrap();
+        assert_eq!((scanned.food.as_str(), scanned.grams, scanned.numbers.kcal, scanned.source.as_str()), ("Hormel Chili with Beans", 494.0, 540.0, "online"));
+        assert_eq!(entries(&pool, "u", &day, &day).await.len(), 4);
         // Numbers typed by hand take the product's place; forgetting goes back to the table.
         update(&pool, e.id, Change { kcal: Some(300.0), ..Default::default() }).await.unwrap();
-        assert!(own_foods(&pool, "u").await.iter().all(|o| o.label.is_empty()));
+        assert!(own_foods(&pool, "u").await.iter().filter(|o| o.key == food_key("hormel chili")).all(|o| o.label.is_empty()));
         assert!(forget_own(&pool, "u", "hormel chili").await.unwrap());
         let mut on = serde_json::Map::new(); on.insert("online".into(), "yes".into());
         assert!(online_allowed(&on) && goals_from(&on).online && !goals_from(&serde_json::Map::new()).online);

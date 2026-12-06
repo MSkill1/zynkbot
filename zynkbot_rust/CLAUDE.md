@@ -5,11 +5,11 @@
 `src-tauri/gen/android/` is committed to git and contains hand-edited files (full table in
 `docs/architecture_and_development/ANDROID_ARCHITECTURE.md`, section 2):
 
-- `app/src/main/java/ai/containai/zynkbot/*.kt` — 16 hand-written Kotlin files: `MainActivity.kt`
+- `app/src/main/java/ai/containai/zynkbot/*.kt` — 18 hand-written Kotlin files: `MainActivity.kt`
   (activity, permission queue, model unpacking, JavaScript bridges), `WakeWordService.kt`,
   `ZynkAssistantService.kt`, `ZynkAssistantSessionService.kt`, `ZynkAssistantSession.kt`,
   `ZynkRecognitionService.kt`, `NativeVoiceAnswerer.kt`, `OpenAiDictation.kt`, `VoiceCommands.kt`,
-  `WakeVerifier.kt`, `WakeVerifierTrainer.kt`, `ZynkCore.kt`, `EnvFile.kt`, `SyncForegroundService.kt`
+  `WakeVerifier.kt`, `WakeVerifierTrainer.kt`, `ScanActivity.kt` and `BarcodeReader.kt` (the Diet snap-in's barcode scanner), `ZynkCore.kt`, `EnvFile.kt`, `SyncForegroundService.kt`
   (the `generated/` subfolder is Tauri's and gitignored)
 - `app/src/main/AndroidManifest.xml` — permissions (legacy READ/WRITE_EXTERNAL_STORAGE with
   maxSdkVersion only; MANAGE_EXTERNAL_STORAGE and READ_MEDIA_IMAGES were removed 2026-09-07 for
@@ -17,7 +17,7 @@
   is back since 2026-12-03 for the timer's Stop page over the lock screen, `TimerStopActivity`, which
   is the "alarm" use Play's declaration form accepts; Matt decided to keep it),
   services, the assistant-role declarations
-- `app/build.gradle.kts` — dependencies (vosk-android, onnxruntime), SDK levels (minSdk 26,
+- `app/build.gradle.kts` — dependencies (vosk-android, onnxruntime, CameraX and ZXing core for the barcode scanner), SDK levels (minSdk 26,
   target/compile 36), release signing from `keystore.properties`
 - `app/src/main/res/xml/voice_interaction_service.xml`, `res/raw/wake_chime*.wav`,
   `app/src/main/assets/vosk-model/` and `assets/wake-word-models/`

@@ -43,6 +43,9 @@ const ROWS = [
  *   until ticked. On, a food the table has no sure answer for is looked up at Open Food
  *   Facts when it is logged, and an entry has "Look up online" (a name or a barcode's
  *   digits). A product picked is kept for that food, so the next log asks nobody.
+ * - On the phone, with the lookup on, "Scan a barcode" opens the app's own scanner
+ *   (ScanActivity.kt through window.AndroidBarcode; the picture is read inside the app).
+ *   The number goes to the same lookup, the product is shown, and Add logs it by servings.
  * - Without the Kitchen kit one line recommends it; nothing here needs it.
  *
  * Props: kit (from list_kits), userId, kitchenOn, onClose, onChanged, notify.
@@ -55,6 +58,8 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const [open, setOpen] = useState(null);          // id of the entry being changed
   const [edit, setEdit] = useState({});
   const [alts, setAlts] = useState(null);
+  const [scanned, setScanned] = useState(null);    // a barcode just scanned: { code, busy } then { product, amount } or { error }
+  const canScan = typeof window !== 'undefined' && !!window.AndroidBarcode;
   const [look, setLook] = useState(null);          // the online lookup of the open entry: { text, busy, found, error }
   const [goalsOpen, setGoalsOpen] = useState(false);
   const [answers, setAnswers] = useState(kit.answers || {});
@@ -80,6 +85,20 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     setText('');
     try { await invoke('diet_log', { userId, text: t, meal: meal || null, day }); await load(); }
     catch (e) { notify?.(`Could not log ${t}: ${e}`); setText(t); }
+  };
+  const scan = async () => {
+    const code = await new Promise((resolve) => { window.__scanResolve = resolve; try { window.AndroidBarcode.scan(); } catch (_) { resolve(null); } });
+    if (!code) return;                                // cancelled, or the camera was refused
+    setScanned({ code, busy: true });
+    try {
+      const found = await invoke('diet_online_search', { text: code });
+      setScanned(found.length ? { code, product: found[0], amount: '1' }
+        : { code, error: `Open Food Facts does not have the barcode ${code}. Type the food's name in the box above instead.` });
+    } catch (err) { setScanned({ code, error: String(err) }); }
+  };
+  const addScanned = async () => {
+    try { await invoke('diet_log_product', { userId, product: scanned.product, amount: scanned.amount || '1', meal: meal || null, day }); setScanned(null); await load(); }
+    catch (err) { notify?.(`Could not log ${scanned.product.name}: ${err}`); }
   };
   const openEntry = (e) => {
     if (open === e.id) { setOpen(null); return; }
@@ -283,6 +302,33 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         <button type="button" onClick={add} disabled={!text.trim()} style={{ ...btn, opacity: text.trim() ? 1 : 0.5 }}>Add</button>
       </div>
 
+      {goals.online && canScan && !scanned && (
+        <div style={{ marginTop: '8px' }}><button type="button" style={{ ...linkBtn, fontSize: '0.9rem' }} onClick={scan}>📷 Scan a barcode</button></div>
+      )}
+      {scanned && (
+        <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '8px' }}>
+          {scanned.busy && <div style={small}>Looking up {scanned.code}…</div>}
+          {scanned.error && <div style={{ ...small, color: '#ffb86c' }}>{scanned.error} <button type="button" style={linkBtn} onClick={() => setScanned(null)}>Close</button></div>}
+          {scanned.product && (() => {
+            const p = scanned.product;
+            const serving = p.serving_g > 0 ? p.serving_g : 100;
+            return (
+              <>
+                <div style={{ fontSize: '0.95rem' }}>{p.name}{p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? ` · ${p.brand}` : ''}</div>
+                <div style={small}>One serving{p.serving ? `, ${p.serving}` : ' of 100 g'}: {whole(p.per100.kcal * serving / 100)} kcal, {one(p.per100.carbs * serving / 100)} g carbs. Compare with the label.</div>
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-end', marginTop: '8px' }}>
+                  <label style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>Servings, or a weight
+                    <input type="text" aria-label="How much of the scanned food" value={scanned.amount} onChange={(ev) => setScanned({ ...scanned, amount: ev.target.value })} style={{ ...field, width: '120px' }} placeholder="1, half, 6 oz" />
+                  </label>
+                  <button type="button" style={btn} onClick={addScanned}>Add to the log</button>
+                  <button type="button" style={linkBtn} onClick={() => setScanned(null)}>Cancel</button>
+                </div>
+              </>
+            );
+          })()}
+        </div>
+      )}
+
       {view && entries.length === 0 && <div style={{ ...small, marginTop: '12px' }}>Nothing logged for {['Today', 'Yesterday'].includes(dayName(day)) ? dayName(day).toLowerCase() : dayName(day)}.</div>}
       {/* Matt, 2026-12-06: nothing said an entry could be tapped; he found it in a report. */}
       {entries.length > 0 && <div style={{ ...small, textAlign: 'right', margin: '10px 0 -12px', color: '#8a93b8' }}>Tap an entry to change or remove it</div>}
@@ -351,7 +397,8 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         at Open Food Facts, a free public database kept by a non-profit. A lookup sends the food's name or its barcode number and, as every
         internet request does, your internet address. It sends nothing else: no account, no name, nothing else from your log. Nothing is sent
         at any other time. If you would rather they not see your internet address, turn on a VPN first. Volunteers type those numbers in and
-        some are wrong, so compare a looked-up food with the label on its package.
+        some are wrong, so compare a looked-up food with the label on its package. On a phone, turning this on also adds "Scan a barcode"
+        under the box at the top: the camera's picture is read inside Zynkbot and only the number under the barcode is looked up.
       </div>
       {goals.online && <div style={{ ...small, marginTop: '4px' }}>Packaged food numbers come from Open Food Facts, under the Open Database License.</div>}
 

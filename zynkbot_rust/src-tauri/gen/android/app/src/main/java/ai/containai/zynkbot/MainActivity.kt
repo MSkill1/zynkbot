@@ -86,6 +86,20 @@ class MainActivity : TauriActivity() {
     private var webViewRef: WeakReference<WebView>? = null
     private var cameraOutputPath: String? = null
 
+    // The Diet snap-in's barcode scanner: ScanActivity hands back the digits, or nothing when
+    // the person cancels; the page gets them through window.__scanResolve.
+    private fun answerScan(code: String?) {
+        val wv = webViewRef?.get() ?: return
+        val arg = if (code != null && code.isNotEmpty() && code.all { it.isDigit() }) "'$code'" else "null"
+        wv.post { wv.evaluateJavascript("window.__scanResolve&&window.__scanResolve($arg);window.__scanResolve=null;", null) }
+    }
+    private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        answerScan(if (result.resultCode == RESULT_OK) result.data?.getStringExtra(ScanActivity.EXTRA_CODE) else null)
+    }
+    private val requestScanPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scanLauncher.launch(Intent(this, ScanActivity::class.java)) else answerScan(null)
+    }
+
     private val requestCameraPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -1061,6 +1075,19 @@ class MainActivity : TauriActivity() {
         }
     }
 
+    inner class AndroidBarcodeBridge {
+        @JavascriptInterface
+        fun scan() {
+            runOnUiThread {
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    requestScanPermission.launch(Manifest.permission.CAMERA)
+                } else {
+                    scanLauncher.launch(Intent(this@MainActivity, ScanActivity::class.java))
+                }
+            }
+        }
+    }
+
     inner class AndroidCameraBridge {
         @JavascriptInterface
         fun takePicture() {
@@ -1261,6 +1288,7 @@ class MainActivity : TauriActivity() {
         webView.addJavascriptInterface(FolderPickerBridge(), "AndroidFolderPicker")
         webView.addJavascriptInterface(ZynkbotPathsBridge(), "AndroidPaths")
         webView.addJavascriptInterface(AndroidCameraBridge(), "AndroidCamera")
+        webView.addJavascriptInterface(AndroidBarcodeBridge(), "AndroidBarcode")
         webView.addJavascriptInterface(VoskBridge(), "VoskBridge")
         webView.addJavascriptInterface(WakeWordBridge(), "WakeWordBridge")
         webView.addJavascriptInterface(VoiceCommandBridge(), "VoiceCommandBridge")

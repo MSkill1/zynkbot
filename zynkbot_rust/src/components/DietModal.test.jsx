@@ -26,6 +26,7 @@ const bridge = async (cmd, args) => {
   if (cmd === 'diet_update') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, amount: args.change.amount ?? e.amount, source: args.change.kcal != null ? 'stated' : 'table', numbers: args.change.kcal != null ? numbers(args.change.kcal, args.change.carbs, args.change.protein, args.change.fat) : e.numbers } : e)); return null; }
   if (cmd === 'diet_forget_own') return true;
   if (cmd === 'diet_online_search') return args.text === 'nothing' ? [] : [{ code: '0037600223188', name: 'Hormel Chili with Beans', brand: 'Hormel', serving: '1 serving (247 g)', serving_g: 247, per100: numbers(109.3, 12.6, 6.1, 4, 2.8) }];
+  if (cmd === 'diet_log_product') { store.entries.push({ id: 90, food: args.product.name, amount: args.amount, meal: 'lunch', day: args.day, grams: 494, numbers: numbers(540, 62, 30, 20, 14), matched: `Open Food Facts: ${args.product.name}`, source: 'online', fdc_id: null }); return null; }
   if (cmd === 'diet_online_apply') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, source: 'online', matched: `Open Food Facts: ${args.product.name}`, grams: 247, numbers: numbers(270, 31, 15, 10, 7) } : e)); return null; }
   if (cmd === 'diet_delete') { store.entries = store.entries.filter((e) => e.id !== args.memoryId); return null; }
   if (cmd === 'diet_alternatives') return [[1, 'Mushrooms, white, raw'], [2, 'Mushrooms, morel, raw']];
@@ -194,4 +195,35 @@ test('online lookup is off until ticked, says what it sends, and a product picke
   expect(await screen.findByText('Looked up online as Hormel Chili with Beans, 247 g. If that is not what you ate, tap to pick another.')).toBeInTheDocument();
   fireEvent.click(screen.getByText('hormel chili'));
   expect(screen.getByText('Forget it for this food')).toBeInTheDocument();
+});
+
+test('on the phone a scanned barcode is looked up, shown, and added by servings', async () => {
+  store.answers = { online: 'yes' };
+  window.AndroidBarcode = { scan: () => window.__scanResolve('0037600223188') };
+  try {
+    render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Scan a barcode/ }));
+    await screen.findByText('Hormel Chili with Beans');
+    expect(mockInvoke).toHaveBeenCalledWith('diet_online_search', { text: '0037600223188' });
+    expect(screen.getByText(/One serving, 1 serving \(247 g\): 270 kcal, 31\.1 g carbs\. Compare with the label\./)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('How much of the scanned food'), { target: { value: '2' } });
+    fireEvent.click(screen.getByText('Add to the log'));
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_log_product', expect.objectContaining({ userId: 'u', amount: '2', product: expect.objectContaining({ code: '0037600223188' }) })));
+    await screen.findByText('2 Hormel Chili with Beans');
+  } finally { delete window.AndroidBarcode; }
+});
+
+test('no scan button on a computer, or with the lookup off', async () => {
+  store.answers = { online: 'yes' };
+  const { unmount } = render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn onClose={() => {}} />);
+  await screen.findByText(/Packaged food numbers come from Open Food Facts/);
+  expect(screen.queryByRole('button', { name: /Scan a barcode/ })).not.toBeInTheDocument();
+  unmount();
+  store.answers = {};
+  window.AndroidBarcode = { scan: () => {} };
+  try {
+    render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+    await screen.findByText(/Off, the food log sends nothing off this device/);
+    expect(screen.queryByRole('button', { name: /Scan a barcode/ })).not.toBeInTheDocument();
+  } finally { delete window.AndroidBarcode; }
 });

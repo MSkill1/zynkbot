@@ -2164,7 +2164,7 @@ pub fn run() {
             commands::kits::kit_forget_item,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,
-            commands::kits::diet_forget_own, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_alternatives,
+            commands::kits::diet_forget_own, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives,
             commands::kits::forget_kit,
             commands::checkin::set_checkin_enabled,
             commands::zynklink::get_linked_devices,
