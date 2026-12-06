@@ -67,7 +67,7 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
     /** A real turn (listening, answering) was started in this showing of the session. */
     private var turnStarted = false
     private val confirmTimeout = Runnable {
-        if (confirming) { Log.i(TAG, "\"Was that you?\" not answered; hiding"); hide() }
+        if (confirming) { Log.i(TAG, "\"Was that you?\" not answered; hiding"); WakeWordService.confirmIgnored(); hide() }
     }
 
     private var screenLock: PowerManager.WakeLock? = null

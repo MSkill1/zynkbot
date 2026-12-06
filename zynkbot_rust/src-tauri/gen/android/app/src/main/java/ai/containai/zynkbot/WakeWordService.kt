@@ -120,7 +120,12 @@ class WakeWordService : Service() {
         const val REJECTED_ASK_WINDOW_MS = 10_000L
         /** "Was that you?" is asked at most this often, so a television that keeps landing
          *  in the unsure band cannot put the button up over and over. */
-        const val CONFIRM_MIN_GAP_MS = 15_000L
+        const val CONFIRM_MIN_GAP_MS = 3_000L
+        /** A profile built from fewer of the owner's clips than this is not trusted to call a
+         *  detection "surely not the owner": the Pixel's, from 20 clips, scored Matt himself
+         *  0.13 and 0.06 (2026-12-06), which filed his own voice as a negative and showed no
+         *  "Was that you?". Below this, a rejection is never labelled false by the score alone. */
+        const val AUTO_FALSE_MIN_REAL_CLIPS = 40
         /** Strict mode (back-off after misses) is switched off as of 2026-09-20. It was not a
          *  TV detector: three ordinary misses in five minutes (a dismissed session, a
          *  one-word transcript, a video playing nearby) locked the owner out for ten
@@ -145,6 +150,9 @@ class WakeWordService : Service() {
         /** The owner tapped "Was that you?": the rejected wake is theirs, and the turn it
          *  should have started starts now. False when there is nothing to confirm. */
         @JvmStatic fun confirmRejected(): Boolean = instance?.confirmRejectedWake() ?: false
+
+        /** "Was that you?" went unanswered for its ten seconds. */
+        @JvmStatic fun confirmIgnored() { instance?.confirmIgnoredWake() }
 
         // ── voice enrollment (2026-10-22) ───────────────────────────────────────
         // The Voice page's "Teach Zynkbot your voice" card: the owner taps Start and says the
@@ -437,6 +445,9 @@ class WakeWordService : Service() {
      *  labels it real. */
     @Volatile private var lastRejectedStem: String? = null
     @Volatile private var lastRejectedAt = 0L
+    /** The newest rejected clip is one a mature profile was sure about, held back from the
+     *  "false" label only because the owner is being asked; unanswered, it gets the label. */
+    @Volatile private var lastRejectedSure = false
 
     /** Records how the newest trigger ended, next to its clip: `.real` or `.false`.
      *  Labelled clips are the training set for the personal verifier (no upload;
@@ -467,6 +478,7 @@ class WakeWordService : Service() {
      *  and in a room with the TV on a question typed within ten seconds of one of its triggers
      *  is a coincidence, not evidence (the OnePlus took 122 TV triggers in one morning). */
     private fun labelRejectedIfJustAsked() {
+        if (lastRejectedSure) return   // the sure band is claimed by the button, not by a coincidence
         val stem = lastRejectedStem ?: return
         val age = System.currentTimeMillis() - lastRejectedAt
         lastRejectedStem = null
@@ -483,24 +495,52 @@ class WakeWordService : Service() {
 
     @Volatile private var lastConfirmAskedAt = 0L
 
-    /** A wake the profile rejected without being sure, with the screen on: ask. The owner
+    /** A wake the profile rejected, with the screen on and the phone not playing: ask. The owner
      *  is most likely holding the phone and about to say it again; one tap teaches the
      *  profile the very case it failed on, where repeating only taught it the try it
      *  already knew (Matt, 2026-12-06: the Pixel took three tries, its profile at 20 clips).
-     *  Silent, screen-on only, never for a sure rejection, never during a turn. */
-    private fun askWasThatYou() {
-        val now = System.currentTimeMillis()
-        if (now - lastConfirmAskedAt < CONFIRM_MIN_GAP_MS) return
-        if (ZynkAssistantService.sessionActive) return
-        if (!getSystemService(PowerManager::class.java).isInteractive) return
-        val assistant = ZynkAssistantService.instance ?: return
-        lastConfirmAskedAt = now
-        if (assistant.triggerConfirm()) WakeLog.i(TAG, "Asked \"Was that you?\" about the rejected wake")
+     *  Silent, screen-on only, never during a turn. Every rejection asks, the sure ones too
+     *  (the first cut left those out, and the Pixel's weak profile was "sure" about Matt
+     *  himself twice in a minute); a sure one left unanswered is labelled false. */
+    private fun canAskWasThatYou(): Boolean =
+        System.currentTimeMillis() - lastConfirmAskedAt >= CONFIRM_MIN_GAP_MS &&
+            !ZynkAssistantService.sessionActive &&
+            ZynkAssistantService.instance != null &&
+            getSystemService(PowerManager::class.java).isInteractive
+
+    /** Put the button up. False when the system would not show it. */
+    private fun askWasThatYou(): Boolean {
+        val assistant = ZynkAssistantService.instance ?: return false
+        lastConfirmAskedAt = System.currentTimeMillis()
+        if (!assistant.triggerConfirm()) return false
+        WakeLog.i(TAG, "Asked \"Was that you?\" about the rejected wake")
+        return true
+    }
+
+    /** The button was up for its ten seconds and nobody tapped it. A clip a mature profile
+     *  was sure about is then what it would have been without the question: not the owner. */
+    private fun confirmIgnoredWake() {
+        if (!lastRejectedSure) return
+        lastRejectedSure = false
+        val stem = lastRejectedStem ?: return
+        lastRejectedStem = null
+        labelFalse(stem, "\"Was that you?\" went unanswered")
+    }
+
+    private fun labelFalse(stem: String, why: String) {
+        try {
+            val dir = File(filesDir, "zynkbot/wake_triggers")
+            if (File(dir, "$stem.real").exists()) return
+            File(dir, "$stem.false").writeText("false\n")
+            WakeLog.i(TAG, "Rejected wake labelled false: $why ($stem)")
+            trainVerifierInBackground(delayMs = 5_000)   // retrains only once enough new negatives have arrived
+        } catch (e: Exception) { WakeLog.w(TAG, "Could not label the rejected clip: ${e.message}") }
     }
 
     private fun confirmRejectedWake(): Boolean {
         val stem = lastRejectedStem ?: return false
         lastRejectedStem = null
+        lastRejectedSure = false
         try {
             val dir = File(filesDir, "zynkbot/wake_triggers")
             if (File(dir, "$stem.feat").exists()) {   // the features are what the trainer uses
@@ -1127,9 +1167,15 @@ class WakeWordService : Service() {
                         level, voice, vScore, if (strict) " (strict mode)" else "", if (playing) " (playback active)" else ""))
                     if (wouldReject) {
                         WakeLog.i(TAG, "Detection ignored: verifier says not the owner (%.3f <= %.2f)".format(vScore, v!!.threshold))
-                        val surelyNot = vScore < AUTO_FALSE_MAX_SCORE
-                        saveTriggerClip(score, pooled, label = if (surelyNot) false else null, rejected = !surelyNot)
-                        if (surelyNot) trainVerifierInBackground(delayMs = 5_000)   // retrains only once enough new negatives have arrived
+                        // "Surely not the owner" is the score's word only for a profile that has
+                        // heard enough of the owner to say so; and with the screen on and the
+                        // phone silent, whoever holds it is asked instead of guessed at.
+                        val surelyNot = vScore < AUTO_FALSE_MAX_SCORE &&
+                            WakeVerifierTrainer.trainedOnRealClips(this) >= AUTO_FALSE_MIN_REAL_CLIPS
+                        val ask = !playing && canAskWasThatYou()
+                        val autoFalse = surelyNot && !ask
+                        saveTriggerClip(score, pooled, label = if (autoFalse) false else null, rejected = !autoFalse, ask = ask, sure = surelyNot)
+                        if (autoFalse) trainVerifierInBackground(delayMs = 5_000)   // retrains only once enough new negatives have arrived
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2
                         embBuffer.clear()
@@ -1284,7 +1330,8 @@ class WakeWordService : Service() {
      *  on-phone trainer. `label`: when the service already knows the outcome (a gate
      *  rejected it) the label is written here, in the same thread as the clip, so the
      *  later "how did the turn end" report cannot race it. */
-    private fun saveTriggerClip(score: Float, pooled: FloatArray? = null, label: Boolean? = null, rejected: Boolean = false) {
+    private fun saveTriggerClip(score: Float, pooled: FloatArray? = null, label: Boolean? = null, rejected: Boolean = false,
+                                ask: Boolean = false, sure: Boolean = false) {
         val snapshot = recentChunks.toList()
         val scoreSnap = recentScores.toList()
         if (snapshot.isEmpty()) return
@@ -1295,9 +1342,11 @@ class WakeWordService : Service() {
                 val file = File(dir, "$stamp-${"%.3f".format(Locale.US, score)}.wav")
                 val stem = file.name.removeSuffix(".wav")
                 if (label == null) lastClipStem = stem   // a gated-out clip is not "the newest turn"
-                if (rejected) { lastRejectedStem = stem; lastRejectedAt = System.currentTimeMillis() }
+                if (rejected) { lastRejectedStem = stem; lastRejectedAt = System.currentTimeMillis(); lastRejectedSure = sure }
                 if (pooled != null) WakeVerifierTrainer.saveFeatures(this, stem, pooled)
-                if (rejected) askWasThatYou()
+                // `ask` and `sure` come with `rejected`. A sure clip the owner could not be
+                // asked about after all is labelled as it would have been.
+                if (ask && !askWasThatYou() && sure) { lastRejectedSure = false; lastRejectedStem = null; labelFalse(stem, "the question could not be shown") }
                 if (label != null) File(dir, "$stem.${if (label) "real" else "false"}").writeText(if (label) "real\n" else "false\n")
                 val dataBytes = snapshot.sumOf { it.size } * 2
                 FileOutputStream(file).use { out ->

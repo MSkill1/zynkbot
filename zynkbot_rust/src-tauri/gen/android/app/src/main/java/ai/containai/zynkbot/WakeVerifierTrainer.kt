@@ -100,6 +100,10 @@ object WakeVerifierTrainer {
     private fun profileFile(context: Context) = File(context.filesDir, "zynkbot/wake-word-models/hey_zynk_verifier.json")
     private fun stateFile(context: Context) = File(context.filesDir, "zynkbot/wake-word-models/verifier_training.json")
 
+    /** How many of the owner's clips the profile in use was built from (0 when unknown). */
+    fun trainedOnRealClips(context: Context): Int =
+        try { JSONObject(stateFile(context).readText()).optInt("real_clips", 0) } catch (_: Exception) { 0 }
+
     @Volatile private var busy = false
 
     /** Save the fire-point features next to a clip (called by the service right after it
