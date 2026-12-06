@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import KitchenModal from './KitchenModal';
+import { localDay } from './GroceryListModal';
 
 // The Tauri bridge, as the app sees it: set_kit_enabled stores the answers, list_kits reads them back.
 const store = { answers: {}, grocery: [] };
@@ -11,11 +12,19 @@ const mockInvoke = jest.fn();
 const bridge = async (cmd, args) => {
   if (cmd === 'set_kit_enabled') { store.answers = args.answers; return null; }
   if (cmd === 'kit_items') return store.grocery;
-  if (cmd === 'kit_set_item_state') { store.grocery = store.grocery.map((i) => (i.id === args.memoryId ? { ...i, state: args.state, last_bought: new Date().toISOString().slice(0, 10) } : i)); return null; }
+  if (cmd === 'kit_add_item') {
+    const row = store.grocery.find((i) => i.name.toLowerCase() === args.name.toLowerCase());
+    if (row) store.grocery = store.grocery.map((i) => (i === row ? { ...i, state: 'needed' } : i));
+    else store.grocery = [...store.grocery, { id: 100 + store.grocery.length, name: args.name, state: 'needed', last_bought: null, bought_count: 0 }];
+    return 1;
+  }
+  if (cmd === 'kit_forget_item') { store.grocery = store.grocery.filter((i) => i.id !== args.memoryId); return null; }
+  if (cmd === 'kit_remove_item') { store.grocery = store.grocery.map((i) => (i.id === args.memoryId ? { ...i, state: 'removed' } : i)); return null; }
+  if (cmd === 'kit_set_item_state') { store.grocery = store.grocery.map((i) => (i.id === args.memoryId ? { ...i, state: args.state, last_bought: localDay(), bought_count: (i.bought_count || 0) + (args.state === 'bought' ? 1 : 0) } : i)); return null; }
   if (cmd === 'list_kits') return { kits: [{ ...baseKit, answers: store.answers }], future: [] };
   throw new Error('unexpected ' + cmd);
 };
-beforeEach(() => { mockInvoke.mockImplementation(bridge); });
+beforeEach(() => { mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; });
 jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
 jest.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 jest.mock('./ControlsPage', () => ({ children, title, subtitle }) => {
@@ -39,34 +48,54 @@ function Host() {
   return <KitchenModal kit={kitsOn.find((k) => k.id === 'kitchen')} userId="u" onClose={() => {}} onChanged={loadKits} onAsk={() => {}} />;
 }
 
-test('unticking a usual item moves it to Usual items and saves without it', async () => {
-  store.answers = { diet: 'keto', cupboard: 'rice, flour, chocolate' };
+const boxOf = (name) => within(screen.getByText(name).closest('label')).getByRole('checkbox');
+
+test('checking an item puts it on the Grocery list, unchecking takes it off again', async () => {
+  store.answers = { diet: 'keto', cupboard: 'rice, flour' };
   render(<Host />);
-  expect(screen.getByText('chocolate')).toBeInTheDocument();
-  expect(screen.getByText('Usual items (1 more)')).toBeInTheDocument();      // sugar
+  expect(screen.getByText('Check to add to your Grocery list.')).toBeInTheDocument();
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kit_items', expect.anything()));
+  expect(boxOf('rice')).not.toBeChecked();      // unchecked: in the kitchen
 
-  const row = screen.getByText('chocolate').closest('label');
-  fireEvent.click(within(row).getByRole('checkbox'));
+  fireEvent.click(boxOf('rice'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kit_add_item', { kitId: 'grocery', userId: 'u', name: 'rice', section: null, quantity: null }));
+  await waitFor(() => expect(boxOf('rice')).toBeChecked());
+  expect(store.answers.cupboard || 'rice, flour').toBe('rice, flour');   // still part of the kitchen
 
-  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('set_kit_enabled', expect.anything()));
-  const saved = mockInvoke.mock.calls.filter((c) => c[0] === 'set_kit_enabled').pop()[1].answers;
-  expect(saved.cupboard).toBe('rice, flour');
-  expect(saved.diet).toBe('keto');
-
-  // After the parent reloads the kits, chocolate is still unticked and sits under Usual items.
-  await waitFor(() => expect(screen.getByText('Usual items (2 more)')).toBeInTheDocument());
-  fireEvent.click(screen.getByText('Usual items (2 more)'));
-  // The usual grid holds every usual item in its fixed order; chocolate is unticked there, rice ticked.
-  const usual = screen.getAllByText('chocolate');
-  expect(usual).toHaveLength(1);
-  expect(within(usual[0].closest('label')).getByRole('checkbox')).not.toBeChecked();
-  expect(screen.getByText('sugar')).toBeInTheDocument();
-  const rice = screen.getAllByText('rice');
-  expect(rice).toHaveLength(2);
-  expect(within(rice[1].closest('label')).getByRole('checkbox')).toBeChecked();
+  // A mistaken check: unchecking a row that was never bought leaves no trace on the Grocery list.
+  fireEvent.click(boxOf('rice'));
+  await waitFor(() => expect(boxOf('rice')).not.toBeChecked());
+  expect(store.grocery).toHaveLength(0);
 });
 
-test('an own item is added after the usual ones and survives ticking a usual one', async () => {
+test('unchecking an item with a buying history marks it bought, not forgotten', async () => {
+  store.answers = { cupboard: 'rice' };
+  store.grocery = [{ id: 5, name: 'Rice', state: 'needed', last_bought: '2026-11-01', bought_count: 2 }];
+  render(<Host />);
+  await waitFor(() => expect(boxOf('rice')).toBeChecked());   // "Rice" on the list is the cupboard's "rice"
+  fireEvent.click(boxOf('rice'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kit_set_item_state', { memoryId: 5, state: 'bought' }));
+  await waitFor(() => expect(boxOf('rice')).not.toBeChecked());
+  expect(screen.getAllByText(/rice/i)).toHaveLength(1);       // not repeated under From the Grocery list
+});
+
+test('the ✕ removes an item from the kitchen for good and from the Grocery list', async () => {
+  store.answers = { diet: 'keto', cupboard: 'rice, flour, chocolate' };
+  store.grocery = [{ id: 9, name: 'chocolate', state: 'needed', last_bought: null, bought_count: 0 }];
+  render(<Host />);
+  await waitFor(() => expect(boxOf('chocolate')).toBeChecked());
+  fireEvent.click(screen.getByLabelText('Remove chocolate from your kitchen'));
+  await waitFor(() => expect(store.answers.cupboard).toBe('rice, flour'));
+  expect(store.answers.diet).toBe('keto');
+  expect(mockInvoke).toHaveBeenCalledWith('kit_remove_item', { memoryId: 9 });
+  await waitFor(() => expect(screen.queryByText('chocolate')).not.toBeInTheDocument());
+  // It is offered again under Usual items, as a button.
+  fireEvent.click(screen.getByText('Usual items (2 more)'));
+  fireEvent.click(screen.getByText('+ chocolate'));
+  await waitFor(() => expect(store.answers.cupboard).toBe('rice, flour, chocolate'));
+});
+
+test('an own item is added after the usual ones and survives adding a usual one', async () => {
   store.answers = { cupboard: 'rice' };
   render(<Host />);
   const inputs = screen.getAllByPlaceholderText('Add something…');
@@ -74,19 +103,29 @@ test('an own item is added after the usual ones and survives ticking a usual one
   fireEvent.keyDown(inputs[0], { key: 'Enter' });
   await waitFor(() => expect(store.answers.cupboard).toBe('rice, plantain flour'));
   fireEvent.click(screen.getByText(/Usual items/));
-  fireEvent.click(within(screen.getByText('sugar').closest('label')).getByRole('checkbox'));
+  fireEvent.click(screen.getByText('+ sugar'));
   await waitFor(() => expect(store.answers.cupboard).toBe('rice, sugar, plantain flour'));
 });
 
-test('ticking an item under Out moves it to Got lately', async () => {
-  store.answers = {};
-  store.grocery = [{ id: 7, name: 'chicken', state: 'needed', last_bought: null, bought_count: 0 }];
+test('something new on the Grocery list shows checked, and bought things show unchecked', async () => {
+  store.grocery = [
+    { id: 7, name: 'Powerade', state: 'needed', last_bought: null, bought_count: 0 },
+    { id: 8, name: 'Chicken', state: 'bought', last_bought: localDay(), bought_count: 1 },
+    { id: 9, name: 'Old thing', state: 'bought', last_bought: '2026-01-01', bought_count: 1 },
+    { id: 10, name: 'Gone', state: 'removed', last_bought: null, bought_count: 0 },
+  ];
   render(<Host />);
-  const row = (await screen.findByText('chicken')).closest('label');
-  expect(screen.getByText('Out, on the Grocery list')).toBeInTheDocument();
-  fireEvent.click(within(row).getByRole('checkbox'));
+  await screen.findByText('Powerade');
+  expect(boxOf('Powerade')).toBeChecked();
+  expect(boxOf('Chicken')).not.toBeChecked();
+  expect(screen.queryByText('Old thing')).not.toBeInTheDocument();   // bought more than two weeks ago
+  expect(screen.queryByText('Gone')).not.toBeInTheDocument();
+
+  // "I have it after all": unchecked, it is bought and stays in the kitchen.
+  fireEvent.click(boxOf('Powerade'));
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kit_set_item_state', { memoryId: 7, state: 'bought' }));
-  await waitFor(() => expect(screen.queryByText('Out, on the Grocery list')).not.toBeInTheDocument());
-  expect(screen.getByText('chicken').closest('label')).toBeNull();   // now a plain line under Got lately
-  store.grocery = [];
+  await waitFor(() => expect(boxOf('Powerade')).not.toBeChecked());
+  // Out of chicken: checked, it is on the list again.
+  fireEvent.click(boxOf('Chicken'));
+  await waitFor(() => expect(boxOf('Chicken')).toBeChecked());
 });

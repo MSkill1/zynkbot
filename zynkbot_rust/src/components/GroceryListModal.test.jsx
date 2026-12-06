@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import GroceryListModal from './GroceryListModal';
+import GroceryListModal, { localDay } from './GroceryListModal';
 
 // The Tauri bridge as the list window sees it.
 const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -10,7 +10,18 @@ const store = { items: [] };
 const mockInvoke = jest.fn();
 const bridge = async (cmd, args) => {
   if (cmd === 'kit_items') return store.items;
-  if (cmd === 'kit_set_item_state') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, state: args.state } : i)); return null; }
+  if (cmd === 'kit_set_item_state') {
+    // As kits.rs: "cart" is a needed item carrying the day it was ticked.
+    store.items = store.items.map((i) => (i.id !== args.memoryId ? i : args.state === 'cart'
+      ? { ...i, state: 'needed', cart_since: localDay() }
+      : { ...i, state: args.state, cart_since: null }));
+    return null;
+  }
+  if (cmd === 'kit_finish_shopping') {
+    const n = store.items.filter((i) => i.cart_since).length;
+    store.items = store.items.map((i) => (i.cart_since ? { ...i, state: 'bought', cart_since: null, last_bought: localDay(), bought_count: (i.bought_count || 0) + 1 } : i));
+    return n;
+  }
   if (cmd === 'kit_forget_item') { store.items = store.items.filter((i) => i.id !== args.memoryId); return null; }
   throw new Error('unexpected ' + cmd);
 };
@@ -42,5 +53,29 @@ test('an item under Taken off the list can be put back or forgotten', async () =
 test('the explanation says the Kitchen kit reads this list', async () => {
   render(<GroceryListModal kit={kit} userId="u" onClose={() => {}} />);
   await screen.findByText('Milk');
-  expect(screen.getByTestId('intro')).toHaveTextContent('The Kitchen kit reads this list.');
+  expect(screen.getByTestId('intro')).toHaveTextContent('The Kitchen kit shares this list.');
+});
+
+test('a tick moves an item to the cart, an untick moves it back, and Done shopping marks it bought', async () => {
+  render(<GroceryListModal kit={kit} userId="u" onClose={() => {}} />);
+  const box = () => screen.getByText('Milk').closest('label').querySelector('input');
+  await screen.findByText('Milk');
+  expect(screen.queryByText('In the cart')).not.toBeInTheDocument();
+
+  fireEvent.click(box());
+  expect(await screen.findByText('In the cart')).toBeInTheDocument();
+  expect(mockInvoke).toHaveBeenCalledWith('kit_set_item_state', { memoryId: 1, state: 'cart' });
+  expect(box()).toBeChecked();
+  expect(screen.queryByText('Bought before')).not.toBeInTheDocument();   // not bought yet
+
+  fireEvent.click(box());                                                 // put back
+  await waitFor(() => expect(screen.queryByText('In the cart')).not.toBeInTheDocument());
+  expect(box()).not.toBeChecked();
+
+  fireEvent.click(box());
+  fireEvent.click(await screen.findByRole('button', { name: 'Done shopping' }));
+  expect(await screen.findByText('Bought before')).toBeInTheDocument();
+  expect(mockInvoke).toHaveBeenCalledWith('kit_finish_shopping', { kitId: 'grocery', userId: 'u' });
+  expect(screen.queryByText('In the cart')).not.toBeInTheDocument();
+  expect(screen.getByText(/bought today/)).toBeInTheDocument();
 });

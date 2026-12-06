@@ -32,6 +32,7 @@ import ZChatModal from "./components/ZChatModal";
 import KitsPanel from "./components/KitsPanel";
 import GroceryListModal from "./components/GroceryListModal";
 import KitchenModal from "./components/KitchenModal";
+import CartReminder from "./components/CartReminder";
 import ZynkClusterModal from "./components/ZynkClusterModal";
 import OnboardingModal from "./components/OnboardingModal";
 import SetupWizard from "./components/SetupWizard";
@@ -3722,6 +3723,7 @@ export default function App() {
         onKeepScreenAwakeChange={voice.setKeepScreenAwake}
       />
 
+      <CartReminder on={kitsOn.some((k) => k.id === 'grocery')} userId={userId} notify={notify} />
       {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
       {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onClose={() => setKitchenKit(null)} />}
 

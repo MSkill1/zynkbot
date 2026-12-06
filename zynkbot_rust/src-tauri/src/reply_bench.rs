@@ -216,7 +216,7 @@ async fn reply_bench() {
                     let items: Vec<crate::kits::KitItem> = c.list.iter().map(|n| (n, "needed", None)).chain(c.pantry.iter().map(|n| (n, "bought", Some(today.clone()))))
                         .enumerate().map(|(i, (n, state, last_bought))| crate::kits::KitItem {
                         id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: state.into(),
-                        last_bought, bought_count: 0, created_at: String::new(), updated_at: None }).collect();
+                        last_bought, bought_count: 0, cart_since: None, created_at: String::new(), updated_at: None }).collect();
                     after = crate::kits::place_block(&after, &crate::kits::kit_block(kit, &Default::default(), &items));
                 }
                 let prompt = if variant == "before" { as_before(&after, &cases.subject) }

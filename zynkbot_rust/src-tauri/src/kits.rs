@@ -390,6 +390,9 @@ pub struct KitItem {
     pub state: String,
     pub last_bought: Option<String>,
     pub bought_count: u32,
+    /// The day the item was ticked in the store and not yet confirmed by "Done shopping"
+    /// (2026-12-06). Only a needed item can be in the cart: it is still out of the kitchen.
+    pub cart_since: Option<String>,
     pub created_at: String,
     pub updated_at: Option<String>,
 }
@@ -403,13 +406,15 @@ fn tag_value<'a>(tags: &'a [String], prefix: &str) -> Option<&'a str> {
 fn parse_tags(raw: &str) -> Vec<String> { serde_json::from_str(raw).unwrap_or_default() }
 
 fn item_from_row(id: i32, title: Option<String>, tags: &[String], created_at: String, updated_at: Option<String>) -> KitItem {
+    let state = if tags.iter().any(|t| t == "bought") { "bought" } else if tags.iter().any(|t| t == "removed") { "removed" } else { "needed" };
     KitItem {
         id,
         name: title.unwrap_or_default(),
         section: tag_value(tags, "section:").unwrap_or("other").to_string(),
         quantity: tag_value(tags, "qty:").map(str::to_string),
         price: tag_value(tags, "price:").map(str::to_string),
-        state: if tags.iter().any(|t| t == "bought") { "bought".into() } else if tags.iter().any(|t| t == "removed") { "removed".into() } else { "needed".into() },
+        state: state.into(),
+        cart_since: if state == "needed" { tag_value(tags, "cart:").map(str::to_string) } else { None },
         last_bought: tag_value(tags, "last_bought:").map(str::to_string),
         bought_count: tag_value(tags, "bought_count:").and_then(|v| v.parse().ok()).unwrap_or(0),
         created_at,
@@ -463,8 +468,16 @@ fn replace_tag(tags: &mut Vec<String>, prefix: &str, value: Option<&str>) {
     if let Some(v) = value { if !v.trim().is_empty() { tags.push(format!("{}{}", prefix, v.trim())); } }
 }
 
+/// "cart" is a needed item ticked in the store: it keeps the `needed` tag, so a device on
+/// an older build and the kitchen's own reckoning still read it as out, and carries the day
+/// in `cart:<date>` until "Done shopping" makes it bought (Matt, 2026-12-06).
 fn set_state_tags(tags: &mut Vec<String>, state: &str) {
-    tags.retain(|t| t != "needed" && t != "bought" && t != "removed");
+    tags.retain(|t| t != "needed" && t != "bought" && t != "removed" && !t.starts_with("cart:"));
+    if state == "cart" {
+        tags.push("needed".to_string());
+        tags.push(format!("cart:{}", chrono::Local::now().format("%Y-%m-%d")));
+        return;
+    }
     tags.push(state.to_string());
     if state == "bought" {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
@@ -499,7 +512,7 @@ pub async fn add_item(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str, s
 
 /// Mark an item by id as needed, bought or removed.
 pub async fn set_state(pool: &SqlitePool, memory_id: i32, state: &str) -> Result<(), String> {
-    if state != "needed" && state != "bought" && state != "removed" { return Err(format!("unknown state '{}'", state)); }
+    if state != "needed" && state != "bought" && state != "removed" && state != "cart" { return Err(format!("unknown state '{}'", state)); }
     let raw: Option<String> = sqlx::query_scalar("SELECT tags FROM memories WHERE id = ?").bind(memory_id)
         .fetch_optional(pool).await.map_err(|e| e.to_string())?;
     let Some(raw) = raw else { return Err("no such item".into()) };
@@ -549,6 +562,16 @@ async fn delete_rows(pool: &SqlitePool, ids: &[i32]) -> Result<usize, String> {
 /// The list window's ✕: the same removal, so it can be put back too.
 pub async fn remove_item(pool: &SqlitePool, memory_id: i32) -> Result<(), String> {
     set_state(pool, memory_id, "removed").await
+}
+
+/// "Done shopping": everything in the cart is bought, and from now on in the kitchen.
+/// Returns how many items that was.
+pub async fn finish_shopping(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<usize, String> {
+    let mut n = 0usize;
+    for item in list_items(pool, user_id, kit_id).await {
+        if item.cart_since.is_some() { set_state(pool, item.id, "bought").await?; n += 1; }
+    }
+    Ok(n)
 }
 
 /// The ✕ on a row under "Taken off the list": the item goes for good, on every device
@@ -642,6 +665,28 @@ mod tests {
         assert_eq!(tag_value(&tags, "bought_count:"), Some("2"));
         let item = item_from_row(1, Some("Milk".into()), &tags, "now".into(), None);
         assert_eq!((item.state.as_str(), item.section.as_str(), item.bought_count), ("bought", "dairy", 2));
+    }
+
+    #[test]
+    fn an_item_in_the_cart_is_still_needed_until_shopping_is_done() {
+        let mut tags = vec!["kit:grocery".to_string(), "needed".to_string(), "section:dairy".to_string()];
+        set_state_tags(&mut tags, "cart");
+        let item = item_from_row(1, Some("milk".into()), &tags, String::new(), None);
+        assert_eq!(item.state, "needed");
+        assert_eq!(item.cart_since, Some(chrono::Local::now().format("%Y-%m-%d").to_string()));
+        assert_eq!(item.bought_count, 0);
+        // Unticked in the cart: back on the list, no trace of the cart.
+        set_state_tags(&mut tags, "needed");
+        assert_eq!(item_from_row(1, Some("milk".into()), &tags, String::new(), None).cart_since, None);
+        // Done shopping: bought, counted once, out of the cart.
+        set_state_tags(&mut tags, "cart");
+        set_state_tags(&mut tags, "bought");
+        let item = item_from_row(1, Some("milk".into()), &tags, String::new(), None);
+        assert_eq!((item.state.as_str(), item.bought_count, item.cart_since.clone()), ("bought", 1, None));
+        assert!(!tags.iter().any(|t| t.starts_with("cart:")));
+        // A cart tag left on a bought row by a device on an older build is not a cart.
+        tags.push("cart:2026-12-01".to_string());
+        assert_eq!(item_from_row(1, Some("milk".into()), &tags, String::new(), None).cart_since, None);
     }
 
     #[test]

@@ -2,21 +2,29 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
+import { localDay } from './GroceryListModal';
 
 const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+const key = (name) => String(name || '').trim().toLowerCase();
 /** How long a bought grocery item counts as in the kitchen; the same number as kits.rs. */
 const PANTRY_DAYS = 14;
 
 /**
- * The Kitchen kit's window (Matt, 2026-12-04: the Kitchen button sent its question at once,
- * where the Grocery button opens a list; he wanted to see and change what the kit thinks is
- * in the kitchen, and the onboarding tick lists are one household's usual items, so another
- * kitchen needs its own). Shows what the kit counts as in the kitchen: the tick lists given
- * when it went on (cupboard, fridge and freezer, spice rack), where an item can be unticked,
- * a usual one ticked, or any item added; and the Grocery list's items bought in the last two
- * weeks, minus what is on the list as out. The question the button used to send sits at the
- * bottom. The tick lists are the kit's answers (kit_kitchen_answers, which sync), so a change
- * here reaches the other devices and the prompt block alike.
+ * The Kitchen kit's window: one list of everything in the kitchen, and the way things get
+ * onto the Grocery list (Matt, 2026-12-06; before that a checked box meant "I have it",
+ * unchecking meant "gone for good", and a separate "Out" section had ticks of its own, so
+ * a tick meant something different in each kit's window).
+ *
+ * - A checked box means "out, on the Grocery list"; unchecked means "I have it". Checking
+ *   puts the item on the Grocery list; unchecking takes it off again, which is also how a
+ *   mistaken check is undone and how "I had it after all" is said.
+ * - The ✕ removes an item from the kitchen for good (and from the Grocery list if it is on it).
+ * - The tick lists given when the kit went on (cupboard, fridge and freezer, spice rack) are
+ *   the kit's answers (kit_kitchen_answers, which sync). "From the Grocery list" holds what
+ *   those lists do not name: things bought in the last two weeks, and things on the list now
+ *   (something new added by voice shows there checked until "Done shopping" unchecks it).
+ * - An item in the Grocery list's cart is still out, so it stays checked until Done shopping.
+ * - The lists are laid out in columns (he had fifty rows to scroll).
  *
  * Props: kit (from list_kits), userId, onClose, onAsk(text), onChanged, notify.
  */
@@ -25,7 +33,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   useEffect(() => { setAnswers(kit.answers || {}); }, [kit.answers]);
   const [grocery, setGrocery] = useState(null);
   const [adding, setAdding] = useState({});   // question id -> what is being typed
-  const [more, setMore] = useState({});       // question id -> the unticked usual items are shown
+  const [more, setMore] = useState({});       // question id -> the usual items are shown
 
   const lists = (kit.questions || []).filter((q) => (q.options || []).length > 0);
   const ask = (kit.prompts || []).find((p) => p.action === 'open_kitchen')?.text || 'What can I make tonight from what I have?';
@@ -34,12 +42,6 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     try { setGrocery(await invoke('kit_items', { kitId: 'grocery', userId })); } catch (_) { setGrocery([]); }
   }, [userId]);
   useEffect(() => { loadGrocery(); }, [loadGrocery]);
-  // Ticking an item under Out is the Grocery list's own tick (2026-12-05, Matt had chicken at
-  // home, listed as out, and nothing here to tap): it counts as in the kitchen from today.
-  const haveIt = async (item) => {
-    try { await invoke('kit_set_item_state', { memoryId: item.id, state: 'bought' }); await loadGrocery(); }
-    catch (e) { notify?.(`Could not change ${item.name}: ${e}`); }
-  };
   useEffect(() => {
     const uns = [];
     listen('kit-items-changed', () => loadGrocery()).then((u) => uns.push(u));
@@ -67,29 +69,68 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     setItem(q, usual || name, true);
   };
 
-  const today = new Date().toISOString().slice(0, 10);
-  const cutoff = new Date(Date.now() - PANTRY_DAYS * 86400000).toISOString().slice(0, 10);
-  const bought = (grocery || []).filter((i) => i.state === 'bought' && i.last_bought && i.last_bought >= cutoff)
-    .sort((a, b) => (b.last_bought || '').localeCompare(a.last_bought || ''));
-  const out = (grocery || []).filter((i) => i.state === 'needed');
-  const count = lists.reduce((n, q) => n + splitList(answers[q.id]).length, 0) + bought.length;
+  // The Grocery list's rows by name. "On the list" is needed, in the cart or not.
+  const byName = new Map((grocery || []).map((i) => [key(i.name), i]));
+  const onList = (name) => byName.get(key(name))?.state === 'needed';
+  const run = async (what, name, call) => {
+    try { await call(); await loadGrocery(); }
+    catch (e) { notify?.(`Could not ${what} ${name}: ${e}`); }
+  };
+  // Checked: on the Grocery list (an existing row keeps its section and history).
+  const need = (name) => run('add', name, () => invoke('kit_add_item', { kitId: 'grocery', userId, name, section: null, quantity: null }));
+  // Unchecked, an item of the tick lists: off the Grocery list. A row that was never bought
+  // was only this check, so it goes without a trace; one with a history is bought again.
+  const haveListed = (name) => {
+    const row = byName.get(key(name));
+    if (!row) return;
+    run('change', name, () => (row.bought_count > 0
+      ? invoke('kit_set_item_state', { memoryId: row.id, state: 'bought' })
+      : invoke('kit_forget_item', { memoryId: row.id })));
+  };
+  // Unchecked, an item only the Grocery list knows: "I have it" is what keeps it in the kitchen.
+  const haveRow = (row) => run('change', row.name, () => invoke('kit_set_item_state', { memoryId: row.id, state: 'bought' }));
+  // ✕: out of the kitchen for good, and off the Grocery list if it is on it.
+  const dropListed = async (q, name) => {
+    const row = byName.get(key(name));
+    if (row && row.state === 'needed') await run('remove', name, () => invoke('kit_remove_item', { memoryId: row.id }));
+    setItem(q, name, false);
+  };
+  const dropRow = (row) => run('remove', row.name, () => invoke('kit_remove_item', { memoryId: row.id }));
+
+  const listed = new Set(lists.flatMap((q) => splitList(answers[q.id]).map(key)));
+  const cutoff = localDay(new Date(Date.now() - PANTRY_DAYS * 86400000));
+  const fromGrocery = (grocery || [])
+    .filter((i) => !listed.has(key(i.name)))
+    .filter((i) => i.state === 'needed' || (i.state === 'bought' && i.last_bought && i.last_bought >= cutoff))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const outCount = lists.reduce((n, q) => n + splitList(answers[q.id]).filter(onList).length, 0) + fromGrocery.filter((i) => i.state === 'needed').length;
+  const count = lists.reduce((n, q) => n + splitList(answers[q.id]).length, 0) + fromGrocery.length - outCount;
 
   const sec = { color: '#bd93f9', fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '14px 0 4px' };
-  const line = { display: 'flex', alignItems: 'center', gap: '10px', padding: '7px 4px', borderBottom: '1px solid #2b2d3a', fontSize: '0.95rem' };
   const small = { color: '#9aa5c4', fontSize: '0.8rem' };
-  const box = { width: '22px', height: '22px', margin: 0, flexShrink: 0 };
+  // Two columns on a phone, three in the desktop window.
+  const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '0 12px' };
+  const cell = { display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 2px', borderBottom: '1px solid #2b2d3a', fontSize: '0.92rem', minWidth: 0 };
+  const box = { width: '20px', height: '20px', margin: 0, flexShrink: 0 };
+  const x = { background: 'none', border: 'none', color: '#6272a4', cursor: 'pointer', fontSize: '0.9rem', padding: '0 2px', marginLeft: 'auto', flexShrink: 0 };
   const linkBtn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', fontSize: '0.8rem', padding: 0, whiteSpace: 'nowrap' };
-  const when = (d) => {
-    if (!d) return '';
-    const days = Math.round((Date.parse(today) - Date.parse(d)) / 86400000);
-    return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
-  };
+  const row = (id, name, checked, onToggle, onDrop) => (
+    <div key={id} style={cell}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', minWidth: 0, flex: 1 }}>
+        <input type="checkbox" checked={checked} onChange={onToggle} style={box} aria-label={checked ? `${name}, on the Grocery list` : `${name}, add to the Grocery list`} />
+        <span style={{ overflowWrap: 'anywhere', color: checked ? '#ffb86c' : undefined }}>{name}</span>
+      </label>
+      <button type="button" style={x} title="Remove from your kitchen for good" aria-label={`Remove ${name} from your kitchen`} onClick={onDrop}>✕</button>
+    </div>
+  );
 
   return (
-    <ControlsPage icon={kit.icon || '🍳'} title="Your kitchen" subtitle={count ? `${count} things in it` : 'Nothing in it yet'} accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
+    <ControlsPage icon={kit.icon || '🍳'} title="Your kitchen" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
+      subtitle={(count ? `${count} things in it` : 'Nothing in it yet') + (outCount ? `, ${outCount} on the Grocery list` : '')}
       introKey="kitchen_window"
-      intro={<>This is what Zynkbot believes is in your kitchen when you ask what you can make. It comes from two places. <b>The lists you ticked</b> when the kit went on: cupboard, fridge and freezer, spices. Untick what is gone and add what the lists missed. <b>The Grocery list:</b> anything you tick there counts as in the kitchen for two weeks and shows under "Got lately", and anything still on that list shows under "Out". If something under "Out" is in fact at home, tick it here. It comes off the Grocery list and shows there under "Got today".</>}>
-      <div style={small}>What Zynkbot counts as in the kitchen. Untick what is gone, add what the lists missed; what you buy on the Grocery list joins by itself.</div>
+      intro={<>This is everything Zynkbot believes is in your kitchen when you ask what you can make. <b>Check a box when you run out of something.</b> It goes on your Grocery list and counts as out. <b>Uncheck it</b> if you have it after all, and it comes off the Grocery list. When you buy it and tap "Done shopping" on the Grocery list, the box unchecks by itself. The ✕ removes an item from your kitchen for good. Something new you add to the Grocery list, by voice or by typing, shows here under "From the Grocery list", checked until it is bought. Things bought there stay in your kitchen for two weeks.</>}>
+      <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>Check to add to your Grocery list.</div>
+      <div style={small}>Uncheck if you have it after all. ✕ removes it from your kitchen for good.</div>
 
       {lists.map((q) => {
         const have = splitList(answers[q.id]);
@@ -97,34 +138,33 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
         return (
           <div key={q.id}>
             <div style={sec}>{q.label || q.text}</div>
-            {have.map((name) => (
-              <label key={name} style={{ ...line, cursor: 'pointer' }}>
-                <input type="checkbox" checked onChange={() => setItem(q, name, false)} style={box} />
-                <span>{name}</span>
-              </label>
-            ))}
+            <div style={grid}>
+              {have.map((name) => row(name, name, onList(name), () => (onList(name) ? haveListed(name) : need(name)), () => dropListed(q, name)))}
+            </div>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
               <input type="text" value={adding[q.id] || ''} onChange={(e) => setAdding({ ...adding, [q.id]: e.target.value })} placeholder="Add something…"
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(q); } }}
                 style={{ flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem' }} />
               <button type="button" onClick={() => add(q)} disabled={!(adding[q.id] || '').trim()}
                 style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer', opacity: (adding[q.id] || '').trim() ? 1 : 0.5 }}>Add</button>
-              <button type="button" style={linkBtn} onClick={() => setMore({ ...more, [q.id]: !more[q.id] })}>
-                {more[q.id] ? 'Hide usual items' : `Usual items${rest.length ? ` (${rest.length} more)` : ''}`}
-              </button>
+              {rest.length > 0 && (
+                <button type="button" style={linkBtn} onClick={() => setMore({ ...more, [q.id]: !more[q.id] })}>
+                  {more[q.id] ? 'Hide usual items' : `Usual items (${rest.length} more)`}
+                </button>
+              )}
             </div>
-            {/* The whole usual list in its fixed order, ticked ones shown ticked: a tick here adds the
-                item to the list above without moving anything down here (Matt, 2026-12-04: the grid
-                reshuffled under his finger when it held only the unticked ones). */}
+            {/* The usual items in their fixed order, each a button that adds it to the list above;
+                one already there stays in its place, greyed, so nothing moves under the finger
+                (Matt, 2026-12-04: the grid reshuffled when it held only the missing ones). */}
             {more[q.id] && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', marginTop: '8px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
                 {q.options.map((o) => {
                   const on = have.includes(o);
                   return (
-                    <label key={o} style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', cursor: 'pointer', width: 'calc(50% - 5px)', color: on ? '#9aa5c4' : '#f8f8f2' }}>
-                      <input type="checkbox" checked={on} onChange={() => setItem(q, o, !on)} style={{ width: 'auto', margin: 0 }} />
-                      {o}
-                    </label>
+                    <button key={o} type="button" disabled={on} onClick={() => setItem(q, o, true)}
+                      style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '5px 10px', fontSize: '0.85rem', cursor: on ? 'default' : 'pointer', opacity: on ? 0.4 : 1 }}>
+                      {on ? '✓' : '+'} {o}
+                    </button>
                   );
                 })}
               </div>
@@ -133,24 +173,12 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
         );
       })}
 
-      <div style={sec}>Got lately</div>
+      <div style={sec}>From the Grocery list</div>
       {grocery === null && <div style={small}>Loading…</div>}
-      {grocery !== null && bought.length === 0 && <div style={small}>Nothing from the Grocery list in the last two weeks.</div>}
-      {bought.map((i) => (
-        <div key={i.id} style={line}><span>{i.name} <span style={small}>· {when(i.last_bought)}</span></span></div>
-      ))}
-      {out.length > 0 && (
-        <div>
-          <div style={{ ...sec, color: '#ffb86c' }}>Out, on the Grocery list</div>
-          <div style={{ ...small, marginBottom: '6px' }}>Already have one of these? Tick it.</div>
-          {out.map((i) => (
-            <label key={i.id} style={{ ...line, cursor: 'pointer' }}>
-              <input type="checkbox" checked={false} onChange={() => haveIt(i)} style={{ width: '22px', height: '22px', margin: 0, flexShrink: 0 }} />
-              <span>{i.name}</span>
-            </label>
-          ))}
-        </div>
-      )}
+      {grocery !== null && fromGrocery.length === 0 && <div style={small}>Nothing else bought in the last two weeks, and nothing else on the list.</div>}
+      <div style={grid}>
+        {fromGrocery.map((i) => row(i.id, i.name, i.state === 'needed', () => (i.state === 'needed' ? haveRow(i) : need(i.name)), () => dropRow(i)))}
+      </div>
 
       <button type="button" onClick={() => { onClose(); onAsk?.(ask); }}
         style={{ width: '100%', marginTop: '18px', padding: '14px', borderRadius: '10px', border: 'none', background: '#50fa7b', color: '#282a36', fontSize: '1rem', fontWeight: 'bold', cursor: 'pointer' }}>

@@ -88,6 +88,15 @@ pub async fn kit_remove_item(memory_id: i32) -> Result<(), String> {
     r
 }
 
+/// "Done shopping" on the Grocery list: returns how many items left the cart as bought.
+#[tauri::command]
+pub async fn kit_finish_shopping(kit_id: String, user_id: String) -> Result<usize, String> {
+    let pool = pool().await?;
+    let r = crate::kits::finish_shopping(&pool, &user_id, &kit_id).await;
+    pool.close().await;
+    r
+}
+
 #[tauri::command]
 pub async fn kit_forget_item(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;
