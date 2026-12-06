@@ -50,7 +50,7 @@ And because the entire stack is offline-first — no cloud dependency, no subscr
 ## Key Features
 
 - **Persistent Semantic Memory** - Transparent, editable recall with hybrid entity + semantic search
-- **Kits** *(in development for v1.0)* - Opt-in packaged uses of the memory system; the Kitchen kit will be included free, with others planned as one-time purchases
+- **Kits** *(in the v1.0 betas)* - Opt-in packaged uses of the memory system. Grocery is free and built in. Kitchen ($9.99) and Scanner ($3.99) are one-time purchases, and the Diet snap-in is $4.99 a month or $39 a year. All of them are free while Zynkbot is in beta, and after the beta each is free for its first 7 days
 - **Privacy-First** - Local-first architecture, no telemetry, optional API use
 - **Safety Modes** - Guardian, Child, HIPAA, Sovereign, Witness containment modes
 - **Pure Rust ML** - Embeddings, NER, and safety classification run on the Candle framework — no Python runtime
