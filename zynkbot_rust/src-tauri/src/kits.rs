@@ -410,6 +410,47 @@ fn parse_action(line: &str) -> Option<KitAction> {
 /// A sentence for the user when the model wrote only the action lines (small models do):
 /// "Added milk and eggs. Ticked off bread." Removals are not here: `removal_note` says
 /// them after every reply that took something off, whatever else the model wrote.
+/// What a message says the household is out of: "we're out of chicken" gives ["chicken"],
+/// "we ran out of milk and eggs" gives both. Empty for a question, for "we're not out of
+/// milk", and for things nobody buys at a grocery ("out of time").
+pub fn out_of(message: &str) -> Vec<String> {
+    let m = message.trim().to_lowercase().replace('\u{2019}', "'");
+    if m.ends_with('?') { return vec![]; }
+    let words: Vec<&str> = m.split_whitespace().collect();
+    let Some(at) = words.windows(2).position(|w| w[0] == "out" && w[1] == "of") else { return vec![] };
+    let before = |n: usize| if at >= n { words[at - n].trim_matches(|c: char| !c.is_alphanumeric() && c != '\'') } else { "" };
+    let said = match before(1) {
+        "we're" | "i'm" | "im" | "ran" | "run" | "running" => true,
+        "are" => before(2) == "we", "am" => before(2) == "i",
+        "all" => matches!(before(2), "we're" | "i'm" | "are" | "am"),
+        _ => false,
+    };
+    if !said { return vec![]; }
+    let rest = words[at + 2..].join(" ");
+    let rest = rest.split(|c: char| matches!(c, '.' | '!' | ';')).next().unwrap_or("");
+    let rest = [" so ", " but ", " because ", " which ", " again", " right now", " now", " too", " today", " already", " at home", " here", " i think", " as well", " this week", " this morning", " tonight", " since "]
+        .iter().fold(format!(" {} ", rest), |r, cut| match r.find(cut) { Some(i) => format!("{} ", &r[..i]), None => r });
+    const NOT_GROCERIES: &[&str] = &["time", "luck", "town", "options", "ideas", "money", "patience", "shape", "breath", "office", "house", "control", "stock", "range", "order",
+        "business", "touch", "reach", "date", "it", "them", "this", "that", "everything", "things", "stuff", "food", "space", "room", "energy", "gas", "work", "bed", "here", "there", "mind", "pocket", "nowhere", "curiosity"];
+    rest.replace(" and ", ",").replace(" or ", ",").split(',').map(|i| {
+        let mut i = i.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+        for lead in ["the ", "any ", "my ", "our ", "some "] { if let Some(r) = i.strip_prefix(lead) { i = r.to_string(); } }
+        i
+    }).filter(|i| !i.is_empty() && i.split_whitespace().count() <= 4 && !NOT_GROCERIES.contains(&i.split_whitespace().next().unwrap_or(""))).collect()
+}
+
+/// The app's own catch for the Grocery kit's plainest sentence (2026-12-06): the 4B model
+/// answered "we're out of chicken" with a remark and no line in two of three kit set-ups on
+/// the bench, though "we're out of eggs" passed. Whatever the message says the household is
+/// out of, and no line of the reply names, gets its Grocery add here. Returns what was added.
+pub fn add_missed_out_of(message: &str, actions: &mut Vec<KitAction>) -> Vec<String> {
+    let key = |s: &str| s.trim().to_lowercase().trim_end_matches('s').to_string();
+    let named: Vec<String> = actions.iter().filter(|a| a.kit == "grocery" || a.kit == "kitchen").filter_map(|a| a.fields.first()).map(|f| key(f)).collect();
+    let missed: Vec<String> = out_of(message).into_iter().filter(|i| { let k = key(i); !named.iter().any(|n| n.contains(&k) || k.contains(n.as_str())) }).collect();
+    for i in &missed { actions.push(KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec![i.clone()] }); }
+    missed
+}
+
 pub fn describe(actions: &[KitAction]) -> String {
     // The food log's lines are said back by the app with their numbers (diet::logged_note).
     let names = |verbs: &[&str]| -> Vec<String> {
@@ -765,6 +806,29 @@ pub async fn forget(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_message_says_we_are_out_of() {
+        let o = |m: &str| out_of(m);
+        assert_eq!(o("we're out of chicken"), vec!["chicken"]);
+        assert_eq!(o("Hey, we are out of the milk and eggs again."), vec!["milk", "eggs"]);
+        assert_eq!(o("I'm all out of olive oil, so pick some up"), vec!["olive oil"]);
+        assert_eq!(o("we ran out of coffee today"), vec!["coffee"]);
+        assert_eq!(o("We\u{2019}re out of dish soap"), vec!["dish soap"]);
+        for no in ["are we out of milk?", "we're not out of milk", "we are not out of eggs", "I'm out of time", "take the trash out of the kitchen", "we're out of town this week", "I had two eggs"] {
+            assert!(o(no).is_empty(), "{}", no);
+        }
+        // A line the model wrote for the item is left alone; one it missed is added.
+        let line = |kit: &str, item: &str| KitAction { kit: kit.into(), verb: "add".into(), fields: vec![item.into()] };
+        let mut a = vec![line("grocery", "Eggs")];
+        assert_eq!(add_missed_out_of("we're out of milk and eggs", &mut a), vec!["milk"]);
+        assert_eq!(a.len(), 2);
+        let mut none = vec![];
+        assert_eq!(add_missed_out_of("we're out of chicken", &mut none), vec!["chicken"]);
+        assert_eq!(describe(&none), "Added chicken.");
+        let mut k = vec![line("kitchen", "chicken")];
+        assert!(add_missed_out_of("we're out of chicken", &mut k).is_empty());
+    }
 
     #[test]
     fn a_paid_kit_is_free_for_seven_days_then_needs_its_code() {

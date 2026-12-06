@@ -125,7 +125,14 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
         }
         "kit_line" | "no_kit_line" => {
             let mut text = reply.to_string();
-            let found = crate::kits::take_actions(&mut text);
+            let mut found = crate::kits::take_actions(&mut text);
+            // The app adds what the message says the household is out of when the reply has no line for it (chat.rs).
+            if c.kit.as_deref().map_or(false, |k| k.contains("grocery")) && !crate::kits::add_missed_out_of(&c.message, &mut found).is_empty() && found.len() == 1 { text = crate::kits::describe(&found); }
+            // And removes a food in the log that the message takes back when the reply has no line about it (the case's `list` is the log).
+            if c.kit.as_deref().map_or(false, |k| k.contains("diet")) {
+                let logged: Vec<String> = c.list.iter().map(|n| crate::diet::split_amount(n).1).collect();
+                for food in crate::diet::missed_removals(&c.message, &logged, &found) { found.push(crate::kits::KitAction { kit: "diet".into(), verb: "remove".into(), fields: vec![food, "today".into()] }); }
+            }
             // What the app does with the food log's lines before anything is written: a line the
             // message does not bear out is dropped, and several foods in one line are one line each.
             let found: Vec<crate::kits::KitAction> = found.into_iter().flat_map(|mut a| {

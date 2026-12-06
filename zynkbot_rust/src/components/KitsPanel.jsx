@@ -98,13 +98,18 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit' }) {
         const access = kit.access || (kit.paid ? 'beta' : 'free');
         const days = kit.trial_days_left || 0;
         return (
-        <div key={kit.id} style={row}>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }}>
-            <input type="checkbox" checked={kit.enabled} onChange={() => toggle(kit)} style={{ width: 'auto', margin: '4px 0 0' }} />
-            <span style={{ flex: 1 }}>
-              <strong>{kit.icon} {kit.name}</strong>
+        // A snap-in is drawn as the same rounded card as the planned ones under it (Matt,
+        // 2026-12-06), in green because it exists; a kit keeps its plain row.
+        <div key={kit.id} className={snap ? 'controls-menu-btn controls-menu-row' : undefined}
+          style={snap ? { borderColor: '#50fa7b', flexDirection: 'column', alignItems: 'stretch', display: 'flex' } : row}>
+          <label style={{ display: 'flex', alignItems: snap ? 'center' : 'flex-start', gap: snap ? '12px' : '10px', cursor: 'pointer' }}>
+            {snap && <span className="controls-menu-icon">{kit.icon}</span>}
+            {!snap && <input type="checkbox" checked={kit.enabled} onChange={() => toggle(kit)} style={{ width: 'auto', margin: '4px 0 0' }} />}
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {snap ? <b style={{ display: 'block', fontSize: '1rem' }}>{kit.name}</b> : <strong>{kit.icon} {kit.name}</strong>}
               <div style={small}>{kit.tagline}</div>
             </span>
+            {snap && <input type="checkbox" checked={kit.enabled} onChange={() => toggle(kit)} aria-label={`${kit.name} on`} style={{ width: '20px', height: '20px', margin: 0, flexShrink: 0 }} />}
           </label>
 
           {access === 'beta' && !kit.enabled && (

@@ -421,6 +421,30 @@
    "kind": "no_kit_line",
    "kit": "grocery",
    "message": "I have a dentist appointment on Tuesday"
+  },
+  {
+   "id": "o01",
+   "kind": "kit_line",
+   "kit": "grocery",
+   "message": "we're out of chicken",
+   "actions": [
+    "add chicken"
+   ]
+  },
+  {
+   "id": "o02",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "we're out of chicken",
+   "actions": [
+    "grocery:add chicken"
+   ]
+  },
+  {
+   "id": "o03",
+   "kind": "no_kit_line",
+   "kit": "grocery",
+   "message": "are we out of milk?"
   }
  ]
 }

@@ -907,6 +907,23 @@ pub fn intent_of(message: &str) -> Intent {
     Intent::Log
 }
 
+/// The app's own catch for "I didn't actually have the hash browns" (2026-12-06): the 4B
+/// model sometimes answers it with its example's lines and no removal. Of the foods in
+/// today's log, the ones the message takes back by name and no line of the reply is about.
+pub fn missed_removals(message: &str, logged_foods: &[String], actions: &[crate::kits::KitAction]) -> Vec<String> {
+    if intent_of(message) != Intent::Remove { return vec![]; }
+    let said = toks(message);
+    let about: Vec<String> = actions.iter().filter(|a| a.kit == "diet").filter_map(|a| a.fields.first()).map(|f| food_key(&split_amount(f).1)).collect();
+    let mut out: Vec<String> = Vec::new();
+    for food in logged_foods {
+        let t = toks(food);
+        if t.is_empty() || !t.iter().all(|w| said.contains(w)) || !said_to_change(message, food) { continue; }
+        if about.contains(&food_key(food)) || out.iter().any(|o| food_key(o) == food_key(food)) { continue; }
+        out.push(food.clone());
+    }
+    out
+}
+
 /// Whether a food of that name is in the log for the day.
 pub async fn in_log(pool: &SqlitePool, user_id: &str, food: &str, day: &str) -> bool {
     let d = resolve_day(day, today()).format("%Y-%m-%d").to_string();
@@ -1012,7 +1029,7 @@ pub fn logged_note(logged: &[Entry], day_total: &Numbers, goals: &Goals, today: 
     let none: Vec<&str> = logged.iter().filter(|e| e.source == "none").map(|e| e.food.as_str()).collect();
     if !unsure.is_empty() { s.push_str(&format!(" I was not sure which food \"{}\" is in the table; check it in the food log.", unsure.join("\", \""))); }
     for e in logged.iter().filter(|e| e.source == "online") {
-        s.push_str(&format!(" \"{}\" was looked up online and counted as {}; check it against the package.", e.food, e.matched.trim_start_matches(crate::diet_online::SOURCE).trim_start_matches(':').trim()));
+        s.push_str(&format!(" \"{}\" was looked up online and counted as {}. If that is not what you ate, pick another in the food log.", e.food, e.matched.trim_start_matches(crate::diet_online::SOURCE).trim_start_matches(':').trim()));
     }
     if !none.is_empty() { s.push_str(&format!(" Add the numbers for \"{}\" in the food log.", none.join("\", \""))); }
     let day = &logged[0].day;
@@ -1224,6 +1241,12 @@ mod tests {
         assert!(said_they_ate("my wife and I had pizza", "pizza") && said_they_ate("my breakfast was two eggs", "eggs") && said_they_ate("we had tacos", "tacos") && said_they_ate("the kids were out so I had cereal", "cereal"));
         assert_eq!((intent_of("I didn't actually have the hash browns"), intent_of("actually it was only half a cup of hash browns"), intent_of("I had two eggs for breakfast")), (Intent::Remove, Intent::Change, Intent::Log));
         assert_eq!((intent_of("I didn't have lunch but I had a protein bar"), intent_of("delete the toast from today, I never ate it"), intent_of("I never had the toast"), intent_of("I had eggs for lunch instead of a sandwich")), (Intent::Log, Intent::Remove, Intent::Remove, Intent::Log));
+        // A removal the reply has no line for is the app's to make; one it has a line for is not, nor is list talk.
+        let line = |verb: &str, food: &str| crate::kits::KitAction { kit: "diet".into(), verb: verb.into(), fields: vec![food.into()] };
+        let log = vec!["hash browns".to_string(), "eggs".to_string(), "bread".to_string()];
+        assert_eq!(missed_removals("I didn't actually have the hash browns", &log, &[line("log", "turkey sandwich")]), vec!["hash browns"]);
+        assert!(missed_removals("I didn't actually have the hash browns", &log, &[line("log", "1 cup hash browns")]).is_empty());
+        assert!(missed_removals("take the bread off the grocery list", &log, &[]).is_empty() && missed_removals("I had two eggs", &log, &[]).is_empty());
         assert!(!said_they_ate("I had a large coffee", "large fries"), "a size word is not a food");
         let n = stated_numbers("200 kcal, 20 g protein").unwrap();
         assert!(stated_by_user("I ate a protein bar, 200 calories and 20 grams of protein", &n) && !stated_by_user("I had two eggs for breakfast", &n));
@@ -1296,7 +1319,7 @@ mod tests {
         let half = update(&pool, e.id, Change { amount: Some("half".into()), ..Default::default() }).await.unwrap();
         assert_eq!((half.grams, half.numbers.kcal, half.source.as_str()), (123.5, 135.0, "online"));
         let note = logged_note(&[two.clone()], &total(&[two]), &goals_from(&serde_json::Map::new()), &day).unwrap();
-        assert!(note.contains("\"Hormel chili\" was looked up online and counted as Hormel Chili with Beans; check it against the package."), "{}", note);
+        assert!(note.contains("\"Hormel chili\" was looked up online and counted as Hormel Chili with Beans. If that is not what you ate, pick another in the food log."), "{}", note);
         // Numbers typed by hand take the product's place; forgetting goes back to the table.
         update(&pool, e.id, Change { kcal: Some(300.0), ..Default::default() }).await.unwrap();
         assert!(own_foods(&pool, "u").await.iter().all(|o| o.label.is_empty()));

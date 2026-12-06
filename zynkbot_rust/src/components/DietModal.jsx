@@ -188,7 +188,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
           </span>
         </button>
         {e.source === 'guess' && <div style={{ ...small, color: '#ffb86c' }}>Check this: counted as "{e.matched}"</div>}
-        {e.source === 'online' && <div style={{ ...small, color: '#ffb86c' }}>Check against the package: {e.matched}{e.grams ? `, ${whole(e.grams)} g` : ''}</div>}
+        {e.source === 'online' && <div style={{ ...small, color: '#ffb86c' }}>Looked up online as {e.matched.replace(/^Open Food Facts:\s*/, '')}{e.grams ? `, ${whole(e.grams)} g` : ''}. If that is not what you ate, tap to pick another.</div>}
         {open === e.id && (
           <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '6px' }}>
             {e.matched && e.source !== 'guess' && e.source !== 'online' && <div style={small}>Counted as: {e.matched}{e.grams ? `, ${whole(e.grams)} g` : ''}</div>}
@@ -351,7 +351,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         at Open Food Facts, a free public database kept by a non-profit. A lookup sends the food's name or its barcode number and, as every
         internet request does, your internet address. It sends nothing else: no account, no name, nothing else from your log. Nothing is sent
         at any other time. If you would rather they not see your internet address, turn on a VPN first. Volunteers type those numbers in and
-        some are wrong, so check a looked-up food against the package.
+        some are wrong, so compare a looked-up food with the label on its package.
       </div>
       {goals.online && <div style={{ ...small, marginTop: '4px' }}>Packaged food numbers come from Open Food Facts, under the Open Database License.</div>}
 

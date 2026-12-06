@@ -1581,7 +1581,32 @@ pub async fn generate_reply(
 
     // A kit's action lines (kits.rs): off the reply, onto the list. A turn that changed a
     // list is not also sent through the memory extractor: the item is the memory.
-    let kit_actions = if kit_block.is_some() { crate::kits::take_actions(&mut final_reply_text) } else { Vec::new() };
+    let mut kit_actions = if kit_block.is_some() { crate::kits::take_actions(&mut final_reply_text) } else { Vec::new() };
+    // "We're out of chicken" with the Grocery kit on is an add whether or not the model wrote
+    // the line (kits::add_missed_out_of). When it wrote none at all, its remark ("No chicken
+    // in the kitchen. You can add it to the list if you want") is replaced by what was done.
+    if kit_block.as_deref().map_or(false, |b| b.contains("Grocery kit is on.")) {
+        let had_lines = !kit_actions.is_empty();
+        let missed = crate::kits::add_missed_out_of(&message, &mut kit_actions);
+        if !missed.is_empty() {
+            println!("[Kits] grocery: the message says out of {}; the reply had no line for it, added by the app", missed.join(", "));
+            if !had_lines { final_reply_text = String::new(); }
+            else { let add = format!("\n\nAdded {}.", missed.join(" and ")); final_reply_text.push_str(&add); sink.token(&add); }
+        }
+    }
+    // The same for the food log: a food in today's log that the message takes back by name,
+    // with no line about it in the reply, is removed (diet::missed_removals).
+    if kit_block.as_deref().map_or(false, |b| b.contains("Diet kit is on.")) && crate::diet::intent_of(&message) == crate::diet::Intent::Remove {
+        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            let today = crate::diet::today().format("%Y-%m-%d").to_string();
+            let logged: Vec<String> = crate::diet::entries(&pool, &user_id, &today, &today).await.into_iter().map(|e| e.food).collect();
+            pool.close().await;
+            for food in crate::diet::missed_removals(&message, &logged, &kit_actions) {
+                println!("[Kits] diet: the message takes back a food in today's log and the reply had no line for it; removed by the app");
+                kit_actions.push(crate::kits::KitAction { kit: "diet".into(), verb: "remove".into(), fields: vec![food, "today".into()] });
+            }
+        }
+    }
     let kit_acted = !kit_actions.is_empty();
     if kit_acted && final_reply_text.trim().is_empty() {
         final_reply_text = crate::kits::describe(&kit_actions);   // the model wrote only the lines

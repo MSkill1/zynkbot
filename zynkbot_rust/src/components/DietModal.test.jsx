@@ -191,7 +191,7 @@ test('online lookup is off until ticked, says what it sends, and a product picke
   fireEvent.click(screen.getByText('Search'));
   fireEvent.click(await screen.findByText('Hormel Chili with Beans'));
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_online_apply', { memoryId: 7, product: expect.objectContaining({ code: '0037600223188' }) }));
-  expect(await screen.findByText('Check against the package: Open Food Facts: Hormel Chili with Beans, 247 g')).toBeInTheDocument();
+  expect(await screen.findByText('Looked up online as Hormel Chili with Beans, 247 g. If that is not what you ate, tap to pick another.')).toBeInTheDocument();
   fireEvent.click(screen.getByText('hormel chili'));
   expect(screen.getByText('Forget it for this food')).toBeInTheDocument();
 });
