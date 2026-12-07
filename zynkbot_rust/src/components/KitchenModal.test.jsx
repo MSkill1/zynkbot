@@ -6,7 +6,7 @@ import KitchenModal from './KitchenModal';
 import { localDay } from './GroceryListModal';
 
 // The Tauri bridge, as the app sees it: set_kit_enabled stores the answers, list_kits reads them back.
-const store = { answers: {}, grocery: [], meals: [] };
+const store = { answers: {}, grocery: [], meals: [], week: [] };
 // react-scripts resets mocks before each test, so the bridge is given its behaviour in beforeEach.
 const mockInvoke = jest.fn();
 const bridge = async (cmd, args) => {
@@ -22,6 +22,13 @@ const bridge = async (cmd, args) => {
   if (cmd === 'kit_remove_item') { store.grocery = store.grocery.map((i) => (i.id === args.memoryId ? { ...i, state: 'removed' } : i)); return null; }
   if (cmd === 'kit_set_item_state') { store.grocery = store.grocery.map((i) => (i.id === args.memoryId ? { ...i, state: args.state, last_bought: localDay(), bought_count: (i.bought_count || 0) + (args.state === 'bought' ? 1 : 0) } : i)); return null; }
   if (cmd === 'kitchen_meals') return store.meals;
+  if (cmd === 'kitchen_week') return store.week;
+  if (cmd === 'kitchen_plan_set') { store.week = [...store.week.filter((p) => p.day !== args.day), { id: 700 + store.week.length, day: args.day, dish: args.dish }]; return store.week[store.week.length - 1]; }
+  if (cmd === 'kitchen_plan_clear') { store.week = store.week.filter((p) => p.id !== args.memoryId); return null; }
+  if (cmd === 'kitchen_plan_made') {
+    const p = store.week.find((q) => q.id === args.memoryId); store.week = store.week.filter((q) => q !== p);
+    const m = { id: 500 + store.meals.length, name: p.dish, made: localDay(), verdict: '', note: '', times: 1 }; store.meals = [m, ...store.meals]; return m;
+  }
   if (cmd === 'kitchen_meal_add') { const m = { id: 500 + store.meals.length, name: args.name, made: localDay(), verdict: '', note: '', times: 1 }; store.meals = [m, ...store.meals]; return m; }
   if (cmd === 'kitchen_meal_set') {
     store.meals = store.meals.map((m) => (m.id === args.memoryId ? { ...m, verdict: args.verdict === null ? m.verdict : args.verdict, note: args.note === null ? m.note : args.note.trim() } : m));
@@ -32,9 +39,9 @@ const bridge = async (cmd, args) => {
   throw new Error('unexpected ' + cmd);
 };
 // The lists start closed; most tests work inside them, so they start with every section open.
-const ALL_OPEN = JSON.stringify({ meals: true, cupboard: true, grocery: true });
+const ALL_OPEN = JSON.stringify({ week: true, meals: true, cupboard: true, grocery: true });
 beforeEach(() => {
-  mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = [];
+  mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; store.week = [];
   localStorage.setItem('zynkbot_kitchen_open', ALL_OPEN);
 });
 jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
@@ -57,8 +64,9 @@ const baseKit = {
 function Host() {
   const [kitsOn, setKitsOn] = useState([{ ...baseKit, answers: store.answers }]);
   const loadKits = async () => { const v = await mockInvoke('list_kits'); setKitsOn(v.kits.filter((k) => k.enabled)); };
-  return <KitchenModal kit={kitsOn.find((k) => k.id === 'kitchen')} userId="u" onClose={() => {}} onChanged={loadKits} onAsk={() => {}} />;
+  return <KitchenModal kit={kitsOn.find((k) => k.id === 'kitchen')} userId="u" onClose={() => {}} onChanged={loadKits} onAsk={onAsk} />;
 }
+const onAsk = jest.fn();
 
 const boxOf = (name) => within(screen.getByText(name).closest('label')).getByRole('checkbox');
 
@@ -222,4 +230,26 @@ test('a note typed under a dish has a Save button, which says when it is saved',
   fireEvent.click(save);
   await waitFor(() => expect(store.meals[0].note).toBe('trim more fat'));
   await waitFor(() => expect(within(screen.getByTestId('meal-7')).getByLabelText('Save the note for Brisket')).toHaveTextContent('Saved ✓'));
+});
+
+test('this week: eight days, a dish typed on a day is planned, Made it moves it to the meals, and Plan my week asks Zynkbot', async () => {
+  render(<Host />);
+  await waitFor(() => expect(screen.getByText('nothing planned')).toBeInTheDocument());
+  const boxes = screen.getAllByLabelText(/^Dinner on /);
+  expect(boxes).toHaveLength(8);
+  expect(boxes[0]).toHaveAccessibleName(/^Dinner on Today, /);
+  expect(boxes[1]).toHaveAccessibleName(/^Dinner on Tomorrow, /);
+  // Type a dish on tomorrow and leave the box: it is planned.
+  fireEvent.change(boxes[1], { target: { value: 'chili' } });
+  fireEvent.blur(boxes[1]);
+  await waitFor(() => expect(screen.getByText('1 planned')).toBeInTheDocument());
+  expect(screen.getAllByLabelText(/^Dinner on /)[1]).toHaveValue('chili');
+  // Made it: the dish is in Meals you made and the day is clear.
+  fireEvent.click(screen.getByRole('button', { name: 'Made chili' }));
+  await waitFor(() => expect(screen.getByText('nothing planned')).toBeInTheDocument());
+  expect(screen.getByText('chili')).toBeInTheDocument();
+  expect(screen.getByText(/How did it go\?/)).toBeInTheDocument();
+  // Plan my week sends the question to Zynkbot.
+  fireEvent.click(screen.getByRole('button', { name: 'Plan my week' }));
+  expect(onAsk).toHaveBeenCalledWith(expect.stringMatching(/^Plan my dinners for the next seven days/));
 });

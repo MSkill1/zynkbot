@@ -176,6 +176,42 @@ pub async fn kitchen_meal_set(memory_id: i32, verdict: Option<String>, note: Opt
     r
 }
 
+/// The week's dinners, today onward (meals.rs, 2026-12-07).
+#[tauri::command]
+pub async fn kitchen_week(user_id: String) -> Result<Vec<crate::meals::PlanDay>, String> {
+    let pool = pool().await?;
+    let r = crate::meals::week(&pool, &user_id).await;
+    pool.close().await;
+    Ok(r)
+}
+
+/// A dish typed on a day in the Kitchen window; `day` is YYYY-MM-DD.
+#[tauri::command]
+pub async fn kitchen_plan_set(user_id: String, day: String, dish: String) -> Result<crate::meals::PlanDay, String> {
+    let pool = pool().await?;
+    let d = chrono::NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d").map_err(|_| format!("'{}' is not a day", day))?;
+    let r = crate::meals::plan_set(&pool, &user_id, d, &dish).await;
+    pool.close().await;
+    r
+}
+
+#[tauri::command]
+pub async fn kitchen_plan_clear(memory_id: i32) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::meals::plan_clear(&pool, memory_id).await;
+    pool.close().await;
+    r
+}
+
+/// "Made it": the planned dish goes into Meals you made and the day is cleared.
+#[tauri::command]
+pub async fn kitchen_plan_made(user_id: String, memory_id: i32) -> Result<crate::meals::Meal, String> {
+    let pool = pool().await?;
+    let r = crate::meals::plan_made(&pool, &user_id, memory_id).await;
+    pool.close().await;
+    r
+}
+
 #[tauri::command]
 pub async fn kitchen_meal_forget(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;

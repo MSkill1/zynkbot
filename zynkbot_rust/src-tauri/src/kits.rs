@@ -397,6 +397,9 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str, message: &str, earli
         if kit.id == "kitchen" {
             let meals = crate::meals::list(pool, user_id).await;
             if let Some(l) = crate::meals::line(&meals) { block.push('\n'); block.push_str(&l); }
+            // The week's dinners, and how to write a plan when one is asked for (2026-12-07).
+            if let Some(l) = crate::meals::plan_line(&crate::meals::week(pool, user_id).await) { block.push('\n'); block.push_str(&l); }
+            if crate::meals::plan_asked(message) { block.push('\n'); block.push_str(&crate::meals::plan_instructions()); }
             last = crate::meals::note_for(&meals, message);
         }
         parts.push(block);
@@ -1001,7 +1004,11 @@ fn task_words_with_time(i: &KitItem) -> String {
 /// else the line carried, then in `said`, the message that asked for it, when the caller
 /// knows the message is about this one task. Returns the row, the name kept, and the time.
 pub async fn add_task(pool: &SqlitePool, user_id: &str, kit: &Kit, text: &str, extra: &[String], said: Option<&str>) -> Result<(i32, String, Option<i64>), String> {
-    let now = chrono::Local::now().naive_local();
+    add_task_at(pool, user_id, kit, text, extra, said, chrono::Local::now().naive_local()).await
+}
+
+/// The same, with `now` the moment to count "in 2 minutes" from.
+pub async fn add_task_at(pool: &SqlitePool, user_id: &str, kit: &Kit, text: &str, extra: &[String], said: Option<&str>, now: chrono::NaiveDateTime) -> Result<(i32, String, Option<i64>), String> {
     let (name, at) = match crate::todo::task_time(text, now) {
         Some(t) => (t.name, Some(t.at)),
         None => (text.to_string(), crate::todo::time_in(&extra.join(" "), now).or_else(|| said.and_then(|m| crate::todo::time_in(m, now)))),
@@ -1051,6 +1058,9 @@ pub fn describe(actions: &[KitAction]) -> String {
     let mut parts = Vec::new();
     let a = join(names(&["add", "need", "needed"])); if !a.is_empty() { parts.push(format!("Added {}.", a)); }
     let b = join(names(&["bought", "got", "done"])); if !b.is_empty() { parts.push(format!("Ticked off {}.", b)); }
+    let planned = actions.iter().filter(|a| a.kit == "kitchen" && a.verb == "plan").count();
+    if planned == 1 { parts.push("Planned one dinner. It is in the Kitchen window.".into()); }
+    else if planned > 1 { parts.push(format!("Planned {} dinners. They are in the Kitchen window.", planned)); }
     parts.join(" ")
 }
 
@@ -1086,6 +1096,13 @@ pub struct Applied { pub log: Vec<String>, pub removed: Vec<String>,
 /// `message`: what the user wrote this turn, when there is one; the food log checks its
 /// lines against it (diet::said_they_ate).
 pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitAction], message: Option<&str>) -> Applied {
+    apply_actions_at(pool, user_id, actions, message, chrono::Local::now().naive_local()).await
+}
+
+/// The same, with `now` the moment the message arrived: "remind me in 2 minutes" counts from
+/// then, not from when the reply ended (a slow model made the reminder late by the length
+/// of its reply, 2026-12-07).
+pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAction], message: Option<&str>, now: chrono::NaiveDateTime) -> Applied {
     let mut done = Vec::new();
     let mut removed = Vec::new();
     let mut logged = Vec::new();
@@ -1104,6 +1121,18 @@ pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitActio
         // beside the Grocery line in the bench, 2026-12-06; it would have made a stray row).
         // With one exception: "[kit:kitchen add | eggs | out]" for "we're out of eggs" means what the
         // Kitchen kit says it means, eggs go on the Grocery list, when that kit is on.
+        // "[kit:kitchen plan | Monday | chili]": a dinner planned for a day (meals.rs, 2026-12-07).
+        if kit.id == "kitchen" && a.verb == "plan" {
+            let dish = a.fields.get(1).map(|s| s.trim()).unwrap_or("");
+            match crate::meals::day_from(item, now.date()) {
+                Some(day) if !dish.is_empty() => match crate::meals::plan_set(pool, user_id, day, dish).await {
+                    Ok(p) => done.push(format!("kitchen: planned {} for {}", p.dish, p.day)),
+                    Err(e) => done.push(format!("plan failed: {}", e)),
+                },
+                _ => done.push(format!("kitchen plan: no day or no dish in '{}' | '{}'", item, dish)),
+            }
+            continue;
+        }
         if kit.actions.is_none() {
             let grocery = get("grocery").filter(|_| kit.id == "kitchen" && matches!(a.verb.as_str(), "add" | "need" | "needed" | "out"));
             match grocery {
@@ -1163,7 +1192,7 @@ pub async fn apply_actions(pool: &SqlitePool, user_id: &str, actions: &[KitActio
             continue;
         }
         let r = match a.verb.as_str() {
-            "add" | "need" | "needed" if kit.id == "todo" => add_task(pool, user_id, kit, item, &a.fields[1..], message.filter(|_| lone_task)).await.map(|(_, name, due)| {
+            "add" | "need" | "needed" if kit.id == "todo" => add_task_at(pool, user_id, kit, item, &a.fields[1..], message.filter(|_| lone_task), now).await.map(|(_, name, due)| {
                 if let Some(at) = due { reminders.push((name.clone(), at)); }
                 format!("todo: added {}{}", name, if due.is_some() { " with a time" } else { "" })
             }),

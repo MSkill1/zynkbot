@@ -252,6 +252,8 @@ pub async fn generate_reply(
     };
 
     let request_start = std::time::Instant::now();
+    // "Remind me in 2 minutes" counts from now, not from when the reply ends (kits::apply_actions_at).
+    let received = chrono::Local::now().naive_local();
     println!("[⏱️ PERF] Request start");
     // Time to the first word is logged, and the screen is told what the wait is for.
     // A nested call (the second pass of a hands-free search) is already wrapped.
@@ -1788,7 +1790,7 @@ pub async fn generate_reply(
     if kit_acted {
         match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             Ok(pool) => {
-                let applied = crate::kits::apply_actions(&pool, &user_id, &kit_actions, Some(&query)).await;
+                let applied = crate::kits::apply_actions_at(&pool, &user_id, &kit_actions, Some(&query), received).await;
                 for line in &applied.log { println!("[Kits] {}", line); }
                 // A removal is said back in the app's words, with the way to undo it (KI-114, 2026-11-28).
                 if let Some(note) = crate::kits::removal_note(&applied.removed) {

@@ -61,6 +61,8 @@ struct Case {
     /// Dishes in the Kitchen kit's list (meals.rs, 2026-12-06), newest first, each
     /// "name | good, ok, bad or nothing | what to change next time".
     #[serde(default)] meals: Vec<String>,
+    /// Dinners planned (meals.rs, 2026-12-07), each "today, tomorrow or a weekday | dish".
+    #[serde(default)] plan: Vec<String>,
 }
 #[derive(Deserialize, Clone)]
 struct CaseMemory { content: String, #[serde(default)] days_ago: i64 }
@@ -321,6 +323,13 @@ async fn reply_bench() {
                             crate::meals::Meal { id: i as i32 + 1, name: f[0].to_string(), made: today.clone(), verdict: f.get(1).unwrap_or(&"").to_string(), note: f.get(2).unwrap_or(&"").to_string(), times: 1 }
                         }).collect();
                         if let Some(l) = crate::meals::line(&meals) { block.push('\n'); block.push_str(&l); }
+                        let today_d = chrono::Local::now().date_naive();
+                        let week: Vec<crate::meals::PlanDay> = c.plan.iter().enumerate().filter_map(|(i, m)| {
+                            let (day, dish) = m.split_once('|')?;
+                            Some(crate::meals::PlanDay { id: i as i32 + 1, day: crate::meals::day_from(day.trim(), today_d)?.format("%Y-%m-%d").to_string(), dish: dish.trim().to_string() })
+                        }).collect();
+                        if let Some(l) = crate::meals::plan_line(&week) { block.push('\n'); block.push_str(&l); }
+                        if crate::meals::plan_asked(&c.message) { block.push('\n'); block.push_str(&crate::meals::plan_instructions()); }
                         meal_note = crate::meals::note_for(&meals, &c.message);
                     }
                     blocks.push(block);
@@ -405,7 +414,7 @@ async fn reply_bench() {
 mod scoring_tests {
     use super::*;
     fn case(kind: &str, must: &[&str]) -> Case {
-        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], list: vec![], pantry: vec![], meals: vec![] }
+        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], list: vec![], pantry: vec![], meals: vec![], plan: vec![] }
     }
     #[test]
     fn a_statement_fails_when_the_reply_is_a_memory_line() {

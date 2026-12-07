@@ -171,9 +171,172 @@ pub fn note_for(meals: &[Meal], message: &str) -> Option<String> {
     if notes.is_empty() { None } else { Some(notes.join(" ")) }
 }
 
+
+// ---- The week's dinners ("Plan my week", promised for beta 3; Matt, 2026-12-07: "Go ahead
+// and build it, because we'll figure all that out during testing") ----
+//
+// One row per day, tagged `kit:kitchen`, `plan` and `day:YYYY-MM-DD`, the dish as the title.
+// The model writes the plan as change lines, one per day ("[kit:kitchen plan | Monday | chili]"),
+// when the message asks for a week of dinners; the person can also type a dish on a day in
+// the Kitchen window. Days gone by are dropped when the week is read. "Made it" on a day
+// moves the dish into Meals you made, where the next visit asks how it went.
+
+const PLAN_TAG: &str = "plan";
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PlanDay {
+    pub id: i32,
+    /// YYYY-MM-DD.
+    pub day: String,
+    pub dish: String,
+}
+
+fn plan_from_row(id: i32, title: Option<String>, raw_tags: &str) -> Option<PlanDay> {
+    let tags = crate::kits::parse_tags(raw_tags);
+    if !tags.iter().any(|t| t == PLAN_TAG) { return None; }
+    let day = crate::kits::tag_value(&tags, "day:")?.to_string();
+    Some(PlanDay { id, day, dish: title.unwrap_or_default() })
+}
+
+fn plan_text(p: &PlanDay) -> String { format!("Kitchen: {} planned for {}.", p.dish, p.day) }
+
+/// The dinners planned from today on, by day. Rows for days gone by are deleted here.
+pub async fn week(pool: &SqlitePool, user_id: &str) -> Vec<PlanDay> {
+    let rows: Vec<(i32, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, tags FROM memories WHERE user_id = ? AND namespace = ? AND tags LIKE ? ORDER BY id DESC")
+        .bind(user_id).bind(NAMESPACE).bind(format!("%\"{}\"%", PLAN_TAG)).fetch_all(pool).await.unwrap_or_default();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let (mut keep, gone): (Vec<PlanDay>, Vec<PlanDay>) = rows.into_iter()
+        .filter_map(|(id, t, tags)| plan_from_row(id, t, tags.as_deref().unwrap_or("[]")))
+        .filter(|p| !p.dish.is_empty()).partition(|p| p.day >= today);
+    if !gone.is_empty() { let _ = crate::kits::delete_rows(pool, &gone.iter().map(|p| p.id).collect::<Vec<_>>()).await; }
+    keep.sort_by(|a, b| a.day.cmp(&b.day).then(b.id.cmp(&a.id)));
+    keep.dedup_by(|a, b| a.day == b.day);
+    keep
+}
+
+/// The day a word names: "today" or "tonight", "tomorrow", a weekday (the next one after
+/// today), or YYYY-MM-DD. Anything else is no day.
+pub fn day_from(word: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
+    let w = word.trim().trim_end_matches(['.', ',', ':']).to_lowercase();
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(&w, "%Y-%m-%d") { return Some(d); }
+    match w.as_str() {
+        "today" | "tonight" => return Some(today),
+        "tomorrow" => return Some(today + chrono::Duration::days(1)),
+        _ => {}
+    }
+    let names = [("mon", 0u32), ("tue", 1), ("wed", 2), ("thu", 3), ("fri", 4), ("sat", 5), ("sun", 6)];
+    let first = w.split_whitespace().last().unwrap_or("");
+    let wanted = names.iter().find(|(n, _)| first.starts_with(n)).map(|(_, i)| *i)?;
+    let have = chrono::Datelike::weekday(&today).num_days_from_monday();
+    let ahead = (wanted + 7 - have) % 7;
+    Some(today + chrono::Duration::days(if ahead == 0 { 7 } else { ahead as i64 }))
+}
+
+/// A dinner for a day: the day's earlier plan, if any, is replaced.
+pub async fn plan_set(pool: &SqlitePool, user_id: &str, day: chrono::NaiveDate, dish: &str) -> Result<PlanDay, String> {
+    let dish = clean(dish, 80);
+    if dish.is_empty() { return Err("Type a dish first.".into()); }
+    let day = day.format("%Y-%m-%d").to_string();
+    let old: Vec<i32> = week(pool, user_id).await.into_iter().filter(|p| p.day == day).map(|p| p.id).collect();
+    if !old.is_empty() { crate::kits::delete_rows(pool, &old).await?; }
+    let mut p = PlanDay { id: 0, day, dish };
+    p.id = crate::memory::insert_memory(pool, Some(&p.dish), &plan_text(&p), Some("kit"), None, None, None, None,
+        Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
+    crate::kits::write_tags(pool, p.id, &[KIT_TAG.to_string(), PLAN_TAG.to_string(), format!("day:{}", p.day)]).await?;
+    Ok(p)
+}
+
+/// The ✕ on a planned day.
+pub async fn plan_clear(pool: &SqlitePool, id: i32) -> Result<(), String> {
+    crate::kits::delete_rows(pool, &[id]).await.map(|_| ())
+}
+
+/// "Made it" on a planned day: the dish goes into Meals you made (made today) and the day is cleared.
+pub async fn plan_made(pool: &SqlitePool, user_id: &str, id: i32) -> Result<Meal, String> {
+    let r: Option<(i32, Option<String>, Option<String>)> = sqlx::query_as("SELECT id, title, tags FROM memories WHERE id = ? AND namespace = ?")
+        .bind(id).bind(NAMESPACE).fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    let p = r.and_then(|(id, t, tags)| plan_from_row(id, t, tags.as_deref().unwrap_or("[]"))).ok_or_else(|| "That day is not planned any more.".to_string())?;
+    let m = add(pool, user_id, &p.dish).await?;
+    plan_clear(pool, id).await?;
+    Ok(m)
+}
+
+/// Does the message ask for a week of dinners? "Plan my week", "plan my dinners", "meal plan
+/// for the week", "what should we eat this week".
+pub fn plan_asked(message: &str) -> bool {
+    let m = message.to_lowercase();
+    let week = m.contains("week") || m.contains("seven days") || m.contains("7 days");
+    (m.contains("plan") && (week || m.contains("dinners") || m.contains("meals"))) || (week && (m.contains("eat") || m.contains("cook") || m.contains("dinner")))
+}
+
+/// The plan as the model is told it, when there is one.
+pub fn plan_line(week: &[PlanDay]) -> Option<String> {
+    plan_line_on(week, chrono::Local::now().date_naive())
+}
+
+/// Today's and tomorrow's dinners are named so: the model is not told the date, and "what's
+/// for dinner tonight?" must find tonight's (bench k14, 2026-12-07).
+pub fn plan_line_on(week: &[PlanDay], today: chrono::NaiveDate) -> Option<String> {
+    if week.is_empty() { return None; }
+    let parts: Vec<String> = week.iter().map(|p| {
+        let day = chrono::NaiveDate::parse_from_str(&p.day, "%Y-%m-%d").map(|d| {
+            if d == today { "today".to_string() } else if d == today + chrono::Duration::days(1) { "tomorrow".to_string() } else { d.format("%A").to_string() }
+        }).unwrap_or_else(|_| p.day.clone());
+        format!("{} {}", day, p.dish)
+    }).collect();
+    Some(format!("Dinners planned: {}.", parts.join("; ")))
+}
+
+/// What the model is told when the message asks for the week's dinners. Sent only then: on
+/// a phone every word of the block is in the prompt on every message while the kit is on.
+pub fn plan_instructions() -> String {
+    "The user asks for a week of dinners. Give one dinner for each of the next seven days, starting tomorrow: first the dishes made in this kitchen that they liked, then one or two new ones from what is in the kitchen, within how they eat, never a dish they would not make again. Write the plan as one line per day, exactly in this form, with the weekday name, seven lines, and no other change lines:\n[kit:kitchen plan | Monday | chili]\nAbove the lines, one short sentence; the app shows the plan in the Kitchen window.".to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_day_is_read_from_its_name() {
+        let sunday = chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+        let d = |m, d| chrono::NaiveDate::from_ymd_opt(2026, m, d).unwrap();
+        assert_eq!(day_from("Monday", sunday), Some(d(12, 7)));
+        assert_eq!(day_from("sunday", sunday), Some(d(12, 13)), "the same weekday means next week");
+        assert_eq!(day_from("Sat.", sunday), Some(d(12, 12)));
+        assert_eq!(day_from("today", sunday), Some(sunday));
+        assert_eq!(day_from("tomorrow", sunday), Some(d(12, 7)));
+        assert_eq!(day_from("2026-12-20", sunday), Some(d(12, 20)));
+        assert_eq!(day_from("chili", sunday), None);
+    }
+
+    #[test]
+    fn a_week_of_dinners_is_asked_for_in_several_ways() {
+        for m in ["Plan my week", "plan my dinners for the next seven days", "Can you make a meal plan for the week?", "what should we eat this week"] { assert!(plan_asked(m), "{m}"); }
+        for m in ["What can I make tonight?", "I made chili", "plan a trip", "we're out of eggs"] { assert!(!plan_asked(m), "{m}"); }
+    }
+
+    #[tokio::test]
+    async fn a_planned_day_is_replaced_and_made_it_moves_the_dish_to_meals() {
+        let pool = pool().await;
+        let d = |m, d| chrono::NaiveDate::from_ymd_opt(2027, m, d).unwrap();
+        plan_set(&pool, "u", d(6, 1), "chili").await.unwrap();
+        let p = plan_set(&pool, "u", d(6, 1), "tacos").await.unwrap();
+        plan_set(&pool, "u", d(6, 2), "stir fry").await.unwrap();
+        let w = week(&pool, "u").await;
+        assert_eq!(w.iter().map(|p| (p.day.as_str(), p.dish.as_str())).collect::<Vec<_>>(), vec![("2027-06-01", "tacos"), ("2027-06-02", "stir fry")], "one dish a day, the later one");
+        assert_eq!(plan_line(&w).unwrap(), "Dinners planned: Tuesday tacos; Wednesday stir fry.");
+        assert_eq!(plan_line_on(&w, d(6, 1)).unwrap(), "Dinners planned: today tacos; tomorrow stir fry.");
+        assert!(list(&pool, "u").await.is_empty(), "a planned dinner is not a meal made");
+        let m = plan_made(&pool, "u", p.id).await.unwrap();
+        assert_eq!(m.name, "tacos");
+        assert_eq!(week(&pool, "u").await.len(), 1);
+        assert_eq!(list(&pool, "u").await.len(), 1);
+        // A day gone by is dropped when the week is read.
+        plan_set(&pool, "u", chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap(), "old").await.unwrap();
+        assert!(week(&pool, "u").await.iter().all(|p| p.dish != "old"));
+    }
 
     async fn pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();

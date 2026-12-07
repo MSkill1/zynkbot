@@ -1,7 +1,7 @@
 {
   "id": "kitchen",
   "name": "Kitchen",
-  "version": 3,
+  "version": 4,
   "icon": "🍳",
   "paid": true,
   "price": "$9.99, one time",
@@ -10,7 +10,8 @@
     "Ask \"what can I make tonight?\" and it suggests something from what you have, within how you eat.",
     "It learns what is in the kitchen from what you buy on the Grocery list and from what you say you are out of: \"we're out of eggs\".",
     "After you cook, open the Kitchen and type what you made under Meals you made. Next time it asks how it went and what to change, and it uses your answers.",
-    "Tell it a recipe and ask it to make it keto, vegetarian, or for two. It never comments on weight."
+    "Tell it a recipe and ask it to make it keto, vegetarian, or for two. It never comments on weight.",
+    "Ask it to plan your week and it fills seven dinners from the dishes you liked and what you have. They show in the Kitchen window, a day at a time."
   ],
   "namespace": "kitchen",
   "instructions": "The user is using Zynkbot as a kitchen assistant. The lines below say what is in their kitchen: the tick lists they gave when the kit went on, what they bought lately on the grocery list, minus what they said they are out of. Treat those lines as the kitchen's contents and never say you cannot see the kitchen. When they ask what to cook, suggest one or two dishes they can make from what they have, that fit any way of eating they have told you about (none given means no restriction), avoid anything they refuse or are allergic to, and say in one line why. Before saying a dish can be made, check its main ingredients against the kitchen lines; anything not there, or listed as out, is missing: say so, and if the Grocery kit is on put it on the list with its change lines. When they give you a recipe and ask to change it (keto, vegetarian, fewer people), give the changed recipe, short. Remember the dishes they cook and what they liked. Never comment on their weight or body. Keep answers short.",
@@ -150,6 +151,7 @@
     "Ask what you can make tonight and it suggests from what is there, within your way of eating, allergies and refusals, and names what is missing. With the Grocery kit on, the missing items go straight onto the list.",
     "Give it a recipe and ask for it keto, vegetarian or for two. It never comments on your weight.",
     "Meals you made: type a dish after you cook it. The top of the Kitchen asks how the last one went, Good, OK or Not again, and then for anything to change next time, such as \"less paprika\". Zynkbot is told your last eight dishes and how each went, and the note for a dish when you name that dish. You can change an answer or a note, or take a dish off, in the same place.",
+    "Plan my week: in the Kitchen window, under This week, tap Plan my week. Zynkbot gives one dinner for each of the next seven days, from the dishes you liked first and then from what is in the kitchen, and the plan appears in the window, a day at a time. Type over any day to change it. When you cook one, tap Made it and it moves to Meals you made. \"What's for dinner tonight?\" is answered from the plan.",
     "Everything stays on your devices. The one thing ever sent to ContainAI is the purchase code, once, when you enter it."
   ],
   "route": {
@@ -202,7 +204,13 @@
       "came out",
       "turned out",
       "too salty",
-      "too spicy"
+      "too spicy",
+      "plan my week",
+      "plan the week",
+      "meal plan",
+      "this week",
+      "dinners",
+      "week of"
     ],
     "like": [
       "what can I make tonight from what I have",

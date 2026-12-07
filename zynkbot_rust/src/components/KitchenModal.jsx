@@ -69,7 +69,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const [kept, setKept] = useState({});       // dish id -> its note was just saved
   // Which sections are open: remembered on this device. Meals open, the lists closed.
   const [open, setOpen] = useState(() => {
-    try { return { meals: true, ...JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') }; } catch (_) { return { meals: true }; }
+    try { return { week: true, meals: true, ...JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') }; } catch (_) { return { week: true, meals: true }; }
   });
   const toggle = (id) => setOpen((o) => {
     const next = { ...o, [id]: !o[id] };
@@ -78,7 +78,29 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   });
   const loadMeals = useCallback(async () => {
     try { setMeals(await invoke('kitchen_meals', { userId })); } catch (_) { setMeals([]); }
+    try { setWeek(await invoke('kitchen_week', { userId })); } catch (_) { setWeek([]); }
   }, [userId]);
+  // This week: a dinner planned for each of the coming days (meals.rs, 2026-12-07). `week`
+  // holds the planned days; `dishes` what is being typed on a day, by its date.
+  const [week, setWeek] = useState(null);
+  const [dishes, setDishes] = useState({});
+  const DAYS = 8;   // today and the week ahead
+  const days = Array.from({ length: DAYS }, (_, i) => { const d = new Date(); d.setDate(d.getDate() + i); return d; });
+  const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const dayLabel = (d, i) => (i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'long' })) + d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }).replace(/^/, ', ');
+  const planned = (d) => (week || []).find((p) => p.day === dayKey(d));
+  const dishOf = (d) => (dishes[dayKey(d)] !== undefined ? dishes[dayKey(d)] : (planned(d)?.dish || ''));
+  const savePlan = async (d) => {
+    const typed = dishes[dayKey(d)];
+    if (typed === undefined) return;
+    const dish = typed.trim();
+    const was = planned(d);
+    if (dish === (was?.dish || '')) { setDishes((x) => { const n = { ...x }; delete n[dayKey(d)]; return n; }); return; }
+    const ok = dish ? await meal('save that', () => invoke('kitchen_plan_set', { userId, day: dayKey(d), dish }))
+      : (was ? await meal('clear that', () => invoke('kitchen_plan_clear', { memoryId: was.id })) : true);
+    if (ok) setDishes((x) => { const n = { ...x }; delete n[dayKey(d)]; return n; });
+  };
+  const planText = 'Plan my dinners for the next seven days from what I have and the meals I have made.';
   useEffect(() => { loadMeals(); }, [loadMeals]);
   useEffect(() => {
     let un = null;
@@ -228,6 +250,28 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {fold('week', 'This week', (week || []).length ? `${week.length} planned` : 'nothing planned')}
+      {open.week && (
+        <div style={body}>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" style={pill(true, '#50fa7b', true)} onClick={() => { onClose?.(); onAsk?.(planText); }}>Plan my week</button>
+            <span style={small}>Zynkbot fills the days from the dishes you liked and what you have. Or type a dish on a day.</span>
+          </div>
+          {days.map((d, i) => {
+            const p = planned(d);
+            return (
+              <div key={dayKey(d)} data-testid={`plan-${dayKey(d)}`} style={{ display: 'flex', gap: '8px', alignItems: 'center', padding: '6px 2px', borderBottom: '1px solid #2b2d3a' }}>
+                <span style={{ width: '120px', flexShrink: 0, fontSize: '0.88rem', color: p ? '#f8f8f2' : '#9aa5c4' }}>{dayLabel(d, i)}</span>
+                <input type="text" value={dishOf(d)} onChange={(e) => setDishes({ ...dishes, [dayKey(d)]: e.target.value })} onBlur={() => savePlan(d)} placeholder="Nothing planned"
+                  aria-label={`Dinner on ${dayLabel(d, i)}`} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} style={field} />
+                {p && <button type="button" style={pill(true, '#50fa7b', false)} aria-label={`Made ${p.dish}`} title="Move it to Meals you made" onClick={() => meal('save that', () => invoke('kitchen_plan_made', { userId, memoryId: p.id }))}>Made it</button>}
+                {p && <button type="button" style={x} aria-label={`Clear ${dayLabel(d, i)}`} title="Clear this day" onClick={() => meal('clear that', () => invoke('kitchen_plan_clear', { memoryId: p.id }))}>✕</button>}
+              </div>
+            );
+          })}
         </div>
       )}
 
