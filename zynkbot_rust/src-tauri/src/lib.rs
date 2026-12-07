@@ -2003,6 +2003,11 @@ pub fn run() {
                 println!("[Startup] ✅ BERT NER ready ({:.2}s) - First duplicate check will be fast!", duration.as_secs_f32());
             });
 
+            // The sentences each message is compared with to decide which kits it is for
+            // (kits::route_kits): computed once here, a little after the start, so the
+            // first message does not wait for them.
+            crate::kits::warm_routing();
+
             // Auto-initialize system memories, KB docs, and conversation history tables
             std::thread::spawn(|| {
                 println!("[System] 🌱 Checking for system initialization...");

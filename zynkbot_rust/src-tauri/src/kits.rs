@@ -681,9 +681,29 @@ fn vector_of(text: &str) -> Option<Vec<f32>> {
     if let Some(v) = LIKE_VECTORS.lock().unwrap_or_else(|e| e.into_inner()).get(text) { return Some(v.clone()); }
     let v = crate::llm::local_embeddings::generate_local_embedding(text).ok()?;
     let mut kept = LIKE_VECTORS.lock().unwrap_or_else(|e| e.into_inner());
+    // Messages come and go; the fixed sentences are computed again after a clearing (about once in 300 messages).
     if kept.len() > 400 { kept.clear(); }
     kept.insert(text.to_string(), v.clone());
     Some(v)
+}
+
+/// Compute the vectors every message is compared with (the kits' example sentences and
+/// ordinary talk), so the first message after the app starts does not wait for them: in the
+/// test copy that first message waited 3.5 seconds on a desktop processor (2026-12-07).
+/// Done once, on a thread of its own, a little after whichever start asks first: the
+/// app's setup, or on the phone the voice service that runs without the app's screen.
+pub fn warm_routing() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(8));
+            let start = std::time::Instant::now();
+            let mut n = 0;
+            for kit in all() { for example in kit.route.as_ref().map(|r| r.like.as_slice()).unwrap_or(&[]) { if vector_of(example).is_some() { n += 1; } } }
+            for line in ORDINARY_TALK { if vector_of(line).is_some() { n += 1; } }
+            println!("[Kits] routing ready: {} sentences ({:.1}s)", n, start.elapsed().as_secs_f32());
+        });
+    });
 }
 
 /// How much closer the message is to the kit's example sentences than to ordinary talk
@@ -937,7 +957,10 @@ pub fn reminder_note(set: &[(String, i64)]) -> Option<String> {
 pub fn describe(actions: &[KitAction]) -> String {
     // The food log's lines are said back by the app with their numbers (diet::logged_note).
     let names = |verbs: &[&str]| -> Vec<String> {
-        actions.iter().filter(|a| a.kit != "diet" && verbs.contains(&a.verb.as_str())).filter_map(|a| a.fields.first()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+        actions.iter().filter(|a| a.kit != "diet" && verbs.contains(&a.verb.as_str())).filter_map(|a| a.fields.first().map(|s| (a, s.trim()))).map(|(a, s)| {
+            // A task's time is said by the reminder note, not here ("Added stretch.", then "I'll remind you at ...").
+            if a.kit == "todo" { crate::todo::task_time(s, chrono::Local::now().naive_local()).map(|t| t.name).unwrap_or_else(|| s.to_string()) } else { s.to_string() }
+        }).filter(|s| !s.is_empty()).collect()
     };
     let join = |v: Vec<String>| -> String {
         match v.len() { 0 => String::new(), 1 => v[0].clone(), n => format!("{} and {}", v[..n - 1].join(", "), v[n - 1]) }
@@ -1582,6 +1605,8 @@ mod tests {
         let mut actions = vec![line("todo", "add", "take chicken out of freezer at 4"), line("todo", "add", "Take chicken out of freezer at 4")];
         mend_copied_reply("remind me to take the chicken out of the freezer at 4", true, &mut text, &mut actions);
         assert_eq!((actions.len(), text.as_str()), (1, ""));
+        assert_eq!(describe(&[line("todo", "add", "stretch in 2 minutes")]), "Added stretch.");
+        assert_eq!(describe(&[line("grocery", "add", "milk at 5")]), "Added milk at 5.");
         // The same line under a message that does ask for it stays.
         let mut text = "Added renew my passport.".to_string();
         let mut actions = vec![line("todo", "add", "renew my passport")];

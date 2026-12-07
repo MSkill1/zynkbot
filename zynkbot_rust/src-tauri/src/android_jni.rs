@@ -58,6 +58,8 @@ pub extern "C" fn Java_ai_containai_zynkbot_ZynkCore_nativeInit(mut env: JNIEnv,
     let (Ok(class_ref), Ok(ctx_ref)) = (env.new_global_ref(class), env.new_global_ref(context)) else { return };
     let _ = NOTIFY.set((vm, class_ref, ctx_ref));
     println!("[Android] notification bridge ready");
+    // The voice service can run without the app's screen, where the app's setup has not run.
+    crate::kits::warm_routing();
 }
 
 /// Post a silent notification that opens the app; no-op until nativeInit has run.
