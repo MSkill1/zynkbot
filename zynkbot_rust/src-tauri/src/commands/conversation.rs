@@ -123,6 +123,17 @@ pub async fn set_session_pinned(
 }
 
 /// Rename a conversation in History. An empty title clears the custom name.
+/// "Name this thread" in the conversation header: the local model names it now
+/// (thread_names.rs). None when there is no local model, too little said, or the
+/// person typed the title themselves.
+#[tauri::command]
+pub async fn name_thread_now(session_id: String, user_id: String) -> Result<Option<String>, String> {
+    let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await.map_err(|e| e.to_string())?;
+    let r = crate::thread_names::name_thread(&pool, &session_id, &user_id, true).await;
+    pool.close().await;
+    r
+}
+
 #[tauri::command]
 pub async fn set_session_title(
     session_id: String,

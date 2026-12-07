@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import ReactDOM from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { save } from '@tauri-apps/plugin-dialog';
+import { save, open } from '@tauri-apps/plugin-dialog';
 import ControlsPage from './ControlsPage';
 import '../styles/ZynkFileBrowserModal.css';
 
@@ -80,7 +80,34 @@ function formatBytes(bytes) {
   return `${(bytes / 1073741824).toFixed(2)} GB`;
 }
 
-function FolderNode({ node, name, level, expandedFolders, onToggle, onKB, onSave, onAddModel, shareId, deviceId, isOwnShare, onRemove, onMove }) {
+// Several files at once (Matt, 2026-12-07: "you can't select multiple files at a time. Could
+// you do a long press to select multiple files or some other method?"): Select at the top
+// turns on a tick box per file, and one bar of actions works on what is ticked; on a phone a
+// long press on a file does the same as Select, with that file ticked.
+function useLongPress(onLongPress, ms = 550) {
+  const timer = React.useRef(null);
+  const start = (e) => { if (!onLongPress) return; const arg = e.currentTarget; timer.current = setTimeout(() => { timer.current = null; onLongPress(arg); }, ms); };
+  const cancel = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
+  return { onTouchStart: start, onTouchEnd: cancel, onTouchMove: cancel, onTouchCancel: cancel };
+}
+
+function FileRow({ file, filename, extra, selecting, selected, onTick, onLongPress, children }) {
+  const hold = useLongPress(onLongPress ? () => onLongPress(file.relative_path) : null);
+  return (
+    <div className={`zfb-file-row${extra ? ' ' + extra : ''}${selected ? ' zfb-selected' : ''}`} {...hold}
+      onClick={selecting ? () => onTick(file.relative_path) : undefined} style={selecting ? { cursor: 'pointer' } : undefined}>
+      {selecting && <input type="checkbox" checked={!!selected} onChange={() => onTick(file.relative_path)} onClick={(e) => e.stopPropagation()} aria-label={`Select ${filename}`} style={{ width: '18px', height: '18px', flexShrink: 0 }} />}
+      <span className="zfb-file-icon">{fileIcon(filename)}</span>
+      <span className="zfb-file-name" title={file.relative_path}>{filename}</span>
+      {file.file_size > 0 && (
+        <span className="zfb-file-size">{formatBytes(file.file_size)}</span>
+      )}
+      {!selecting && children}
+    </div>
+  );
+}
+
+function FolderNode({ node, name, level, expandedFolders, onToggle, onKB, onSave, onAddModel, shareId, deviceId, isOwnShare, onRemove, onMove, selecting, selected, onTick, onLongPress }) {
   const isExpanded = expandedFolders.has(name);
   const childKeys = Object.keys(node.children);
 
@@ -109,17 +136,16 @@ function FolderNode({ node, name, level, expandedFolders, onToggle, onKB, onSave
               shareId={shareId}
               deviceId={deviceId}
               isOwnShare={isOwnShare}
+              selecting={selecting}
+              selected={selected}
+              onTick={onTick}
+              onLongPress={onLongPress}
             />
           ))}
           {node.files.map((file, idx) => {
             const filename = file.relative_path.replace(/\\/g, '/').split('/').pop();
             return (
-              <div key={idx} className="zfb-file-row">
-                <span className="zfb-file-icon">{fileIcon(filename)}</span>
-                <span className="zfb-file-name" title={file.relative_path}>{filename}</span>
-                {file.file_size > 0 && (
-                  <span className="zfb-file-size">{formatBytes(file.file_size)}</span>
-                )}
+              <FileRow key={idx} file={file} filename={filename} selecting={selecting} selected={selected.has(file.relative_path)} onTick={onTick} onLongPress={onLongPress}>
                 <div className="zfb-file-actions">
                     {isModelFile(filename) && (
                       <button
@@ -155,7 +181,7 @@ function FolderNode({ node, name, level, expandedFolders, onToggle, onKB, onSave
                       </button>
                     )}
                 </div>
-              </div>
+              </FileRow>
             );
           })}
         </div>
@@ -166,6 +192,10 @@ function FolderNode({ node, name, level, expandedFolders, onToggle, onKB, onSave
 
 export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceId, shareName, userId, localDeviceId }) {
   const [files, setFiles] = useState([]);
+  // Several files at once: which are ticked, by their path within the share (2026-12-07).
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [expandedFolders, setExpandedFolders] = useState(new Set());
@@ -537,6 +567,69 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
 
   const isOwnShare = deviceId === localDeviceId;
   const tree = buildFolderTree(sortedFiles);
+  // Several files at once: which are ticked, by their path within the share.
+  const startSelecting = (path) => { setSelecting(true); if (path) setSelected((s) => new Set(s).add(path)); };
+  const stopSelecting = () => { setSelecting(false); setSelected(new Set()); };
+  const tick = (path) => setSelected((s) => { const n = new Set(s); if (n.has(path)) n.delete(path); else n.add(path); return n; });
+  const selectAll = () => setSelected(new Set(files.map((f) => f.relative_path)));
+  const pickedPaths = () => files.map((f) => f.relative_path).filter((p) => selected.has(p));
+  // Save: on the phone every file goes into the Zynkbot folder and the pictures are offered to
+  // the gallery once, together; on a computer one folder is chosen for them all.
+  const saveSelected = async () => {
+    const paths = pickedPaths(); if (paths.length === 0) return;
+    setBusy(true);
+    try {
+      let dir = null;
+      if (window.AndroidPaths) dir = window.AndroidPaths.getShareDir();
+      else { dir = await open({ directory: true, title: 'Save the files to' }); if (!dir) { setBusy(false); return; } }
+      const savedPictures = []; let done = 0;
+      for (const rel of paths) {
+        const filename = rel.replace(/\\/g, '/').split('/').pop();
+        setMessage(`Downloading ${filename} (${done + 1} of ${paths.length})…`);
+        try {
+          const savedPath = await invoke('download_to_custom_location', { shareId, relativePath: rel, deviceId, destinationPath: `${dir}/${filename}` });
+          done++;
+          if (window.AndroidPaths) { try { window.AndroidPaths.shareFileWritten?.(savedPath); } catch (_) {} if (/\.(jpe?g|png|gif|webp|heic|heif|bmp)$/i.test(filename)) savedPictures.push(savedPath); }
+        } catch (err) { setMessage(`✗ ${filename}: ${err}`); }
+      }
+      let note = `✓ Saved ${done} of ${paths.length}`;
+      if (savedPictures.length > 0 && window.AndroidPaths?.saveToGallery && window.confirm(`Also add ${savedPictures.length} picture${savedPictures.length > 1 ? 's' : ''} to your photo gallery?`)) {
+        const failed = savedPictures.map((p) => window.AndroidPaths.saveToGallery(p)).filter(Boolean).length;
+        note += failed ? `, ${savedPictures.length - failed} added to the gallery, ${failed} not` : `, ${savedPictures.length} added to the gallery`;
+      }
+      setMessage(note); setTimeout(() => setMessage(''), 8000);
+      stopSelecting();
+    } finally { setBusy(false); }
+  };
+  const kbSelected = async () => {
+    const paths = pickedPaths().filter((p) => isKBCompatible(p.split('/').pop())); if (paths.length === 0) return;
+    setBusy(true);
+    try {
+      let done = 0;
+      for (const rel of paths) {
+        const filename = rel.replace(/\\/g, '/').split('/').pop();
+        setMessage(`Downloading ${filename} to the Knowledge Base (${done + 1} of ${paths.length})…`);
+        try { await invoke('download_to_knowledge_base', { shareId, relativePath: rel, deviceId, userId }); done++; }
+        catch (err) { setMessage(`✗ ${filename}: ${err}`); }
+      }
+      setMessage(`✓ ${done} of ${paths.length} in the Knowledge Base and indexed`); setTimeout(() => setMessage(''), 6000);
+      stopSelecting();
+    } finally { setBusy(false); }
+  };
+  const removeSelected = async () => {
+    const paths = pickedPaths(); if (paths.length === 0) return;
+    if (!window.confirm(`Remove ${paths.length} file${paths.length > 1 ? 's' : ''} from the share folder? This cannot be undone.`)) return;
+    setBusy(true);
+    try {
+      let done = 0;
+      for (const rel of paths) {
+        try { await invoke('remove_shared_file', { shareId, relativePath: rel }); done++; setFiles((prev) => prev.filter((f) => f.relative_path !== rel)); }
+        catch (err) { setMessage(`✗ ${rel.split('/').pop()}: ${err}`); }
+      }
+      setMessage(`✓ Removed ${done} of ${paths.length}`); setTimeout(() => setMessage(''), 5000);
+      stopSelecting();
+    } finally { setBusy(false); }
+  };
   const topFolderKeys = Object.keys(tree.children);
 
   return ReactDOM.createPortal(
@@ -547,6 +640,9 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
         <div className="zfb-toolbar">
           {!loading && (
             <span className="zfb-count">{files.length} file{files.length !== 1 ? 's' : ''}</span>
+          )}
+          {!loading && files.length > 1 && !selecting && (
+            <button className="zfb-sort-btn" onClick={() => startSelecting(null)} title="Tick several files and act on them together; on a phone, hold a file">Select</button>
           )}
           {window.AndroidPaths && isOwnShare ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -594,12 +690,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
               {tree.files.map((file, idx) => {
                 const filename = file.relative_path.replace(/\\/g, '/').split('/').pop();
                 return (
-                  <div key={idx} className="zfb-file-row zfb-root-file">
-                    <span className="zfb-file-icon">{fileIcon(filename)}</span>
-                    <span className="zfb-file-name" title={file.relative_path}>{filename}</span>
-                    {file.file_size > 0 && (
-                      <span className="zfb-file-size">{formatBytes(file.file_size)}</span>
-                    )}
+                  <FileRow key={idx} file={file} filename={filename} extra="zfb-root-file" selecting={selecting} selected={selected.has(file.relative_path)} onTick={tick} onLongPress={startSelecting}>
                       <div className="zfb-file-actions">
                         {isModelFile(filename) && (
                           <button className="zfb-btn-kb" onClick={() => handleAddModel(shareId, file.relative_path, deviceId)} title="Add to my models: make this model available in the model list">→ Models</button>
@@ -617,7 +708,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
                           </>
                         )}
                       </div>
-                  </div>
+                  </FileRow>
                 );
               })}
               {/* Top-level folders */}
@@ -637,11 +728,26 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
                   shareId={shareId}
                   deviceId={deviceId}
                   isOwnShare={isOwnShare}
+                  selecting={selecting}
+                  selected={selected}
+                  onTick={tick}
+                  onLongPress={startSelecting}
                 />
               ))}
             </div>
           )}
         </div>
+
+        {selecting && (
+          <div className="zfb-select-bar" role="group" aria-label="Selected files">
+            <span className="zfb-count">{selected.size} selected</span>
+            <button className="zfb-sort-btn" onClick={selectAll} disabled={files.length === 0}>All</button>
+            {!isOwnShare && <button className="zfb-btn-save" onClick={saveSelected} disabled={selected.size === 0 || busy}>Save…</button>}
+            {!isOwnShare && <button className="zfb-btn-kb" onClick={kbSelected} disabled={selected.size === 0 || busy || ![...selected].some((p) => isKBCompatible(p.split('/').pop()))}>→ KB</button>}
+            {isOwnShare && <button className="zfb-btn-danger" onClick={removeSelected} disabled={selected.size === 0 || busy}>Remove</button>}
+            <button className="zfb-sort-btn" onClick={stopSelecting}>Done</button>
+          </div>
+        )}
 
         {Object.keys(downloads).length > 0 && (
           <div className="zfb-downloads">

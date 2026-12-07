@@ -417,3 +417,17 @@
   border-radius: 6px;
   font-size: 0.85rem;
 }
+
+/* Several files at once (2026-12-07): the bar under the list while selecting, and a ticked row. */
+.zfb-select-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-top: 1px solid #44475a;
+  background: #282a36;
+}
+.zfb-selected {
+  background: #343746;
+}

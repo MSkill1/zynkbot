@@ -99,7 +99,9 @@ mod web_read;   // a page the user points at, read for the prompt (2026-10-27)
 mod conversation_history;  // Persistent conversation log with full-text search
 mod seal;  // a seal the user makes: one thread as a signed file (2026-10-27)
 mod chat_modes;  // a mode's block in front of the prompt (2026-10-28)
-pub mod kits;  // opt-in kits: a block in front of the prompt, items as memories (2026-11-27)
+pub mod kits;
+// opt-in kits: a block in front of the prompt, items as memories (2026-11-27)
+pub mod thread_names;  // a thread names itself, by the local model (2026-12-07)
 pub mod diet;  // the Diet snap-in's engine: food table lookup and the dated food log (2026-12-06)
 pub mod diet_online;  // packaged foods from Open Food Facts, only with the snap-in's tick box on (2026-12-06)
 pub mod documents;  // a reply saved as a document, by button or by asking (2026-12-06)
@@ -1023,6 +1025,12 @@ pub(crate) async fn call_backend_with_prompt(prompt: &str, backend: &str) -> Res
 pub(crate) async fn call_backend_with_schema(prompt: &str, backend: &str, schema: &'static str) -> Result<String, String> {
     if commands::chat::is_local_backend(backend) { call_local_for_memory_decision(prompt, backend, Some(schema)).await }
     else { call_backend_with_prompt(prompt, backend).await }
+}
+
+/// A short question to the local model, for the app's own purposes (thread_names.rs): the
+/// default local model, no schema. Fails, with nothing sent anywhere, when there is none.
+pub async fn ask_local_model(prompt: &str) -> Result<String, String> {
+    call_local_for_memory_decision(prompt, "local", None).await
 }
 
 async fn call_local_for_memory_decision(prompt: &str, backend: &str, json_schema: Option<&'static str>) -> Result<String, String> {
@@ -2300,7 +2308,7 @@ pub fn run() {
             commands::conversation::search_conversations,
             commands::conversation::delete_conversation_session,
             commands::conversation::set_session_pinned,
-            commands::conversation::set_session_title,
+            commands::conversation::set_session_title, commands::conversation::name_thread_now,
             // Feedback / training data collection
             commands::conversation::store_message_feedback,
             // Setup wizard

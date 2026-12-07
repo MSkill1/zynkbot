@@ -616,6 +616,10 @@ Deletions are not propagated at all (no tombstones), which is #12.
 **Cause:** on the voice path the message carries the hands-free preface after the words, and `chat.rs` gave that whole text to `kits::add_missed_out_of`, `diet::intent_of`, `diet::missed_removals` and `kits::apply_actions`. The thing they were "out of" became "chicken [hands-free voice input ...", which is too long to be an item. Typed messages and the bench were not affected, which is why e8a5b45 measured 6 of 6.  
 **Fix:** those four read `query`, the person's words alone.
 
+### KI-130 — A message with four pictures was never sent again with the next messages (OnePlus, 2026-12-07; fixed on `v1` 2026-12-07; Matt's check pending)
+
+Pictures from earlier turns travel again with the next two messages (since 2026-10-28), three pictures at most. The cap was applied turn by turn, all or none, so a turn of four pictures never fitted and was never sent again; Matt, one message after sending four screenshots, was told to send them again. Now the newest turn that had pictures travels whole, however many, and earlier turns are added while the total stays within three (`chat.rs` `carry_pictures`, `utils/picturesToCarry.js`). The model was right to say it could not see them.
+
 ### KI-129 — "Remind me to get bread" went on the To-do list, not the Grocery list (Pixel, 2026-12-07, test 57; fixed on `v1` 2026-12-07; Matt's check pending)
 
 The rule until then: a task that was really shopping ("buy X", "pick up X", or "get X" where X is a thing the Grocery kit knows where to file) was not added by the app's own to-do path; it was left to the model with both kits' instructions, and the model chose the To-do list. Now the app decides. With the Grocery kit on, such a task goes on the Grocery list by the app itself, with no model call, and the reply is "Added bread to the grocery list."; the same rule applies to a to-do line the model writes for a shopping task. Without the Grocery kit, it is a task as before. `kits::shopping_item`; bench cases x08 and x09.

@@ -222,6 +222,10 @@ The Scanner kit costs $3.99 once, after 7 free days. It comes free, for good, wi
 
 A paid kit or snap-in that you have not bought, and that is off, shows no switch. Tap its card and a page opens: what it does, how you use it, any bonus, what it costs, and the button that turns it on (free in the beta, and for 7 days after it). When the store is open the same page has the link to buy it and the box for the code. Once it is on, or bought, the card is the kit itself, with its switch and its links; **About and price** under it opens the page again.
 
+### Threads name themselves
+
+After three exchanges a thread gets a title of a few words, written by the model on your phone, never a cloud one, and the title is rewritten every six exchanges as the subject moves. Tap **Name it** beside the title to do it now. A title you typed yourself is never changed.
+
 ### The Kits button
 
 The kits and snap-ins that are on are behind one small button, **Kits**, first in the message box's own row before KB. Tap it and one button per kit rises above the box: My list, Kitchen, Diet, To-do, Scanner. Tap one and it opens, and the buttons go away. A kit with several ready-made messages shows them there, with a way back. Until 7 December this was a row of its own above the message box.

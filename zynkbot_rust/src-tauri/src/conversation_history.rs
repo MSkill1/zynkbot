@@ -99,8 +99,9 @@ pub async fn set_session_title(
     title: &str,
 ) -> Result<bool, sqlx::Error> {
     let title: String = title.trim().chars().take(120).collect();
+    // A title the person typed is theirs: the app's own naming never writes over it (0030).
     let result = sqlx::query(
-        "UPDATE conversation_sessions SET title = ? WHERE session_id = ? AND user_id = ?",
+        "UPDATE conversation_sessions SET title = ?, title_by_user = 1 WHERE session_id = ? AND user_id = ?",
     )
     .bind(&title)
     .bind(session_id)
@@ -330,6 +331,15 @@ pub async fn list_sessions(
     .bind(offset)
     .fetch_all(pool)
     .await
+}
+
+/// The app's own title for a thread (thread_names.rs): written only while the person has
+/// not typed one. Returns whether it was written.
+pub async fn set_session_title_auto(pool: &SqlitePool, session_id: &str, user_id: &str, title: &str) -> Result<bool, sqlx::Error> {
+    let title: String = title.trim().chars().take(120).collect();
+    let result = sqlx::query("UPDATE conversation_sessions SET title = ? WHERE session_id = ? AND user_id = ? AND title_by_user = 0")
+        .bind(&title).bind(session_id).bind(user_id).execute(pool).await?;
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn get_messages(

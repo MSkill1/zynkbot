@@ -33,6 +33,7 @@ import KitsPanel from "./components/KitsPanel";
 import GroceryListModal from "./components/GroceryListModal";
 import TodoModal from "./components/TodoModal";
 import KitchenModal from "./components/KitchenModal";
+import { picturesToCarry } from './utils/picturesToCarry';
 import DietModal from "./components/DietModal";
 import ScanModal from "./components/ScanModal";
 import KitRow from "./components/KitRow";
@@ -418,6 +419,27 @@ export default function App() {
     window.addEventListener('zynk-session-renamed', onRenamed);
     return () => window.removeEventListener('zynk-session-renamed', onRenamed);
   }, [sessionId]);
+  // The thread named itself, by the local model (thread_names.rs, 2026-12-07): the header and
+  // the history panel follow.
+  useEffect(() => {
+    let un = null;
+    listen('thread-named', (e) => {
+      const { sessionId: sid, title } = e.payload || {};
+      if (sid && title) window.dispatchEvent(new CustomEvent('zynk-session-renamed', { detail: { sessionId: sid, title } }));
+    }).then((u) => { un = u; });
+    return () => { if (un) un(); };
+  }, []);
+  const [namingThread, setNamingThread] = useState(false);
+  const nameThreadNow = async () => {
+    if (!sessionId || !userId || namingThread) return;
+    setNamingThread(true);
+    try {
+      const title = await invoke('name_thread_now', { sessionId, userId });
+      if (title) { setThreadTitle(title); window.dispatchEvent(new CustomEvent('zynk-session-renamed', { detail: { sessionId, title } })); }
+      else notify?.('Could not name it: too little said yet, no local model here, or you named it yourself.');
+    } catch (e) { notify?.(`Could not name it: ${e}`); }
+    finally { setNamingThread(false); }
+  };
   const commitThreadTitle = async () => {
     const value = (editingThreadTitle || '').trim();
     setEditingThreadTitle(null);
@@ -1769,19 +1791,8 @@ export default function App() {
       // without one, none are sent again and the one-line records in the text carry on
       // alone (2026-11-01). All or none, so a comparison never sees one side only.
       const recent = historyBase.slice(-50);
-      let turnsSincePicture = 0;
-      for (let i = recent.length - 1; i >= 0; i--) {
-        if (recent[i].role !== 'user') continue;
-        if (Array.isArray(recent[i].images) && recent[i].images.length > 0 && !recent[i].sendFailed) break;
-        turnsSincePicture++;
-      }
-      const stillLooking = (Array.isArray(imageData) && imageData.length > 0) || turnsSincePicture <= 2;
-      let picturesLeft = stillLooking ? 3 : 0;
-      const withPictures = new Set();
-      for (let i = recent.length - 1; i >= 0 && picturesLeft > 0; i--) {
-        const n = (Array.isArray(recent[i].images) && !recent[i].sendFailed) ? recent[i].images.length : 0;
-        if (n > 0 && n <= picturesLeft) { withPictures.add(i); picturesLeft -= n; }
-      }
+      // The newest picture turn travels whole, earlier ones while three fit (utils/picturesToCarry.js, KI-130).
+      const withPictures = picturesToCarry(recent, Array.isArray(imageData) && imageData.length > 0);
       const conversationHistory = recent.map((msg, i) => ({
         role: msg.role,
         content: msg.content,
@@ -2837,6 +2848,16 @@ export default function App() {
                     title="Rename this conversation"
                     style={{ background: 'transparent', border: 'none', color: '#9aa5c4', cursor: 'pointer', fontSize: '0.95rem', padding: '0 4px' }}
                   >✏️</button>
+                )}
+                {editingThreadTitle === null && (
+                  <button
+                    type="button"
+                    onClick={nameThreadNow}
+                    disabled={namingThread}
+                    title="Let Zynkbot name this conversation from what was said, on this device"
+                    aria-label="Name this conversation"
+                    style={{ background: 'transparent', border: '1px solid #44475a', borderRadius: '6px', color: '#9aa5c4', cursor: namingThread ? 'wait' : 'pointer', fontSize: '0.72rem', padding: '1px 6px' }}
+                  >{namingThread ? 'Naming…' : 'Name it'}</button>
                 )}
                 {/* The pencil follows the title text; this spacer pushes the Mode control to the right (2026-10-29). */}
                 <span style={{ flex: 1 }} />

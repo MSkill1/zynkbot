@@ -26,6 +26,23 @@ async fn build_custom_client(base_url: &str) -> reqwest::Client {
 
 /// Is this backend string a model on this device? For a local model the string is the
 /// full file path, so it must be tested before any provider word: a path with "claude",
+/// Which of the thread's earlier pictures travel again, from the pictures of each user turn,
+/// oldest turn first: the newest turn that had pictures travels whole, however many (KI-130,
+/// Matt, 2026-12-07: a message with four screenshots was never sent again, because the cap of
+/// three was applied turn by turn and a turn of four never fitted), and earlier turns are
+/// added while the total stays within three.
+pub fn carry_pictures<T: Clone>(groups: Vec<Vec<T>>) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
+    let mut newest_taken = false;
+    for g in groups.into_iter().rev() {
+        if g.is_empty() { continue; }
+        if !newest_taken { out = g; newest_taken = true; continue; }
+        if out.len() + g.len() > 3 { break; }
+        let mut v = g; v.extend(out); out = v;
+    }
+    out
+}
+
 /// "gpt" or "mistral" in it was answered by that provider while the page said the local
 /// model was in use (found 2026-11-10).
 /// The one test for "is this backend a local model" (code review, 2026-11-26: it was
@@ -960,8 +977,14 @@ pub async fn generate_reply(
                 t.images.clone().unwrap_or_default().into_iter().map(move |img| (said.clone(), img))
             }).collect()
         }).unwrap_or_default();
-        let keep = v.len().saturating_sub(3);
-        v.drain(..keep);
+        let groups: Vec<Vec<(String, crate::llm::ImageAttachment)>> = conversation_history.as_ref().map(|hist| {
+            hist.iter().filter(|t| t.role == "user").map(|t| {
+                let said: String = t.content.lines().next().unwrap_or("").chars().take(80).collect();
+                t.images.clone().unwrap_or_default().into_iter().map(|img| (said.clone(), img)).collect::<Vec<_>>()
+            }).collect()
+        }).unwrap_or_default();
+        let _ = v.len();
+        v = carry_pictures(groups);
         if lean_editing { v.clear(); }
         v
     };
@@ -2005,6 +2028,9 @@ pub async fn generate_reply(
                             ch_sources.as_ref(),
                         ).await {
                             eprintln!("[ConvHistory] ⚠️ Failed to log exchange: {}", e);
+                        } else if ch_mode.to_lowercase() != "hipaa" {
+                            // The thread names itself, by the local model, when due (thread_names.rs).
+                            crate::thread_names::after_exchange(ch_session.clone(), ch_user.clone());
                         }
                     }
                     Err(e) => eprintln!("[ConvHistory] ⚠️ DB pool error: {}", e),
@@ -3040,6 +3066,19 @@ mod name_correction_tests {
         assert!(duplicate_by_hybrid(0.99, false), "a measured 0.99 is a duplicate");
         assert!(!duplicate_by_hybrid(0.97, false));
         assert!(!duplicate_by_hybrid(1.0, true), "the name correction's forced 1.0 is not");
+    }
+}
+
+#[cfg(test)]
+mod carry_tests {
+    use super::carry_pictures;
+    #[test]
+    fn the_newest_picture_turn_travels_whole_and_earlier_ones_while_three_fit() {
+        assert_eq!(carry_pictures(vec![vec![1, 2, 3, 4]]), vec![1, 2, 3, 4], "four in one turn all travel (KI-130)");
+        assert_eq!(carry_pictures(vec![vec![1], vec![], vec![2], vec![3], vec![4]]), vec![2, 3, 4]);
+        assert_eq!(carry_pictures(vec![vec![1, 2], vec![3, 4]]), vec![3, 4]);
+        assert_eq!(carry_pictures(vec![vec![1], vec![2, 3]]), vec![1, 2, 3]);
+        assert!(carry_pictures::<i32>(vec![vec![], vec![]]).is_empty());
     }
 }
 
