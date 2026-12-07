@@ -133,7 +133,7 @@ This is more useful than asking any single model — you get the actual dispute 
 
 **Coordinator model:** Under the model list, "Combined answer written by" lets you pick the coordinator among the models you selected. Left on Automatic, Zynkbot picks one (order: Anthropic, xAI, OpenAI, Mistral, the custom endpoint, a local model). On Automatic, a model that declined the question does not write the combined answer when another model answered it: the first model that answered does, and the result says so.
 
-**Who answered:** when any model declines a question, a line above the combined answer says which models answered and which declined. Zynkbot counts this itself, from the wording of each answer, because a coordinator once reported "all models decline" when one had answered (KI-124). If the combined answer declines although a model answered, that model's answer is added under it unchanged. The count is a reading of words and can be wrong; the individual answers are always shown. See the case study [When the Models Disagree on Whether to Answer](case_studies/when_models_decline.md).
+**Who answered:** when any model declines a question, a line above the combined answer says which models answered and which declined. Zynkbot counts this itself, from the wording of each answer, because a coordinator once reported "all models decline" when one had answered (KI-124). If the combined answer declines although a model answered, that model's answer is added under it unchanged. The count is a reading of words and can be wrong; the individual answers are always shown.
 
 ---
 

@@ -12,9 +12,6 @@ How Zynkbot's hybrid memory search works in practice — recovering specific fac
 ### [Child Mode: A Family Assistant and Guardian](child_mode.md)
 Zynkbot as a child's primary information interface — answering questions through an AI layer instead of unfiltered web access. Covers the content filtering that works today on desktop and the parent awareness features planned for the Android release.
 
-### [When the Models Disagree on Whether to Answer](when_models_decline.md)
-One evening's real record: a lawful question that three of four cloud models declined and one answered, a combined answer that misreported the vote, and what Zynkbot now does about it. Includes what the app cannot do for you, and why a measure of skepticism is still yours to keep.
-
 ---
 
 ## Professional and Industry Use
