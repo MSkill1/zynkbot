@@ -401,6 +401,12 @@ What it is not: Zynkbot loaded "online". The model, the memories and the keys st
 
 **Leaving nothing behind in the browser** (Matt, 2026-11-03: a public terminal). The page is served with no-store, so nothing is cached between visits; memories and replies travel as data for the page, never as files; the sign-in lives only in the page's memory, never in a cookie or a saved form, and expires after a few minutes idle; the recommended use is a private window. What that cannot cover is the machine itself (a keylogger or screen recorder on a public terminal sees the session), so the feature is described as "your Zynkbot from your own device on any network", and a borrowed machine as something it tolerates.
 
+### "Hey Zynk, lock my phone" (idea, Matt 2026-12-06; after v1.0)
+
+Matt, on learning that an assistant can be told to lock a phone that has just been snatched: "That should go on the roadmap." Said within earshot, the phone locks at once; the wake listener already runs with the screen on or off, so the phrase is one more entry in `VoiceCommands.kt`, answered natively with no model call.
+
+What it needs: Android lets an app lock the screen only as a device administrator (`DevicePolicyManager.lockNow()`) or through an accessibility service (`GLOBAL_ACTION_LOCK_SCREEN`, Android 9 and later). Either is a permission the user grants once in system settings, offered the first time the phrase is said and never asked for at install, and Google Play asks for a declaration for either. No voice check: locking does no harm whoever says it, and the person holding the phone may be the thief. Not assessed yet: which of the two permissions Play accepts more readily for this one use, and whether the lock should also stop a spoken reply that is under way.
+
 ### Tools: Zynkbot makes and keeps things (Matt, 2026-12-06; assessed, not scheduled)
 
 Matt, using Zynkbot for a real task: he pasted search results into a thread, wanted them organized into a list and saved, and there was no way to save. "There's a whole set of tools that we would want to enable eventually ... that's probably a huge task. I just want your assessment."
