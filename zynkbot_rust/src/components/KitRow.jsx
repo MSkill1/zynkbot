@@ -5,10 +5,12 @@ import React, { useState } from 'react';
  * A kit with one ready-made message runs it on a tap (Grocery opens its list); a kit with
  * several shows them in place, with a way back.
  *
- * The row folds into one small tab at its right end and slides out again (Matt, 2026-12-06:
+ * The row folds into one small tab at its left end and slides out again (Matt, 2026-12-06:
  * "collapse the things that were running, like my kits ... it's kind of clutter on the
  * screen. That you should be able to close if you want to"). The tab is a puzzle piece, for
- * the things that snap in. Folded or open is remembered on this device; a new install
+ * the things that snap in. It moved from the right end to the left on 2026-12-07 (Matt, with
+ * a screenshot of the Pixel: the tab and the arrow that scrolls to the bottom "are kind of
+ * cluttered together. We should want one on each side"). Folded or open is remembered on this device; a new install
  * starts open, so the buttons are found.
  *
  * Props: kitsOn; kitOpen (the id of the kit whose messages are showing) with setKitOpen;
@@ -25,6 +27,15 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt }) {
   const openKit = shut ? null : kitsOn.find((k) => k.id === kitOpen);
   return (
     <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '6px', padding: '0 4px 2px' }}>
+      {/* The tab is at the left end, outside the part that scrolls, so a long row never
+          pushes it off the screen. Left, not right, since 2026-12-07: on the right it sat
+          against the arrow that scrolls the conversation to its end. */}
+      {!openKit && (
+        <button type="button" onClick={() => fold(!shut)} aria-expanded={!shut} style={tab}
+          title={shut ? 'Show your kits and snap-ins' : 'Hide your kits and snap-ins'} aria-label={shut ? 'Show your kits and snap-ins' : 'Hide your kits and snap-ins'}>
+          {shut ? '🧩 ›' : '‹ 🧩'}
+        </button>
+      )}
       <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', flex: 1, minWidth: 0 }}>
         {openKit && (
           <>
@@ -52,14 +63,6 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt }) {
           </span>
         )}
       </div>
-      {/* The tab stays at the right end, outside the part that scrolls, so it is never
-          pushed off the screen by a long row or covered by the gear at the bottom left. */}
-      {!openKit && (
-        <button type="button" onClick={() => fold(!shut)} aria-expanded={!shut} style={tab}
-          title={shut ? 'Show your kits and snap-ins' : 'Hide your kits and snap-ins'} aria-label={shut ? 'Show your kits and snap-ins' : 'Hide your kits and snap-ins'}>
-          {shut ? '‹ 🧩' : '🧩 ›'}
-        </button>
-      )}
     </div>
   );
 }

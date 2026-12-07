@@ -216,7 +216,7 @@ A paid kit or snap-in that you have not bought, and that is off, shows no switch
 
 ### Folding the row of buttons
 
-The buttons above the message box, one for each kit and snap-in that is on, can be put away. Tap the small puzzle piece at the right end of the row and the row closes into it; tap it again and the row slides back out. The phone remembers which you chose.
+The buttons above the message box, one for each kit and snap-in that is on, can be put away. Tap the small puzzle piece at the left end of the row and the row closes into it; tap it again and the row slides back out. The phone remembers which you chose.
 
 ### The Diet snap-in: a food log by voice
 
