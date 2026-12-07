@@ -41,9 +41,10 @@ pub type EndSink = Box<dyn Fn(String) + Send + Sync + 'static>;
 /// recording; nothing said at all for `BUTTON_NO_SPEECH` ends it; `BUTTON_CAP` ends it
 /// regardless. The text so far is delivered as if Stop had been tapped. Hands-free on
 /// Android has shorter timers of its own (Dictation.kt); these are for typing by voice,
-/// where a person stops to think mid-sentence.
-pub const BUTTON_SILENCE: Duration = Duration::from_secs(20);
-pub const BUTTON_NO_SPEECH: Duration = Duration::from_secs(30);
+/// where a person stops to think mid-sentence. Both were shorter until 2026-12-07 (20 s
+/// and 30 s): a pause to think cut Matt off ("It seems to be like 30 seconds. Make it 60").
+pub const BUTTON_SILENCE: Duration = Duration::from_secs(60);
+pub const BUTTON_NO_SPEECH: Duration = Duration::from_secs(60);
 pub const BUTTON_CAP: Duration = Duration::from_secs(180);
 
 /// What the timers watch: when the recognised text last changed.
@@ -58,8 +59,8 @@ struct Activity {
 pub fn self_stop_reason(text_based: bool, since_start: Duration, since_change: Option<Duration>) -> Option<&'static str> {
     if text_based {
         match since_change {
-            None if since_start >= BUTTON_NO_SPEECH => return Some("nothing said in 30 s"),
-            Some(d) if d >= BUTTON_SILENCE => return Some("no new words for 20 s"),
+            None if since_start >= BUTTON_NO_SPEECH => return Some("nothing said in 60 s"),
+            Some(d) if d >= BUTTON_SILENCE => return Some("no new words for 60 s"),
             _ => {}
         }
     }
@@ -418,15 +419,15 @@ mod self_stop_tests {
     const S: fn(u64) -> Duration = Duration::from_secs;
 
     #[test]
-    fn nothing_said_ends_at_thirty_seconds() {
-        assert_eq!(self_stop_reason(true, S(29), None), None);
-        assert_eq!(self_stop_reason(true, S(30), None), Some("nothing said in 30 s"));
+    fn nothing_said_ends_at_sixty_seconds() {
+        assert_eq!(self_stop_reason(true, S(59), None), None);
+        assert_eq!(self_stop_reason(true, S(60), None), Some("nothing said in 60 s"));
     }
 
     #[test]
-    fn a_pause_after_words_ends_at_twenty_seconds() {
-        assert_eq!(self_stop_reason(true, S(90), Some(S(19))), None);
-        assert_eq!(self_stop_reason(true, S(90), Some(S(20))), Some("no new words for 20 s"));
+    fn a_pause_after_words_ends_at_sixty_seconds() {
+        assert_eq!(self_stop_reason(true, S(90), Some(S(59))), None);
+        assert_eq!(self_stop_reason(true, S(90), Some(S(60))), Some("no new words for 60 s"));
     }
 
     #[test]

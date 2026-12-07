@@ -20,8 +20,9 @@ import java.io.File
  * nothing. Timers, hands-free only:
  * nothing said within 6 s → done; 1.5 s after the text stops changing → done; 30 s
  * cap. The app's mic button ends on [stop], and since 2026-11-15 by itself too, on
- * timers of its own sized for typing by voice (BUTTON_*): 20 s after the last new word,
- * 30 s with nothing said, 3 minutes at most. A mic left on while the user walked away
+ * timers of its own sized for typing by voice (BUTTON_*): 60 s after the last new word,
+ * 60 s with nothing said, 3 minutes at most (20 s and 30 s until 2026-12-07, when Matt
+ * found a pause to think cut him off: "It seems to be like 30 seconds. Make it 60"). A mic left on while the user walked away
  * used to run until the tap and then take a long time to stop, with minutes of nothing
  * to transcribe or upload.
  *
@@ -49,8 +50,8 @@ class Dictation(
         const val SILENCE_MS = 1500L      // after the last change in the text
         const val NO_SPEECH_MS = 6000L    // chime, then nothing: close, as Siri does
         const val CAP_MS = 30_000L        // ongoing speech cannot extend it (TV)
-        const val BUTTON_SILENCE_MS = 20_000L     // mic button: after the last new word
-        const val BUTTON_NO_SPEECH_MS = 30_000L   // mic button: nothing said at all
+        const val BUTTON_SILENCE_MS = 60_000L     // mic button: after the last new word
+        const val BUTTON_NO_SPEECH_MS = 60_000L   // mic button: nothing said at all
         const val BUTTON_CAP_MS = 180_000L        // mic button: regardless
         private const val RATE = MicStream.SAMPLE_RATE
 

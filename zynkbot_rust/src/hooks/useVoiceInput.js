@@ -43,10 +43,11 @@ export function useVoiceInput() {
     onEndedRef.current = null;
     cb?.(text || '');
   };
-  const SELF_STOP_SILENCE_MS = 20000, SELF_STOP_NO_SPEECH_MS = 30000, SELF_STOP_CAP_MS = 180000;
+  // 60 s both since 2026-12-07 (20 s and 30 s before; a pause to think cut Matt off).
+  const SELF_STOP_SILENCE_MS = 60000, SELF_STOP_NO_SPEECH_MS = 60000, SELF_STOP_CAP_MS = 180000;
   const selfStopReason = (sinceStartMs, sinceActivityMs) => {
-    if (sinceActivityMs === null && sinceStartMs >= SELF_STOP_NO_SPEECH_MS) return 'nothing said in 30 s';
-    if (sinceActivityMs !== null && sinceActivityMs >= SELF_STOP_SILENCE_MS) return 'quiet for 20 s';
+    if (sinceActivityMs === null && sinceStartMs >= SELF_STOP_NO_SPEECH_MS) return 'nothing said in 60 s';
+    if (sinceActivityMs !== null && sinceActivityMs >= SELF_STOP_SILENCE_MS) return 'quiet for 60 s';
     if (sinceStartMs >= SELF_STOP_CAP_MS) return 'listening cap, 3 minutes';
     return null;
   };
