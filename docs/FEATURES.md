@@ -460,6 +460,8 @@ Query multiple AI models simultaneously and synthesize their responses into a co
 
 On the desktop the Ensemble button opens whatever model you are using; the window lists the local model beside the cloud ones. On a phone with a local model selected, the button says "Ensemble needs cloud models" and does not open. Not available in Child mode.
 
+When a model declines a question (2026-12-06), a line above the combined answer says which models answered and which declined, counted by Zynkbot and not by a model; a model that declined does not write the combined answer when another answered; you can pick which model writes it ("Combined answer written by"); and an answer that was given is never dropped from the result. Why: [When the Models Disagree on Whether to Answer](case_studies/when_models_decline.md).
+
 **Best for:** fact-checking, catching hallucinations, contested questions, and any decision where you want more than one AI perspective before acting.
 
 Every run is kept (2026-11-18): the question, the synthesized answer and each model's own reply are saved before the result is shown, so a window closed by accident loses nothing. **Earlier** in the Ensemble window lists the runs, newest first, on every synced device; the thread they live in is kept out of History, like the Quick questions thread. **Add to conversation** puts the question and the synthesized answer into the open conversation as one exchange, which is saved and synced like any other.

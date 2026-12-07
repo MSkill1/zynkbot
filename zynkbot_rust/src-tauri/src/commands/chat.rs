@@ -1949,6 +1949,7 @@ pub async fn run_ensemble(
     kb_enabled: Option<bool>,
     user_query: Option<String>,
     image_data: Option<Vec<crate::llm::ImageAttachment>>,
+    coordinator: Option<String>,
 ) -> Result<serde_json::Value, String> {
     // Accepted for wire-contract parity with the frontend; ensemble does not yet
     // thread a session through. Do not rename to `_session_id` — see tests/command_contract.rs
@@ -2032,6 +2033,10 @@ pub async fn run_ensemble(
         .or_else(|| models.iter().find(|m| m.to_lowercase() == "custom"))
         .unwrap_or(&models[0])
         .clone();
+    // The person may pick the coordinator among the models in the run (2026-12-06, KI-124);
+    // a pick is kept even when that model declines the question (crate::ensemble).
+    let coordinator_chosen = coordinator.as_deref().map(|c| models.iter().any(|m| m == c)).unwrap_or(false);
+    let coordinator_model = if coordinator_chosen { coordinator.clone().unwrap_or(coordinator_model) } else { coordinator_model };
 
     // Get database connection
     let database_url = crate::db::get_db_url();
@@ -2406,6 +2411,24 @@ pub async fn run_ensemble(
         println!("[Ensemble] Warning: only 1 model succeeded. Failed: {:?}. Proceeding with single response.", failed);
     }
 
+    // Who answered and who declined, counted by the app from the wording (KI-124: the
+    // coordinator once reported "all models decline" when one had answered). A model that
+    // declined does not write the combined answer when another answered, unless it was picked.
+    let replies: Vec<(String, String)> = successful_responses.iter()
+        .map(|r| (r["model"].as_str().unwrap_or("").to_string(), r["response"].as_str().unwrap_or("").to_string()))
+        .collect();
+    let count = crate::ensemble::tally(&replies);
+    let usual_coordinator = coordinator_model.clone();
+    let coordinator_model = crate::ensemble::synthesizer(&usual_coordinator, coordinator_chosen, &count);
+    let coordinator_local = is_local_backend(&coordinator_model);
+    let coordinator_switched = coordinator_model != usual_coordinator;
+    if !count.declined.is_empty() {
+        println!("[Ensemble] Answered: [{}]; declined: [{}]", count.answered.join(", "), count.declined.join(", "));
+    }
+    if coordinator_switched {
+        println!("[Ensemble] {} declined the question; the combined answer is written by {}", usual_coordinator, coordinator_model);
+    }
+
     // Phase 2: Synthesis - Coordinator combines all responses
     println!("[Ensemble] Phase 2: Synthesizing best answer");
     println!("[Ensemble] Using coordinator model: {}", coordinator_model);
@@ -2438,7 +2461,8 @@ pub async fn run_ensemble(
     synthesis_prompt.push_str("   - Do NOT treat multi-model consensus on these future details as proof they are correct - models can share the same hallucination\n");
     synthesis_prompt.push_str("   - Either OMIT speculative version/date claims from your answer, OR explicitly mark them as 'models suggest... but this may be speculative'\n");
     synthesis_prompt.push_str("   - You SHOULD still provide timeless, practical guidance (e.g., 'when to use X vs Y') even if specific future details are uncertain\n\n");
-    synthesis_prompt.push_str("OUTPUT FORMAT (required):\n\n");
+    synthesis_prompt.push_str(crate::ensemble::rules_for_coordinator(&count).trim_start_matches('\n'));
+    synthesis_prompt.push_str("\nOUTPUT FORMAT (required):\n\n");
     synthesis_prompt.push_str("**CONSENSUS & UNCERTAINTY** (2-4 brief bullets):\n");
     synthesis_prompt.push_str("- Strong consensus (verified or timeless): [facts all models agree on that are well-supported]\n");
     synthesis_prompt.push_str("- Uncertain/speculative claims: [version numbers, future dates, or details that may be hallucinated - mark as speculative]\n");
@@ -2520,6 +2544,13 @@ pub async fn run_ensemble(
     if !phi_removed.is_empty() {
         notes.push(format!("🔒 HIPAA mode removed {} from the shared context before the models saw this.", crate::containment::describe_phi(&phi_removed)));
     }
+    // The app's own count goes above the combined answer, and an answer the combined one
+    // dropped goes under it, unchanged (crate::ensemble).
+    if let Some(line) = crate::ensemble::tally_line(&count) { notes.push(line); }
+    let reply_text = match crate::ensemble::kept_answer(&reply_text, &count, &replies) {
+        Some(kept) => { println!("[Ensemble] The combined answer declined; the answer given is added under it"); format!("{}\n\n{}", reply_text, kept) }
+        None => reply_text,
+    };
     let synthesized_response = if notes.is_empty() { reply_text } else { format!("{}\n\n{}", notes.join("\n\n"), reply_text) };
 
     // Every run is filed in the standing Ensemble thread before the window sees it
@@ -2546,6 +2577,9 @@ pub async fn run_ensemble(
         "individual_responses": individual_responses,
         "synthesized_response": synthesized_response,
         "coordinator_model": coordinator_model,
+        "coordinator_switched_from": if coordinator_switched { serde_json::Value::String(usual_coordinator.clone()) } else { serde_json::Value::Null },
+        "answered": count.answered,
+        "declined": count.declined,
         "models_used": models.len(),
         "successful_models": successful_responses.len(),
         "search_results": search_results_json

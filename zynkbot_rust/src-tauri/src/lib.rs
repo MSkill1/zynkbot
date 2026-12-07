@@ -105,6 +105,7 @@ pub mod diet_online;  // packaged foods from Open Food Facts, only with the snap
 pub mod documents;  // a reply saved as a document, by button or by asking (2026-12-06)
 pub mod scanner;  // the Scanner kit: names kept for barcodes the food database does not have (2026-12-06)
 pub mod meals;  // the Kitchen kit: dishes made, how each went, what to change next time (2026-12-06)
+pub mod ensemble;  // Ensemble mode: who answered, who declined, who writes the combined answer (2026-12-06)
 pub mod sync_outbox;  // the ZynkSync outbox: drain and receive (step 2)
 mod db;  // Database connection pool
 mod tls; // TLS certificate management for ZynkSync/ZynkLink/ZChat

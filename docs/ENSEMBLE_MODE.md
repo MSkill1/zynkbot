@@ -131,7 +131,9 @@ This is more useful than asking any single model — you get the actual dispute 
 6. Review individual responses and the synthesized answer
 7. Optionally add the result to your active conversation (saved there as one exchange). Every run is kept anyway: **Earlier** in the window lists the runs made before, with each model's own reply, on every synced device.
 
-**Coordinator model:** The coordinator is automatically selected as the most capable API model in your selection (preference order: Anthropic → OpenAI → xAI → local). If only local models are selected, the first selected model acts as coordinator. User-selectable coordinator is planned for a future release.
+**Coordinator model:** Under the model list, "Combined answer written by" lets you pick the coordinator among the models you selected. Left on Automatic, Zynkbot picks one (order: Anthropic, xAI, OpenAI, Mistral, the custom endpoint, a local model). On Automatic, a model that declined the question does not write the combined answer when another model answered it: the first model that answered does, and the result says so.
+
+**Who answered:** when any model declines a question, a line above the combined answer says which models answered and which declined. Zynkbot counts this itself, from the wording of each answer, because a coordinator once reported "all models decline" when one had answered (KI-124). If the combined answer declines although a model answered, that model's answer is added under it unchanged. The count is a reading of words and can be wrong; the individual answers are always shown. See the case study [When the Models Disagree on Whether to Answer](case_studies/when_models_decline.md).
 
 ---
 
@@ -154,3 +156,5 @@ This is more useful than asking any single model — you get the actual dispute 
 - Coordinator waits for the slowest model — one slow model delays the whole response
 - Web search is best-effort (Brave, a SearXNG server or DuckDuckGo, whichever is set up in Keys and servers; 5-second timeout); some queries may not return useful results
 - Synthesis quality depends on the coordinator model — a weak coordinator produces weaker synthesis
+- The coordinator is one of the models, with that model's own rules. It can decline, shade or leave something out. Zynkbot counts refusals itself, but it cannot detect an answer that is merely slanted
+- The coordinator also decides whether a web search is run

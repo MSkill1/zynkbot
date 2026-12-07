@@ -17,6 +17,10 @@ export default function EnsembleModal({
   onEnsembleComplete
 }) {
   const [selectedModels, setSelectedModels] = useState([]);
+  // Which model writes the combined answer: '' leaves it to Zynkbot (Matt, 2026-12-06,
+  // KI-124: the coordinator is one of the models, and its own rules decided the answer).
+  const [coordinator, setCoordinator] = useState('');
+  const nameOf = (id) => availableModels.find((m) => m.id === id)?.name || (String(id).includes('/') ? String(id).split('/').pop() : id);
   const [question, setQuestion] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState(null);
@@ -164,7 +168,8 @@ export default function EnsembleModal({
         containmentMode,
         kbEnabled: searchKBEnabled,
         userQuery,
-        imageData
+        imageData,
+        coordinator: coordinator && selectedModels.includes(coordinator) ? coordinator : null
       });
 
       console.log('[EnsembleModal] Received data from backend:', data);
@@ -416,6 +421,16 @@ export default function EnsembleModal({
                   ⚠️ Select at least one more model
                 </p>
               )}
+              {selectedModels.length >= 2 && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '10px', color: '#9aa5c4', fontSize: '0.85rem' }}>
+                  Combined answer written by
+                  <select aria-label="Combined answer written by" value={selectedModels.includes(coordinator) ? coordinator : ''} onChange={(e) => setCoordinator(e.target.value)}
+                    style={{ background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '5px 8px', fontSize: '0.85rem' }}>
+                    <option value="">Automatic</option>
+                    {selectedModels.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}
+                  </select>
+                </label>
+              )}
             </div>
 
             {/* Question Input */}
@@ -659,8 +674,13 @@ export default function EnsembleModal({
 
               {/* Synthesized Answer */}
               <h4 style={{ color: '#8be9fd', fontSize: '1rem', marginBottom: '10px' }}>
-                🎯 Synthesized Answer (Coordinator: {result.coordinator_model}):
+                🎯 Synthesized Answer (Coordinator: {nameOf(result.coordinator_model)}):
               </h4>
+              {result.coordinator_switched_from && (
+                <p style={{ color: '#ffb86c', fontSize: '0.85rem', margin: '0 0 10px' }}>
+                  {nameOf(result.coordinator_switched_from)} declined this question, so {nameOf(result.coordinator_model)} wrote the combined answer.
+                </p>
+              )}
               <div style={{
                 padding: '20px',
                 background: '#44475a',
