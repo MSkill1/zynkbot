@@ -328,6 +328,42 @@ pub async fn search(query: &str, max_results: usize, backend: Option<&str>) -> R
 pub async fn search_streaming(query: &str, max_results: usize, backend: Option<&str>, on_token: crate::llm::OnToken<'_>) -> Result<SearchResponse, String> {
     let engine = engine_for(backend);
     println!("[WebSearch] engine for {:?}: {:?}", backend.unwrap_or("-"), engine);
+    match search_with(&engine, query, max_results, on_token).await {
+        // DuckDuckGo blocks an address after a burst of searches, and a carrier's address
+        // can stay blocked for hours (Matt, 2026-12-07: "I waited like a half an hour and
+        // tried again"). When it fails, this one search goes through a cloud provider the
+        // person has a key for, and the answer says so; with no key, the failure is reported
+        // as before. Matt's word, 2026-12-07.
+        Err(e) if matches!(engine, Engine::DuckDuckGo) => {
+            let Some(fallback) = cloud_fallback(|k| std::env::var(k).ok()) else { return Err(e) };
+            println!("[WebSearch] DuckDuckGo failed ({}); this one search goes through {:?} on the user's key", e, fallback);
+            let note = format!("DuckDuckGo blocked this search, so it went through {} on your key. ", provider_name(&fallback));
+            on_token(&note);
+            let mut r = search_with(&fallback, query, max_results, on_token).await.map_err(|f| format!("{} Then {}", e, f))?;
+            r.answer = r.answer.map(|a| format!("{}{}", note, a));
+            r.engine = format!("{} (DuckDuckGo blocked)", r.engine);
+            Ok(r)
+        }
+        r => r,
+    }
+}
+
+/// The cloud provider a blocked DuckDuckGo search is retried through: the first of these
+/// the person has a key for, or None.
+pub fn cloud_fallback(lookup: impl Fn(&str) -> Option<String>) -> Option<Engine> {
+    let has = |k: &str| lookup(k).map_or(false, |v| !v.trim().is_empty());
+    if has("ANTHROPIC_API_KEY") { Some(Engine::Anthropic) }
+    else if has("OPENAI_API_KEY") { Some(Engine::OpenAI) }
+    else if has("XAI_API_KEY") { Some(Engine::XAI) }
+    else if has("MISTRAL_API_KEY") { Some(Engine::Mistral) }
+    else { None }
+}
+
+fn provider_name(e: &Engine) -> &'static str {
+    match e { Engine::Anthropic => "Claude", Engine::OpenAI => "OpenAI", Engine::XAI => "Grok", Engine::Mistral => "Mistral", Engine::Brave => "Brave", Engine::SearxNG(_) => "your search server", Engine::DuckDuckGo => "DuckDuckGo" }
+}
+
+async fn search_with(engine: &Engine, query: &str, max_results: usize, on_token: crate::llm::OnToken<'_>) -> Result<SearchResponse, String> {
     match engine {
         Engine::Anthropic => {
             let key = std::env::var("ANTHROPIC_API_KEY").map_err(|_| "No Anthropic key".to_string())?;
@@ -357,7 +393,7 @@ pub async fn search_streaming(query: &str, max_results: usize, backend: Option<&
             let key = std::env::var("BRAVE_SEARCH_API_KEY").map_err(|_| "No Brave key".to_string())?;
             search_brave(query, max_results, key.trim()).await
         }
-        Engine::SearxNG(url) => search_searxng(query, max_results, &url).await,
+        Engine::SearxNG(url) => search_searxng(query, max_results, url).await,
         Engine::DuckDuckGo => search_duckduckgo(query, max_results).await,
     }
 }
@@ -481,6 +517,16 @@ fn ddg_mark_blocked() {
 #[cfg(test)]
 mod engine_tests {
     use super::*;
+    #[test]
+    fn a_blocked_duckduckgo_search_is_retried_through_the_first_provider_with_a_key() {
+        let keys = |set: &[&str]| { let set: Vec<String> = set.iter().map(|s| s.to_string()).collect(); move |k: &str| if set.contains(&k.to_string()) { Some("key".to_string()) } else { None } };
+        assert!(matches!(cloud_fallback(keys(&["OPENAI_API_KEY", "ANTHROPIC_API_KEY"])), Some(Engine::Anthropic)));
+        assert!(matches!(cloud_fallback(keys(&["MISTRAL_API_KEY", "XAI_API_KEY"])), Some(Engine::XAI)));
+        assert!(matches!(cloud_fallback(keys(&["MISTRAL_API_KEY"])), Some(Engine::Mistral)));
+        assert!(cloud_fallback(keys(&[])).is_none());
+        assert!(cloud_fallback(|_| Some("   ".to_string())).is_none(), "a blank key is no key");
+    }
+
     use std::collections::HashMap;
 
     fn settings(pairs: &[(&str, &str)]) -> HashMap<String, String> {

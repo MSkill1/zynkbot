@@ -394,6 +394,56 @@ pub async fn generate_reply(
         }
     }
 
+    // "Remind me to call the plumber", "add call the plumber to my to-do list", "don't let
+    // me forget to ..." (kits::todo_asked): the plainest ways of asking for a task are done
+    // by the app, with no model call, so they are instant and the same every time (Matt,
+    // 2026-12-07: "I don't have any problem with having the user begin with a command phrase
+    // like add to the to-do list, if that makes it easier"). Anything said more loosely
+    // still goes to the model with the kit's instructions.
+    let plain_task = if image_data.is_none() && !skip_containment.unwrap_or(false) { crate::kits::todo_asked(&query) } else { None };
+    if let Some(task) = plain_task {
+        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            if crate::kits::is_enabled(&pool, "todo").await {
+                let kit = crate::kits::get("todo").expect("the To-do kit is shipped");
+                let text = match crate::kits::add_task(&pool, &user_id, kit, &task, &[], Some(&query)).await {
+                    Ok((_, name, due)) => {
+                        let mut text = format!("Added {}.", name);
+                        if let Some(note) = crate::kits::reminder_note(&due.map(|d| vec![(name.clone(), d)]).unwrap_or_default()) { text.push(' '); text.push_str(&note); }
+                        crate::todo::push_reminders(&pool).await;
+                        println!("[Kits] todo: asked for in plain words, added by the app: {}", name);
+                        text
+                    }
+                    Err(e) => { eprintln!("[Kits] todo: could not add the task asked for in plain words ({}); the model is asked", e); String::new() }
+                };
+                if text.is_empty() { pool.close().await; } else {
+                sink.token(&text);
+                if containment_mode.to_lowercase() != "hipaa" {
+                    if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "todo", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                        eprintln!("[ConvHistory] ⚠️ Failed to log the to-do exchange: {}", e);
+                    }
+                }
+                pool.close().await;
+                return Ok(ReplyResponse {
+                    reply_text: text,
+                    picture_note: None,
+                    recalled_memories: None,
+                    model_backend: Some("todo".to_string()),
+                    containment_mode: Some(containment_mode),
+                    schema: None,
+                    blocked: None,
+                    web_search_needed: None,
+                    web_search_query: None,
+                    original_query: None,
+                    pre_search_reply: None,
+                    kb_note: None,
+                    web_search_results: None,
+                });
+                }
+            }
+            pool.close().await;
+        }
+    }
+
     // "What's on my to-do list?" (kits.rs, 2026-12-06): the app reads the list itself. No model
     // call: the phone's model, asked, read back a task from the kit's own example that was
     // not on the list.

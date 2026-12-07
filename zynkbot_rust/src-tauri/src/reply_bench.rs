@@ -150,6 +150,14 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             let mut found = crate::kits::take_actions(&mut text);
             // The app adds what the message says the household is out of when the reply has no line for it (chat.rs).
             if c.kit.as_deref().map_or(false, |k| k.contains("grocery")) && !crate::kits::add_missed_out_of(&c.message, &mut found).is_empty() && found.len() == 1 { text = crate::kits::describe(&found); }
+            // As chat.rs does: "remind me to X" and "add X to my to-do list" are done by the app with no model call (kits::todo_asked).
+            if c.kit.as_deref().map_or(false, |k| k.contains("todo")) {
+                if let Some(task) = crate::kits::todo_asked(&c.message) {
+                    found = vec![crate::kits::KitAction { kit: "todo".into(), verb: "add".into(), fields: vec![task] }];
+                    text = crate::kits::describe(&found);
+                    low = text.to_lowercase();
+                }
+            }
             // As chat.rs does: a line copied from the kit's example is not applied, and the plain forms of asking for a task are read by the app.
             if c.kit.is_some() {
                 let todo_sent = c.kit.as_deref().map_or(false, |k| k.contains("todo")) && routed_for(c).iter().any(|k| k == "todo");
