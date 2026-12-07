@@ -222,9 +222,9 @@ The Scanner kit costs $3.99 once, after 7 free days. It comes free, for good, wi
 
 A paid kit or snap-in that you have not bought, and that is off, shows no switch. Tap its card and a page opens: what it does, how you use it, any bonus, what it costs, and the button that turns it on (free in the beta, and for 7 days after it). When the store is open the same page has the link to buy it and the box for the code. Once it is on, or bought, the card is the kit itself, with its switch and its links; **About and price** under it opens the page again.
 
-### Folding the row of buttons
+### The Kits button
 
-The buttons above the message box, one for each kit and snap-in that is on, can be put away. Tap the small puzzle piece at the left end of the row and the row closes into it; tap it again and the row slides back out. The phone remembers which you chose.
+The kits and snap-ins that are on are behind one small button, **Kits**, first in the message box's own row before KB. Tap it and one button per kit rises above the box: My list, Kitchen, Diet, To-do, Scanner. Tap one and it opens, and the buttons go away. A kit with several ready-made messages shows them there, with a way back. Until 7 December this was a row of its own above the message box.
 
 ### The Diet snap-in: a food log by voice
 

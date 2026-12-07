@@ -3011,8 +3011,7 @@ export default function App() {
                 three buttons for one kit was clutter, two of them rarely needed). A kit with one ready-made message runs
                 it on a tap (Grocery opens its list, which has the add line and the usual items); a kit with several
                 shows them in place, with a way back. */}
-            {/* Folds into a small tab at its right end (Matt, 2026-12-06); the row itself is KitRow.jsx. */}
-            {!isLoading && <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} />}
+            {/* Since 2026-12-07 the kits are behind the Kits button inside the message box (KitRow.jsx). */}
             {/* Timer / alarm / stopwatch chips: one each, only while something is set, running or ringing. */}
             {voice.timerState && (() => {
               const ts = voice.timerState;
@@ -3165,6 +3164,8 @@ export default function App() {
 
                 {/* Bottom-left button row — flex container so buttons always stay adjacent */}
                 <div style={{ position: 'absolute', bottom: '8px', left: '8px', display: 'flex', gap: '4px', zIndex: 10 }}>
+                  {/* The Kits button, first (Matt, 2026-12-07): one button per kit, in a sheet above the box. */}
+                  <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} disabled={isLoading} />
                   {/* KB Search Button — three states: off / on-next / locked */}
                   <button
                     onClick={() => {

@@ -13,35 +13,34 @@ function Host({ onPrompt, on = kits }) {
 }
 beforeEach(() => localStorage.clear());
 
-test('the row starts open, folds into its tab, slides out again, and remembers', () => {
-  const onPrompt = jest.fn();
-  const { unmount } = render(<Host onPrompt={onPrompt} />);
-  fireEvent.click(screen.getByText(/Grocery/));
-  expect(onPrompt).toHaveBeenCalledWith(kits[0], kits[0].prompts[0]);          // one message: it runs
-  fireEvent.click(screen.getByLabelText('Hide your kits and snap-ins'));
-  expect(screen.queryByText(/Grocery/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/Kitchen/)).not.toBeInTheDocument();
-  expect(screen.getByLabelText('Show your kits and snap-ins')).toHaveAttribute('aria-expanded', 'false');
-  unmount();
-  render(<Host onPrompt={onPrompt} />);                                          // the next start: still folded
-  expect(screen.queryByText(/Grocery/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByLabelText('Show your kits and snap-ins'));
-  expect(screen.getByText(/Grocery/)).toBeInTheDocument();
-  expect(localStorage.getItem('zynkbot_kits_row_shut')).toBe('0');
-});
-
-test('a kit with several messages shows them in place, with a way back', () => {
+test('the Kits button opens a sheet of kit buttons; a kit with one message runs it and the sheet goes away', () => {
   const onPrompt = jest.fn();
   render(<Host onPrompt={onPrompt} />);
-  fireEvent.click(screen.getByText(/Kitchen/));
-  expect(screen.queryByLabelText('Hide your kits and snap-ins')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText(/What can I make\?/));
-  expect(onPrompt).toHaveBeenCalledWith(kits[1], kits[1].prompts[1]);
-  fireEvent.click(screen.getByLabelText('Back to the kits'));
-  expect(screen.getByLabelText('Hide your kits and snap-ins')).toBeInTheDocument();
+  expect(screen.queryByText(/Grocery/)).not.toBeInTheDocument();                // nothing but the button until it is tapped
+  fireEvent.click(screen.getByLabelText('Your kits and snap-ins'));
+  expect(screen.getByRole('group', { name: 'Your kits and snap-ins' })).toBeInTheDocument();
+  fireEvent.click(screen.getByText(/Grocery/));
+  expect(onPrompt).toHaveBeenCalledWith(kits[0], kits[0].prompts[0]);          // one message: it runs
+  expect(screen.queryByText(/Grocery/)).not.toBeInTheDocument();                // and the sheet is gone
+  expect(screen.getByLabelText('Your kits and snap-ins')).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('with no kit on there is no row and no tab', () => {
-  const { container } = render(<Host on={[]} onPrompt={() => {}} />);
-  expect(container).toBeEmptyDOMElement();
+test('a kit with several messages shows them in the sheet, with a way back', () => {
+  const onPrompt = jest.fn();
+  render(<Host onPrompt={onPrompt} />);
+  fireEvent.click(screen.getByLabelText('Your kits and snap-ins'));
+  fireEvent.click(screen.getByText(/Kitchen/));
+  expect(screen.getByText(/What can I make\?/)).toBeInTheDocument();
+  expect(screen.queryByText(/Grocery/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Back to the kits'));
+  expect(screen.getByText(/Grocery/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText(/Kitchen/));
+  fireEvent.click(screen.getByText(/What can I make\?/));
+  expect(onPrompt).toHaveBeenCalledWith(kits[1], kits[1].prompts[1]);
+  expect(screen.queryByText(/What can I make\?/)).not.toBeInTheDocument();
+});
+
+test('with no kit on there is no button', () => {
+  render(<Host onPrompt={jest.fn()} on={[]} />);
+  expect(screen.queryByLabelText('Your kits and snap-ins')).not.toBeInTheDocument();
 });
