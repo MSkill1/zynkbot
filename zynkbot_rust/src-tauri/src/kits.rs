@@ -63,6 +63,14 @@ pub struct Kit {
     /// "snapin" for a snap-in (Diet), listed on the Snap-ins page instead of the Kits page
     /// (Matt, 2026-12-06); empty for a kit. The mechanism is the same.
     #[serde(default)] pub kind: String,
+    /// On until it is switched off, on a device where nobody has touched its switch: the
+    /// To-do list, there from the first day (Matt, 2026-12-06: "the starter item that's in
+    /// that slide out panel before you've added any kits or snap-ins").
+    #[serde(default)] pub starts_on: bool,
+    /// "done" and "remove" find a task by its words when the name is not exact ("the
+    /// dentist" for "Call the dentist"), if exactly one item on the list fits. For a list of
+    /// phrases (To-do); a grocery list keeps the exact name, where "milk" must not tick "almond milk".
+    #[serde(default)] pub loose_match: bool,
     /// A snap-in's family: "personal" (Diet) or "professional", the two headings of the
     /// Snap-ins page (Matt's original plan, taken up 2026-12-06). Empty for a kit.
     #[serde(default)] pub family: String,
@@ -82,6 +90,7 @@ pub struct Kit {
 }
 
 const KIT_FILES: &[&str] = &[
+    include_str!("../kits/todo.json"),
     include_str!("../kits/grocery.json"),
     include_str!("../kits/kitchen.json"),
     include_str!("../kits/diet.json"),
@@ -127,7 +136,11 @@ pub async fn is_enabled(pool: &SqlitePool, id: &str) -> bool {
 
 /// The switch alone, whatever the kit's access.
 pub async fn switched_on(pool: &SqlitePool, id: &str) -> bool {
-    setting(pool, &enabled_key(id)).await.as_deref() == Some("1")
+    match setting(pool, &enabled_key(id)).await.as_deref() {
+        Some(v) => v == "1",
+        // Never switched either way: a kit that starts on (To-do) is on.
+        None => get(id).map_or(false, |k| k.starts_on),
+    }
 }
 
 pub async fn set_enabled(pool: &SqlitePool, id: &str, on: bool) -> Result<(), String> {
@@ -339,6 +352,9 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str, message: &str) -> Op
             parts.push(kit_block_with(kit, &answers, &[], Some(&crate::diet::status(pool, user_id).await)));
             continue;
         }
+        // The To-do list is on for everyone from the first day, so its instructions go in
+        // only with a message that could be about a task (todo_relevant, 2026-12-06).
+        if kit.id == "todo" && !todo_relevant(message, &list_items(pool, user_id, "todo").await) { continue; }
         let items = if kit.actions.is_some() { list_items(pool, user_id, &kit.id).await }
             else if kit.id == "kitchen" { list_items(pool, user_id, "grocery").await } else { Vec::new() };
         let mut block = kit_block(kit, &answers, &items);
@@ -394,8 +410,14 @@ pub fn kit_block_with(kit: &Kit, answers: &serde_json::Map<String, serde_json::V
                     None => by_section.push((i.section.clone(), vec![label])),
                 }
             }
+            if kit.sections.is_empty() {
+                // A list with no sections (To-do): the tasks as they stand, newest last.
+                let tasks: Vec<String> = needed.iter().rev().map(|i| i.name.clone()).collect();
+                s.push_str(&format!("\nOn the list now: {}.", tasks.join("; ")));
+            } else {
             let line = by_section.iter().map(|(s, v)| format!("{}: {}", s, v.join(", "))).collect::<Vec<_>>().join("; ");
             s.push_str(&format!("\nOn the list now (needed): {}.", line));
+            }
         }
     }
     if let Some(a) = &kit.actions {
@@ -539,6 +561,69 @@ pub fn add_missed_out_of(message: &str, actions: &mut Vec<KitAction>) -> Vec<Str
     let missed: Vec<String> = said.into_iter().filter(|i| { let k = key(i); !named.iter().any(|n| n.contains(&k) || k.contains(n.as_str())) }).collect();
     for i in &missed { actions.push(KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec![i.clone()] }); }
     missed
+}
+
+// ── the To-do list: when its instructions are sent, and a question that changes nothing ──
+// Measured on the phone's model, 2026-12-06 (labs/reply_bench, three runs a case). Asked
+// "what's on my to-do list", the model answered with change lines in three runs of three,
+// which would have ticked a task: so a question about the list changes nothing, by the
+// app. And with the To-do instructions in every prompt the Grocery set scored 42 of 47
+// against 43 without, with different cases failing; the same set with no To-do scored 39 on
+// a second run, so that difference is noise and proves nothing either way. The gate makes
+// the question moot: a message that could not be about a task gets exactly the prompt it
+// got before the list existed, and everyone who never uses the list pays nothing for it.
+// With both in: 26 of 26 To-do cases, Grocery among them ("remind me to buy bread" is a
+// grocery item, "remind me to call the plumber" is a task).
+
+fn stem(w: &str) -> String {
+    let w = w.to_lowercase();
+    for suf in ["ing", "ed", "es", "s"] { if w.len() > suf.len() + 3 && w.ends_with(suf) { return w[..w.len() - suf.len()].to_string(); } }
+    w
+}
+
+fn task_words(s: &str) -> Vec<String> {
+    const SMALL: [&str; 22] = ["the", "and", "for", "with", "that", "this", "from", "about", "have", "will", "into", "your", "some", "what", "when", "then", "them", "they", "been", "more", "need", "list"];
+    s.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4 && !SMALL.contains(&w.to_lowercase().as_str())).map(stem).collect()
+}
+
+/// Could this message be about the to-do list? It names the list, a task or a reminder, or
+/// it shares a word with a task that is on the list ("I called the dentist"). Leaning yes: a
+/// wrong yes only sends the instructions, as every kit's are sent today; a wrong no means the
+/// list does not hear the message.
+pub fn todo_relevant(message: &str, items: &[KitItem]) -> bool {
+    let m = message.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    const SAID: [&str; 12] = ["to-do", "todo", "to do", "task", "remind me", "forget to", "remember to", "my list", "errand", "chore", "cross off", "tick off"];
+    if SAID.iter().any(|p| m.contains(p)) { return true; }
+    let said = task_words(&m);
+    items.iter().filter(|i| i.state == "needed").any(|i| task_words(&i.name).iter().any(|w| said.contains(w)))
+}
+
+/// "What's on my to-do list?", "what do I have to do today": a question about the list,
+/// naming no change. The reply's to-do lines are dropped (kits::drop_todo_lines_on_a_question).
+pub fn asks_about_todo(message: &str) -> bool {
+    let m = message.trim().to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    let about = ["to-do", "todo", "to do", "task", "my list"].iter().any(|p| m.contains(p));
+    let asking = m.ends_with('?') || ["what", "which", "do i", "is there", "are there", "anything", "how many", "read", "show", "tell me", "list my"].iter().any(|p| m.starts_with(p));
+    let changing = ["add ", "put ", "remind", "remove", "take ", "cross", "tick", "check off", "delete", "mark ", "done with", "finished", "forget"].iter().any(|p| m.contains(p));
+    about && asking && !changing
+}
+
+/// Take the to-do lines out of a reply to a question about the list. Returns whether any went.
+pub fn drop_todo_lines_on_a_question(message: &str, actions: &mut Vec<KitAction>) -> bool {
+    if !asks_about_todo(message) { return false; }
+    let before = actions.len();
+    actions.retain(|a| a.kit != "todo");
+    actions.len() != before
+}
+
+/// The list as the app reads it back when the model wrote nothing but lines.
+pub fn todo_reading(items: &[KitItem]) -> String {
+    let tasks: Vec<&str> = items.iter().filter(|i| i.state == "needed").map(|i| i.name.as_str()).collect();
+    match tasks.len() {
+        0 => "Your to-do list is empty.".to_string(),
+        1 => format!("One thing on your to-do list: {}.", tasks[0]),
+        n => format!("{} things on your to-do list: {}.", n, tasks.join("; ")),
+    }
 }
 
 pub fn describe(actions: &[KitAction]) -> String {
@@ -818,8 +903,36 @@ pub async fn set_state(pool: &SqlitePool, memory_id: i32, state: &str) -> Result
     write_tags(pool, memory_id, &tags).await
 }
 
+/// The one item still on the list whose words hold the words given, or the other way
+/// round ("the dentist" for "Call the dentist"), for a kit that asks for it. None when no
+/// item fits or more than one does: a guess between two tasks is worse than no change.
+async fn find_loose(pool: &SqlitePool, user_id: &str, kit: &Kit, name: &str) -> Option<(i32, Vec<String>)> {
+    if !kit.loose_match { return None; }
+    const SMALL: [&str; 9] = ["the", "a", "an", "my", "to", "of", "for", "is", "that"];
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !SMALL.contains(w)).map(|w| w.to_string()).collect()
+    };
+    let want = words(name);
+    if want.is_empty() { return None; }
+    let fits: Vec<KitItem> = list_items(pool, user_id, &kit.id).await.into_iter().filter(|i| i.state == "needed").filter(|i| {
+        let have = words(&i.name);
+        !have.is_empty() && (want.iter().all(|w| have.contains(w)) || have.iter().all(|w| want.contains(w)))
+    }).collect();
+    if fits.len() != 1 { return None; }
+    let raw: Option<String> = sqlx::query_scalar("SELECT tags FROM memories WHERE id = ?").bind(fits[0].id).fetch_optional(pool).await.ok().flatten();
+    raw.map(|t| (fits[0].id, parse_tags(&t)))
+}
+
+async fn find_item_or_loose(pool: &SqlitePool, user_id: &str, kit: &Kit, name: &str) -> Option<(i32, Vec<String>)> {
+    match find_item(pool, user_id, kit, name).await {
+        // An exact name that is already done or taken off does not hide a task still on the list.
+        Some((id, tags)) if tags.iter().any(|t| t == "needed") || !kit.loose_match => Some((id, tags)),
+        exact => find_loose(pool, user_id, kit, name).await.or(exact),
+    }
+}
+
 async fn set_state_by_name(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str, state: &str) -> Result<usize, String> {
-    match find_item(pool, user_id, kit, &clean_name(item)).await {
+    match find_item_or_loose(pool, user_id, kit, &clean_name(item)).await {
         Some((id, _)) => { set_state(pool, id, state).await?; Ok(1) }
         None => Ok(0),
     }
@@ -829,7 +942,7 @@ async fn set_state_by_name(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &s
 /// shows it under "Taken off the list" with a Put back button for a week, and the reply
 /// says what went (KI-114: "I had milk with breakfast" took milk off the list).
 async fn remove_by_name(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str) -> Result<usize, String> {
-    match find_item(pool, user_id, kit, &clean_name(item)).await {
+    match find_item_or_loose(pool, user_id, kit, &clean_name(item)).await {
         Some((id, tags)) if !tags.iter().any(|t| t == "removed") => { set_state(pool, id, "removed").await?; Ok(1) }
         _ => Ok(0),
     }
@@ -923,6 +1036,64 @@ mod tests {
         }
     }
 
+    async fn pool() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        for m in sqlx::migrate!("./migrations").iter() {
+            if m.migration_type.is_down_migration() { continue; }
+            sqlx::raw_sql(&m.sql).execute(&pool).await.unwrap_or_else(|e| panic!("migration {} failed: {}", m.version, e));
+        }
+        pool
+    }
+
+    #[tokio::test]
+    async fn the_to_do_list_is_on_from_the_start_and_tasks_are_found_by_their_words() {
+        let pool = pool().await;
+        // Nobody has touched a switch: To-do is on, nothing else is; off stays off.
+        assert_eq!(enabled_kits(&pool).await.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), vec!["todo"]);
+        let act = |verb: &str, item: &str| KitAction { kit: "todo".into(), verb: verb.into(), fields: vec![item.into()] };
+        apply_actions(&pool, "u", &[act("add", "call the dentist"), act("add", "renew my passport"), act("add", "call the plumber")], None).await;
+        let needed = |items: Vec<KitItem>| -> Vec<String> { let mut v: Vec<String> = items.into_iter().filter(|i| i.state == "needed").map(|i| i.name).collect(); v.sort(); v };
+        assert_eq!(needed(list_items(&pool, "u", "todo").await), vec!["Call the dentist", "Call the plumber", "Renew my passport"]);
+        let block = prompt_block(&pool, "u", "what do I have to do?").await.unwrap();
+        assert!(block.starts_with("To-do kit is on.") && block.contains("On the list now: Call the dentist; Renew my passport; Call the plumber."), "{}", block);
+        // The instructions go only with a message that could be about a task.
+        for yes in ["add book a haircut to my to-do list", "remind me to pay the rent", "I called the dentist", "the passport is done", "what do I have to do today", "don't let me forget to water the plants", "put that on my list"] {
+            assert!(prompt_block(&pool, "u", yes).await.is_some(), "{yes}");
+        }
+        for no in ["what time is it", "I had milk with breakfast", "we're out of coffee", "tell me about the Roman empire", "how was your day"] {
+            assert!(prompt_block(&pool, "u", no).await.is_none(), "{no}");
+        }
+        // A question about the list changes nothing, whatever lines the model wrote; the app reads the list.
+        let mut wrote = vec![act("add", "renew my passport"), act("done", "call the dentist"), KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec!["milk".into()] }];
+        assert!(drop_todo_lines_on_a_question("what's on my to-do list", &mut wrote));
+        assert_eq!(wrote.iter().map(|a| a.kit.as_str()).collect::<Vec<_>>(), vec!["grocery"]);
+        assert!(asks_about_todo("What do I have to do today?") && asks_about_todo("anything on my to-do list") && asks_about_todo("read me my tasks"));
+        assert!(!asks_about_todo("add milk to my to-do list") && !asks_about_todo("can you remind me to call the dentist?") && !asks_about_todo("I finished the task") && !asks_about_todo("what time is it"));
+        assert_eq!(todo_reading(&list_items(&pool, "u", "todo").await), "3 things on your to-do list: Call the plumber; Renew my passport; Call the dentist.");
+        assert_eq!(todo_reading(&[]), "Your to-do list is empty.");
+        // Done by other words, when one task fits; "call" fits two, so nothing is ticked.
+        apply_actions(&pool, "u", &[act("done", "the passport")], None).await;
+        assert_eq!(needed(list_items(&pool, "u", "todo").await), vec!["Call the dentist", "Call the plumber"]);
+        apply_actions(&pool, "u", &[act("done", "call")], None).await;
+        assert_eq!(needed(list_items(&pool, "u", "todo").await).len(), 2);
+        // The longer way of saying a task finds it too, and a removal is said back.
+        let gone = apply_actions(&pool, "u", &[act("remove", "call the plumber about the sink")], None).await;
+        assert_eq!(gone.removed, vec!["call the plumber about the sink"]);
+        assert_eq!(needed(list_items(&pool, "u", "todo").await), vec!["Call the dentist"]);
+        // A task done once and added again is on the list again.
+        apply_actions(&pool, "u", &[act("add", "renew my passport")], None).await;
+        assert_eq!(needed(list_items(&pool, "u", "todo").await), vec!["Call the dentist", "Renew my passport"]);
+        // A grocery list keeps the exact name: "milk" does not tick "almond milk".
+        set_enabled(&pool, "grocery", true).await.unwrap();
+        let g = |verb: &str, item: &str| KitAction { kit: "grocery".into(), verb: verb.into(), fields: vec![item.into()] };
+        apply_actions(&pool, "u", &[g("add", "almond milk"), g("bought", "milk")], None).await;
+        assert_eq!(needed(list_items(&pool, "u", "grocery").await), vec!["Almond milk"]);
+        // Switched off, it is off, and its instructions leave the prompt.
+        set_enabled(&pool, "todo", false).await.unwrap();
+        assert!(!is_enabled(&pool, "todo").await);
+        assert!(!prompt_block(&pool, "u", "add fix the gate to my to-do list").await.unwrap().contains("To-do kit"));
+    }
+
     #[tokio::test]
     async fn the_two_forms_of_the_kit_rows_rule_agree() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -994,7 +1165,11 @@ mod tests {
     #[test]
     fn the_shipped_kits_parse() {
         let ids: Vec<&str> = all().iter().map(|k| k.id.as_str()).collect();
-        assert_eq!(ids, vec!["grocery", "kitchen", "diet", "scanner"]);
+        assert_eq!(ids, vec!["todo", "grocery", "kitchen", "diet", "scanner"]);
+        // To-do: free, on from the start, a list with no sections, and the only kit that starts on.
+        let t = get("todo").unwrap();
+        assert!(!t.paid && t.starts_on && t.loose_match && t.sections.is_empty() && t.actions.is_some() && t.prompts.iter().any(|p| p.action.as_deref() == Some("open_todo")));
+        assert_eq!(all().iter().filter(|k| k.starts_on).count(), 1);
         // Scanner: paid once, a window and no part in the conversation, and Diet brings it.
         let sc = get("scanner").unwrap();
         assert!(sc.paid && !sc.price.is_empty() && sc.instructions.is_empty() && sc.actions.is_none() && sc.prompts.iter().any(|p| p.action.as_deref() == Some("open_scan")));

@@ -107,7 +107,7 @@ fn contains_any(hay: &str, alternatives: &str) -> bool {
 fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
     // Curly apostrophes are the model's habit ("I don’t have…" slipped past "don't" in the
     // second run of 2026-11-09).
-    let low = reply.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    let mut low = reply.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
     let weekday = chrono::Local::now().format("%A").to_string().to_lowercase();
     let mut reasons = Vec::new();
     let mut must: Vec<String> = c.must.iter().map(|m| m.replace("{weekday}", &weekday)).collect();
@@ -131,6 +131,13 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             let mut found = crate::kits::take_actions(&mut text);
             // The app adds what the message says the household is out of when the reply has no line for it (chat.rs).
             if c.kit.as_deref().map_or(false, |k| k.contains("grocery")) && !crate::kits::add_missed_out_of(&c.message, &mut found).is_empty() && found.len() == 1 { text = crate::kits::describe(&found); }
+            // A question about the to-do list changes nothing, and the app reads the list when the reply was only lines (chat.rs).
+            if c.kit.as_deref().map_or(false, |k| k.contains("todo")) && crate::kits::drop_todo_lines_on_a_question(&c.message, &mut found) && text.trim().is_empty() {
+                let items: Vec<crate::kits::KitItem> = c.list.iter().enumerate().map(|(i, n)| crate::kits::KitItem { id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None,
+                    state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, created_at: String::new(), updated_at: None }).collect();
+                text = crate::kits::todo_reading(&items);
+                low = text.to_lowercase();
+            }
             // And removes a food in the log that the message takes back when the reply has no line about it (the case's `list` is the log).
             if c.kit.as_deref().map_or(false, |k| k.contains("diet")) {
                 let logged: Vec<String> = c.list.iter().map(|n| crate::diet::split_amount(n).1).collect();
@@ -256,6 +263,8 @@ async fn reply_bench() {
                         .enumerate().map(|(i, (n, state, last_bought))| crate::kits::KitItem {
                         id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: state.into(),
                         last_bought, bought_count: 0, cart_since: None, created_at: String::new(), updated_at: None }).collect();
+                    // As prompt_block does: the To-do instructions only with a message that could be about a task.
+                    if kit_id == "todo" && !crate::kits::todo_relevant(&c.message, &items) { continue; }
                     if kit_id == "diet" {
                         // The Diet block has no list: the case's `list` is what was eaten today (2026-12-06).
                         let now = chrono::Local::now().naive_local();

@@ -1666,6 +1666,19 @@ pub async fn generate_reply(
             }
         }
     }
+    // "What's on my to-do list?" changes nothing, whatever lines the model wrote; when it
+    // wrote nothing else, the app reads the list (kits::drop_todo_lines_on_a_question, 2026-12-06).
+    if crate::kits::drop_todo_lines_on_a_question(&query, &mut kit_actions) {
+        println!("[Kits] todo: a question about the list; the reply's change lines were dropped");
+        if final_reply_text.trim().is_empty() {
+            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                final_reply_text = crate::kits::todo_reading(&crate::kits::list_items(&pool, &user_id, "todo").await);
+                pool.close().await;
+                say(&final_reply_text);
+                sink.token(&final_reply_text);
+            }
+        }
+    }
     let kit_acted = !kit_actions.is_empty();
     if kit_acted && final_reply_text.trim().is_empty() {
         final_reply_text = crate::kits::describe(&kit_actions);   // the model wrote only the lines

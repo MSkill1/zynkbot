@@ -31,6 +31,7 @@ import VoiceButton from "./components/VoiceButton";
 import ZChatModal from "./components/ZChatModal";
 import KitsPanel from "./components/KitsPanel";
 import GroceryListModal from "./components/GroceryListModal";
+import TodoModal from "./components/TodoModal";
 import KitchenModal from "./components/KitchenModal";
 import DietModal from "./components/DietModal";
 import ScanModal from "./components/ScanModal";
@@ -550,6 +551,7 @@ export default function App() {
   // kit whose list window is open.
   const [kitsOn, setKitsOn] = useState([]);
   const [listKit, setListKit] = useState(null);
+  const [todoKit, setTodoKit] = useState(null);   // the To-do list's window (2026-12-06)
   const [kitchenKit, setKitchenKit] = useState(null);   // the Kitchen kit's window (2026-12-04)
   const [scanOpen, setScanOpen] = useState(false);     // the Scanner kit's window (2026-12-06)
   const [dietKit, setDietKit] = useState(null);         // the Diet snap-in's food log (2026-12-06)
@@ -571,6 +573,7 @@ export default function App() {
   const kitChip = (kit, prompt) => {
     setKitOpen(null);
     if (prompt.action === 'open_list') { setListKit(kit); return; }
+    if (prompt.action === 'open_todo') { setTodoKit(kit); return; }
     if (prompt.action === 'open_kitchen') { setKitchenKit(kit); return; }
     if (prompt.action === 'open_diet') { setDietKit(kit); return; }
     if (prompt.action === 'open_scan') { setScanOpen(true); return; }
@@ -3721,6 +3724,7 @@ export default function App() {
 
       <CartReminder on={kitsOn.some((k) => k.id === 'grocery')} userId={userId} notify={notify} />
       {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
+      {todoKit && <TodoModal kit={todoKit} userId={userId} notify={notify} onClose={() => setTodoKit(null)} />}
       {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onClose={() => setKitchenKit(null)} />}
       {scanOpen && <ScanModal userId={userId} notify={notify} groceryOn={kitsOn.some((k) => k.id === 'grocery')} dietOn={kitsOn.some((k) => k.id === 'diet')} onClose={() => setScanOpen(false)} />}
       {dietKit && <DietModal kit={kitsOn.find((k) => k.id === dietKit.id) || dietKit} userId={userId} notify={notify} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} onChanged={loadKits} onClose={() => setDietKit(null)} />}
