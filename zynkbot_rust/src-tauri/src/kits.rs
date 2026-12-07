@@ -88,6 +88,9 @@ pub struct Kit {
     #[serde(default)] pub questions: Vec<KitQuestion>,
     #[serde(default)] pub prompts: Vec<KitPrompt>,
     #[serde(default)] pub sections: Vec<String>,
+    /// Where the kit files a thing by its name: section, then the words that belong there
+    /// (filed_section, 2026-12-07). The app's own table, used before the model's guess.
+    #[serde(default, skip_serializing)] pub filing: HashMap<String, Vec<String>>,
     /// When the kit's instructions are sent (route_kits, 2026-12-07). A kit without one is
     /// sent with every message, as all were before.
     #[serde(default, skip_serializing)] pub route: Option<Route>,
@@ -1217,7 +1220,11 @@ pub async fn list_items(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Vec<K
          WHERE user_id = ? AND namespace = ? AND tags LIKE ? ORDER BY id DESC")
         .bind(user_id).bind(&kit.namespace).bind(format!("%\"{}\"%", kit_tag(kit)))
         .fetch_all(pool).await.unwrap_or_default();
-    rows.into_iter().map(|(id, title, tags, c, u)| item_from_row(id, title, &parse_tags(&tags), c, u)).collect()
+    rows.into_iter().map(|(id, title, tags, c, u)| item_from_row(id, title, &parse_tags(&tags), c, u)).map(|mut i| {
+        // An item filed under "other" before the kit had its table is shown where the table puts it.
+        if i.section == "other" { if let Some(s) = filed_section(kit, &i.name) { i.section = s; } }
+        i
+    }).collect()
 }
 
 /// The section as the kit names it, or "other".
@@ -1227,6 +1234,58 @@ fn normalise_section(kit: &Kit, section: Option<&str>) -> String {
     kit.sections.iter().find(|k| **k == s)
         .or_else(|| kit.sections.iter().find(|k| !s.is_empty() && (k.contains(&s) || s.contains(k.as_str()))))
         .cloned().unwrap_or_else(|| "other".to_string())
+}
+
+// ── where an item is filed ───────────────────────────────────────────────────
+// Matt, 2026-12-07, with his list on the screen: "a lot of things that are going into other
+// should probably go into pantry". Of sixteen items on it eight were under "other": nuts,
+// beef stock, black pepper, sliced cheddar, keto mayo, Powerade zero. Three ways led there.
+// An item typed into the list window was added with no section at all; so was one the
+// Kitchen window or the app's own "we're out of" check added; and the phone's model, asked
+// for the section in its change line, wrote "other" for what it did not place (Powerade
+// went to drinks, Powerade zero to other). So the kit's file now carries a table of common
+// things and where each belongs, and the app files by it on every one of those ways. The
+// model's section counts only for a name the table does not know.
+
+fn singular(w: &str) -> String {
+    for (suf, with) in [("ies", "y"), ("oes", "o"), ("ches", "ch"), ("shes", "sh"), ("sses", "ss"), ("xes", "x")] {
+        if w.len() > suf.len() + 1 && w.ends_with(suf) { return format!("{}{}", &w[..w.len() - suf.len()], with); }
+    }
+    if w.len() > 3 && w.ends_with('s') && !w.ends_with("ss") { return w[..w.len() - 1].to_string(); }
+    w.to_string()
+}
+
+/// The section the kit's own table files this name under; None when the table does not
+/// know it. The longest phrase of the table found in the name decides ("peanut butter" is
+/// pantry, not dairy); of two as long, the one written exactly as in the table ("peppers"
+/// are produce, "pepper" is pantry); then the one later in the name, where English puts
+/// the thing itself ("beef stock" is stock, "orange juice" is juice). A word marked `^` in
+/// the table settles it wherever it stands ("frozen vegetables", "canned tomatoes").
+pub fn filed_section(kit: &Kit, name: &str) -> Option<String> {
+    if kit.filing.is_empty() { return None; }
+    let low = name.to_lowercase();
+    let raw: Vec<&str> = low.split(|c: char| !(c.is_alphanumeric() || c == '-')).filter(|w| !w.is_empty()).collect();
+    if raw.is_empty() { return None; }
+    let sing: Vec<String> = raw.iter().map(|w| singular(w)).collect();
+    for (section, words) in &kit.filing {
+        if words.iter().filter_map(|w| w.strip_prefix('^')).any(|first| raw.contains(&first)) { return Some(section.clone()); }
+    }
+    let mut best: Option<((usize, bool, usize), &String)> = None;   // (words in the phrase, written exactly, where it ends)
+    for (section, words) in &kit.filing {
+        for w in words.iter().filter(|w| !w.starts_with('^')) {
+            let w = w.to_lowercase();
+            let phrase: Vec<&str> = w.split_whitespace().collect();
+            if phrase.is_empty() || phrase.len() > raw.len() { continue; }
+            let phrase_sing: Vec<String> = phrase.iter().map(|x| singular(x)).collect();
+            for start in 0..=raw.len() - phrase.len() {
+                let exact = (0..phrase.len()).all(|i| raw[start + i] == phrase[i]);
+                if !exact && !(0..phrase.len()).all(|i| sing[start + i] == phrase_sing[i]) { continue; }
+                let key = (phrase.len(), exact, start + phrase.len());
+                if best.as_ref().map_or(true, |(b, _)| key > *b) { best = Some((key, section)); }
+            }
+        }
+    }
+    best.map(|(_, s)| s.clone())
 }
 
 fn clean_name(item: &str) -> String {
@@ -1278,7 +1337,8 @@ fn set_state_tags(tags: &mut Vec<String>, state: &str) {
 pub async fn add_item(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str, section: Option<&str>, quantity: Option<&str>, price: Option<&str>) -> Result<i32, String> {
     let name = clean_name(item);
     if name.is_empty() { return Err("no item named".into()); }
-    let section = normalise_section(kit, section);
+    // The kit's own table first; the section the caller gave (the model's, usually) for a name it does not know.
+    let section = filed_section(kit, &name).unwrap_or_else(|| normalise_section(kit, section));
     if let Some((id, mut tags)) = find_item(pool, user_id, kit, &name).await {
         set_state_tags(&mut tags, "needed");
         if section != "other" || tag_value(&tags, "section:").is_none() { replace_tag(&mut tags, "section:", Some(&section)); }
@@ -1863,6 +1923,63 @@ mod tests {
         let before = reply.clone();
         assert!(take_actions(&mut reply).is_empty());
         assert_eq!(reply, before);
+    }
+
+    #[test]
+    fn an_item_is_filed_by_the_kits_own_table() {
+        let g = get("grocery").unwrap();
+        // Every section of the table is one of the kit's, and no word is in two places.
+        let mut seen: HashMap<String, String> = HashMap::new();
+        for (section, words) in &g.filing {
+            assert!(g.sections.contains(section), "{section}");
+            for w in words { if let Some(other) = seen.insert(w.to_lowercase(), section.clone()) { panic!("\"{w}\" is under {other} and {section}"); } }
+        }
+        let f = |name: &str| filed_section(g, name).unwrap_or_else(|| "-".into());
+        // Matt's list of 2026-12-07: what was under "other".
+        for (name, section) in [("Nuts", "pantry"), ("Beef stock", "pantry"), ("Black pepper", "pantry"), ("Cheddar sliced", "dairy"), ("Keto mayo", "pantry"), ("Powerade zero", "drinks"), ("Cheese", "dairy"), ("Soap dish", "household")] {
+            assert_eq!(f(name), section, "{name}");
+        }
+        // And what was filed rightly stays where it was.
+        for (name, section) in [("Milk", "dairy"), ("Ground beef", "meat and fish"), ("Bread", "bakery"), ("Salt", "pantry"), ("Peanut butter", "pantry"), ("Powerade", "drinks"), ("Chicken", "meat and fish"), ("Lettuce", "produce"), ("Frozen vegetables", "frozen")] {
+            assert_eq!(f(name), section, "{name}");
+        }
+        // The longest phrase, then the exact word, then the later word.
+        for (name, section) in [("almond milk", "dairy"), ("coconut milk", "pantry"), ("ice cream", "frozen"), ("sour cream", "dairy"), ("mac and cheese", "pantry"), ("peppers", "produce"), ("pepper", "pantry"),
+            ("bell peppers", "produce"), ("orange juice", "drinks"), ("oranges", "produce"), ("chicken noodle soup", "pantry"), ("hot dog buns", "bakery"), ("hot dogs", "meat and fish"), ("garlic powder", "pantry"),
+            ("garlic", "produce"), ("canned tomatoes", "pantry"), ("tomatoes", "produce"), ("dish soap", "household"), ("hand soap", "personal care"), ("tuna", "pantry"), ("tuna steak", "meat and fish"),
+            ("a dozen eggs", "dairy"), ("Strawberries", "produce"), ("paper towels", "household"), ("olive oil", "pantry"), ("coffee creamer", "dairy"), ("coffee", "drinks"), ("frozen pizza", "frozen"), ("lemon juice", "pantry")] {
+            assert_eq!(f(name), section, "{name}");
+        }
+        // A name the table does not know is left to the caller.
+        for name in ["birthday card", "phone charger", "sliced"] { assert_eq!(f(name), "-", "{name}"); }
+        // A kit with no table files nothing.
+        assert_eq!(filed_section(get("todo").unwrap(), "milk"), None);
+    }
+
+    #[tokio::test]
+    async fn an_item_goes_to_its_section_however_it_was_added() {
+        let pool = pool().await;
+        let g = get("grocery").unwrap();
+        let section = |name: &str, items: &[KitItem]| items.iter().find(|i| i.name.eq_ignore_ascii_case(name)).map(|i| i.section.clone()).unwrap_or_default();
+        // Typed into the list window: no section given.
+        add_item(&pool, "u", g, "keto mayo", None, None, None).await.unwrap();
+        // The model wrote "other", or a wrong section, for a thing the table knows.
+        add_item(&pool, "u", g, "black pepper", Some("other"), None, None).await.unwrap();
+        add_item(&pool, "u", g, "beef stock", Some("meat and fish"), None, None).await.unwrap();
+        // A thing the table does not know keeps the model's section.
+        add_item(&pool, "u", g, "birthday candles for Ana", Some("household"), None, None).await.unwrap();
+        add_item(&pool, "u", g, "phone charger", None, None, None).await.unwrap();
+        let items = list_items(&pool, "u", "grocery").await;
+        assert_eq!(section("keto mayo", &items), "pantry");
+        assert_eq!(section("black pepper", &items), "pantry");
+        assert_eq!(section("beef stock", &items), "pantry");
+        assert_eq!(section("birthday candles for Ana", &items), "household");
+        assert_eq!(section("phone charger", &items), "other");
+        // A row stored under "other" before the table existed is shown in its place.
+        let id = add_item(&pool, "u", g, "walnuts", None, None, None).await.unwrap();
+        let mut tags = vec!["kit:grocery".to_string(), "needed".to_string(), "section:other".to_string()];
+        write_tags(&pool, id, &tags).await.unwrap(); tags.clear();
+        assert_eq!(section("walnuts", &list_items(&pool, "u", "grocery").await), "pantry");
     }
 
     #[test]
