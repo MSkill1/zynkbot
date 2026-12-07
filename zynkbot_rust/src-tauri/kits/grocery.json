@@ -50,6 +50,7 @@
     "personal care",
     "other"
   ],
+  "counts": true,
   "filing": {
     "frozen": [
       "^frozen",

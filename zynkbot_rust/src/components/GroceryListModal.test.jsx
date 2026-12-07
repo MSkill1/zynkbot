@@ -22,6 +22,7 @@ const bridge = async (cmd, args) => {
     store.items = store.items.map((i) => (i.cart_since ? { ...i, state: 'bought', cart_since: null, last_bought: localDay(), bought_count: (i.bought_count || 0) + 1 } : i));
     return n;
   }
+  if (cmd === 'kit_set_quantity') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, quantity: args.quantity } : i)); return null; }
   if (cmd === 'kit_forget_item') { store.items = store.items.filter((i) => i.id !== args.memoryId); return null; }
   throw new Error('unexpected ' + cmd);
 };
@@ -78,4 +79,31 @@ test('a tick moves an item to the cart, an untick moves it back, and Done shoppi
   expect(mockInvoke).toHaveBeenCalledWith('kit_finish_shopping', { kitId: 'grocery', userId: 'u' });
   expect(screen.queryByText('In the cart')).not.toBeInTheDocument();
   expect(screen.getByText(/bought today/)).toBeInTheDocument();
+});
+
+test('plus and minus set how many of an item to get', async () => {
+  store.items = [
+    { id: 1, name: 'Powerade zero', state: 'needed', section: 'drinks', bought_count: 0 },
+    { id: 2, name: 'Chicken', state: 'needed', section: 'meat and fish', quantity: 'two pounds', bought_count: 0 },
+  ];
+  render(<GroceryListModal kit={{ id: 'grocery', name: 'Grocery', sections: ['drinks', 'meat and fish', 'other'] }} userId="u" onClose={() => {}} />);
+  await screen.findByText('Powerade zero');
+  // One of a thing shows no number and no minus.
+  expect(screen.queryByLabelText('One fewer Powerade zero')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('One more Powerade zero'));
+  await screen.findByText('×2');
+  expect(mockInvoke).toHaveBeenCalledWith('kit_set_quantity', { memoryId: 1, quantity: '2' });
+  fireEvent.click(screen.getByLabelText('One more Powerade zero'));
+  await screen.findByText('×3');
+  fireEvent.click(screen.getByLabelText('One fewer Powerade zero'));
+  await screen.findByText('×2');
+  // Back to one clears the amount.
+  fireEvent.click(screen.getByLabelText('One fewer Powerade zero'));
+  await waitFor(() => expect(screen.queryByText(/×/)).not.toBeInTheDocument());
+  expect(mockInvoke).toHaveBeenLastCalledWith('kit_items', expect.anything());
+  expect(mockInvoke).toHaveBeenCalledWith('kit_set_quantity', { memoryId: 1, quantity: null });
+  // An amount in words is shown as said and has no plus or minus; a tap on plus never ticks the item.
+  expect(screen.getByText(/two pounds/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('One more Chicken')).not.toBeInTheDocument();
+  expect(mockInvoke).not.toHaveBeenCalledWith('kit_set_item_state', expect.anything());
 });

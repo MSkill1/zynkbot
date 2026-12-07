@@ -88,6 +88,9 @@ pub struct Kit {
     #[serde(default)] pub questions: Vec<KitQuestion>,
     #[serde(default)] pub prompts: Vec<KitPrompt>,
     #[serde(default)] pub sections: Vec<String>,
+    /// The kit's items can carry how many to get: "2 Powerade zero" typed or said is the
+    /// item "Powerade zero" with the amount 2 (split_count, 2026-12-07).
+    #[serde(default, skip_serializing)] pub counts: bool,
     /// Where the kit files a thing by its name: section, then the words that belong there
     /// (filed_section, 2026-12-07). The app's own table, used before the model's guess.
     #[serde(default, skip_serializing)] pub filing: HashMap<String, Vec<String>>,
@@ -1288,6 +1291,58 @@ pub fn filed_section(kit: &Kit, name: &str) -> Option<String> {
     best.map(|(_, s)| s.clone())
 }
 
+// ── how many ─────────────────────────────────────────────────────────────────
+// Matt, 2026-12-07: "we need some way to add a count. So if I want to add Powerade 0, I want
+// to make it 2 counts. Right now you can only add it once." An item already had an amount
+// (the `qty:` tag), but only the model could set it, from how a thing was said. Now the app
+// reads a number off the name itself, wherever the name comes from, and the list window has
+// a plus and a minus on each item.
+
+/// "2 powerade zero", "two powerade zero", "powerade zero x2", "2 pounds of chicken", "a
+/// dozen eggs": the thing, and how much of it. None when the name says no amount, and for
+/// names that only begin with a number ("7 up", "2% milk", "5-hour energy").
+pub fn split_count(name: &str) -> (String, Option<String>) {
+    let name = name.trim();
+    let words: Vec<&str> = name.split_whitespace().collect();
+    if words.len() < 2 { return (name.to_string(), None); }
+    let number = |w: &str| -> Option<String> {
+        let l = w.to_lowercase();
+        if !l.is_empty() && l.len() <= 3 && l.chars().all(|c| c.is_ascii_digit()) && l != "0" { return Some(l); }
+        ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"].iter().position(|n| *n == l).map(|i| (i + 2).to_string())
+    };
+    const UNITS: [&str; 44] = ["pound", "pounds", "lb", "lbs", "ounce", "ounces", "oz", "gallon", "gallons", "quart", "quarts", "pint", "pints", "liter", "liters", "litre", "litres",
+        "can", "cans", "bag", "bags", "box", "boxes", "bottle", "bottles", "pack", "packs", "package", "packages", "case", "cases", "jar", "jars", "dozen", "bunch", "bunches",
+        "loaf", "loaves", "carton", "cartons", "roll", "rolls", "stick", "sticks"];
+    let thing_ok = |rest: &[&str]| !rest.is_empty() && rest.join(" ").chars().filter(|c| c.is_alphabetic()).count() >= 3 && !matches!(rest[0].to_lowercase().as_str(), "up" | "hour" | "in" | "a" | "percent" | "grain" | "layer" | "musketeers" | "cheese" | "bean" | "alarm");
+    // At the end: "powerade zero x2", "powerade zero x 2", "powerade zero ×2".
+    let last = words[words.len() - 1].to_lowercase();
+    if let Some(n) = last.strip_prefix('x').or_else(|| last.strip_prefix('×')).and_then(|n| number(n)) {
+        if thing_ok(&words[..words.len() - 1]) { return (words[..words.len() - 1].join(" "), Some(n)); }
+    }
+    if words.len() >= 3 && matches!(words[words.len() - 2].to_lowercase().as_str(), "x" | "×") {
+        if let Some(n) = number(&last) { if thing_ok(&words[..words.len() - 2]) { return (words[..words.len() - 2].join(" "), Some(n)); } }
+    }
+    // At the start: "a dozen eggs", "2 pounds of chicken", "2 powerade zero".
+    let first = words[0].to_lowercase();
+    if (first == "a" || first == "one") && words[1].eq_ignore_ascii_case("dozen") && thing_ok(&words[2..]) { return (words[2..].join(" "), Some("a dozen".into())); }
+    let Some(n) = number(&first) else { return (name.to_string(), None) };
+    if UNITS.contains(&words[1].to_lowercase().as_str()) && words.len() >= 3 {
+        let rest = if words[2].eq_ignore_ascii_case("of") { &words[3..] } else { &words[2..] };
+        if thing_ok(rest) { return (rest.join(" "), Some(format!("{} {}", words[0].to_lowercase(), words[1].to_lowercase()))); }
+    }
+    if thing_ok(&words[1..]) { return (words[1..].join(" "), Some(n)); }
+    (name.to_string(), None)
+}
+
+/// Set or clear how many of an item to get (the list window's plus and minus).
+pub async fn set_quantity(pool: &SqlitePool, memory_id: i32, quantity: Option<&str>) -> Result<(), String> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT tags FROM memories WHERE id = ?").bind(memory_id).fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    let Some(raw) = raw else { return Err("no such item".into()) };
+    let mut tags = parse_tags(&raw);
+    replace_tag(&mut tags, "qty:", quantity.map(str::trim).filter(|q| !q.is_empty()));
+    write_tags(pool, memory_id, &tags).await
+}
+
 fn clean_name(item: &str) -> String {
     let t = item.trim().trim_end_matches('.').trim();
     let mut c = t.chars();
@@ -1335,7 +1390,10 @@ fn set_state_tags(tags: &mut Vec<String>, state: &str) {
 
 /// Add an item, or mark an existing one needed again (keeping its buying history).
 pub async fn add_item(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str, section: Option<&str>, quantity: Option<&str>, price: Option<&str>) -> Result<i32, String> {
-    let name = clean_name(item);
+    // "2 powerade zero" is the item "Powerade zero", two of them, unless an amount came with it.
+    let (item, counted) = if kit.counts && quantity.map_or(true, |q| q.trim().is_empty()) { split_count(item) } else { (item.to_string(), None) };
+    let quantity = counted.as_deref().or(quantity);
+    let name = clean_name(&item);
     if name.is_empty() { return Err("no item named".into()); }
     // The kit's own table first; the section the caller gave (the model's, usually) for a name it does not know.
     let section = filed_section(kit, &name).unwrap_or_else(|| normalise_section(kit, section));
@@ -1923,6 +1981,40 @@ mod tests {
         let before = reply.clone();
         assert!(take_actions(&mut reply).is_empty());
         assert_eq!(reply, before);
+    }
+
+    #[tokio::test]
+    async fn an_item_carries_how_many_to_get() {
+        let c = |n: &str| { let (name, q) = split_count(n); (name, q.unwrap_or_else(|| "-".into())) };
+        for (said, name, q) in [("2 powerade zero", "powerade zero", "2"), ("two Powerade zero", "Powerade zero", "2"), ("powerade zero x2", "powerade zero", "2"), ("Powerade zero x 3", "Powerade zero", "3"),
+            ("2 pounds of chicken", "chicken", "2 pounds"), ("3 cans black beans", "black beans", "3 cans"), ("a dozen eggs", "eggs", "a dozen"), ("12 eggs", "eggs", "12"), ("six bagels", "bagels", "6")] {
+            assert_eq!(c(said), (name.to_string(), q.to_string()), "{said}");
+        }
+        for same in ["milk", "7 up", "2% milk", "5-hour energy", "3 musketeers", "half and half", "one a day vitamins", "powerade zero", "2", "9 grain bread", "3 cheese blend", "0 sugar soda"] {
+            assert_eq!(c(same), (same.to_string(), "-".to_string()), "{same}");
+        }
+        let pool = pool().await;
+        let g = get("grocery").unwrap();
+        let item = |name: &str, items: Vec<KitItem>| items.into_iter().find(|i| i.name.eq_ignore_ascii_case(name)).unwrap();
+        // Typed into the window with a number, or written so by the model in its line.
+        let id = add_item(&pool, "u", g, "2 powerade zero", None, None, None).await.unwrap();
+        let p = item("powerade zero", list_items(&pool, "u", "grocery").await);
+        assert_eq!((p.quantity.as_deref(), p.section.as_str()), (Some("2"), "drinks"));
+        // Said again with another number: the same item, the new amount.
+        assert_eq!(add_item(&pool, "u", g, "powerade zero x4", None, None, None).await.unwrap(), id);
+        assert_eq!(item("powerade zero", list_items(&pool, "u", "grocery").await).quantity.as_deref(), Some("4"));
+        // An amount the model gave in its own field is kept as given.
+        add_item(&pool, "u", g, "chicken", None, Some("2 pounds"), None).await.unwrap();
+        assert_eq!(item("chicken", list_items(&pool, "u", "grocery").await).quantity.as_deref(), Some("2 pounds"));
+        // The window's plus and minus.
+        set_quantity(&pool, id, Some("5")).await.unwrap();
+        assert_eq!(item("powerade zero", list_items(&pool, "u", "grocery").await).quantity.as_deref(), Some("5"));
+        set_quantity(&pool, id, None).await.unwrap();
+        assert_eq!(item("powerade zero", list_items(&pool, "u", "grocery").await).quantity, None);
+        // A to-do task is not counted: "2 loads of laundry" stays as said.
+        let t = get("todo").unwrap();
+        add_item(&pool, "u", t, "2 loads of laundry", None, None, None).await.unwrap();
+        assert!(list_items(&pool, "u", "todo").await.iter().any(|i| i.name == "2 loads of laundry" && i.quantity.is_none()));
     }
 
     #[test]

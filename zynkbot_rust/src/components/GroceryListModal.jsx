@@ -61,6 +61,14 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
     try { await invoke('kit_forget_item', { memoryId: item.id }); await load(); }
     catch (e) { notify?.(`Could not forget ${item.name}: ${e}`); }
   };
+  // How many to get (Matt, 2026-12-07: "if I want to add Powerade 0, I want to make it 2
+  // counts"). Plus and minus on each item; one is the plain item with no number shown. An
+  // amount in words ("two pounds", from how it was said) is shown as it is and not counted.
+  const countOf = (i) => (!i.quantity ? 1 : /^\d{1,3}$/.test(String(i.quantity).trim()) ? parseInt(i.quantity, 10) : null);
+  const setCount = async (item, n) => {
+    try { await invoke('kit_set_quantity', { memoryId: item.id, quantity: n > 1 ? String(n) : null }); await load(); }
+    catch (e) { notify?.(`Could not change how many of ${item.name}: ${e}`); }
+  };
   const add = async () => {
     const name = newItem.trim();
     if (!name || busy) return;
@@ -87,6 +95,7 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
   const line = { display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 4px', borderBottom: '1px solid #2b2d3a', fontSize: '0.95rem' };
   const small = { color: '#9aa5c4', fontSize: '0.8rem' };
   const x = { background: 'none', border: 'none', color: '#6272a4', cursor: 'pointer', fontSize: '1rem', padding: '0 4px', marginLeft: 'auto' };
+  const step = { background: '#282a36', border: '1px solid #44475a', color: '#f8f8f2', cursor: 'pointer', fontSize: '1rem', lineHeight: 1, width: '30px', height: '30px', borderRadius: '8px', padding: 0, flexShrink: 0 };
   const when = (d) => {
     if (!d) return '';
     const days = Math.round((Date.parse(today) - Date.parse(d)) / 86400000);
@@ -98,7 +107,7 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
       introKey="grocery_list"
       intro={<>This is your shopping list. Add an item in the box, or say it: "Hey Zynk, we're out of milk." <b>In the store, tick an item when it is in your cart.</b> It moves to "In the cart"; untick it there to put it back. When you have paid, tap <b>Done shopping</b>: everything in the cart is marked as bought and moves to "Bought before", where the + puts an item back on the list. "Taken off the list" keeps what was removed in the last week in case it was a mistake: "Put back" restores it and ✕ forgets it. <b>The Kitchen kit shares this list.</b> If you use it, a box you check in the Kitchen window puts that item here, and what you buy here counts as in your kitchen once you tap Done shopping.</>}>
       <div style={{ display: 'flex', gap: '8px', marginBottom: '6px' }}>
-        <input type="text" value={newItem} onChange={(e) => setNewItem(e.target.value)} placeholder="Add something…"
+        <input type="text" value={newItem} onChange={(e) => setNewItem(e.target.value)} placeholder="Add something… (2 Powerade for two)"
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
           style={{ flex: 1, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', fontSize: '0.95rem' }} />
         <button type="button" onClick={add} disabled={busy || !newItem.trim()}
@@ -115,8 +124,14 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
           {list.map((i) => (
             <label key={i.id} style={{ ...line, cursor: 'pointer' }}>
               <input type="checkbox" checked={false} onChange={() => setState(i, 'cart')} style={{ width: '22px', height: '22px', margin: 0, flexShrink: 0 }} />
-              <span>{i.name}{i.quantity ? <span style={small}> · {i.quantity}</span> : null}{i.price ? <span style={small}> · {i.price}</span> : null}</span>
-              <button type="button" style={x} title="Remove from the list" onClick={() => remove(i)}>✕</button>
+              <span>{i.name}{countOf(i) > 1 ? <b> ×{countOf(i)}</b> : null}{i.quantity && countOf(i) === null ? <span style={small}> · {i.quantity}</span> : null}{i.price ? <span style={small}> · {i.price}</span> : null}</span>
+              {countOf(i) !== null && (
+                <span style={{ display: 'flex', gap: '6px', marginLeft: 'auto' }}>
+                  {countOf(i) > 1 && <button type="button" style={step} aria-label={`One fewer ${i.name}`} onClick={(e) => { e.preventDefault(); setCount(i, countOf(i) - 1); }}>−</button>}
+                  <button type="button" style={step} aria-label={`One more ${i.name}`} onClick={(e) => { e.preventDefault(); setCount(i, countOf(i) + 1); }}>+</button>
+                </span>
+              )}
+              <button type="button" style={countOf(i) !== null ? { ...x, marginLeft: '4px' } : x} title="Remove from the list" onClick={() => remove(i)}>✕</button>
             </label>
           ))}
         </div>

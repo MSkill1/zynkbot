@@ -102,6 +102,15 @@ pub async fn todo_clear_time(memory_id: i32) -> Result<(), String> {
     r
 }
 
+/// How many of an item to get: the plus and minus in the list window. None clears it.
+#[tauri::command]
+pub async fn kit_set_quantity(memory_id: i32, quantity: Option<String>) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::kits::set_quantity(&pool, memory_id, quantity.as_deref()).await;
+    pool.close().await;
+    r
+}
+
 /// Tick (bought) or untick (needed).
 #[tauri::command]
 pub async fn kit_set_item_state(memory_id: i32, state: String) -> Result<(), String> {

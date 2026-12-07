@@ -2234,6 +2234,7 @@ pub fn run() {
             commands::kits::kit_set_item_state,
             commands::kits::kit_remove_item,
             commands::kits::kit_forget_item,
+            commands::kits::kit_set_quantity,
             commands::kits::todo_due,
             commands::kits::todo_clear_time,
             commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_forget,
