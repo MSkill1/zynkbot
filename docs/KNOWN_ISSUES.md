@@ -848,6 +848,10 @@ error: could not compile `app` (bin "import_persona_collection") due to 1 previo
 
 ## Chat & Responses
 
+### KI-124 — The Ensemble's combined answer said "all models decline" when one model had answered (Pixel, 2026-12-06; open)
+
+Matt asked a question in Ensemble mode with four cloud models. Three declined it and one answered it. The combined answer, written by the coordinator, declined, and stated as "strong consensus" that all models declined. The dissenting answer was left out of the combined reply; it was only seen because the individual answers are shown beside it. Two causes in `run_ensemble` (`commands/chat.rs`): the coordinator is one of the models in the run, picked in a fixed order (Anthropic, xAI, OpenAI, Mistral, the custom endpoint, a local model), so that model's own rules decide the combined answer; and nothing in the app checks the coordinator's account of who agreed. The same model also decides whether a web search is run, and it ran none; a second run with another coordinator searched and answered from public results. Not fixed. Proposed, waiting on Matt's word: the app itself counts which models answered and which declined and says so above the combined answer, the coordinator is told that a declined answer is a disagreement to report and never a reason to drop another model's answer, and the person can choose the coordinator.
+
 ### KI-042 — Safety classifier failed on long input and fell back to keyword matching (fixed)
 **Status:** Fixed on `voice` (2026-09-11)
 **Description:** toxic-bert has 512 position embeddings. Input that tokenised past 512 failed the forward pass ("index-select invalid index 512 with dim size 512"), and the containment layer fell back to keyword-only matching — a degraded check that passed a long message in Guardian mode with `✅ Content allowed`.
