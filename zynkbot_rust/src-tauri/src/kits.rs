@@ -365,7 +365,7 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str, message: &str, earli
     let started = std::time::Instant::now();
     let mut names: HashMap<String, Vec<String>> = HashMap::new();
     for kit in &on { if kit.route.is_some() { names.insert(kit.id.clone(), route_names(pool, user_id, kit).await); } }
-    let sent = route_kits(&on, message, earlier, &names, &like_score);
+    let sent = route_kits(&on, message, earlier, &names, &|kit, m| if m == message { like_score(kit, m) } else { like_score_if_held(kit, m) });
     let not_sent: Vec<&str> = on.iter().filter(|k| !sent.iter().any(|(id, _)| id == &k.id)).map(|k| k.id.as_str()).collect();
     println!("[Kits] sent: {}; not sent: {} ({} ms)",
         if sent.is_empty() { "none".to_string() } else { sent.iter().map(|(id, why)| format!("{id} ({why})")).collect::<Vec<_>>().join(", ") },
@@ -750,12 +750,37 @@ pub fn like_score(kit: &Kit, message: &str) -> Option<f32> {
     let like = kit.route.as_ref().map(|r| r.like.as_slice()).unwrap_or(&[]);
     if like.is_empty() { return Some(-1.0); }
     if WARMING.load(std::sync::atomic::Ordering::SeqCst) { return None; }
-    let m = vector_of(message.trim())?;
+    like_from(like, &vector_of(message.trim())?)
+}
+fn like_from(like: &[String], m: &[f32]) -> Option<f32> {
     let cos = crate::llm::local_embeddings::cosine_similarity;
     let (mut near, mut ordinary) = (-1.0f32, -1.0f32);
-    for example in like { near = near.max(cos(&m, &vector_of(example)?)); }
-    for line in ORDINARY_TALK { ordinary = ordinary.max(cos(&m, &vector_of(line)?)); }
+    for example in like { near = near.max(cos(m, &vector_of(example)?)); }
+    for line in ORDINARY_TALK { ordinary = ordinary.max(cos(m, &vector_of(line)?)); }
     Some(near - ordinary)
+}
+
+// On a phone the sentence model takes most of a second for one sentence (the OnePlus log,
+// 2026-12-07: 0.83 s each), and the chat path already computes the message's vector for
+// memory search. So routing computes nothing per message in the app: chat.rs hands that
+// vector over (remember_vector), and a message before this one is scored only if its
+// vector is still held, which it is when it was sent in this run of the app. After a
+// restart the two messages before count by their words and by what the kit holds only.
+
+/// Keep a vector the caller has already computed for this text.
+pub fn remember_vector(text: &str, v: &[f32]) {
+    let mut kept = LIKE_VECTORS.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() > 400 { let fixed = fixed_sentences(); kept.retain(|k, _| fixed.contains(&k.as_str())); }
+    kept.insert(text.trim().to_string(), v.to_vec());
+}
+
+/// like_score for a message before this one: no vector held, no score ("not like"), and nothing computed.
+pub fn like_score_if_held(kit: &Kit, message: &str) -> Option<f32> {
+    let like = kit.route.as_ref().map(|r| r.like.as_slice()).unwrap_or(&[]);
+    if like.is_empty() { return Some(-1.0); }
+    if WARMING.load(std::sync::atomic::Ordering::SeqCst) { return None; }
+    let held = LIKE_VECTORS.lock().unwrap_or_else(|e| e.into_inner()).get(message.trim()).cloned();
+    match held { Some(m) => like_from(like, &m), None => Some(-1.0) }
 }
 
 // The To-do kit has no example sentences, on purpose (2026-12-07). A task can be about
@@ -1678,6 +1703,17 @@ mod tests {
         // With the To-do kit not sent, the app adds nothing.
         let (mut text, mut actions) = ("Sure.".to_string(), Vec::new());
         assert!(mend_copied_reply("remind me to call the plumber", false, &mut text, &mut actions).is_empty());
+    }
+
+    #[test]
+    fn a_vector_handed_over_is_used_and_an_unknown_earlier_message_computes_nothing() {
+        let diet = get("diet").unwrap();
+        // No vector held for this text: "not like", without the sentence model being asked.
+        assert_eq!(like_score_if_held(diet, "a sentence nobody has sent in this run 7f3a"), Some(-1.0));
+        // A kit with no example sentences never asks.
+        assert_eq!(like_score(get("todo").unwrap(), "anything"), Some(-1.0));
+        remember_vector("  a sentence handed over 7f3a ", &[0.0; 384]);
+        assert!(LIKE_VECTORS.lock().unwrap().contains_key("a sentence handed over 7f3a"));
     }
 
     #[test]

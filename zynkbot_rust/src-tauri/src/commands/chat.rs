@@ -641,6 +641,8 @@ pub async fn generate_reply(
         .await
         .map_err(|e| format!("Failed to run embedding task: {}", e))?
         .map_err(|e| format!("Failed to generate embedding: {}", e))?;
+        // The kits' routing compares this same vector with its sentences; it does not compute it again.
+        crate::kits::remember_vector(&query, &query_embedding);
         embed_with_parts(query_embedding, &query).await
     };
 
