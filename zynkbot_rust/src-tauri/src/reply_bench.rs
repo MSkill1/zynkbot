@@ -155,8 +155,12 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             // As chat.rs does: "remind me to X" and "add X to my to-do list" are done by the app with no model call (kits::todo_asked).
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) {
                 let grocery_on = c.kit.as_deref().map_or(false, |k| k.contains("grocery"));
-                if let Some(task) = crate::kits::todo_asked(&c.message).filter(|t| !(grocery_on && crate::kits::shopping_task(t))) {
-                    found = vec![crate::kits::KitAction { kit: "todo".into(), verb: "add".into(), fields: vec![task] }];
+                if let Some(task) = crate::kits::todo_asked(&c.message) {
+                    // As chat.rs and kits::apply_actions do: a task that is shopping goes on the Grocery list when that kit is on.
+                    found = match crate::kits::shopping_item(&task).filter(|_| grocery_on) {
+                        Some(thing) => vec![crate::kits::KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec![thing] }],
+                        None => vec![crate::kits::KitAction { kit: "todo".into(), verb: "add".into(), fields: vec![task] }],
+                    };
                     text = crate::kits::describe(&found);
                     low = text.to_lowercase();
                 }

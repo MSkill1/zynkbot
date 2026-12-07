@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 
 /**
- * The Kits button (2026-12-07): a small button first in the message box's own row, before
- * KB, in the same style. Tap it and one button per kit or snap-in that is on rises above
+ * The kits button (2026-12-07): a small button first in the message box's own row, before
+ * KB, in the same style, the puzzle piece alone (Matt: "Kits really isn't what it all is"). Tap it and one button per kit or snap-in that is on rises above
  * the box in a small sheet; pick one and the sheet goes away. A kit with one ready-made
  * message runs it on a tap (Grocery opens its list); a kit with several shows them in the
  * sheet, with a way back. The puzzle piece is the kit symbol.
@@ -31,7 +31,7 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, disabled
         title={open ? 'Hide your kits and snap-ins' : 'Your kits and snap-ins'} aria-label={open ? 'Hide your kits and snap-ins' : 'Your kits and snap-ins'}
         style={{ height: '28px', padding: '0 10px', background: open ? 'linear-gradient(135deg, #8be9fd 0%, #50fa7b 100%)' : 'linear-gradient(135deg, #6272a4 0%, #44475a 100%)',
           color: open ? '#282a36' : '#f8f8f2', border: 'none', borderRadius: '6px', cursor: disabled ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '0.7rem', transition: 'all 0.2s' }}>
-        🧩 Kits
+        🧩
       </button>
       {open && (
         <>

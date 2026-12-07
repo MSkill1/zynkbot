@@ -972,15 +972,30 @@ pub fn alarm_task(message: &str) -> Option<String> {
 /// "Buy bread", "pick up milk": a task that is really a thing to buy. With the Grocery kit
 /// on, such a request is left to the model, which puts it on the Grocery list (bench case
 /// x01, 2026-12-07: "remind me to buy bread" went on the To-do list as "buy bread").
-pub fn shopping_task(task: &str) -> bool {
+pub fn shopping_task(task: &str) -> bool { shopping_item(task).is_some() }
+
+/// The thing to buy in a task that is really shopping: "buy bread" is bread, "pick up some
+/// milk" is milk. None for a task that is not shopping. "Get milk" is shopping; "get up early"
+/// and "get the car inspected" are not: "get" counts when what follows is a thing the Grocery
+/// kit knows where to file. Since 2026-12-07 (KI-129, Matt's test: "remind me to get bread"
+/// went on the To-do list) the app itself puts the thing on the Grocery list when that kit is
+/// on, instead of leaving the choice to the model.
+pub fn shopping_item(task: &str) -> Option<String> {
     let t = task.trim().to_lowercase();
-    if ["buy ", "pick up ", "grab ", "purchase ", "order "].iter().any(|p| t.starts_with(p)) { return true; }
-    // "Get milk" is shopping; "get up early" and "get the car inspected" are not: "get" counts
-    // when what follows is a thing the Grocery kit knows where to file.
-    match t.strip_prefix("get ").map(|r| r.trim_start_matches("some ").trim_start_matches("more ")) {
-        Some(rest) => get("grocery").map_or(false, |g| filed_section(g, rest).is_some()),
-        None => false,
-    }
+    let t = t.strip_suffix(" please").unwrap_or(&t).trim_end_matches(['.', '!']).to_string();
+    let rest = if let Some(r) = ["buy ", "pick up ", "grab ", "purchase ", "order "].iter().find_map(|p| t.strip_prefix(p)) {
+        r.to_string()
+    } else if let Some(r) = t.strip_prefix("get ") {
+        let r = r.trim_start_matches("some ").trim_start_matches("more ");
+        if !get("grocery").map_or(false, |g| filed_section(g, r).is_some()) { return None; }
+        r.to_string()
+    } else { return None };
+    let rest = rest.trim_start_matches("some ").trim_start_matches("more ").trim_start_matches("the ").trim();
+    // "Buy bread at the store", "pick up milk on the way home": the thing stops at the place.
+    let rest = [" at the ", " at ", " from the ", " from ", " on the way", " on my way", " when ", " before ", " after "].iter()
+        .filter_map(|m| rest.find(m)).min().map(|i| &rest[..i]).unwrap_or(rest).trim();
+    if rest.chars().filter(|c| c.is_alphabetic()).count() < 2 { return None; }
+    Some(rest.to_string())
 }
 
 /// What is said when a reply was the kit's example and nothing could be made of the message.
@@ -1215,6 +1230,14 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
             continue;
         }
         let r = match a.verb.as_str() {
+            // "[kit:todo add | get bread]" with the Grocery kit on: bread goes on the Grocery list (KI-129).
+            "add" | "need" | "needed" if kit.id == "todo" && shopping_item(item).is_some() && is_enabled(pool, "grocery").await => {
+                let thing = shopping_item(item).unwrap_or_default();
+                match get("grocery") {
+                    Some(g) => add_item(pool, user_id, g, &thing, None, None, None).await.map(|_| format!("grocery: added {} (asked for as a task)", thing)),
+                    None => Err("the Grocery kit is not shipped".to_string()),
+                }
+            }
             "add" | "need" | "needed" if kit.id == "todo" => add_task_at(pool, user_id, kit, item, &a.fields[1..], message.filter(|_| lone_task), now).await.map(|(_, name, due)| {
                 if let Some(at) = due { reminders.push((name.clone(), at)); }
                 format!("todo: added {}{}", name, if due.is_some() { " with a time" } else { "" })
@@ -1892,6 +1915,11 @@ mod tests {
         assert_eq!(todo_asked("call the vet, set me an alarm"), None, "no time, no reminder: the model is asked");
         // A thing to buy is the Grocery list's when that kit is on; the app's plain path steps aside for it.
         assert!(shopping_task("buy bread") && shopping_task("Pick up the dry cleaning") && !shopping_task("call the plumber") && !shopping_task("get up early at six") && shopping_task("get milk") && shopping_task("get some eggs") && !shopping_task("get the car inspected"));
+        assert_eq!(shopping_item("get bread").as_deref(), Some("bread"));
+        assert_eq!(shopping_item("buy some milk at the store").as_deref(), Some("milk"));
+        assert_eq!(shopping_item("pick up the eggs on the way home").as_deref(), Some("eggs"));
+        assert_eq!(shopping_item("Order a dozen eggs please").as_deref(), Some("a dozen eggs"));
+        assert_eq!(shopping_item("call the vet"), None);
         // "Remind me to buy bread" with the Grocery line the model wrote: nothing more is added.
         let (mut text, mut actions) = ("Added bread.".to_string(), vec![line("grocery", "add", "bread")]);
         assert!(mend_copied_reply("remind me to buy bread", true, &mut text, &mut actions).is_empty());

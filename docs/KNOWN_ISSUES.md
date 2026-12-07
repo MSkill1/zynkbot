@@ -616,6 +616,10 @@ Deletions are not propagated at all (no tombstones), which is #12.
 **Cause:** on the voice path the message carries the hands-free preface after the words, and `chat.rs` gave that whole text to `kits::add_missed_out_of`, `diet::intent_of`, `diet::missed_removals` and `kits::apply_actions`. The thing they were "out of" became "chicken [hands-free voice input ...", which is too long to be an item. Typed messages and the bench were not affected, which is why e8a5b45 measured 6 of 6.  
 **Fix:** those four read `query`, the person's words alone.
 
+### KI-129 — "Remind me to get bread" went on the To-do list, not the Grocery list (Pixel, 2026-12-07, test 57; fixed on `v1` 2026-12-07; Matt's check pending)
+
+The rule until then: a task that was really shopping ("buy X", "pick up X", or "get X" where X is a thing the Grocery kit knows where to file) was not added by the app's own to-do path; it was left to the model with both kits' instructions, and the model chose the To-do list. Now the app decides. With the Grocery kit on, such a task goes on the Grocery list by the app itself, with no model call, and the reply is "Added bread to the grocery list."; the same rule applies to a to-do line the model writes for a shopping task. Without the Grocery kit, it is a task as before. `kits::shopping_item`; bench cases x08 and x09.
+
 ### KI-128 — "Create a list from our conversation and save it to a folder" was answered "I don't have that capability" (OnePlus, 2026-12-07; fixed on `v1` 2026-12-07; Matt's check pending)
 
 The app saves a reply as a file when the message asks for it in a form it knows, "save that as a document called X" or "…and save it as a document" (`documents.rs`); "to a folder" was not one of the forms, so the whole message went to the model, which answered from what it believes about itself. Fixed: a folder, a file, "my documents", "the Zynkbot folder" and notes are all the same place, on the bare command and at the end of a request. Matt's words are a test. The model is still not told of the feature; the Voice Commands page is.

@@ -3221,7 +3221,8 @@ export default function App() {
                     onMouseOver={(e) => !isLoading && (e.currentTarget.style.transform = 'translateY(-1px)')}
                     onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                   >
-                    {kbLocked ? '📚 KB LOCK' : searchKBEnabled ? '📚 KB ON' : '📚 KB'}
+                    {/* The books alone; the word only when locked on (Matt, 2026-12-07: "it's important that it be clear that the locked word come up when it's locked"). */}
+                    {kbLocked ? '📚 Locked' : '📚'}
                   </button>
 
                   {/* Attach File Button (documents; on Android the photo picker is the next button) */}

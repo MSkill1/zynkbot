@@ -321,6 +321,24 @@
         "I've set",
         "I have set"
       ]
+    },
+    {
+      "id": "x08",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "remind me to get bread",
+      "actions": [
+        "grocery:add bread"
+      ]
+    },
+    {
+      "id": "x09",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "oh and don't forget we need to pick up some milk on the way home",
+      "actions": [
+        "grocery:add milk"
+      ]
     }
   ]
 }

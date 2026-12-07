@@ -411,8 +411,28 @@ pub async fn generate_reply(
     let plain_task = if image_data.is_none() && !skip_containment.unwrap_or(false) { crate::kits::todo_asked(&query) } else { None };
     if let Some(task) = plain_task {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-            // "Remind me to buy bread" with the Grocery kit on is the model's: bread goes on the Grocery list.
-            let shopping = crate::kits::shopping_task(&task) && crate::kits::is_enabled(&pool, "grocery").await;
+            // "Remind me to get bread" with the Grocery kit on: the app puts bread on the Grocery
+            // list itself (KI-129, 2026-12-07; until then the model chose, and chose the To-do list).
+            let shopping = crate::kits::shopping_item(&task);
+            if let (Some(thing), true) = (shopping.clone(), crate::kits::is_enabled(&pool, "grocery").await) {
+                if let Some(g) = crate::kits::get("grocery") {
+                    let text = match crate::kits::add_item(&pool, &user_id, g, &thing, None, None, None).await {
+                        Ok(_) => { println!("[Kits] grocery: asked for as a task, added by the app: {}", thing); format!("Added {} to the grocery list.", thing) }
+                        Err(e) => { eprintln!("[Kits] grocery: could not add {} ({})", thing, e); String::new() }
+                    };
+                    if !text.is_empty() {
+                        sink.token(&text);
+                        if containment_mode.to_lowercase() != "hipaa" {
+                            if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "grocery", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                                eprintln!("[ConvHistory] ⚠️ Failed to log the grocery exchange: {}", e);
+                            }
+                        }
+                        pool.close().await;
+                        return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("grocery".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
+                    }
+                }
+            }
+            let shopping = shopping.is_some() && crate::kits::is_enabled(&pool, "grocery").await;
             if !shopping && crate::kits::is_enabled(&pool, "todo").await {
                 let kit = crate::kits::get("todo").expect("the To-do kit is shipped");
                 let text = match crate::kits::add_task(&pool, &user_id, kit, &task, &[], Some(&query)).await {
