@@ -145,6 +145,7 @@ function modelWindowTokens(modelId, models) {
   if (id.includes('grok-4')) return 256000;
   if (id.includes('xai') || id.includes('grok')) return 131072;
   if (id.includes('mistral')) return 128000;
+  if (id.includes('deepseek')) return 128000;
   return 8192; // custom / Ollama: unknown, assume small
 }
 

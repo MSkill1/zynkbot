@@ -181,7 +181,7 @@ export default function SetupWizard({ onComplete, onAddKey }) {
             <div style={S.label}>Optional — local LLM for offline chat</div>
             <p style={{ ...S.body, marginBottom: 0 }}>
               Choose one or more on the next screen (4.7–5.0GB each), or skip and connect
-              an API key (OpenAI, Anthropic, xAI, or Mistral) instead. Local models work without internet;
+              an API key (OpenAI, Anthropic, xAI, Mistral or DeepSeek) instead. Local models work without internet;
               API models require a connection. You can add local models at any time from Settings.
             </p>
           </>
@@ -347,7 +347,7 @@ export default function SetupWizard({ onComplete, onAddKey }) {
           <>
             <p style={S.body}>
               Zynkbot is ready, but has no model to answer with yet. Add an API key now
-              (OpenAI, Anthropic, xAI or Mistral), or download a local model later from the
+              (OpenAI, Anthropic, xAI, Mistral or DeepSeek), or download a local model later from the
               Current Model page.
             </p>
             <div>

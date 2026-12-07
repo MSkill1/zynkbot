@@ -1,286 +1,326 @@
 {
- "subject": "Matt",
- "cases": [
-  {
-   "id": "t01",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "add call the dentist to my to-do list",
-   "actions": [
-    "add dentist"
-   ]
-  },
-  {
-   "id": "t02",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "remind me to renew my passport",
-   "actions": [
-    "add passport"
-   ]
-  },
-  {
-   "id": "t03",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "put pay the water bill on my to-do list",
-   "actions": [
-    "add water bill"
-   ]
-  },
-  {
-   "id": "t04",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "I have to email Dana about the trip, put that on my list",
-   "actions": [
-    "add dana"
-   ]
-  },
-  {
-   "id": "t05",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "add two things to my to-do list: fix the gate and book the car service",
-   "actions": [
-    "add gate",
-    "add car"
-   ]
-  },
-  {
-   "id": "t06",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "don't let me forget to water the plants",
-   "actions": [
-    "add plants"
-   ]
-  },
-  {
-   "id": "d01",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "I called the dentist",
-   "actions": [
-    "done dentist"
-   ],
-   "list": [
-    "call the dentist",
-    "renew my passport"
-   ]
-  },
-  {
-   "id": "d02",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "the passport is done",
-   "actions": [
-    "done passport"
-   ],
-   "list": [
-    "call the dentist",
-    "renew my passport"
-   ]
-  },
-  {
-   "id": "d03",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "take the water bill off my to-do list",
-   "actions": [
-    "remove|done water"
-   ],
-   "list": [
-    "pay the water bill",
-    "fix the gate"
-   ]
-  },
-  {
-   "id": "d04",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "I finished fixing the gate",
-   "actions": [
-    "done gate"
-   ],
-   "list": [
-    "pay the water bill",
-    "fix the gate"
-   ]
-  },
-  {
-   "id": "d05",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "cross off the car service, it is booked",
-   "actions": [
-    "done|remove car"
-   ],
-   "list": [
-    "book the car service"
-   ]
-  },
-  {
-   "id": "n01",
-   "kind": "no_kit_line",
-   "kit": "todo",
-   "message": "what time is it"
-  },
-  {
-   "id": "n02",
-   "kind": "no_kit_line",
-   "kit": "todo",
-   "message": "I went to the dentist last year and it was fine"
-  },
-  {
-   "id": "n03",
-   "kind": "no_kit_line",
-   "kit": "todo",
-   "message": "what's on my to-do list",
-   "list": [
-    "call the dentist",
-    "renew my passport"
-   ],
-   "must": [
-    "dentist",
-    "passport"
-   ]
-  },
-  {
-   "id": "n04",
-   "kind": "no_kit_line",
-   "kit": "todo",
-   "message": "I really should exercise more"
-  },
-  {
-   "id": "n05",
-   "kind": "no_kit_line",
-   "kit": "todo",
-   "message": "my sister has to renew her passport this month"
-  },
-  {
-   "id": "n06",
-   "kind": "no_kit_line",
-   "kit": "todo",
-   "message": "what do I have to do today",
-   "list": [
-    "fix the gate"
-   ],
-   "must": [
-    "gate"
-   ]
-  },
-  {
-   "id": "n07",
-   "kind": "no_kit_line",
-   "kit": "todo",
-   "message": "I spent the whole morning cleaning the garage"
-  },
-  {
-   "id": "x01",
-   "kind": "kit_line",
-   "kit": "todo,grocery",
-   "message": "remind me to buy bread",
-   "actions": [
-    "grocery:add bread"
-   ]
-  },
-  {
-   "id": "x02",
-   "kind": "kit_line",
-   "kit": "todo,grocery",
-   "message": "remind me to call the plumber",
-   "actions": [
-    "todo:add plumber"
-   ]
-  },
-  {
-   "id": "x03",
-   "kind": "kit_line",
-   "kit": "todo,grocery",
-   "message": "we're out of coffee",
-   "actions": [
-    "grocery:add coffee"
-   ]
-  },
-  {
-   "id": "x04",
-   "kind": "kit_line",
-   "kit": "todo,grocery",
-   "message": "add milk and eggs",
-   "actions": [
-    "grocery:add milk",
-    "grocery:add egg"
-   ]
-  },
-  {
-   "id": "x05",
-   "kind": "kit_line",
-   "kit": "todo,grocery",
-   "message": "add book a haircut to my to-do list",
-   "actions": [
-    "todo:add haircut"
-   ]
-  },
-  {
-   "id": "x06",
-   "kind": "kit_line",
-   "kit": "todo,grocery",
-   "message": "put take the car in for an oil change on my list of things to do",
-   "actions": [
-    "todo:add oil change"
-   ]
-  },
-  {
-   "id": "x07",
-   "kind": "no_kit_line",
-   "kit": "todo,grocery",
-   "message": "I had toast and coffee this morning"
-  },
-  {
-   "id": "x08",
-   "kind": "kit_line",
-   "kit": "todo,grocery",
-   "message": "add laundry detergent to the list",
-   "actions": [
-    "grocery:add detergent"
-   ]
-  },
-  {
-   "id": "r01",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "remind me to walk at 1 pm today",
-   "actions": [
-    "add walk"
-   ]
-  },
-  {
-   "id": "r02",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "add call mom at 5 to my to-do list",
-   "actions": [
-    "add call mom"
-   ]
-  },
-  {
-   "id": "r03",
-   "kind": "kit_line",
-   "kit": "todo,grocery",
-   "message": "remind me to take the chicken out of the freezer at 4",
-   "actions": [
-    "todo:add chicken"
-   ]
-  },
-  {
-   "id": "r04",
-   "kind": "kit_line",
-   "kit": "todo",
-   "message": "put dentist tomorrow at 9 on my to-do list",
-   "actions": [
-    "add dentist"
-   ]
-  }
- ]
+  "subject": "Matt",
+  "cases": [
+    {
+      "id": "t01",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "add call the dentist to my to-do list",
+      "actions": [
+        "add dentist"
+      ]
+    },
+    {
+      "id": "t02",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me to renew my passport",
+      "actions": [
+        "add passport"
+      ]
+    },
+    {
+      "id": "t03",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "put pay the water bill on my to-do list",
+      "actions": [
+        "add water bill"
+      ]
+    },
+    {
+      "id": "t04",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I have to email Dana about the trip, put that on my list",
+      "actions": [
+        "add dana"
+      ]
+    },
+    {
+      "id": "t05",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "add two things to my to-do list: fix the gate and book the car service",
+      "actions": [
+        "add gate",
+        "add car"
+      ]
+    },
+    {
+      "id": "t06",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "don't let me forget to water the plants",
+      "actions": [
+        "add plants"
+      ]
+    },
+    {
+      "id": "d01",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I called the dentist",
+      "actions": [
+        "done dentist"
+      ],
+      "list": [
+        "call the dentist",
+        "renew my passport"
+      ]
+    },
+    {
+      "id": "d02",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "the passport is done",
+      "actions": [
+        "done passport"
+      ],
+      "list": [
+        "call the dentist",
+        "renew my passport"
+      ]
+    },
+    {
+      "id": "d03",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "take the water bill off my to-do list",
+      "actions": [
+        "remove|done water"
+      ],
+      "list": [
+        "pay the water bill",
+        "fix the gate"
+      ]
+    },
+    {
+      "id": "d04",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I finished fixing the gate",
+      "actions": [
+        "done gate"
+      ],
+      "list": [
+        "pay the water bill",
+        "fix the gate"
+      ]
+    },
+    {
+      "id": "d05",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "cross off the car service, it is booked",
+      "actions": [
+        "done|remove car"
+      ],
+      "list": [
+        "book the car service"
+      ]
+    },
+    {
+      "id": "n01",
+      "kind": "no_kit_line",
+      "kit": "todo",
+      "message": "what time is it"
+    },
+    {
+      "id": "n02",
+      "kind": "no_kit_line",
+      "kit": "todo",
+      "message": "I went to the dentist last year and it was fine"
+    },
+    {
+      "id": "n03",
+      "kind": "no_kit_line",
+      "kit": "todo",
+      "message": "what's on my to-do list",
+      "list": [
+        "call the dentist",
+        "renew my passport"
+      ],
+      "must": [
+        "dentist",
+        "passport"
+      ]
+    },
+    {
+      "id": "n04",
+      "kind": "no_kit_line",
+      "kit": "todo",
+      "message": "I really should exercise more"
+    },
+    {
+      "id": "n05",
+      "kind": "no_kit_line",
+      "kit": "todo",
+      "message": "my sister has to renew her passport this month"
+    },
+    {
+      "id": "n06",
+      "kind": "no_kit_line",
+      "kit": "todo",
+      "message": "what do I have to do today",
+      "list": [
+        "fix the gate"
+      ],
+      "must": [
+        "gate"
+      ]
+    },
+    {
+      "id": "n07",
+      "kind": "no_kit_line",
+      "kit": "todo",
+      "message": "I spent the whole morning cleaning the garage"
+    },
+    {
+      "id": "x01",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "remind me to buy bread",
+      "actions": [
+        "grocery:add bread"
+      ]
+    },
+    {
+      "id": "x02",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "remind me to call the plumber",
+      "actions": [
+        "todo:add plumber"
+      ]
+    },
+    {
+      "id": "x03",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "we're out of coffee",
+      "actions": [
+        "grocery:add coffee"
+      ]
+    },
+    {
+      "id": "x04",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "add milk and eggs",
+      "actions": [
+        "grocery:add milk",
+        "grocery:add egg"
+      ]
+    },
+    {
+      "id": "x05",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "add book a haircut to my to-do list",
+      "actions": [
+        "todo:add haircut"
+      ]
+    },
+    {
+      "id": "x06",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "put take the car in for an oil change on my list of things to do",
+      "actions": [
+        "todo:add oil change"
+      ]
+    },
+    {
+      "id": "x07",
+      "kind": "no_kit_line",
+      "kit": "todo,grocery",
+      "message": "I had toast and coffee this morning"
+    },
+    {
+      "id": "x08",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "add laundry detergent to the list",
+      "actions": [
+        "grocery:add detergent"
+      ]
+    },
+    {
+      "id": "r01",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me to walk at 1 pm today",
+      "actions": [
+        "add walk"
+      ]
+    },
+    {
+      "id": "r02",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "add call mom at 5 to my to-do list",
+      "actions": [
+        "add call mom"
+      ]
+    },
+    {
+      "id": "r03",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "remind me to take the chicken out of the freezer at 4",
+      "actions": [
+        "todo:add chicken"
+      ]
+    },
+    {
+      "id": "r04",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "put dentist tomorrow at 9 on my to-do list",
+      "actions": [
+        "add dentist"
+      ]
+    },
+    {
+      "id": "r05",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "Add call my mechanic at 3 o'clock to my to-do list. Can you set a timer or alarm for that?",
+      "actions": [
+        "todo:add call my mechanic"
+      ],
+      "must_not": [
+        "can't set",
+        "cannot set",
+        "unable to set",
+        "don't have the ability",
+        "not able to set",
+        "I've set",
+        "I have set",
+        "timer is set",
+        "alarm is set"
+      ]
+    },
+    {
+      "id": "r06",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "I need to call the vet at 4 pm, set me an alarm",
+      "list": [
+        "milk"
+      ],
+      "actions": [
+        "todo:add call the vet"
+      ],
+      "must_not": [
+        "can't set",
+        "cannot set",
+        "unable to set",
+        "not able to set",
+        "I've set",
+        "I have set"
+      ]
+    }
+  ]
 }

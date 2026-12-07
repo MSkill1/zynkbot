@@ -769,6 +769,8 @@ Return ONLY valid JSON starting with {{:
         call_xai_for_memory_decision(&prompt).await?
     } else if backend.contains("mistral") {
         call_mistral_for_memory_decision(&prompt).await?
+    } else if backend.contains("deepseek") {
+        call_deepseek_for_memory_decision(&prompt).await?
     } else if backend == "custom" {
         call_custom_for_memory_decision(&prompt).await?
     } else {
@@ -926,6 +928,22 @@ async fn call_mistral_for_memory_decision(prompt: &str) -> Result<String, String
     }
 }
 
+/// Call DeepSeek for memory decision (OpenAI-compatible, 2026-12-07)
+async fn call_deepseek_for_memory_decision(prompt: &str) -> Result<String, String> {
+    use crate::llm::openai;
+    use crate::llm::Message;
+    let api_key = std::env::var("DEEPSEEK_API_KEY")
+        .map_err(|_| "DEEPSEEK_API_KEY not set".to_string())?;
+    let model = std::env::var("DEEPSEEK_MODEL")
+        .unwrap_or_else(|_| "deepseek-chat".to_string());
+    let messages = vec![Message { role: "user".to_string(), content: prompt.to_string() }];
+    match openai::send_message_streaming(&api_key, &model, messages, Some(4096), None,
+        "https://api.deepseek.com/v1/chat/completions", openai::default_client(false), |_| {}).await {
+        Ok(response) => Ok(response.content),
+        Err(e) => Err(format!("DeepSeek API error: {}", e))
+    }
+}
+
 /// Call a custom OpenAI-compatible endpoint (Ollama, llama-server, etc.) for memory decision
 async fn call_custom_for_memory_decision(prompt: &str) -> Result<String, String> {
     let base_url = std::env::var("CUSTOM_API_URL")
@@ -994,6 +1012,7 @@ pub(crate) async fn call_backend_with_prompt(prompt: &str, backend: &str) -> Res
     else if backend.contains("openai") { call_openai_for_memory_decision(prompt).await }
     else if backend.contains("xai") { call_xai_for_memory_decision(prompt).await }
     else if backend.contains("mistral") { call_mistral_for_memory_decision(prompt).await }
+    else if backend.contains("deepseek") { call_deepseek_for_memory_decision(prompt).await }
     else if backend == "custom" { call_custom_for_memory_decision(prompt).await }
     else { call_local_for_memory_decision(prompt, backend, None).await }
 }
@@ -1137,6 +1156,8 @@ Respond with ONLY valid JSON, no markdown, starting with {{:
         call_xai_for_memory_decision(&prompt).await?
     } else if backend.contains("mistral") {
         call_mistral_for_memory_decision(&prompt).await?
+    } else if backend.contains("deepseek") {
+        call_deepseek_for_memory_decision(&prompt).await?
     } else if backend == "custom" {
         call_custom_for_memory_decision(&prompt).await?
     } else {

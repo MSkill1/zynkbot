@@ -329,6 +329,7 @@ fn resolve_voice_backend() -> Option<String> {
             else if p.contains("openai") || p.contains("gpt") { has("OPENAI_API_KEY") }
             else if p.contains("xai") || p.contains("grok") { has("XAI_API_KEY") }
             else if p.contains("mistral") { has("MISTRAL_API_KEY") }
+            else if p.contains("deepseek") { has("DEEPSEEK_API_KEY") }
             else if p == "custom" { has("CUSTOM_API_URL") && has("CUSTOM_MODEL") }
             else { false };
         if usable {
@@ -345,6 +346,8 @@ fn resolve_voice_backend() -> Option<String> {
         Some("xai".to_string())
     } else if has("MISTRAL_API_KEY") {
         Some("mistral".to_string())
+    } else if has("DEEPSEEK_API_KEY") {
+        Some("deepseek".to_string())
     } else if has("CUSTOM_API_URL") && has("CUSTOM_MODEL") {
         Some("custom".to_string())
     } else {

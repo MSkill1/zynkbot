@@ -927,6 +927,7 @@ pub fn drop_copied_examples(message: &str, actions: &mut Vec<KitAction>) -> Vec<
 /// forget to X", "add X to my to-do list", "put X on my to-do list". The task in the
 /// person's words, or None for anything less plain (the model's to read).
 pub fn todo_asked(message: &str) -> Option<String> {
+    if let Some(t) = alarm_task(message) { return Some(t); }
     let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
     let m = m.trim_end_matches(|c: char| c == '.' || c == '!' || c == '?' || c.is_whitespace());
     let low = m.to_lowercase();
@@ -943,6 +944,28 @@ pub fn todo_asked(message: &str) -> Option<String> {
     let task = task.trim().trim_end_matches(" please").trim();
     // "Remind me to do that" names nothing.
     if task.is_empty() || matches!(task.to_lowercase().as_str(), "that" | "this" | "it" | "do that" | "do this" | "do it") { return None; }
+    Some(task.to_string())
+}
+
+/// "Call my mechanic at 3 o'clock, can you set a timer or alarm?", "I need to call the vet
+/// at 4 pm, set me an alarm": a task with a time, asked for as an alarm (KI-127, Matt's test
+/// 2026-12-07: the phone's model answered the alarm question, "I cannot set a timer", or
+/// "I'll set an alarm", and left the task out). The alarm clause is taken away; what is left
+/// must carry a time and name something to do. The app adds it and sets the reminder.
+pub fn alarm_task(message: &str) -> Option<String> {
+    static ALARM: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
+        r"(?i)(?:,?\s*(?:and\s+)?(?:can|could|will|would)\s+you\s+|,?\s*(?:and\s+)?please\s+|,?\s*(?:and\s+)?)set\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:alarm|timer|reminder)(?:\s+or\s+(?:an?\s+)?(?:alarm|timer|reminder))?(?:\s+for\s+(?:that|it|me|this))?(?:\s+please)?\s*\??"
+    ).unwrap());
+    let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
+    let found = ALARM.find(&m)?;
+    let mut rest = format!("{} {}", &m[..found.start()], &m[found.end()..]);
+    rest = rest.trim().trim_matches(|c: char| c == ',' || c == '.' || c == '!' || c == '?' || c.is_whitespace()).to_string();
+    let low = rest.to_lowercase();
+    let mut at = 0;
+    for lead in ["hey zynk, ", "hey zynk ", "please ", "i need to ", "i have to ", "i've got to ", "i got to ", "i gotta ", "i should ", "i must ", "remind me to ", "to "] { if low[at..].starts_with(lead) { at += lead.len(); } }
+    let task = rest[at..].trim().trim_end_matches(" please").trim();
+    let now = chrono::Local::now().naive_local();
+    if task.chars().filter(|c| c.is_alphabetic()).count() < 3 || crate::todo::task_time(task, now).is_none() { return None; }
     Some(task.to_string())
 }
 
@@ -1861,6 +1884,12 @@ mod tests {
             assert_eq!(actions.len(), 1, "{m}");
         }
         for m in ["remind me to do that", "add milk and eggs", "I should call the plumber", "what do I have to do today", "remind me what Dana's bird is"] { assert_eq!(todo_asked(m), None, "{m}"); }
+        // A task asked for as an alarm or timer, with a time: the app adds it and reminds (KI-127).
+        assert_eq!(todo_asked("call my mechanic at 3 o'clock, can you set a timer or alarm?").as_deref(), Some("call my mechanic at 3 o'clock"));
+        assert_eq!(todo_asked("I need to call the vet at 4 pm, set me an alarm").as_deref(), Some("call the vet at 4 pm"));
+        assert_eq!(todo_asked("set an alarm for 4 pm"), None, "an alarm alone is the app's alarm, not a task");
+        assert_eq!(todo_asked("set a timer for 10 minutes"), None);
+        assert_eq!(todo_asked("call the vet, set me an alarm"), None, "no time, no reminder: the model is asked");
         // A thing to buy is the Grocery list's when that kit is on; the app's plain path steps aside for it.
         assert!(shopping_task("buy bread") && shopping_task("Pick up the dry cleaning") && !shopping_task("call the plumber") && !shopping_task("get up early at six") && shopping_task("get milk") && shopping_task("get some eggs") && !shopping_task("get the car inspected"));
         // "Remind me to buy bread" with the Grocery line the model wrote: nothing more is added.

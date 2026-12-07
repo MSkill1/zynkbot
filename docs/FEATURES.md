@@ -215,7 +215,7 @@ The API Keys page (Settings → API Keys) lists one fold per provider, closed un
 - Memories persist across all backends
 - API backends send prompts to third parties (memory stays local)
 
-**Note on API providers:** The four cloud API providers (OpenAI, Anthropic, xAI/Grok, Mistral) are currently hard-coded. Adding additional providers (Gemini, etc.) is straightforward — each requires a small adapter implementing the shared LLM trait.
+**Note on API providers:** The five cloud API providers (OpenAI, Anthropic, xAI/Grok, Mistral, DeepSeek) are currently hard-coded. DeepSeek (added 2026-12-07, Matt: "we should just have one of the Chinese LLMs on there, because we should have a full scope of what's out there") speaks the OpenAI format at its own address; it has no search tool, so a search on a DeepSeek backend goes through Brave, a search server or DuckDuckGo, and it reads no pictures. Tested on 29 questions on 6 December: the same answers as Claude and OpenAI on general questions; refuses on China's own topics. Adding additional providers (Gemini, etc.) is straightforward — each requires a small adapter implementing the shared LLM trait.
 
 ---
 

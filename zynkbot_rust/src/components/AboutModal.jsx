@@ -70,7 +70,7 @@ export default function AboutModal({ isOpen, onClose }) {
 
           <div className="feature-item">
             <strong>Ensemble Mode:</strong>
-            <p>Query multiple AI models simultaneously (Claude, GPT, Grok, Mistral, local models) and get a synthesized consensus answer. Reduces hallucinations and improves response clarity by cross-validating across different AI systems.</p>
+            <p>Query multiple AI models simultaneously (Claude, GPT, Grok, Mistral, DeepSeek, local models) and get a synthesized consensus answer. Reduces hallucinations and improves response clarity by cross-validating across different AI systems.</p>
           </div>
 
           <div className="feature-item">

@@ -46,6 +46,14 @@ pub async fn get_models() -> Result<Vec<ModelInfo>, String> {
         });
     }
 
+    if std::env::var("DEEPSEEK_API_KEY").is_ok() {
+        models.push(ModelInfo {
+            id: "deepseek".to_string(),
+            name: "DeepSeek".to_string(),
+            model_type: "api".to_string(),
+        });
+    }
+
     if std::env::var("CUSTOM_API_URL").is_ok() {
         let model_name = std::env::var("CUSTOM_MODEL")
             .unwrap_or_else(|_| "custom model".to_string());
@@ -387,6 +395,12 @@ pub async fn get_api_keys() -> Result<serde_json::Value, String> {
     if let Ok(model) = std::env::var("MISTRAL_MODEL") {
         keys.insert("MISTRAL_MODEL".to_string(), serde_json::json!(model));
     }
+    if let Ok(key) = std::env::var("DEEPSEEK_API_KEY") {
+        keys.insert("DEEPSEEK_API_KEY".to_string(), serde_json::json!(key));
+    }
+    if let Ok(model) = std::env::var("DEEPSEEK_MODEL") {
+        keys.insert("DEEPSEEK_MODEL".to_string(), serde_json::json!(model));
+    }
     // Web search for local models (2026-10-27).
     for k in ["BRAVE_SEARCH_API_KEY", "SEARXNG_URL"] {
         if let Ok(v) = std::env::var(k) {
@@ -468,6 +482,7 @@ pub const PROPAGATABLE_KEYS: &[&str] = &[
     "OPENAI_API_KEY",    "OPENAI_MODEL",
     "XAI_API_KEY",       "XAI_MODEL",
     "MISTRAL_API_KEY",   "MISTRAL_MODEL",
+    "DEEPSEEK_API_KEY",  "DEEPSEEK_MODEL",
     "R2_ENDPOINT",       "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
     // Web search for local models (2026-10-27): a Brave key, or a SearXNG server address.
     "BRAVE_SEARCH_API_KEY", "SEARXNG_URL",

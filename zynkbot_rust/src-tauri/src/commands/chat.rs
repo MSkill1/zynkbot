@@ -71,6 +71,7 @@ fn get_best_available_backend() -> Option<String> {
         ("OPENAI_API_KEY", "openai"),
         ("XAI_API_KEY", "xai"),
         ("MISTRAL_API_KEY", "mistral"),
+        ("DEEPSEEK_API_KEY", "deepseek"),
     ] {
         if !std::env::var(var).unwrap_or_default().is_empty() {
             return Some(name.to_string());
@@ -106,6 +107,7 @@ fn format_api_error(backend: &str, raw: &str) -> String {
         else if backend.contains("openai") || backend.contains("gpt") { "OpenAI" }
         else if backend.contains("xai") || backend.contains("grok") { "xAI" }
         else if backend.contains("mistral") { "Mistral" }
+        else if backend.contains("deepseek") { "DeepSeek" }
         else { "the provider" };
 
     if raw.contains("401") || raw.contains("nauthorized") || raw.contains("invalid_api_key") || raw.contains("invalid api key") {
@@ -174,6 +176,7 @@ fn waiting_text(backend: &str) -> String {
         else if b.contains("openai") || b.contains("gpt") { "OpenAI" }
         else if b.contains("xai") || b.contains("grok") { "Grok" }
         else if b.contains("mistral") { "Mistral" }
+        else if b.contains("deepseek") { "DeepSeek" }
         else { "the model" };
     format!("Waiting for {}…", who)
 }
@@ -298,6 +301,9 @@ pub async fn generate_reply(
             }
             b if b.contains("mistral") => {
                 !std::env::var("MISTRAL_API_KEY").unwrap_or_default().is_empty()
+            }
+            b if b.contains("deepseek") => {
+                !std::env::var("DEEPSEEK_API_KEY").unwrap_or_default().is_empty()
             }
             // "local" is what a fresh install stores before anything is chosen. A phone
             // has no local models at all, and a desktop may have nothing downloaded, so
@@ -1254,6 +1260,37 @@ pub async fn generate_reply(
             ).await.map_err(|e| format_api_error(&forced_backend, &e.to_string()))?;
             response.content
         }
+
+    } else if !local_backend && forced_backend.to_lowercase().contains("deepseek") {
+        // DeepSeek (Matt, 2026-12-07: "we should just have one of the Chinese LLMs on there,
+        // because we should have a full scope of what's out there"): OpenAI-compatible, no
+        // search tool of its own (web search goes through Brave, a search server or DuckDuckGo),
+        // and no pictures.
+        let api_key = std::env::var("DEEPSEEK_API_KEY")
+            .map_err(|_| "DEEPSEEK_API_KEY not set".to_string())?;
+        let deepseek_model_owned = std::env::var("DEEPSEEK_MODEL")
+            .unwrap_or_else(|_| "deepseek-chat".to_string());
+        let deepseek_model = deepseek_model_owned.as_str();
+        let sink_c = sink.clone();
+        if vision_images.is_some() {
+            return Err("DeepSeek does not read pictures. Choose Claude, OpenAI, Grok or Mistral for this one.".to_string());
+        }
+        println!("[⏱️ PERF] Calling DeepSeek API ({}) with streaming...", deepseek_model);
+        let messages = vec![crate::llm::Message {
+            role: "user".to_string(),
+            content: full_prompt,
+        }];
+        let response = crate::llm::openai::send_message_streaming(
+            &api_key,
+            deepseek_model,
+            messages,
+            Some(CLOUD_REPLY_TOKENS),
+            None,
+            "https://api.deepseek.com/v1/chat/completions",
+            crate::llm::openai::default_client(false),
+            move |token| { sink_c.token(&token); },
+        ).await.map_err(|e| format_api_error(&forced_backend, &e.to_string()))?;
+        response.content
 
     } else if forced_backend.to_lowercase() == "custom" {
         // Custom / Ollama — OpenAI-compatible endpoint at user-supplied URL

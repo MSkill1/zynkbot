@@ -156,7 +156,7 @@ impl Bench {
         std::env::set_var("CUSTOM_API_URL", &model.base_url);
         std::env::set_var("CUSTOM_MODEL", "fake-model");
         for k in ["CUSTOM_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY",
-                  "MISTRAL_API_KEY", "LOCAL_MODEL_PATH", "ZYNK_MODEL_BACKEND"] {
+                  "MISTRAL_API_KEY", "DEEPSEEK_API_KEY", "LOCAL_MODEL_PATH", "ZYNK_MODEL_BACKEND"] {
             std::env::remove_var(k);
         }
         assert_eq!(crate::db::get_app_data_dir(), dir.join("zynkbot"), "the app is not using the test data dir");
