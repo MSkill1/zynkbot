@@ -68,4 +68,28 @@ class WakeVerifierTrainerTest {
         val allVouched = (1..6).map { it.toString() to true }
         assertEquals(listOf("1", "2"), WakeVerifierTrainer.clipsToDrop(allVouched, 4))
     }
+
+    @Test
+    fun pastTheCapTheClipMostLikeAnotherGoesFirstAndTheOddOnesOutStay() {
+        // Six clips, room for four. "1", "2" and "5" are near-copies of each other; "3", "4"
+        // and "6" are each unlike the rest. Two near-copies go, the older first, and the
+        // oldest odd one out, "3", stays. With a cap of 40 the newest four would be kept
+        // regardless; at 4 the newest tenth is nobody.
+        val a = floatArrayOf(1f, 0f, 0f); val b = floatArrayOf(0f, 1f, 0f); val c = floatArrayOf(0f, 0f, 1f); val d = floatArrayOf(0.7f, 0.7f, 0f)
+        val clips = listOf(
+            WakeVerifierTrainer.DropCandidate("1", false, a), WakeVerifierTrainer.DropCandidate("2", false, floatArrayOf(0.99f, 0.1f, 0f)),
+            WakeVerifierTrainer.DropCandidate("3", false, b), WakeVerifierTrainer.DropCandidate("4", false, c),
+            WakeVerifierTrainer.DropCandidate("5", false, floatArrayOf(0.98f, 0.12f, 0f)), WakeVerifierTrainer.DropCandidate("6", false, d))
+        assertEquals(listOf("2", "1"), WakeVerifierTrainer.clipsToDrop(clips, 4))
+        // A clip with no features is as redundant as can be: it goes before any other.
+        val noFeat = clips + WakeVerifierTrainer.DropCandidate("0", false, null)
+        assertEquals("0", WakeVerifierTrainer.clipsToDrop(noFeat, 6).first())
+        // The newest tenth of the cap stays whatever it is like: cap 20, 22 clips, "22" and
+        // "21" are copies of "1" but the newest two, so the copies that go are older ones.
+        val many = (1..22).map { i -> WakeVerifierTrainer.DropCandidate(i.toString().padStart(2, '0'), false, if (i == 1 || i >= 21) a else floatArrayOf(i.toFloat(), 1f, i * 0.5f)) }
+        val gone = WakeVerifierTrainer.clipsToDrop(many, 20)
+        assertEquals(2, gone.size)
+        assertEquals(false, "21" in gone || "22" in gone)
+        assertEquals(true, "01" in gone)
+    }
 }

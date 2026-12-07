@@ -184,14 +184,23 @@ const COMMAND_SECTIONS = [
 ];
 
 function VoiceCommandsModal({ onClose }) {
+  // Each group folds (Matt, 2026-12-07: "that list is going to grow quickly"). The first two
+  // start open; a kit's group opens on a tap.
+  const [open, setOpen] = useState({ [COMMAND_SECTIONS[0].title]: true, [COMMAND_SECTIONS[1].title]: true });
+  const toggle = (t) => setOpen((o) => ({ ...o, [t]: !o[t] }));
   return (
     <ControlsPage icon="📋" title="Voice Commands" accent="#8be9fd" zIndex={2500} closeLabel="Close" onClose={onClose}
-      intro={<>What you can say, and what happens to it. Everything here works spoken after "Hey Zynk", dictated with the mic button, or typed.</>}>
+      intro={<>What you can say, and what happens to it. Everything here works spoken after "Hey Zynk", dictated with the mic button, or typed. Tap a group to open it.</>}>
       {COMMAND_SECTIONS.map((section) => (
         <div key={section.title} style={{ marginBottom: '6px' }}>
-          <div style={sectionHeadingStyle}>{section.title}</div>
-          {section.intro && <div style={{ color: '#9aa5c4', fontSize: '0.82rem', marginBottom: '10px' }}>{section.intro}</div>}
-          {section.items.map(({ cmd, desc }) => (
+          <button type="button" aria-expanded={!!open[section.title]} onClick={() => toggle(section.title)}
+            style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', background: '#343746', border: 'none', borderRadius: '8px', padding: '12px 10px', marginTop: '8px', cursor: 'pointer', textAlign: 'left' }}>
+            <span aria-hidden="true" style={{ color: '#8be9fd', width: '14px', flexShrink: 0 }}>{open[section.title] ? '▾' : '▸'}</span>
+            <span style={{ ...sectionHeadingStyle, margin: 0 }}>{section.title}</span>
+            <span style={{ color: '#6272a4', fontSize: '0.78rem', marginLeft: 'auto' }}>{section.items.length}</span>
+          </button>
+          {open[section.title] && section.intro && <div style={{ color: '#9aa5c4', fontSize: '0.82rem', margin: '8px 0 10px' }}>{section.intro}</div>}
+          {open[section.title] && section.items.map(({ cmd, desc }) => (
             <div key={cmd} style={{ marginBottom: '12px' }}>
               <div style={{
                 fontFamily: 'monospace',

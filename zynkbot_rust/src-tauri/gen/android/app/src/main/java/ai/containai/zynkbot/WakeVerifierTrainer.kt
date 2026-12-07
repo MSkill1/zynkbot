@@ -108,11 +108,46 @@ object WakeVerifierTrainer {
     fun askAboutRejection(score: Float, young: Boolean, now: Long, quietUntil: Long): Boolean =
         score >= CONFIRM_DOUBT_MIN_SCORE || (young && now >= quietUntil)
 
-    fun clipsToDrop(clips: List<Pair<String, Boolean>>, cap: Int): List<String> {
+    @JvmName("clipsToDropByAge")
+    fun clipsToDrop(clips: List<Pair<String, Boolean>>, cap: Int): List<String> =
+        clipsToDrop(clips.map { DropCandidate(it.first, it.second, null) }, cap)
+
+    /** One of the owner's clips as the cap sees it: its stem (a timestamp), whether the
+     *  owner vouched for it, and its pooled features (null for a clip without any). */
+    class DropCandidate(val stem: String, val vouched: Boolean, val vec: FloatArray?)
+
+    /** Which clips go past the cap (Matt, 2026-12-07: "instead of oldest go first, can the
+     *  lowest ranking, I mean the ones that would be most beneficial to get rid of, go first?
+     *  That way it constantly improves"). The clip most like another kept clip goes first: it
+     *  adds nothing the other does not. The odd ones out stay, since those are the times the
+     *  profile nearly missed the owner. Between two alike, the older goes. The newest tenth of
+     *  the cap always stays (this month's voice), and the newest cap/2 vouched-for clips are
+     *  passed over as before. A clip with no features counts as wholly redundant. */
+    fun clipsToDrop(clips: List<DropCandidate>, cap: Int): List<String> {
         val extra = clips.size - cap
         if (extra <= 0) return emptyList()
-        val kept = clips.filter { it.second }.map { it.first }.sortedDescending().take(cap / 2).toSet()
-        return clips.map { it.first }.filter { it !in kept }.sorted().take(extra)
+        val vouchedKept = clips.filter { it.vouched }.map { it.stem }.sortedDescending().take(cap / 2).toSet()
+        val newest = clips.map { it.stem }.sortedDescending().take(cap / 10).toSet()
+        val unit = HashMap<String, FloatArray>()
+        for (c in clips) { val v = c.vec ?: continue; var n = 0f; for (x in v) n += x * x; val k = if (n > 0f) 1f / Math.sqrt(n.toDouble()).toFloat() else 0f; unit[c.stem] = FloatArray(v.size) { v[it] * k } }
+        val remaining = clips.map { it.stem }.toMutableSet()
+        val dropped = ArrayList<String>(extra)
+        repeat(extra) {
+            var worst: String? = null; var worstScore = -2f
+            for (stem in remaining.sorted()) {            // oldest first: a tie goes to the older
+                if (stem in vouchedKept || stem in newest) continue
+                val v = unit[stem]
+                val score = if (v == null) 2f else {
+                    var best = -1f
+                    for (other in remaining) { if (other == stem) continue; val w = unit[other] ?: continue; var d = 0f; for (i in v.indices) d += v[i] * w[i]; if (d > best) best = d }
+                    best
+                }
+                if (score > worstScore) { worstScore = score; worst = stem }
+            }
+            val go = worst ?: return dropped
+            remaining.remove(go); dropped.add(go)
+        }
+        return dropped
     }
     // Held out: keep at least this share of the owner's wakes and stop at least this share of the
     // negatives, to enforce on its own. The keep bar was 90% until 2026-12-05: Matt taught the Pixel
@@ -185,12 +220,12 @@ object WakeVerifierTrainer {
             // A training is due. Past the cap the oldest clips go first, all of each (audio,
             // features, label), so the count this training records is the cap again and five
             // more wakes bring the next one.
-            val vouched = posStems.map { it to (try { File(dir, "$it.real").readText().contains("confirmed") } catch (_: Exception) { false }) }
-            val drop = clipsToDrop(vouched, MAX_REAL_CLIPS).toSet()
+            val candidates = posStems.mapIndexed { i, stem -> DropCandidate(stem, try { File(dir, "$stem.real").readText().contains("confirmed") } catch (_: Exception) { false }, pos[i].clean) }
+            val drop = clipsToDrop(candidates, MAX_REAL_CLIPS).toSet()
             if (drop.isNotEmpty()) {
                 for (i in posStems.indices.reversed()) if (posStems[i] in drop) { pos.removeAt(i); posStems.removeAt(i) }
                 for (stem in drop) for (ext in listOf("wav", "scores.txt", "feat", "aug.feat", "real")) File(dir, "$stem.$ext").delete()
-                WakeLog.i(TAG, "Dropped the ${drop.size} oldest of the owner's clips; ${pos.size} kept (the cap is $MAX_REAL_CLIPS)")
+                WakeLog.i(TAG, "Dropped ${drop.size} of the owner's clips, the ones most like another; ${pos.size} kept (the cap is $MAX_REAL_CLIPS)")
             }
 
             val generic = loadGenericNegatives(context).map { Clip(it, emptyList()) }

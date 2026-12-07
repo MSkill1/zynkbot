@@ -27,12 +27,16 @@ pub fn dir() -> PathBuf {
 
 const WHAT: &str = r"(?:that|this|it|the (?:last |previous )?(?:reply|answer|response|list|plan|summary|result)|your (?:last |previous )?(?:reply|answer|response))";
 const KIND: &str = r"(?:document|doc|file)";
+/// Where a reply can be asked to go: "save it to a folder", "to my documents", "as a file"
+/// (KI-128, Matt, 2026-12-07: "create a list from our conversation and save it to a folder"
+/// was answered "I don't have that capability").
+const PLACE: &str = r"(?:document|doc|file|folder|documents(?: folder)?|zynkbot folder|notes)";
 const NAMED: &str = r"(?:called|named|titled|and call it|call it)";
 
 /// The whole message is the request to keep the reply before it: Some(title, if one was given).
 pub fn command(message: &str) -> Option<Option<String>> {
     static RE: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
-        r#"(?i)^\s*(?:hey,? zynk[,.]?\s+)?(?:please\s+)?(?:can you\s+|could you\s+|would you\s+)?(?:save|keep|put|store|write)\s+{WHAT}\s+(?:as|to|in|into)\s+(?:a\s+|the\s+)?(?:new\s+)?{KIND}(?:,?\s+{NAMED}\s+(.+?))?\s*(?:,?\s*please)?[.!?]*\s*$"#)).unwrap());
+        r#"(?i)^\s*(?:hey,? zynk[,.]?\s+)?(?:please\s+)?(?:can you\s+|could you\s+|would you\s+)?(?:save|keep|put|store|write)\s+{WHAT}\s+(?:as|to|in|into)\s+(?:a\s+|the\s+|my\s+)?(?:new\s+)?{PLACE}(?:,?\s+{NAMED}\s+(.+?))?\s*(?:,?\s*please)?[.!?]*\s*$"#)).unwrap());
     RE.captures(message.trim()).map(|c| c.get(1).map(|m| clean_title(m.as_str())).filter(|t| !t.is_empty()))
 }
 
@@ -48,7 +52,7 @@ pub struct Request {
 /// the start. None for a message with neither, and for a bare save command (see `command`).
 pub fn request(message: &str) -> Option<Request> {
     static TAIL: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
-        r#"(?is)^(.{{12,}}?)[,.;]?\s+(?:and\s+then\s+|and\s+|then\s+)?(?:please\s+)?(?:save|keep|put|store)\s+(?:that|this|it|them|the (?:list|plan|summary|result|answer|reply))\s+(?:as|to|in|into)\s+(?:a\s+|the\s+)?(?:new\s+)?{KIND}(?:,?\s+{NAMED}\s+(.+?))?\s*[.!?]*\s*$"#)).unwrap());
+        r#"(?is)^(.{{12,}}?)[,.;]?\s+(?:and\s+then\s+|and\s+|then\s+)?(?:please\s+)?(?:save|keep|put|store)\s+(?:that|this|it|them|the (?:list|plan|summary|result|answer|reply))\s+(?:as|to|in|into)\s+(?:a\s+|the\s+|my\s+)?(?:new\s+)?{PLACE}(?:,?\s+{NAMED}\s+(.+?))?\s*[.!?]*\s*$"#)).unwrap());
     static HEAD: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
         r#"(?is)^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:make|create|write|generate|produce)\s+(?:me\s+)?a\s+(?:new\s+)?{KIND}(?:\s+{NAMED}\s+(.+?))?\s*(?:,|:|\s)\s*(with|containing|that contains|that has|that lists|listing|of|about|from|for)\s+(.{{8,}}?)\s*$"#)).unwrap());
     let m = message.trim();
@@ -149,6 +153,9 @@ mod tests {
         assert_eq!(command("Can you save that as a document named \"Beta sites\"?"), Some(Some("Beta sites".into())));
         assert_eq!(command("save the list as a doc, call it Launch boards"), Some(Some("Launch boards".into())));
         assert_eq!(command("Hey Zynk, save that as a document called shopping ideas"), Some(Some("shopping ideas".into())));
+        // KI-128: a folder, a file, "my documents" are the same place.
+        assert_eq!(command("save that to a folder"), Some(None));
+        assert_eq!(command("Put the list in my documents, please."), Some(None));
     }
 
     #[test]
@@ -161,6 +168,8 @@ mod tests {
 
     #[test]
     fn a_request_that_ends_with_save_it_is_split() {
+        assert_eq!(request("Create a list from our conversation and save it to a folder"),
+            Some(Request { ask: "Create a list from our conversation".into(), title: None }), "KI-128, Matt's words");
         assert_eq!(request("Organize those search results into a list and save it as a document called Outreach plan."),
             Some(Request { ask: "Organize those search results into a list".into(), title: Some("Outreach plan".into()) }));
         assert_eq!(request("Make a list of the sites we talked about, then save that as a file"),
