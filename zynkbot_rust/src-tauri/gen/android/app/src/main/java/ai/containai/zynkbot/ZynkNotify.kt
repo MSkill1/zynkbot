@@ -37,6 +37,13 @@ object ZynkNotify {
         } catch (_: Exception) {}
     }
 
+    /** The to-do tasks with a time still ahead, from Rust (android_jni::sync_reminders,
+     *  2026-12-07): ZynkTimer makes its reminders match the list. */
+    @JvmStatic
+    fun reminders(ctx: Context, json: String) {
+        try { ZynkTimer.syncReminders(ctx.applicationContext, json) } catch (e: Exception) { android.util.Log.w("ZynkNotify", "reminders: ${e.message}") }
+    }
+
     @JvmStatic
     fun cancel(ctx: Context) {
         try { (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID) } catch (_: Exception) {}

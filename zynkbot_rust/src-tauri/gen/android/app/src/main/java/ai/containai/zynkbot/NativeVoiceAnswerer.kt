@@ -176,6 +176,7 @@ object NativeVoiceAnswerer {
         var failure: String? = null
         var sessionId = ""
         var noQuery = false
+        ZynkCore.ensureInit(context)
         try {
             ZynkCore.nativeSendMessage(
                 transcript, "", "", "", "sovereign", // default mode, 2026-09-20 — see App.jsx

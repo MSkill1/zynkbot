@@ -71,6 +71,19 @@ pub fn post_notice(title: &str, text: &str) {
     if let Err(e) = r { eprintln!("[Android] notice failed: {}", e); let _ = env.exception_clear(); }
 }
 
+/// Hand the phone its to-do reminders (todo::push_reminders): a JSON list of
+/// `{id, name, at}` that ZynkTimer makes its exact alarms match. False until nativeInit
+/// has run, so the caller tries again later.
+pub fn sync_reminders(json: &str) -> bool {
+    let Some((vm, class, ctx)) = NOTIFY.get() else { return false };
+    let Ok(mut env) = vm.attach_current_thread_as_daemon() else { return false };
+    let Ok(jjson) = env.new_string(json) else { return false };
+    let class: &JClass = class.as_obj().into();
+    let r = env.call_static_method(class, "reminders", "(Landroid/content/Context;Ljava/lang/String;)V", &[JValue::Object(ctx.as_obj()), JValue::Object(&jjson)]);
+    if let Err(e) = r { eprintln!("[Android] reminders not handed over: {}", e); let _ = env.exception_clear(); return false; }
+    true
+}
+
 /// Streams a reply back into a Kotlin `ZynkCore.Callback`. The sink may be invoked
 /// from a worker thread of the tokio runtime we spin up below, so every call
 /// re-attaches the current thread to the JVM (idempotent once attached).

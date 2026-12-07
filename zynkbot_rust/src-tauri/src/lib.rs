@@ -105,7 +105,8 @@ pub mod diet_online;  // packaged foods from Open Food Facts, only with the snap
 pub mod documents;  // a reply saved as a document, by button or by asking (2026-12-06)
 pub mod scanner;  // the Scanner kit: names kept for barcodes the food database does not have (2026-12-06)
 pub mod meals;  // the Kitchen kit: dishes made, how each went, what to change next time (2026-12-06)
-pub mod ensemble;  // Ensemble mode: who answered, who declined, who writes the combined answer (2026-12-06)
+pub mod ensemble;
+pub mod todo;  // Ensemble mode: who answered, who declined, who writes the combined answer (2026-12-06)
 pub mod sync_outbox;  // the ZynkSync outbox: drain and receive (step 2)
 mod db;  // Database connection pool
 mod tls; // TLS certificate management for ZynkSync/ZynkLink/ZChat
@@ -1926,6 +1927,19 @@ pub fn run() {
                 // once the window can be told about progress; pending rows from the last
                 // run are picked up here too (2026-10-24).
                 crate::memory_jobs::ensure_worker(std::sync::Arc::new(crate::response_sink::TauriSink::new(app.handle().clone())));
+                // To-do reminders (todo.rs, 2026-12-07): the phone's alarms follow the list. Once a
+                // minute, so a task with a time that arrives by sync from another device rings
+                // here too; nothing is handed over when the list has not changed.
+                #[cfg(target_os = "android")]
+                tauri::async_runtime::spawn(async {
+                    loop {
+                        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                            crate::todo::push_reminders(&pool).await;
+                            pool.close().await;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    }
+                });
                 // Embedding scheme change (title + fact, 2026-10-25): re-embed once, in the background.
                 tauri::async_runtime::spawn(async {
                     // Memories whose event_date is a bare "YYYY-MM-DD" (older builds bound the
@@ -2215,6 +2229,8 @@ pub fn run() {
             commands::kits::kit_set_item_state,
             commands::kits::kit_remove_item,
             commands::kits::kit_forget_item,
+            commands::kits::todo_due,
+            commands::kits::todo_clear_time,
             commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_forget,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,

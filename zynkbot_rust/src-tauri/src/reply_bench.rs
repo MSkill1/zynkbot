@@ -100,6 +100,25 @@ fn as_before(after_prompt: &str, name: &str) -> String {
         .replace("USER'S MESSAGE:", "USER'S QUESTION:").replace("WHAT THE USER HAS TOLD YOU BEFORE:", "USER'S STORED MEMORIES:")
 }
 
+/// The kits of a case that get their instructions, as kits::prompt_block decides it: what
+/// each kit holds is the case's `list` and `pantry` (the foods of `list` for Diet, the
+/// dishes of `meals` for the Kitchen), and the person's earlier turns are its `history`.
+fn routed_for(c: &Case) -> Vec<String> {
+    let on: Vec<&'static crate::kits::Kit> = c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty())
+        .map(|id| crate::kits::get(id).unwrap_or_else(|| panic!("case {} names an unknown kit {id}", c.id))).collect();
+    if std::env::var("REPLY_BENCH_ROUTE").map_or(false, |v| v == "off") { return on.iter().map(|k| k.id.clone()).collect(); }
+    let mut names: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for k in &on {
+        names.insert(k.id.clone(), match k.id.as_str() {
+            "kitchen" => c.meals.iter().map(|m| m.split('|').next().unwrap_or("").trim().to_string()).collect(),
+            "diet" => c.list.iter().map(|n| crate::diet::split_amount(n).1).collect(),
+            _ => c.list.iter().chain(c.pantry.iter()).cloned().collect(),
+        });
+    }
+    let earlier: Vec<String> = c.history.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect();
+    crate::kits::route_kits(&on, &c.message, &earlier, &names, &crate::kits::like_score).into_iter().map(|(id, _)| id).collect()
+}
+
 fn contains_any(hay: &str, alternatives: &str) -> bool {
     alternatives.split('|').any(|a| !a.trim().is_empty() && hay.contains(&a.trim().to_lowercase()))
 }
@@ -131,12 +150,20 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             let mut found = crate::kits::take_actions(&mut text);
             // The app adds what the message says the household is out of when the reply has no line for it (chat.rs).
             if c.kit.as_deref().map_or(false, |k| k.contains("grocery")) && !crate::kits::add_missed_out_of(&c.message, &mut found).is_empty() && found.len() == 1 { text = crate::kits::describe(&found); }
+            // As chat.rs does: a line copied from the kit's example is not applied, and the plain forms of asking for a task are read by the app.
+            if c.kit.is_some() {
+                let todo_sent = c.kit.as_deref().map_or(false, |k| k.contains("todo")) && routed_for(c).iter().any(|k| k == "todo");
+                if !crate::kits::mend_copied_reply(&c.message, todo_sent, &mut text, &mut found).is_empty() {
+                    if text.trim().is_empty() && !found.is_empty() { text = crate::kits::describe(&found); }
+                    low = text.to_lowercase();
+                }
+            }
             // As chat.rs does: a question touching the to-do list changes nothing, and the plain
             // forms ("what's on my to-do list") are answered by the app from the list, the model not asked.
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) { crate::kits::drop_todo_lines_on_a_question(&c.message, &mut found); }
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) && crate::kits::asks_about_todo(&c.message) {
                 let items: Vec<crate::kits::KitItem> = c.list.iter().enumerate().map(|(i, n)| crate::kits::KitItem { id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None,
-                    state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, created_at: String::new(), updated_at: None }).collect();
+                    state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, due: None, created_at: String::new(), updated_at: None }).collect();
                 text = crate::kits::todo_reading(&items);
                 low = text.to_lowercase();
             }
@@ -257,16 +284,18 @@ async fn reply_bench() {
                 // Several kits on at once are named with commas ("grocery,diet"); their blocks are joined as prompt_block joins them.
                 let mut blocks: Vec<String> = Vec::new();
                 let mut meal_note: Option<String> = None;
+                // As prompt_block does: of the kits the case has on, only those the message could be
+                // for (kits::route_kits). REPLY_BENCH_ROUTE=off sends them all, as before 2026-12-07.
+                let sent = routed_for(c);
                 for kit_id in c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    if !sent.iter().any(|id| id == kit_id) { continue; }
                     // As chat.rs does, with no answers and an empty list; before the swaps, so a trial may reword the kit's text too.
                     let kit = crate::kits::get(kit_id).unwrap_or_else(|| panic!("case {} names an unknown kit {kit_id}", c.id));
                     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
                     let items: Vec<crate::kits::KitItem> = c.list.iter().map(|n| (n, "needed", None)).chain(c.pantry.iter().map(|n| (n, "bought", Some(today.clone()))))
                         .enumerate().map(|(i, (n, state, last_bought))| crate::kits::KitItem {
                         id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: state.into(),
-                        last_bought, bought_count: 0, cart_since: None, created_at: String::new(), updated_at: None }).collect();
-                    // As prompt_block does: the To-do instructions only with a message that could be about a task.
-                    if kit_id == "todo" && !crate::kits::todo_relevant(&c.message, &items) { continue; }
+                        last_bought, bought_count: 0, cart_since: None, due: None, created_at: String::new(), updated_at: None }).collect();
                     if kit_id == "diet" {
                         // The Diet block has no list: the case's `list` is what was eaten today (2026-12-06).
                         let now = chrono::Local::now().naive_local();
@@ -383,6 +412,9 @@ mod scoring_tests {
     #[test]
     fn kit_lines_are_scored_by_verb_group_and_item() {
         let mut c = case("kit_line", &[]); c.kit = Some("grocery".into()); c.actions = vec!["add milk".into(), "add eggs".into()];
+        // The message names its items: milk is also the item of the Grocery kit's own example, and a line that
+        // repeats the example under a message that does not name it is taken for a copy (kits::mend_copied_reply).
+        c.message = "we need milk and eggs".into();
         assert!(score(&c, "Added milk and eggs.\n[kit:grocery add | milk | dairy]\n[kit:grocery need | eggs | dairy | a dozen]").0, "need is in the add group");
         assert!(!score(&c, "Added milk.\n[kit:grocery add | milk | dairy]").0, "eggs missing");
         assert!(!score(&c, "Added milk and eggs.\n[kit:grocery add | milk | dairy]\n[kit:grocery add | eggs | dairy]\n[kit:grocery add | bread | bakery]").0, "bread was not named");

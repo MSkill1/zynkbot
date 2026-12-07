@@ -38,6 +38,16 @@ object ZynkCore {
     @JvmStatic
     external fun nativeInit(context: android.content.Context)
 
+    @Volatile private var inited = false
+    /** nativeInit for a caller that may run before the app's screen has ever opened (the
+     *  wake service after a reboot): without it Rust cannot hand a to-do reminder set by
+     *  voice to ZynkTimer (2026-12-07). Safe to call every time. */
+    @JvmStatic
+    fun ensureInit(context: android.content.Context) {
+        if (inited) return
+        try { nativeInit(context.applicationContext); inited = true } catch (_: Throwable) {}
+    }
+
     @JvmStatic
     external fun nativeSendMessage(
         message: String,

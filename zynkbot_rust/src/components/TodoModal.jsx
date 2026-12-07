@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
 import { localDay } from './GroceryListModal';
+import { dueWords } from '../utils/zynkTimer';
 
 /**
  * The To-do list's window (Matt, 2026-12-06: "a to-do list or a task list. That should go
@@ -12,7 +13,13 @@ import { localDay } from './GroceryListModal';
  * to-do list" in the conversation lands here. Three parts: what is to do, each with a tick
  * box; "Done", with a way to put a task back and to clear the lot; and "Taken off the
  * list", which keeps a removal for a week in case it was a mistake, as the Grocery list
- * does. No dates and no alarms in this first cut.
+ * does.
+ *
+ * A task with a time (2026-12-07; "walk at 1 pm today", typed here or said) shows the time
+ * under its words and reminds at that time: the phone rings like an alarm with the task on
+ * the screen, the computer rings while the app is open. The time is read by Rust (todo.rs)
+ * and comes back as `due`, seconds since 1970. "Clear time" keeps the task and drops the
+ * reminder; ticking the task or taking it off drops it too.
  *
  * Props: kit (from list_kits), userId, onClose, notify.
  */
@@ -45,6 +52,10 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
     try { for (const i of list) await invoke('kit_forget_item', { memoryId: i.id }); await load(); }
     catch (e) { notify?.(`Could not clear: ${e}`); }
   };
+  const clearTime = async (item) => {
+    try { await invoke('todo_clear_time', { memoryId: item.id }); await load(); }
+    catch (e) { notify?.(`Could not clear the time of "${item.name}": ${e}`); }
+  };
   const add = async () => {
     const name = text.trim();
     if (!name || busy) return;
@@ -75,15 +86,15 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
   return (
     <ControlsPage icon={kit.icon || '✅'} title="To-do list" subtitle={todo.length === 0 ? 'Nothing to do' : todo.length === 1 ? '1 thing to do' : `${todo.length} things to do`} onClose={onClose}
       introKey="todo_list"
-      intro={<>This is your to-do list. Add a task in the box, or say it: "Hey Zynk, add call the dentist to my to-do list." <b>Tick a task when it is done.</b> It moves to "Done", where "Put back" returns it to the list. The ✕ takes a task off; "Taken off the list" keeps it for a week in case that was a mistake. Things to buy belong on the Grocery list. A task has no date or alarm yet.</>}>
+      intro={<>This is your to-do list. Add a task in the box, or say it: "Hey Zynk, add call the dentist to my to-do list." <b>Tick a task when it is done.</b> It moves to "Done", where "Put back" returns it to the list. The ✕ takes a task off; "Taken off the list" keeps it for a week in case that was a mistake. Things to buy belong on the Grocery list. <b>Give a task a time and Zynkbot reminds you:</b> "walk at 1 pm today".</>}>
       <div style={{ display: 'flex', gap: '8px', marginBottom: '6px' }}>
-        <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Something to do…" aria-label="Something to do"
+        <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Something to do… (add a time to be reminded)" aria-label="Something to do"
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
           style={{ flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', fontSize: '0.95rem' }} />
         <button type="button" onClick={add} disabled={busy || !text.trim()}
           style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '10px 14px', fontWeight: 'bold', cursor: 'pointer', opacity: text.trim() ? 1 : 0.5 }}>Add</button>
       </div>
-      <div style={small}>Or say it: "Hey Zynk, remind me to renew my passport."</div>
+      <div style={small}>Or say it: "Hey Zynk, remind me to walk at 1 pm."</div>
 
       {items === null && <div style={{ ...small, marginTop: '12px' }}>Loading…</div>}
       {items !== null && todo.length === 0 && <div style={{ ...small, marginTop: '16px' }}>{done.length ? 'Everything is done.' : 'The list is empty. Add something above, or tell Zynkbot what you have to do.'}</div>}
@@ -91,7 +102,15 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
       {todo.map((i) => (
         <label key={i.id} style={{ ...line, cursor: 'pointer' }}>
           <input type="checkbox" checked={false} onChange={() => setState(i, 'bought')} aria-label={`Done: ${i.name}`} style={box} />
-          <span style={{ overflowWrap: 'anywhere' }}>{i.name}</span>
+          <span style={{ overflowWrap: 'anywhere' }}>
+            {i.name}
+            {i.due && (
+              <span style={{ display: 'block', ...small, color: i.due * 1000 < Date.now() ? '#ffb86c' : '#9aa5c4' }}>
+                ⏰ {i.due * 1000 < Date.now() ? 'was ' : ''}{dueWords(i.due)}
+                <button type="button" style={{ ...link, marginLeft: '10px' }} aria-label={`Clear the time of "${i.name}"`} onClick={(e) => { e.preventDefault(); clearTime(i); }}>Clear time</button>
+              </span>
+            )}
+          </span>
           <button type="button" style={x} title="Take it off the list" aria-label={`Take "${i.name}" off the list`} onClick={(e) => { e.preventDefault(); remove(i); }}>✕</button>
         </label>
       ))}

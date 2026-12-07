@@ -430,6 +430,7 @@ export function useVoiceSession({ setMessages }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const timerActive = !!(timerState && ((timerState.timers || []).length > 0 || timerState.sw_running || timerState.ringing));
+  // (A reminder that has rung and waits to be dismissed needs no tick: it does not count down.)
   const cancelAlarmById = (id) => { try { window.VoiceCommandBridge?.cancelAlarmById?.(id); } catch (_) {} refreshTimerState(); };
   // Desktop: when the in-app timer fires, put the line in the chat and speak it if
   // spoken replies are on (the phone's ring service speaks on its own).
@@ -453,6 +454,8 @@ export function useVoiceSession({ setMessages }) {
     desktopTimer.stopRing();
     refreshTimerState();
   };
+  // The to-do reminder that rang (desktop): its line stays until this is called.
+  const dismissReminder = () => { desktopTimer.dismissReminder(); refreshTimerState(); };
   const cancelTimerById = (id) => { try { if (window.VoiceCommandBridge?.cancelTimerById) window.VoiceCommandBridge.cancelTimerById(id); else desktopTimer.cancelTimerById(id); } catch (_) {} refreshTimerState(); };
   const stopStopwatch = () => { try { runClockCommand({ type: 'stopwatch_stop' }); } catch (_) {} refreshTimerState(); };
   const resetStopwatch = () => { try { runClockCommand({ type: 'stopwatch_reset' }); } catch (_) {} refreshTimerState(); };
@@ -572,6 +575,7 @@ export function useVoiceSession({ setMessages }) {
     // Timer / stopwatch chip
     timerState,
     stopRinging,
+    dismissReminder,
     cancelTimerById,
     cancelAlarmById,
     stopStopwatch,

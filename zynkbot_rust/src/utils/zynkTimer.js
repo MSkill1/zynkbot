@@ -5,7 +5,7 @@
 const KEY = 'zynkbot_timer_state';
 const RING_SECONDS = 30;
 
-let state = { timers: [], nextId: 1, swStart: 0, swElapsed: 0, ringing: false };
+let state = { timers: [], nextId: 1, swStart: 0, swElapsed: 0, ringing: false, reminder: null };
 try { const raw = localStorage.getItem(KEY); if (raw) { const p = JSON.parse(raw); state = { ...state, timers: Array.isArray(p.timers) ? p.timers : [], nextId: p.nextId || 1, swStart: p.swStart || 0, swElapsed: p.swElapsed || 0 }; } } catch (_) {}
 // A timer that ended while the app was closed is gone; nothing can ring for it now.
 state.timers = state.timers.filter((t) => t.end > Date.now());
@@ -71,6 +71,44 @@ export function stopRing() {
 
 export function setOnDone(fn) { onDone = fn; }
 
+// Reminders: to-do tasks with a time (todo.rs, 2026-12-07). The list is Rust's (the
+// `todo_due` command: [{ id, name, at }], `at` in seconds); it is handed over again after
+// anything that may have changed it and once a minute, and the timeouts here are made to
+// match. Like a timer, a reminder only rings while the app is open. The one that rang last
+// stays in `state.reminder` until it is dismissed, so it can be read after the ring ends.
+const reminderHandles = new Map();
+const FAR = 6 * 3600 * 1000; // further off than this is armed by a later hand-over
+export function setReminders(list) {
+  reminderHandles.forEach((h) => clearTimeout(h));
+  reminderHandles.clear();
+  (list || []).forEach((r) => {
+    const wait = r.at * 1000 - Date.now();
+    if (wait <= 0 || wait > FAR) return;
+    reminderHandles.set(r.id, setTimeout(() => {
+      reminderHandles.delete(r.id);
+      state.reminder = { id: r.id, name: r.name, at: r.at };
+      startRing(`Reminder: ${String(r.name).replace(/[. ]+$/, '')}.`);
+      save();
+    }, wait));
+  });
+}
+export function dismissReminder() {
+  state.reminder = null;
+  stopRing();
+  save();
+}
+
+/** "1:00 PM today", "9:05 AM tomorrow", "12:00 PM Friday", "2:00 PM January 3": a task's time as the list shows it. */
+export function dueWords(at, now = Date.now()) {
+  const d = new Date(at * 1000);
+  const clock = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const midnight = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((midnight(d) - midnight(new Date(now))) / 86400000);
+  const day = days === 0 ? 'today' : days === 1 ? 'tomorrow' : days === -1 ? 'yesterday'
+    : days > 1 && days < 7 ? d.toLocaleDateString([], { weekday: 'long' }) : d.toLocaleDateString([], { month: 'long', day: 'numeric' });
+  return `${clock} ${day}`;
+}
+
 export function joinWords(items) {
   if (items.length <= 1) return items[0] || '';
   if (items.length === 2) return `${items[0]} and ${items[1]}`;
@@ -134,7 +172,7 @@ export function checkStopwatch() {
   return durationWords(secs) + (state.swStart ? '.' : ', stopped.');
 }
 export function getState() {
-  return { timers: state.timers.slice(), alarms: [], sw_running: !!state.swStart, sw_elapsed_ms: stopwatchElapsedMs(), ringing: state.ringing, exact_allowed: true };
+  return { timers: state.timers.slice(), alarms: [], sw_running: !!state.swStart, sw_elapsed_ms: stopwatchElapsedMs(), ringing: state.ringing, reminder: state.reminder, exact_allowed: true };
 }
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 

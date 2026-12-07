@@ -13,6 +13,7 @@ const bridge = async (cmd, args) => {
   if (cmd === 'kit_add_item') { store.items = [{ id: 10 + store.items.length, name: args.name, state: 'needed', section: 'other', bought_count: 0, created_at: '2026-12-06 10:00:00' }, ...store.items]; return 1; }
   if (cmd === 'kit_set_item_state') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, state: args.state, last_bought: args.state === 'bought' ? localDay() : i.last_bought } : i)); return null; }
   if (cmd === 'kit_remove_item') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, state: 'removed', updated_at: new Date().toISOString().slice(0, 19).replace('T', ' ') } : i)); return null; }
+  if (cmd === 'todo_clear_time') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, due: null } : i)); return null; }
   if (cmd === 'kit_forget_item') { store.items = store.items.filter((i) => i.id !== args.memoryId); return null; }
   throw new Error('unexpected ' + cmd);
 };
@@ -54,4 +55,18 @@ test('a task taken off is kept to put back, and Clear done forgets what is done'
   fireEvent.click(screen.getByRole('button', { name: 'Clear done' }));
   await waitFor(() => expect(store.items.map((i) => i.id)).toEqual([1]));
   expect(screen.queryByText('Pay the water bill')).not.toBeInTheDocument();
+});
+
+test('a task with a time shows it, and the time can be cleared without losing the task', async () => {
+  const inAnHour = Math.floor(Date.now() / 1000) + 3600;
+  store.items = [task({ id: 3, name: 'Walk', due: inAnHour }), task({ id: 4, name: 'Renew my passport' })];
+  render(<TodoModal kit={kit} userId="u" onClose={() => {}} />);
+  await screen.findByText('Walk');
+  // The clock time is the device's own way of writing it; "today" or "tomorrow" follows.
+  expect(screen.getByText(/⏰ .*(today|tomorrow)/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('Clear the time of "Renew my passport"')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Clear the time of "Walk"'));
+  await waitFor(() => expect(screen.queryByText(/⏰/)).not.toBeInTheDocument());
+  expect(store.calls.find(([c]) => c === 'todo_clear_time')[1]).toEqual({ memoryId: 3 });
+  expect(screen.getByText('Walk')).toBeInTheDocument();
 });

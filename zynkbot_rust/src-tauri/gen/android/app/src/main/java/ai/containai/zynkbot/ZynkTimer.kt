@@ -24,6 +24,13 @@ import java.util.Calendar
  * starts TimerRingService to speak and ring. State lives in SharedPreferences so any
  * process (the app, the wake service, the assistant session) reads the same timer.
  *
+ * A third kind since 2026-12-07, the reminder: a to-do task with a time ("walk at 1 pm
+ * today", Matt: "a reminder for that with a pop-up that says what the alarm is for").
+ * Reminders are not set one by one. Rust hands over the whole list of tasks whose time is
+ * ahead (todo.rs, through ZynkNotify.reminders) and syncReminders makes the alarms match
+ * it, so ticking a task, taking it off, or a change that arrives by sync needs no code
+ * of its own here. A reminder's id is the task's row on this device.
+ *
  * One timer, one alarm, one stopwatch at a time (Matt: nobody has needed more).
  * Exact alarms need the "Alarms & reminders" permission on Android 12+; Android 14
  * denies it by default, so when it is missing the timer falls back to the clock app
@@ -42,7 +49,8 @@ object ZynkTimer {
     const val ACTION_FIRE = "ai.containai.zynkbot.TIMER_FIRE"
     const val ACTION_CANCEL = "ai.containai.zynkbot.TIMER_CANCEL"
     const val ACTION_STOP_RING = "ai.containai.zynkbot.TIMER_STOP_RING"
-    const val EXTRA_KIND = "kind"          // "timer" | "alarm"
+    const val NOTIF_REMINDER = 77000   // + id % 1000: the notice that stays after a reminder has rung
+    const val EXTRA_KIND = "kind"          // "timer" | "alarm" | "reminder"
 
     /** True while TimerRingService is ringing; WakeWordService lets a wake through the
      *  playback gate when the sound is ours, and any wake stops the ring. */
@@ -61,6 +69,7 @@ object ZynkTimer {
 
     data class TimerEntry(val id: Int, val endMs: Long, val totalSeconds: Int)
     data class AlarmEntry(val id: Int, val atMs: Long)
+    data class ReminderEntry(val id: Int, val atMs: Long, val label: String)
 
     private fun nextId(ctx: Context): Int {
         val p = prefs(ctx); val n = p.getInt("next_id", 1); p.edit().putInt("next_id", n + 1).apply(); return n
@@ -152,6 +161,54 @@ object ZynkTimer {
         changed()
     }
 
+    // ── Reminders: to-do tasks with a time ──────────────────────────────────────
+
+    fun reminders(ctx: Context): List<ReminderEntry> = try {
+        val arr = org.json.JSONArray(prefs(ctx).getString("reminders", "[]"))
+        (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at"), it.optString("label")) }
+    } catch (_: Exception) { emptyList() }
+    private fun saveReminders(ctx: Context, list: List<ReminderEntry>) {
+        val arr = org.json.JSONArray(); list.forEach { arr.put(JSONObject().put("id", it.id).put("at", it.atMs).put("label", it.label)) }
+        prefs(ctx).edit().putString("reminders", arr.toString()).apply()
+    }
+
+    /** Make the reminders match the list Rust hands over: `[{"id":12,"name":"Walk","at":1796666400}]`,
+     *  `at` in seconds. Returns how many are set. Without the "Alarms & reminders" permission
+     *  the reminder is still set, as an alarm the system may deliver a few minutes late. */
+    @Synchronized
+    fun syncReminders(ctx: Context, json: String): Int {
+        val now = System.currentTimeMillis()
+        val want = try {
+            val arr = org.json.JSONArray(json)
+            (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at") * 1000L, it.optString("name")) }.filter { it.atMs > now }
+        } catch (e: Exception) { Log.w(TAG, "reminders: unreadable list: ${e.message}"); return reminders(ctx).size }
+        val have = reminders(ctx)
+        have.filter { h -> want.none { it == h } }.forEach { alarmManager(ctx).cancel(firePending(ctx, "reminder", it.id)) }
+        want.filter { w -> have.none { it == w } }.forEach { scheduleReminder(ctx, it) }
+        if (want != have) { saveReminders(ctx, want); Log.i(TAG, "reminders: ${want.size} set (were ${have.size})"); changed() }
+        return want.size
+    }
+
+    private fun scheduleReminder(ctx: Context, r: ReminderEntry) {
+        try {
+            if (canScheduleExact(ctx)) schedule(ctx, r.atMs, "reminder", r.id)
+            else alarmManager(ctx).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.atMs, firePending(ctx, "reminder", r.id))
+        } catch (e: Exception) { Log.w(TAG, "reminder not set: ${e.message}") }
+    }
+
+    /** The notice that stays in the shade after the ring has stopped, for a reminder that was not seen. */
+    private fun showReminderNotice(ctx: Context, r: ReminderEntry) {
+        ensureChannels(ctx)
+        val n = NotificationCompat.Builder(ctx, CHANNEL_COUNTDOWN)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("Reminder: ${r.label}")
+            .setContentText(clockWords(r.atMs))
+            .setAutoCancel(true).setOnlyAlertOnce(true).setSilent(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .build()
+        try { notifier(ctx).notify(NOTIF_REMINDER + r.id % 1000, n) } catch (e: Exception) { Log.w(TAG, "notify: ${e.message}") }
+    }
+
     // ── Stopwatch ───────────────────────────────────────────────────────────────
 
     fun stopwatchRunning(ctx: Context): Boolean = prefs(ctx).getLong("sw_start", 0L) > 0L
@@ -187,6 +244,13 @@ object ZynkTimer {
                 if (a != null) { notifier(ctx).cancel(NOTIF_ALARM + a.id); saveAlarms(ctx, alarms(ctx).filter { it.id != id }) }
                 "It's ${clockWords(a?.atMs ?: System.currentTimeMillis())}. Your alarm."
             }
+            "reminder" -> {
+                val r = reminders(ctx).firstOrNull { it.id == id }
+                saveReminders(ctx, reminders(ctx).filter { it.id != id })
+                if (r == null) { Log.i(TAG, "reminder $id fired but is no longer on the list"); return }
+                showReminderNotice(ctx, r)
+                "Reminder: ${r.label.trimEnd('.', ' ')}."
+            }
             else -> {
                 val t = timers(ctx).firstOrNull { it.id == id }
                 if (t != null) { notifier(ctx).cancel(NOTIF_TIMER + t.id); saveTimers(ctx, timers(ctx).filter { it.id != id }) }
@@ -211,6 +275,8 @@ object ZynkTimer {
         saveTimers(ctx, keepT); keepT.forEach { schedule(ctx, it.endMs, "timer", it.id); showCountdown(ctx, it) }
         val keepA = alarms(ctx).filter { it.atMs > now }
         saveAlarms(ctx, keepA); keepA.forEach { schedule(ctx, it.atMs, "alarm", it.id); showAlarmNotification(ctx, it) }
+        val keepR = reminders(ctx).filter { it.atMs > now }
+        saveReminders(ctx, keepR); keepR.forEach { scheduleReminder(ctx, it) }
     }
 
     private fun schedule(ctx: Context, atMs: Long, kind: String, id: Int) {
@@ -220,7 +286,8 @@ object ZynkTimer {
 
     private fun firePending(ctx: Context, kind: String, id: Int): PendingIntent {
         val i = Intent(ctx, TimerReceiver::class.java).setAction(ACTION_FIRE).putExtra(EXTRA_KIND, kind).putExtra("id", id)
-        val code = (if (kind == "alarm") 3000 else 1000) + id
+        // A reminder's id is a row of the database, far above a timer's or an alarm's count.
+        val code = when (kind) { "alarm" -> 3000 + id; "reminder" -> 1_000_000 + id; else -> 1000 + id }
         return PendingIntent.getBroadcast(ctx, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 

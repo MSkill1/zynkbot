@@ -75,7 +75,29 @@ pub async fn kit_items(kit_id: String, user_id: String) -> Result<Vec<crate::kit
 pub async fn kit_add_item(kit_id: String, user_id: String, name: String, section: Option<String>, quantity: Option<String>) -> Result<i32, String> {
     let kit = crate::kits::get(&kit_id).ok_or("unknown kit")?;
     let pool = pool().await?;
-    let r = crate::kits::add_item(&pool, &user_id, kit, &name, section.as_deref(), quantity.as_deref(), None).await;
+    // A task typed with a time ("walk at 1 pm") keeps the time apart from its words (todo.rs).
+    let r = if kit.id == "todo" { crate::kits::add_task(&pool, &user_id, kit, &name, &[], None).await.map(|(id, _, _)| id) }
+        else { crate::kits::add_item(&pool, &user_id, kit, &name, section.as_deref(), quantity.as_deref(), None).await };
+    crate::todo::push_reminders(&pool).await;
+    pool.close().await;
+    r
+}
+
+/// The to-do tasks whose time is still ahead: the reminders this device should hold.
+#[tauri::command]
+pub async fn todo_due() -> Result<Vec<crate::todo::DueTask>, String> {
+    let pool = pool().await?;
+    let r = crate::todo::due_tasks(&pool).await;
+    pool.close().await;
+    Ok(r)
+}
+
+/// Take a task's time away; the task stays.
+#[tauri::command]
+pub async fn todo_clear_time(memory_id: i32) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::kits::set_due(&pool, memory_id, None, false).await;
+    crate::todo::push_reminders(&pool).await;
     pool.close().await;
     r
 }
@@ -85,6 +107,7 @@ pub async fn kit_add_item(kit_id: String, user_id: String, name: String, section
 pub async fn kit_set_item_state(memory_id: i32, state: String) -> Result<(), String> {
     let pool = pool().await?;
     let r = crate::kits::set_state(&pool, memory_id, &state).await;
+    crate::todo::push_reminders(&pool).await;
     pool.close().await;
     r
 }
@@ -93,6 +116,7 @@ pub async fn kit_set_item_state(memory_id: i32, state: String) -> Result<(), Str
 pub async fn kit_remove_item(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;
     let r = crate::kits::remove_item(&pool, memory_id).await;
+    crate::todo::push_reminders(&pool).await;
     pool.close().await;
     r
 }
@@ -110,6 +134,7 @@ pub async fn kit_finish_shopping(kit_id: String, user_id: String) -> Result<usiz
 pub async fn kit_forget_item(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;
     let r = crate::kits::forget_item(&pool, memory_id).await;
+    crate::todo::push_reminders(&pool).await;
     pool.close().await;
     r
 }

@@ -486,6 +486,64 @@ Result files: `~/Documents/Zynk_related/reply_bench/RESULTS_*_20261109-*.md`, th
 `20261110_trial_set*` and `20261110_shipped_set*` folders beside them, and
 `~/Documents/Zynk_related/memory_bench/*-20261109-1621.json`, `*-20261109-17*.json`.
 
+## 5a. Sending a kit only with a message that could be for it (2026-12-07)
+
+Until this date every kit that was on put its instructions in front of every message.
+`kits::route_kits` now sends a kit when the message says one of the kit's words, names
+something the kit holds, is closer in meaning to one of the kit's example sentences than to
+ordinary talk (all-MiniLM-L6-v2, the sentence model that already runs for memory search), or
+follows within two messages of one that did. Two measurements.
+
+**Is the right kit sent** (`route_bench` in `kits.rs`, no language model involved; 42
+held-out messages in `labs/reply_bench/route_cases.json`, plus the 132 cases of the four kit
+sets and the 60 of the two general sets):
+
+| | |
+|---|---|
+| Kits a message needs that are sent | 132 of 132 |
+| Of those, sent by the sentence model alone (no word of the kit in the message) | 19 |
+| Held-out messages for no kit that get none | 14 of 15 |
+| General messages that get no kit | 19 of 31 and 22 of 29 |
+| Kits sent per message on the kit cases | 2.4, against 4 before |
+
+The sentence model's score is a difference, not a height: as this app runs it, two unrelated
+sentences already score about 0.5, so "what time is it" scored 0.53 against the Grocery
+examples and a plain threshold sent everything. A kit is sent when its best example beats the
+best of fifty ordinary sentences by more than -0.05. That lean toward sending is deliberate:
+at 0.0 two messages that needed a kit were missed ("a granola bar", "the sauce").
+
+**Does the phone's model answer better** (Sophro, the reply bench, three runs a case, all
+four kits on; "before" is `REPLY_BENCH_ROUTE=off`):
+
+| Set | Before, two runs | After, each run |
+|---|---|---|
+| General, 31 cases | 25, 25 | 26, 26, 27, 27 |
+| General, second set, 29 cases | 25, 25 | 28, 28, 27, 27 |
+| Grocery, 47 cases | 39, 41 | 39, 42, 40, 39, 40 |
+| Diet, 43 cases | 38, 37 | 37, 37, 37, 38 |
+| Kitchen, 12 cases | 11, 11 | 11, 12, 12, 12 |
+| To-do, 26 cases | 25, 25 | 26, 26 |
+
+Ordinary messages gain, 50 of 60 to 54 of 60 in every run. The kits' own sets do not move
+beyond the spread between runs, which is about two cases: a message that is for a kit still
+gets that kit's instructions, and often a second kit's, so what the model does with them is
+unchanged. Routing removes the cost for messages that are for no kit; it does not make the
+model better at a kit's own messages.
+
+Two things the measurement found and what was done:
+
+- With example sentences the To-do kit scored 24 of 26 twice: "my sister has to renew her
+  passport this month" was 0.25 over ordinary talk, the kit was sent, and the model added
+  the sister's passport in two runs of three. A task can be about anything, so the To-do kit
+  is sent by its words and its tasks only. That gave 26 of 26.
+- With two kits' instructions in the prompt the model sometimes answers with a kit's own
+  worked example. "Remind me to take the chicken out of the freezer at 4" came back as the
+  To-do example ("renew my passport") in two runs of three. The app now drops a change line
+  that repeats its kit's example under a message that does not name the item, and reads the
+  plainest ways of asking for a task itself (`kits::mend_copied_reply`). With four timed
+  cases added the To-do set is 30 cases: 29 and 30 of 30 with that check, the one miss a
+  reply that wrote its right line twice; with such a line kept once, 30 of 30 twice.
+
 ## 6. Limits, stated plainly
 
 - The memory and relationship cases are synthetic: written to cover the kinds of thing

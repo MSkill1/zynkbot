@@ -35,5 +35,24 @@
       "action": "open_todo"
     }
   ],
-  "sections": []
+  "sections": [],
+  "route": {
+    "words": [
+      "to-do",
+      "todo",
+      "to do",
+      "task",
+      "remind",
+      "forget",
+      "remember to",
+      "note to self",
+      "my list",
+      "errand",
+      "chore",
+      "cross off",
+      "tick off",
+      "list of things",
+      "get done"
+    ]
+  }
 }

@@ -46,6 +46,8 @@ import CheckInCard from "./components/CheckInCard";
 import ConversationHistoryPanel from "./components/ConversationHistoryPanel";
 import VoiceModal from "./components/VoiceModal";
 import { useVoiceSession, parseVoiceCommand, shouldSpeakReply, nativeTurnsToMessages } from './hooks/useVoiceSession';
+import useTodoReminders from './hooks/useTodoReminders';
+import { dueWords } from './utils/zynkTimer';
 import { confirmDialog, messageDialog } from './utils/confirmDialog';
 
 // API Base URL - DEPRECATED: All API calls now use Tauri commands
@@ -616,6 +618,8 @@ export default function App() {
   const voiceButtonRef = useRef(null);
 
   const voice = useVoiceSession({ setMessages });
+  // To-do tasks with a time ring here while the app is open (the phone sets its own alarms).
+  useTodoReminders(isLoading);
 
 
   // Splice transcribed text into the input at the cursor position, padding with
@@ -3013,7 +3017,7 @@ export default function App() {
               const ts = voice.timerState;
               const timers = ts.timers || [];
               const alarms = ts.alarms || [];
-              if (!(ts.ringing || timers.length || alarms.length || ts.sw_running || ts.sw_elapsed_ms > 0)) return null;
+              if (!(ts.ringing || ts.reminder || timers.length || alarms.length || ts.sw_running || ts.sw_elapsed_ms > 0)) return null;
               const fmt = (secs) => { const s = Math.max(0, Math.floor(secs)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60; return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + ':' + String(r).padStart(2, '0'); };
               const chip = { display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 10px', borderRadius: '14px', background: '#1e1f29', border: '1px solid #44475a', fontSize: '0.8rem', color: '#f8f8f2', whiteSpace: 'nowrap' };
               const btn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', padding: 0 };
@@ -3022,8 +3026,15 @@ export default function App() {
                   {ts.ringing && (
                     <button onClick={voice.stopRinging}
                       style={{ width: '100%', padding: '18px', borderRadius: '12px', border: 'none', background: '#ffb86c', color: '#282a36', fontSize: '1.15rem', fontWeight: 'bold', cursor: 'pointer', marginBottom: '6px' }}>
-                      🔔 Stop
+                      🔔 {ts.reminder ? `Reminder: ${ts.reminder.name} · Stop` : 'Stop'}
                     </button>
+                  )}
+                  {/* A to-do reminder that has rung stays in sight until it is dismissed (2026-12-07). */}
+                  {!ts.ringing && ts.reminder && (
+                    <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '12px', background: '#1e1f29', border: '1px solid #ffb86c', color: '#f8f8f2', marginBottom: '6px' }}>
+                      <span style={{ overflowWrap: 'anywhere' }}>🔔 Reminder: {ts.reminder.name} <span style={{ color: '#9aa5c4', fontSize: '0.8rem' }}>· {dueWords(ts.reminder.at)}</span></span>
+                      <button style={{ ...btn, marginLeft: 'auto' }} onClick={voice.dismissReminder}>Dismiss</button>
+                    </div>
                   )}
                   <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
                     {timers.map((t) => <span key={`t${t.id}`} style={chip}>⏱ {fmt((t.end - Date.now()) / 1000)} <button style={btn} onClick={() => voice.cancelTimerById(t.id)}>Cancel</button></span>)}

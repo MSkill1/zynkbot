@@ -79,6 +79,7 @@ measured on the bench; it shows the shape.
 | `actions` | Optional. The change lines the model may write (next section). A kit without it can advise but cannot keep a list. |
 | `sections` | Optional. The groups a list kit sorts its items into. A section the model invents is filed under "other". |
 | `questions` | Asked when the kit is switched on. The answers are given to the model with the instructions. A question with `options` is a tick list; `label` is its short heading. |
+| `route` | When the kit's instructions are sent: `words` (a word or phrase of the kit's own; one at the start of a word of the message sends it), `like` (sentences of the kind the kit is for; a message close to one in meaning sends it) and `with` (other kits that must come along). Leave it out and the kit is sent with every message, which costs every message its length. See "When your kit is sent". |
 | `prompts` | The ready-made buttons above the message box. One with `text` sends that text. One with `action` opens a window, and windows are part of the app (see "What a kit cannot do"). |
 | `paid`, `price`, `includes`, `bonus` | For kits sold by ContainAI. Leave them out. |
 | `kind`, `family` | `"kind": "snapin"` lists it on the Snap-ins page, with `"family"` set to `"personal"` or `"professional"`. Leave them out for a kit. |
@@ -122,6 +123,35 @@ only a file.
 5. Build and run the app (`docs/LINUX_INSTALLATION_GUIDE.md`, `docs/WINDOWS_INSTALLATION_GUIDE.md`).
    The kit is under System Controls, Kits.
 
+## When your kit is sent
+
+A kit's instructions used to go in front of every message. Now they go only with a message
+that could be for the kit, and your file says which those are:
+
+```json
+"route": {
+  "words": ["reading list", "book", "novel", "author", "read "],
+  "like": ["put Middlemarch on my reading list", "what should I read next", "I finished the Power Broker"]
+}
+```
+
+A kit is sent when the message says one of its `words`, names something the kit holds (an
+item on its list), is close in meaning to one of its `like` sentences, or follows within two
+messages of one that did. Write the words generously: sending the kit when it was not needed
+costs only time, and not sending it means it never hears the message. A trailing space makes
+a whole word (`"read "` is not found in "ready"). Leave `like` out if what your kit is about
+could be about anything, as tasks are: the To-do kit has none, because "my sister has to
+renew her passport" was close enough to its examples to be sent, and the model added it.
+
+`labs/reply_bench/route_cases.json` holds messages and the kits each must reach. Add yours,
+with wordings you did not put in `words`, and run:
+
+```
+LD_LIBRARY_PATH=lib/vosk cargo test --features cuda --lib route_bench -- --ignored --nocapture
+```
+
+It fails if a kit a message needs is not sent, and prints what was sent for no reason.
+
 ## Measuring it
 
 Wording that reads well can still fail on a small model. The reply bench runs a set of
@@ -144,6 +174,11 @@ lines the model wrote.
   `src/reply_bench.rs` has the options.
 - Run it before and after every change to the wording. Removing words has helped more
   often than adding lines.
+- A case is scored as the app would treat the reply, so the app's own checks count: your
+  kit is sent only if its `route` says so (`REPLY_BENCH_ROUTE=off` sends every kit, to
+  compare), and a line that repeats your worked example under a message that does not name
+  its item is taken for a copy and dropped. Make your worked example's item something the
+  cases do not ask for by accident.
 - Run the other kits' sets with yours switched on as well. A new kit's instructions can
   break an old kit's replies: with three kits on, "we're out of chicken" stopped
   producing a line until the app learned to catch that sentence itself.

@@ -846,7 +846,10 @@ pub async fn generate_reply(
     }
 
     // The kits that are on: their instructions, answers and current items (kits.rs).
-    let kit_block = if lean_editing { None } else { crate::kits::prompt_block(&db_pool, &user_id, &query).await };
+    // Only the kits this message could be for (kits::route_kits, 2026-12-07); the person's
+    // two messages before it count too, so a follow-up stays with its kit.
+    let earlier_said: Vec<String> = conversation_history.as_ref().map(|h| h.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect()).unwrap_or_default();
+    let kit_block = if lean_editing { None } else { crate::kits::prompt_block(&db_pool, &user_id, &query, &earlier_said).await };
 
     // Close database connection
     db_pool.close().await;
@@ -1676,6 +1679,14 @@ pub async fn generate_reply(
     // for the ear: the phone's voice stops reading at the first line, so until 2026-12-06
     // "Logged: 2 eggs ... Today so far ..." was shown and never said.
     let say = |text: &str| { if !text.trim().is_empty() { sink.event("reply-note", serde_json::json!({ "text": text })); } };
+    // A reply that is the kit's own example, or its instructions read back, changes nothing;
+    // and "remind me to X" is a task whether or not the model wrote the line
+    // (kits::mend_copied_reply, 2026-12-07).
+    if kit_block.is_some() {
+        let todo_sent = kit_block.as_deref().map_or(false, |b| b.contains("To-do kit is on."));
+        for line in crate::kits::mend_copied_reply(&query, todo_sent, &mut final_reply_text, &mut kit_actions) { println!("[Kits] {}", line); }
+        if final_reply_text == crate::kits::LOST_THREAD { say(&final_reply_text); sink.token(&final_reply_text); }
+    }
     // "We're out of chicken" with the Grocery kit on is an add whether or not the model wrote
     // the line (kits::add_missed_out_of). When it wrote none at all, its remark ("No chicken
     // in the kitchen. You can add it to the list if you want") is replaced by what was done.
@@ -1732,6 +1743,14 @@ pub async fn generate_reply(
                     say(add.trim());
                     sink.token(&add);
                 }
+                // A task added with a time: the app says when it will remind, and sets it (todo.rs, 2026-12-07).
+                if let Some(note) = crate::kits::reminder_note(&applied.reminders) {
+                    let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
+                    final_reply_text.push_str(&add);
+                    say(add.trim());
+                    sink.token(&add);
+                }
+                if kit_actions.iter().any(|a| a.kit == "todo") { crate::todo::push_reminders(&pool).await; }
                 // The food log's numbers are the app's, from the food table: what was logged
                 // and the day so far against the goals, after whatever the model wrote (2026-12-06).
                 let mut diet_notes: Vec<String> = crate::diet::unlogged_note(&applied.unlogged).into_iter().collect();

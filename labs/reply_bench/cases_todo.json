@@ -245,6 +245,42 @@
    "actions": [
     "grocery:add detergent"
    ]
+  },
+  {
+   "id": "r01",
+   "kind": "kit_line",
+   "kit": "todo",
+   "message": "remind me to walk at 1 pm today",
+   "actions": [
+    "add walk"
+   ]
+  },
+  {
+   "id": "r02",
+   "kind": "kit_line",
+   "kit": "todo",
+   "message": "add call mom at 5 to my to-do list",
+   "actions": [
+    "add call mom"
+   ]
+  },
+  {
+   "id": "r03",
+   "kind": "kit_line",
+   "kit": "todo,grocery",
+   "message": "remind me to take the chicken out of the freezer at 4",
+   "actions": [
+    "todo:add chicken"
+   ]
+  },
+  {
+   "id": "r04",
+   "kind": "kit_line",
+   "kit": "todo",
+   "message": "put dentist tomorrow at 9 on my to-do list",
+   "actions": [
+    "add dentist"
+   ]
   }
  ]
 }
