@@ -2379,12 +2379,13 @@ export default function App() {
           onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
         />}
         {/* The once-a-day version check (2026-11-26): one line when a newer release
-            exists, and the switch under it. */}
+            exists, and the switch under it. A beta copy is also told of a newer beta,
+            whose page is the GitHub release (2026-12-06). */}
         {updateAvailable && (
           <ControlsMenuButton
             icon="⬆️"
             title={`Zynkbot ${updateAvailable.latest} is available`}
-            subtitle={`You have ${updateAvailable.current}. Tap to get it from containai.ai`}
+            subtitle={`You have ${updateAvailable.current}. Tap to get it from ${String(updateAvailable.url || '').includes('github.com') ? 'GitHub' : 'containai.ai'}`}
             onClick={() => openUrl(updateAvailable.url || 'https://containai.ai/zynkbot/')}
           />
         )}

@@ -652,7 +652,7 @@ Native desktop application with OS integration:
 - Web search queries, only when you tap a search (to your model's provider, Brave, your search server or DuckDuckGo)
 - Voice dictation audio (only if using OpenAI Whisper cloud engine — Vosk offline mode sends nothing)
 - The name or barcode number of a packaged food, only if you tick "Look up packaged foods online" in the Diet snap-in's Food log (2026-12-06): it goes to Open Food Facts with nothing else from your log, when such a food is logged or you press Search
-- A once-a-day version check (2026-11-26): the app reads a small file on containai.ai that names the newest release and tells you when one exists. The request carries the version you run and the platform (Android, Linux, Windows) and nothing else: no identifier, no account, nothing from your data. The site's ordinary server log then shows how many copies of each version are in use, which is all it learns. The switch is in the sidebar, under Help and documentation; off in HIPAA mode.
+- A once-a-day version check (2026-11-26): the app reads a small file on containai.ai that names the newest release and tells you when one exists. A beta copy is also told when a newer beta exists (from beta 3 on; the same file names the newest beta, and a copy of a full release is never offered one). The request carries the version you run and the platform (Android, Linux, Windows) and nothing else: no identifier, no account, nothing from your data. The site's ordinary server log then shows how many copies of each version are in use, which is all it learns. The switch is in the sidebar, under Help and documentation; off in HIPAA mode.
 
 **What NEVER leaves your device:**
 - Memory database
