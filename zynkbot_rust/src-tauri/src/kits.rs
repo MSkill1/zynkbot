@@ -943,6 +943,20 @@ pub fn todo_asked(message: &str) -> Option<String> {
     Some(task.to_string())
 }
 
+/// "Buy bread", "pick up milk": a task that is really a thing to buy. With the Grocery kit
+/// on, such a request is left to the model, which puts it on the Grocery list (bench case
+/// x01, 2026-12-07: "remind me to buy bread" went on the To-do list as "buy bread").
+pub fn shopping_task(task: &str) -> bool {
+    let t = task.trim().to_lowercase();
+    if ["buy ", "pick up ", "grab ", "purchase ", "order "].iter().any(|p| t.starts_with(p)) { return true; }
+    // "Get milk" is shopping; "get up early" and "get the car inspected" are not: "get" counts
+    // when what follows is a thing the Grocery kit knows where to file.
+    match t.strip_prefix("get ").map(|r| r.trim_start_matches("some ").trim_start_matches("more ")) {
+        Some(rest) => get("grocery").map_or(false, |g| filed_section(g, rest).is_some()),
+        None => false,
+    }
+}
+
 /// What is said when a reply was the kit's example and nothing could be made of the message.
 pub const LOST_THREAD: &str = "Sorry, I lost my thread there. Could you say that again?";
 
@@ -1818,6 +1832,8 @@ mod tests {
             assert_eq!(actions.len(), 1, "{m}");
         }
         for m in ["remind me to do that", "add milk and eggs", "I should call the plumber", "what do I have to do today", "remind me what Dana's bird is"] { assert_eq!(todo_asked(m), None, "{m}"); }
+        // A thing to buy is the Grocery list's when that kit is on; the app's plain path steps aside for it.
+        assert!(shopping_task("buy bread") && shopping_task("Pick up the dry cleaning") && !shopping_task("call the plumber") && !shopping_task("get up early at six") && shopping_task("get milk") && shopping_task("get some eggs") && !shopping_task("get the car inspected"));
         // "Remind me to buy bread" with the Grocery line the model wrote: nothing more is added.
         let (mut text, mut actions) = ("Added bread.".to_string(), vec![line("grocery", "add", "bread")]);
         assert!(mend_copied_reply("remind me to buy bread", true, &mut text, &mut actions).is_empty());

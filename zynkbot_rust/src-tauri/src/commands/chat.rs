@@ -403,7 +403,9 @@ pub async fn generate_reply(
     let plain_task = if image_data.is_none() && !skip_containment.unwrap_or(false) { crate::kits::todo_asked(&query) } else { None };
     if let Some(task) = plain_task {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-            if crate::kits::is_enabled(&pool, "todo").await {
+            // "Remind me to buy bread" with the Grocery kit on is the model's: bread goes on the Grocery list.
+            let shopping = crate::kits::shopping_task(&task) && crate::kits::is_enabled(&pool, "grocery").await;
+            if !shopping && crate::kits::is_enabled(&pool, "todo").await {
                 let kit = crate::kits::get("todo").expect("the To-do kit is shipped");
                 let text = match crate::kits::add_task(&pool, &user_id, kit, &task, &[], Some(&query)).await {
                     Ok((_, name, due)) => {
