@@ -72,6 +72,10 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const [look, setLook] = useState(null);          // the online lookup of the open entry: { text, busy, found, error }
   const [offer, setOffer] = useState(null);        // id of the entry whose "Look this up online?" is open (lookup off)
   const [myFoods, setMyFoods] = useState(null);    // null: closed; a list: open
+  // Favorites: foods kept to log again with one tap, whether or not they are in the log
+  // (Matt, 2026-12-06: he took a looked-up dish out of the log and wanted it kept).
+  const [favs, setFavs] = useState([]);
+  const [favsOpen, setFavsOpen] = useState(() => { try { return localStorage.getItem('zynkbot_diet_favorites_open') !== 'no'; } catch (_) { return true; } });
   const [progressOpen, setProgressOpen] = useState(false);
   const [goalsOpen, setGoalsOpen] = useState(false);
   const [answers, setAnswers] = useState(kit.answers || {});
@@ -82,6 +86,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     const today = localDay();
     const weekEnd = day >= shift(today, -6) ? today : day;
     try { setView(await invoke('diet_view', { userId, day, weekEnd })); } catch (e) { notify?.(`Could not read the food log: ${e}`); }
+    try { setFavs(await invoke('diet_favorites', { userId })); } catch (_) { /* an older core: no favorites */ }
   }, [userId, day, notify]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -127,7 +132,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     setOpen(e.id); setAlts(null); setOffer(null);
     // Products to choose from were found when this was logged: open them at once.
     if (goals.online && e.choices > 0 && (e.source === 'none' || e.source === 'guess')) lookUpText(e.food); else setLook(null);
-    setEdit({ amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(carbsOf(e.numbers)), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
+    setEdit({ meal: e.meal, amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(carbsOf(e.numbers)), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
   };
   const change = async (e, c) => {
     try { await invoke('diet_update', { memoryId: e.id, change: c }); setOpen(null); await load(); }
@@ -145,10 +150,27 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       else typed.carbs = null;
     }
     // Numbers typed by hand win; otherwise a new amount is worked out from the table again.
-    if (numbersChanged) change(e, { ...typed, amount: edit.amount !== e.amount ? edit.amount : undefined });
-    else if (edit.amount !== e.amount) change(e, { amount: edit.amount });
+    // The meal moves with whatever else changed, or by itself.
+    const toMeal = edit.meal && edit.meal !== e.meal ? edit.meal : undefined;
+    if (numbersChanged) change(e, { ...typed, amount: edit.amount !== e.amount ? edit.amount : undefined, meal: toMeal });
+    else if (edit.amount !== e.amount) change(e, { amount: edit.amount, meal: toMeal });
+    else if (toMeal) change(e, { meal: toMeal });
     else setOpen(null);
   };
+  const sameFood = (f, e) => f.food.trim().toLowerCase() === e.food.trim().toLowerCase() && (f.amount || '').trim().toLowerCase() === (e.amount || '').trim().toLowerCase();
+  const keepFav = async (e) => {
+    try { await invoke('diet_favorite_keep', { userId, memoryId: e.id }); notify?.(`${e.food} is in your favorites. It stays there if you remove this entry.`); setFavs(await invoke('diet_favorites', { userId })); }
+    catch (err) { notify?.(`Could not keep ${e.food}: ${err}`); }
+  };
+  const forgetFav = async (f) => {
+    try { await invoke('diet_favorite_forget', { userId, memoryId: f.id }); setFavs(await invoke('diet_favorites', { userId })); }
+    catch (err) { notify?.(`Could not take ${f.food} out of your favorites: ${err}`); }
+  };
+  const logFav = async (f) => {
+    try { await invoke('diet_favorite_log', { userId, memoryId: f.id, meal: meal || null, day }); await load(); }
+    catch (err) { notify?.(`Could not log ${f.food}: ${err}`); }
+  };
+  const toggleFavs = () => { const v = !favsOpen; setFavsOpen(v); try { localStorage.setItem('zynkbot_diet_favorites_open', v ? 'yes' : 'no'); } catch (_) { /* private mode */ } };
   const remove = async (e) => {
     try { await invoke('diet_delete', { memoryId: e.id }); setOpen(null); await load(); }
     catch (err) { notify?.(`Could not remove ${e.food}: ${err}`); }
@@ -174,7 +196,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const turnOnAndLookUp = async (e) => {
     await saveGoals({ ...answers, online: 'yes' });
     setOffer(null); setOpen(e.id); setAlts(null);
-    setEdit({ amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(carbsOf(e.numbers)), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
+    setEdit({ meal: e.meal, amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(carbsOf(e.numbers)), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
     lookUpText(e.food);
   };
   const openMyFoods = async () => {
@@ -278,6 +300,13 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
           <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '6px' }}>
             {e.matched && e.source !== 'guess' && e.source !== 'online' && <div style={small}>Counted as: {e.matched}{e.grams ? `, ${whole(e.grams)} g` : ''}</div>}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px', alignItems: 'flex-end' }}>
+              <label style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>Meal
+                <select aria-label="Meal of this entry" value={MEALS.includes(edit.meal) ? edit.meal : ''} onChange={(ev) => setEdit({ ...edit, meal: ev.target.value })}
+                  style={{ ...field, padding: '8px 10px', colorScheme: 'dark', cursor: 'pointer' }}>
+                  {!MEALS.includes(edit.meal) && <option value="" style={opt}>other</option>}
+                  {MEALS.map((m) => <option key={m} value={m} style={opt}>{m}</option>)}
+                </select>
+              </label>
               <label style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>How much
                 <input type="text" value={edit.amount ?? ''} onChange={(ev) => setEdit({ ...edit, amount: ev.target.value })} style={{ ...field, width: '110px' }} placeholder="2, 6 oz, 1 cup" />
               </label>
@@ -291,6 +320,9 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
               <button type="button" style={btn} onClick={() => saveEntry(e)}>Save</button>
               <button type="button" style={linkBtn} onClick={() => showAlts(e)}>Not the right food?</button>
               {goals.online && <button type="button" style={linkBtn} onClick={() => setLook({ text: e.food, busy: false, found: null, error: null })}>Look up online</button>}
+              {favs.some((f) => sameFood(f, e))
+                ? <span style={small}>★ In your favorites</span>
+                : <button type="button" style={linkBtn} onClick={() => keepFav(e)}>☆ Add to favorites</button>}
               <button type="button" style={{ ...linkBtn, color: '#ff5555', marginLeft: 'auto' }} onClick={() => remove(e)}>Remove from the log</button>
             </div>
             <div style={{ ...small, marginTop: '8px' }}>
@@ -367,6 +399,22 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         </select>
         <button type="button" onClick={add} disabled={!text.trim()} style={{ ...btn, opacity: text.trim() ? 1 : 0.5 }}>Add</button>
       </div>
+
+      {favs.length > 0 && (
+        <div style={{ marginTop: '10px' }}>
+          <button type="button" style={{ ...linkBtn, fontSize: '0.9rem' }} aria-expanded={favsOpen} onClick={toggleFavs}>{favsOpen ? '▾' : '▸'} ★ Favorites ({favs.length})</button>
+          {favsOpen && favs.map((f) => (
+            <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', borderBottom: '1px solid #2b2d3a', padding: '6px 2px', fontSize: '0.9rem' }}>
+              <span style={{ flex: 1, overflowWrap: 'anywhere' }}>
+                {f.amount ? `${f.amount} ` : ''}{f.food}
+                <span style={{ ...small, display: 'block' }}>{whole(f.numbers.kcal)} kcal, {one(carbsOf(f.numbers))} g {goals.net ? 'net carbs' : 'carbs'}, {one(f.numbers.protein)} g protein, {one(f.numbers.fat)} g fat</span>
+              </span>
+              <button type="button" style={{ ...btn, padding: '6px 10px' }} aria-label={`Log ${f.food}`} onClick={() => logFav(f)}>Add</button>
+              <button type="button" style={{ ...linkBtn, color: '#ff5555', whiteSpace: 'nowrap' }} aria-label={`Take ${f.food} out of your favorites`} onClick={() => forgetFav(f)}>Forget</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {goals.online && canScan && !scanned && (
         <div style={{ marginTop: '8px' }}><button type="button" style={{ ...linkBtn, fontSize: '0.9rem' }} onClick={scan}>📷 Scan a barcode</button></div>

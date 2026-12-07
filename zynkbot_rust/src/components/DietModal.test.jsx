@@ -23,7 +23,11 @@ const bridge = async (cmd, args) => {
     const e = { id: 50 + store.entries.length, food: args.text.replace(/^\d+\s+/, ''), amount: (args.text.match(/^\d+/) || [''])[0], meal: args.meal || 'breakfast', day: args.day, grams: 100, numbers: numbers(196, 0.8, 13.6, 14.8), matched: 'Egg, whole, cooked, fried', fdc_id: 173423, source: 'table' };
     store.entries.push(e); return e;
   }
-  if (cmd === 'diet_update') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, amount: args.change.amount ?? e.amount, source: args.change.kcal != null ? 'stated' : 'table', numbers: args.change.kcal != null ? numbers(args.change.kcal, args.change.carbs, args.change.protein, args.change.fat) : e.numbers } : e)); return null; }
+  if (cmd === 'diet_update') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, meal: args.change.meal ?? e.meal, amount: args.change.amount ?? e.amount, source: args.change.kcal != null ? 'stated' : 'table', numbers: args.change.kcal != null ? numbers(args.change.kcal, args.change.carbs, args.change.protein, args.change.fat) : e.numbers } : e)); return null; }
+  if (cmd === 'diet_favorites') return store.favs || [];
+  if (cmd === 'diet_favorite_keep') { const e = store.entries.find((x) => x.id === args.memoryId); store.favs = [...(store.favs || []), { id: 200 + (store.favs || []).length, food: e.food, amount: e.amount, numbers: e.numbers }]; return store.favs[store.favs.length - 1]; }
+  if (cmd === 'diet_favorite_forget') { store.favs = store.favs.filter((f) => f.id !== args.memoryId); return null; }
+  if (cmd === 'diet_favorite_log') { const f = store.favs.find((x) => x.id === args.memoryId); const e = { id: 300 + store.entries.length, food: f.food, amount: f.amount, meal: args.meal || 'snack', day: args.day, grams: 0, numbers: f.numbers, matched: 'your numbers', source: 'stated' }; store.entries.push(e); return e; }
   if (cmd === 'diet_forget_own') { store.own = (store.own || []).filter((f) => f.food !== args.food); return true; }
   if (cmd === 'diet_own_foods') return store.own || [];
   if (cmd === 'diet_progress') return { goals: goalsOf(store.answers), days: store.progress || [], weights: store.weights || [] };
@@ -38,7 +42,7 @@ const bridge = async (cmd, args) => {
   if (cmd === 'set_kit_enabled') { store.answers = args.answers; return null; }
   throw new Error('unexpected ' + cmd);
 };
-beforeEach(() => { mockInvoke.mockImplementation(bridge); store.entries = []; store.answers = {}; store.calls = []; store.own = []; store.weights = []; store.progress = []; });
+beforeEach(() => { mockInvoke.mockImplementation(bridge); store.entries = []; store.answers = {}; store.calls = []; store.own = []; store.weights = []; store.progress = []; store.favs = []; try { localStorage.clear(); } catch (_) { /* none */ } });
 jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
 jest.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 jest.mock('./ControlsPage', () => ({ children, title, subtitle }) => {
@@ -319,4 +323,39 @@ test('Progress shows the days, takes a weight only when given one, and saves the
   fireEvent.click(screen.getByText('Save the log as a file'));
   await screen.findByText('food-log-2026-11-07-to-2026-12-06.csv');
   expect(screen.getByText(/in the Zynkbot folder of your Documents/)).toBeInTheDocument();
+});
+
+test('an entry moves to another meal from its panel', async () => {
+  store.entries = [entry({ meal: 'snack' })];
+  render(<DietModal kit={kit} userId="u" kitchenOn={false} onClose={() => {}} />);
+  fireEvent.click(await screen.findByText('2 eggs'));
+  const pick = await screen.findByLabelText('Meal of this entry');
+  expect(pick).toHaveValue('snack');
+  fireEvent.change(pick, { target: { value: 'breakfast' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(store.entries[0].meal).toBe('breakfast'));
+  const sent = store.calls.find(([c]) => c === 'diet_update');
+  expect(sent[1]).toEqual({ memoryId: 1, change: { meal: 'breakfast' } });
+});
+
+test('a food is kept as a favorite, stays when its entry goes, and logs again with one tap', async () => {
+  store.entries = [entry({ meal: 'snack' })];
+  const notify = jest.fn();
+  render(<DietModal kit={kit} userId="u" kitchenOn={false} onClose={() => {}} notify={notify} />);
+  await screen.findByText('2 eggs');
+  expect(screen.queryByText(/Favorites \(/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('2 eggs'));
+  fireEvent.click(await screen.findByRole('button', { name: /Add to favorites/ }));
+  await screen.findByRole('button', { name: /Favorites \(1\)/ });
+  expect(notify).toHaveBeenCalledWith(expect.stringMatching(/stays there if you remove this entry/));
+  expect(screen.getByText(/In your favorites/)).toBeInTheDocument();
+  // The entry goes; the favorite stays and logs the food again.
+  fireEvent.click(screen.getByRole('button', { name: 'Remove from the log' }));
+  await waitFor(() => expect(store.entries).toHaveLength(0));
+  fireEvent.click(await screen.findByRole('button', { name: 'Log eggs' }));
+  await waitFor(() => expect(store.entries).toHaveLength(1));
+  expect(store.calls.find(([c]) => c === 'diet_favorite_log')[1]).toEqual({ userId: 'u', memoryId: 200, meal: null, day: localDay() });
+  // Forgetting takes the row, and with none left the list, away.
+  fireEvent.click(screen.getByRole('button', { name: 'Take eggs out of your favorites' }));
+  await waitFor(() => expect(screen.queryByText(/Favorites \(/)).not.toBeInTheDocument());
 });

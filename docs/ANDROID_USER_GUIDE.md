@@ -232,6 +232,10 @@ If the scanner closes and the card says Open Food Facts does not have the barcod
 
 Which product? When you name a brand ("Campbell's beef stew"), the app picks the product by itself and says what it picked. With no brand ("bone broth") it logs the food without numbers and the entry says "Several products online match. Tap to choose." With the lookup off, such an entry shows **Look this up online?**, which says what a lookup sends and turns it on if you agree.
 
+**Moving an entry to another meal.** Tap the entry, choose the meal in the panel that opens, and tap Save. A food logged in the afternoon lands under Snack; this is how you put it under Breakfast.
+
+**Favorites.** A food you expect to have again can be kept: tap its entry, then **☆ Add to favorites**. It appears in a **★ Favorites** list under the box where you type, with an **Add** button that logs it for the day shown, with the same numbers as when you kept it. A favorite is not part of the log, so removing the entry leaves it. That is how you look a dish up, decide not to order it, and still have it for next time. **Forget** takes it off the list.
+
 **My foods**, near the bottom of the Food log, lists every food the app keeps something for: numbers you typed, another food you picked from the table, or a product you picked online. **Forget** beside one sends that food back to the food table. "Forget my numbers for this food" on an entry does the same and puts that entry back to the table's numbers at once.
 
 **Progress** opens a page of its own: the last thirty days as bars against your calorie goal, how many days you logged, and your averages on those days. **Weight is optional.** Nothing asks for it. If you want it, type today's weight there when you like; with two or more, a line is drawn. **Save the log as a file** writes the whole food log as a spreadsheet file into the folder the Files app shows as "Zynkbot" (on a computer, the Zynkbot folder in Documents). Nothing is sent: hand it to your doctor or dietitian yourself.

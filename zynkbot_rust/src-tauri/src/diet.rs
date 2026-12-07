@@ -669,7 +669,7 @@ pub async fn entries(pool: &SqlitePool, user_id: &str, from: &str, to: &str) -> 
         "SELECT id, title, tags FROM memories WHERE user_id = ? AND namespace = ? AND tags LIKE ? ORDER BY id")
         .bind(user_id).bind(NAMESPACE).bind(format!("%\"{}\"%", TAG)).fetch_all(pool).await.unwrap_or_default();
     rows.into_iter().map(|(id, title, tags)| (id, title, crate::kits::parse_tags(tags.as_deref().unwrap_or("[]"))))
-        .filter(|(_, _, tags)| !tags.iter().any(|t| t == OWN_TAG || t == WEIGHT_TAG))
+        .filter(|(_, _, tags)| !tags.iter().any(|t| t == OWN_TAG || t == WEIGHT_TAG || t == FAV_TAG))
         .map(|(id, title, tags)| entry_from_row(id, title, &tags))
         .filter(|e| e.day.as_str() >= from && e.day.as_str() <= to).collect()
 }
@@ -679,8 +679,73 @@ async fn entry(pool: &SqlitePool, id: i32) -> Result<Entry, String> {
         .bind(id).bind(NAMESPACE).fetch_optional(pool).await.map_err(|e| e.to_string())?;
     let (title, tags) = row.ok_or("no such entry")?;
     let tags = crate::kits::parse_tags(tags.as_deref().unwrap_or("[]"));
-    if !tags.iter().any(|t| t == TAG) || tags.iter().any(|t| t == OWN_TAG || t == WEIGHT_TAG) { return Err("not a food log entry".into()); }
+    if !tags.iter().any(|t| t == TAG) || tags.iter().any(|t| t == OWN_TAG || t == WEIGHT_TAG || t == FAV_TAG) { return Err("not a food log entry".into()); }
     Ok(entry_from_row(id, title, &tags))
+}
+
+// ── favorites ────────────────────────────────────────────────────────────────
+// A food kept to log again with one tap (Matt, 2026-12-06: he looked a restaurant dish up,
+// took it out of the log because he had not ordered it, and wanted it kept: "I don't want
+// to necessarily delete it. Should we have some kind of favorites list"). One memory row
+// per food in the diet namespace, tagged `fav`: a copy of the entry as it stood, numbers
+// and all, with no day and no meal. Logging it again copies it into the day, so it counts
+// exactly what the person saw, whatever the table or a lookup would say now. It is not in
+// the log, so taking the entry out of the log leaves it; it syncs and goes with "Forget
+// everything" like the rest.
+const FAV_TAG: &str = "fav";
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Favorite { pub id: i32, pub food: String, pub amount: String, pub numbers: Numbers }
+
+async fn favorite_rows(pool: &SqlitePool, user_id: &str) -> Vec<Entry> {
+    let rows: Vec<(i32, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, tags FROM memories WHERE user_id = ? AND namespace = ? AND tags LIKE ? ORDER BY id")
+        .bind(user_id).bind(NAMESPACE).bind(format!("%\"{}\"%", FAV_TAG)).fetch_all(pool).await.unwrap_or_default();
+    rows.into_iter().map(|(id, title, tags)| entry_from_row(id, title, &crate::kits::parse_tags(tags.as_deref().unwrap_or("[]")))).collect()
+}
+
+/// The favorites, by name. ("My foods" in the window is the older list of corrections, `own`.)
+pub async fn favorites(pool: &SqlitePool, user_id: &str) -> Vec<Favorite> {
+    let mut all: Vec<Favorite> = favorite_rows(pool, user_id).await.into_iter()
+        .map(|e| Favorite { id: e.id, food: e.food, amount: e.amount, numbers: e.numbers }).collect();
+    all.sort_by(|a, b| a.food.to_lowercase().cmp(&b.food.to_lowercase()));
+    all
+}
+
+/// Keep a log entry as a favorite, in place of the same food and amount kept before.
+pub async fn keep_favorite(pool: &SqlitePool, user_id: &str, entry_id: i32) -> Result<Favorite, String> {
+    let e = entry(pool, entry_id).await?;
+    let same: Vec<i32> = favorite_rows(pool, user_id).await.into_iter()
+        .filter(|f| food_key(&f.food) == food_key(&e.food) && f.amount.trim().eq_ignore_ascii_case(e.amount.trim())).map(|f| f.id).collect();
+    if !same.is_empty() { crate::kits::delete_rows(pool, &same).await?; }
+    let what = if e.amount.trim().is_empty() { e.food.clone() } else { format!("{} {}", e.amount.trim(), e.food) };
+    let text = format!("Food log, a favorite: {}: {} kcal, {} g carbs, {} g protein, {} g fat.", what,
+        round1(e.numbers.kcal), round1(e.numbers.carbs), round1(e.numbers.protein), round1(e.numbers.fat));
+    let id = crate::memory::insert_memory(pool, Some(&e.food), &text, Some("kit"), None, None, None, None,
+        Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
+    let mut tags: Vec<String> = entry_tags(&e).into_iter().filter(|t| !t.starts_with("day:") && !t.starts_with("meal:") && !t.starts_with("pick:")).collect();
+    tags.push(FAV_TAG.to_string());
+    crate::kits::write_tags(pool, id, &tags).await?;
+    Ok(Favorite { id, food: e.food, amount: e.amount, numbers: e.numbers })
+}
+
+pub async fn forget_favorite(pool: &SqlitePool, user_id: &str, id: i32) -> Result<(), String> {
+    if !favorite_rows(pool, user_id).await.iter().any(|f| f.id == id) { return Err("not a favorite".into()); }
+    crate::kits::delete_rows(pool, &[id]).await.map(|_| ())
+}
+
+/// Log a favorite on a day, under a meal ("" is the meal of the hour): a copy of what was kept.
+pub async fn log_favorite(pool: &SqlitePool, user_id: &str, id: i32, meal: &str, day: &str) -> Result<Entry, String> {
+    let mut e = favorite_rows(pool, user_id).await.into_iter().find(|f| f.id == id).ok_or("not a favorite")?;
+    use chrono::Timelike;
+    e.meal = resolve_meal(meal, chrono::Local::now().hour()).to_string();
+    e.day = resolve_day(day, today()).format("%Y-%m-%d").to_string();
+    e.choices = 0;
+    let new = crate::memory::insert_memory(pool, Some(&e.food), &entry_text(&e), Some("kit"), None, None, None, None,
+        Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
+    crate::kits::write_tags(pool, new, &entry_tags(&e)).await?;
+    e.id = new;
+    Ok(e)
 }
 
 // ── the person's own foods ───────────────────────────────────────────────────
@@ -1564,6 +1629,37 @@ mod tests {
         for no in ["she had a great time", "my son had a fever", "I had three hot dogs", "my wife and I had pizza", "the president has resigned", "they got married"] {
             assert!(!someone_elses_food(no), "{}", no);
         }
+    }
+
+    #[tokio::test]
+    async fn a_favorite_outlives_its_entry_and_logs_again_as_it_was() {
+        let pool = pool().await;
+        let day = today().format("%Y-%m-%d").to_string();
+        let e = log(&pool, "u", "eggs", "2", "snack", "today", None).await.unwrap().remove(0);
+        // His numbers, so the copy can be told from what the table would say.
+        let e = update(&pool, e.id, Change { kcal: Some(111.0), carbs: Some(4.0), ..Default::default() }).await.unwrap();
+        let kept = keep_favorite(&pool, "u", e.id).await.unwrap();
+        assert_eq!((kept.food.as_str(), kept.amount.as_str(), kept.numbers.kcal), ("eggs", "2", 111.0));
+        // Kept twice is kept once; it is not an entry of the log, and it is not an "own" correction row.
+        keep_favorite(&pool, "u", e.id).await.unwrap();
+        let mine = favorites(&pool, "u").await;
+        assert_eq!(mine.len(), 1);
+        assert_eq!(entries(&pool, "u", &day, &day).await.len(), 1);
+        assert!(delete(&pool, mine[0].id).await.is_err() && update(&pool, mine[0].id, Change::default()).await.is_err());
+        // The entry goes, the kept food stays, and logging it again is a copy under the meal asked for.
+        delete(&pool, e.id).await.unwrap();
+        assert!(entries(&pool, "u", &day, &day).await.is_empty());
+        let again = log_favorite(&pool, "u", mine[0].id, "breakfast", "").await.unwrap();
+        assert_eq!((again.meal.as_str(), again.day.as_str(), again.numbers.kcal, again.numbers.carbs, again.source.as_str()), ("breakfast", day.as_str(), 111.0, 4.0, "stated"));
+        assert_eq!(entries(&pool, "u", &day, &day).await.len(), 1);
+        // An entry moves to another meal; nobody else's food can be logged or forgotten.
+        let moved = update(&pool, again.id, Change { meal: Some("dinner".into()), ..Default::default() }).await.unwrap();
+        assert_eq!((moved.meal.as_str(), moved.numbers.kcal), ("dinner", 111.0));
+        assert!(log_favorite(&pool, "someone else", mine[0].id, "", "").await.is_err());
+        assert!(forget_favorite(&pool, "someone else", mine[0].id).await.is_err());
+        forget_favorite(&pool, "u", mine[0].id).await.unwrap();
+        assert!(favorites(&pool, "u").await.is_empty());
+        assert_eq!(entries(&pool, "u", &day, &day).await.len(), 1);
     }
 
     #[tokio::test]

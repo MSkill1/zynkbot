@@ -434,6 +434,41 @@ pub async fn diet_delete(memory_id: i32) -> Result<(), String> {
     r
 }
 
+/// Favorites: foods kept to log again with one tap (crate::diet, "favorites").
+#[tauri::command]
+pub async fn diet_favorites(user_id: String) -> Result<Vec<crate::diet::Favorite>, String> {
+    let pool = pool().await?;
+    let all = crate::diet::favorites(&pool, &user_id).await;
+    pool.close().await;
+    Ok(all)
+}
+
+#[tauri::command]
+pub async fn diet_favorite_keep(user_id: String, memory_id: i32) -> Result<crate::diet::Favorite, String> {
+    let pool = pool().await?;
+    let r = crate::diet::keep_favorite(&pool, &user_id, memory_id).await;
+    pool.close().await;
+    r
+}
+
+#[tauri::command]
+pub async fn diet_favorite_forget(user_id: String, memory_id: i32) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::diet::forget_favorite(&pool, &user_id, memory_id).await;
+    pool.close().await;
+    r
+}
+
+#[tauri::command]
+pub async fn diet_favorite_log(app: tauri::AppHandle, user_id: String, memory_id: i32, meal: Option<String>, day: Option<String>) -> Result<crate::diet::Entry, String> {
+    use tauri::Emitter;
+    let pool = pool().await?;
+    let r = crate::diet::log_favorite(&pool, &user_id, memory_id, meal.as_deref().unwrap_or(""), day.as_deref().unwrap_or("")).await;
+    pool.close().await;
+    if r.is_ok() { let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] })); }
+    r
+}
+
 /// Other foods in the table an entry could be: (id, USDA's name).
 #[tauri::command]
 pub fn diet_alternatives(food: String) -> Vec<(u32, String)> { crate::diet::alternatives(&food, 6) }
