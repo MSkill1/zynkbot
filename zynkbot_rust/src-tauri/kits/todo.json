@@ -14,7 +14,7 @@
   ],
   "how": [
     "A list of tasks that lives in Zynkbot's memory. Say or type what you have to do and it goes on the list; say it is done and it is ticked off.",
-    "Things to buy belong on the Grocery list, not here. A task has no date or alarm yet: for a time, set a timer or an alarm.",
+    "Things to buy belong on the Grocery list, not here. A task with a time reminds you: \"remind me to walk at 1 pm\" rings at one, like an alarm, on every device you have paired.",
     "The list is on every device you have paired and nowhere else. No account, no server, nothing leaves your devices."
   ],
   "namespace": "todo",

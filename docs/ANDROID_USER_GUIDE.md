@@ -75,6 +75,8 @@ Conversation modes. The Mode control beside the conversation title (Normal, Tool
 
 ## 4. What it does without asking a model
 
+The full list of what you can say, kit by kit, is in the app: System Controls, Voice, **View Voice Commands**.
+
 Some requests are handled on the phone and never sent to a model. Numbers can be spoken as words ("ten minutes") or digits.
 
 Timers, alarms and the stopwatch are Zynkbot's own (since 2026-10-25). Nothing is handed to the phone's clock app: Zynkbot sets an exact alarm with Android, so a timer rings with the screen off, with the app closed, and after the phone has been asleep for an hour. When it goes off it says what it is ("Your ten-minute timer is done", "It's 7 30 AM. Your alarm.") and rings for 30 seconds unless you stop it. Each timer and alarm shows as a small chip above the message box with a Cancel button, and as a notification in the shade with a Cancel button. You can have several at once.
