@@ -598,19 +598,40 @@ pub fn todo_relevant(message: &str, items: &[KitItem]) -> bool {
     items.iter().filter(|i| i.state == "needed").any(|i| task_words(&i.name).iter().any(|w| said.contains(w)))
 }
 
-/// "What's on my to-do list?", "what do I have to do today": a question about the list,
-/// naming no change. The reply's to-do lines are dropped (kits::drop_todo_lines_on_a_question).
+/// "What's on my to-do list?", "what do I have to do today": a question that asks for the
+/// list and names no change. The app answers it by reading the list, with no model call
+/// (chat.rs): asked of the phone's model in the test copy on 2026-12-06, the reply read back
+/// "renew my passport", a task from the kit's own example that was not on the list. Narrow on
+/// purpose, since the model is not asked: the list must be named, or the message must be one
+/// of the plain forms of "what do I have to do". "What do I have to do to renew my passport?"
+/// is a question for the model.
 pub fn asks_about_todo(message: &str) -> bool {
+    let m: String = message.trim().to_lowercase().replace(['\u{2019}', '\u{2018}'], "'").trim_end_matches(|c: char| c == '?' || c == '.' || c == '!' || c == ' ').to_string();
+    let names_list = ["to-do list", "todo list", "to do list", "task list", "my tasks", "my to-dos", "my todos", "list of things to do", "list of tasks"].iter().any(|p| m.contains(p));
+    let asking = ["what", "which", "read", "show", "tell me", "list ", "do i have", "is there anything", "anything", "how many"].iter().any(|p| m.starts_with(p));
+    let changing = ["add ", "put ", "remind", "remove", "take ", "cross", "tick", "check off", "delete", "mark ", "done with", "finished", "forget"].iter().any(|p| m.contains(p));
+    let plain = {
+        let rest = ["what do i have to do", "what do i need to do", "what have i got to do", "what is left to do", "what's left to do"].iter().find_map(|p| m.strip_prefix(p));
+        matches!(rest.map(str::trim), Some("" | "today" | "now" | "tomorrow" | "this week" | "next"))
+    };
+    (names_list && asking && !changing) || plain
+}
+
+/// A wider test than asks_about_todo, for the questions the model does answer ("what's on my
+/// list", "do I have any tasks left"): it opens like a question, touches the list, and names
+/// no change. Wide is safe here, since all it does is keep a question from changing the list.
+fn question_touching_todo(message: &str) -> bool {
     let m = message.trim().to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
     let about = ["to-do", "todo", "to do", "task", "my list"].iter().any(|p| m.contains(p));
-    let asking = m.ends_with('?') || ["what", "which", "do i", "is there", "are there", "anything", "how many", "read", "show", "tell me", "list my"].iter().any(|p| m.starts_with(p));
+    let asking = ["what", "which", "do i", "is there", "are there", "anything", "how many", "read", "show", "tell me", "list my"].iter().any(|p| m.starts_with(p));
     let changing = ["add ", "put ", "remind", "remove", "take ", "cross", "tick", "check off", "delete", "mark ", "done with", "finished", "forget"].iter().any(|p| m.contains(p));
     about && asking && !changing
 }
 
 /// Take the to-do lines out of a reply to a question about the list. Returns whether any went.
+/// The second guard: asks_about_todo answers the plain forms before the model is asked.
 pub fn drop_todo_lines_on_a_question(message: &str, actions: &mut Vec<KitAction>) -> bool {
-    if !asks_about_todo(message) { return false; }
+    if !asks_about_todo(message) && !question_touching_todo(message) { return false; }
     let before = actions.len();
     actions.retain(|a| a.kit != "todo");
     actions.len() != before
@@ -1067,8 +1088,14 @@ mod tests {
         let mut wrote = vec![act("add", "renew my passport"), act("done", "call the dentist"), KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec!["milk".into()] }];
         assert!(drop_todo_lines_on_a_question("what's on my to-do list", &mut wrote));
         assert_eq!(wrote.iter().map(|a| a.kit.as_str()).collect::<Vec<_>>(), vec!["grocery"]);
-        assert!(asks_about_todo("What do I have to do today?") && asks_about_todo("anything on my to-do list") && asks_about_todo("read me my tasks"));
+        let mut wrote = vec![act("done", "call the dentist")];
+        assert!(drop_todo_lines_on_a_question("what's on my list", &mut wrote) && wrote.is_empty());
+        let mut wrote = vec![act("done", "call the dentist")];
+        assert!(!drop_todo_lines_on_a_question("I called the dentist", &mut wrote) && wrote.len() == 1);
+        assert!(asks_about_todo("What do I have to do today?") && asks_about_todo("anything on my to-do list") && asks_about_todo("read me my tasks") && asks_about_todo("whats on my todo list"));
         assert!(!asks_about_todo("add milk to my to-do list") && !asks_about_todo("can you remind me to call the dentist?") && !asks_about_todo("I finished the task") && !asks_about_todo("what time is it"));
+        // The model is not asked for these, so the test is narrow: a question that only holds the words goes to the model.
+        assert!(!asks_about_todo("What do I have to do to renew my passport?") && !asks_about_todo("how do I use the to-do list?") && !asks_about_todo("what's on my list") && !asks_about_todo("what should I do about the plumber"));
         assert_eq!(todo_reading(&list_items(&pool, "u", "todo").await), "3 things on your to-do list: Call the plumber; Renew my passport; Call the dentist.");
         assert_eq!(todo_reading(&[]), "Your to-do list is empty.");
         // Done by other words, when one task fits; "call" fits two, so nothing is ticked.

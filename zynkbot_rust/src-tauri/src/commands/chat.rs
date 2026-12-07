@@ -394,6 +394,41 @@ pub async fn generate_reply(
         }
     }
 
+    // "What's on my to-do list?" (kits.rs, 2026-12-06): the app reads the list itself. No model
+    // call: the phone's model, asked, read back a task from the kit's own example that was
+    // not on the list.
+    if image_data.is_none() && !skip_containment.unwrap_or(false) && crate::kits::asks_about_todo(&query) {
+        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            if crate::kits::is_enabled(&pool, "todo").await {
+                let text = crate::kits::todo_reading(&crate::kits::list_items(&pool, &user_id, "todo").await);
+                println!("[Kits] todo: a question about the list, answered by the app");
+                sink.token(&text);
+                if containment_mode.to_lowercase() != "hipaa" {
+                    if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "todo", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                        eprintln!("[ConvHistory] ⚠️ Failed to log the to-do exchange: {}", e);
+                    }
+                }
+                pool.close().await;
+                return Ok(ReplyResponse {
+                    reply_text: text,
+                    picture_note: None,
+                    recalled_memories: None,
+                    model_backend: Some("todo".to_string()),
+                    containment_mode: Some(containment_mode),
+                    schema: None,
+                    blocked: None,
+                    web_search_needed: None,
+                    web_search_query: None,
+                    original_query: None,
+                    pre_search_reply: None,
+                    kb_note: None,
+                    web_search_results: None,
+                });
+            }
+            pool.close().await;
+        }
+    }
+
     // Weather (2026-10-25, Matt): a weather question is answered from Open-Meteo here,
     // before containment and before any model call. If the lookup fails (offline,
     // unknown place) the question goes on to the model as usual.
@@ -1666,8 +1701,9 @@ pub async fn generate_reply(
             }
         }
     }
-    // "What's on my to-do list?" changes nothing, whatever lines the model wrote; when it
-    // wrote nothing else, the app reads the list (kits::drop_todo_lines_on_a_question, 2026-12-06).
+    // A question touching the to-do list changes nothing, whatever lines the model wrote; when
+    // it wrote nothing else, the app reads the list (kits::drop_todo_lines_on_a_question,
+    // 2026-12-06). The plain forms never reach here: the app answered them before the model.
     if crate::kits::drop_todo_lines_on_a_question(&query, &mut kit_actions) {
         println!("[Kits] todo: a question about the list; the reply's change lines were dropped");
         if final_reply_text.trim().is_empty() {

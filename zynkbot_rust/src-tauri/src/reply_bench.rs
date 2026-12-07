@@ -131,8 +131,10 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             let mut found = crate::kits::take_actions(&mut text);
             // The app adds what the message says the household is out of when the reply has no line for it (chat.rs).
             if c.kit.as_deref().map_or(false, |k| k.contains("grocery")) && !crate::kits::add_missed_out_of(&c.message, &mut found).is_empty() && found.len() == 1 { text = crate::kits::describe(&found); }
-            // A question about the to-do list changes nothing, and the app reads the list when the reply was only lines (chat.rs).
-            if c.kit.as_deref().map_or(false, |k| k.contains("todo")) && crate::kits::drop_todo_lines_on_a_question(&c.message, &mut found) && text.trim().is_empty() {
+            // As chat.rs does: a question touching the to-do list changes nothing, and the plain
+            // forms ("what's on my to-do list") are answered by the app from the list, the model not asked.
+            if c.kit.as_deref().map_or(false, |k| k.contains("todo")) { crate::kits::drop_todo_lines_on_a_question(&c.message, &mut found); }
+            if c.kit.as_deref().map_or(false, |k| k.contains("todo")) && crate::kits::asks_about_todo(&c.message) {
                 let items: Vec<crate::kits::KitItem> = c.list.iter().enumerate().map(|(i, n)| crate::kits::KitItem { id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None,
                     state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, created_at: String::new(), updated_at: None }).collect();
                 text = crate::kits::todo_reading(&items);
