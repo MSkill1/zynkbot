@@ -4,14 +4,15 @@ import { listen } from '@tauri-apps/api/event';
 import VoiceButton from './VoiceButton';
 import ChatMessage from './ChatMessage';
 import ControlsPage from './ControlsPage';
+import Icon from './Icon';
 
 // Quick question (Matt, 2026-11-12). A one-off question asked in its own window and
 // answered without the open conversation's history, so the thread being worked on is
 // not interrupted and nothing typed in its box is lost. Memories are recalled as for any
-// message. Every exchange is filed in one standing "Quick questions" thread in History
+// message, and none are made (2026-12-08). Every exchange is filed in one standing "Quick questions" thread in History
 // (the resume logic skips that thread, see get_latest_thread). The question can be
 // dictated and the answer copied. Earlier questions are read inside this window
-// ("Earlier"), and the thread is kept out of History (Matt, 2026-11-12: History is full
+// ("Quick History", at the top since 2026-12-08), and the thread is kept out of History (Matt, 2026-11-12: History is full
 // enough). The window is the shared page shell: full screen on a phone, a card on the desktop.
 //
 // Fix the text (Matt, 2026-12-04): a switch at the top, Ask or Fix the text. Fix sends the
@@ -87,6 +88,10 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
         conversationHistory: [],
         kbEnabled: false,
         mode: fix ? 'editing' : undefined,
+        // A quick question is usually about something that has nothing to do with the person,
+        // and is kept out of everything else: no memories are made from it (Matt, 2026-12-08;
+        // until then an Ask here was learned from like any message).
+        skipMemoryStorage: true,
       });
       const metadata = { model_backend: response?.model_backend, containment_mode: response?.containment_mode, blocked: response?.blocked };
       if (response?.web_search_needed && response?.web_search_query) {
@@ -220,7 +225,8 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
     >
       {/* The shared page shell (ui-redo, 2026-11-18). ✕ and a tap outside wait for an answer in progress. */}
       <div style={columnStyle}>
-        <div role="radiogroup" aria-label="What this window does" style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+        <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+        <div role="radiogroup" aria-label="What this window does" style={{ display: 'flex', gap: '6px', flex: 1 }}>
           {[[false, 'Ask'], [true, 'Fix the text']].map(([on, label]) => (
             <button key={label} role="radio" aria-checked={fix === on} onClick={() => chooseFix(on)} disabled={isLoading}
               style={{
@@ -233,10 +239,21 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
             </button>
           ))}
         </div>
+        {/* Up here with the other controls (Matt, 2026-12-08): at the foot of the window it was
+            under the keyboard or off the screen on a phone, and "Earlier" said little. */}
+        <button onClick={toggleEarlier} disabled={isLoading || loadingEarlier} aria-expanded={!!earlier} title="The questions asked in this window before, newest first"
+          style={{
+            padding: '8px 10px', background: earlier ? 'rgba(139, 233, 253, 0.14)' : 'transparent', color: earlier ? '#8be9fd' : '#c8d0e0',
+            border: '1px solid ' + (earlier ? '#8be9fd' : '#44475a'), borderRadius: '8px', fontWeight: 'bold', fontSize: '0.9rem', minHeight: '38px',
+            cursor: (isLoading || loadingEarlier) ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap',
+          }}>
+          <Icon name="history" /> {loadingEarlier ? 'Loading…' : 'Quick History'}
+        </button>
+        </div>
         <div style={{ color: '#9aa5c4', fontSize: '0.82rem', lineHeight: 1.5, marginBottom: '10px' }}>
           {fix
             ? 'Grammar, spelling and clarity are fixed; your wording and tone stay. Only the text comes back, ready to copy. Nothing here is remembered about you.'
-            : 'Answered on its own, without the conversation you have open. Earlier questions stay in this window.'}
+            : 'Answered on its own, without the conversation you have open. Nothing here is remembered about you; your quick questions are kept under Quick History.'}
         </div>
 
         <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch', marginBottom: '10px' }}>
@@ -299,7 +316,7 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
           {earlier && (
             <div style={{ marginTop: exchange ? '10px' : 0 }}>
               <div style={{ color: '#9aa5c4', fontSize: '0.8rem', borderTop: '1px solid #44475a', padding: '8px 4px 4px' }}>
-                Earlier questions{earlier.length === 0 ? ': none yet' : ''}
+                Quick History{earlier.length === 0 ? ': nothing yet' : ', newest first (the last 30)'}
               </div>
               {earlier
                 .filter(p => !(exchange && p.q.content === exchange.question && (p.a?.content || '') === exchange.answer))
@@ -313,14 +330,7 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
           )}
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', paddingTop: '10px' }}>
-          <button onClick={toggleEarlier} disabled={isLoading || loadingEarlier} title="Questions asked here before"
-            style={{
-              padding: '10px 16px', background: 'none', color: '#8be9fd', border: '1px solid #44475a', borderRadius: '8px',
-              cursor: (isLoading || loadingEarlier) ? 'not-allowed' : 'pointer', fontWeight: 'bold', minHeight: '42px',
-            }}>
-            {loadingEarlier ? 'Loading…' : earlier ? 'Hide earlier' : 'Earlier'}
-          </button>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '10px' }}>
           <button onClick={onClose} disabled={isLoading}
             style={{
               padding: '10px 22px', background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '8px',

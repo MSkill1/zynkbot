@@ -888,6 +888,7 @@ impl LocalModelSession {
         // Grammar-constrained path: grammar filter forces every token to continue valid JSON,
         // then low temperature keeps output deterministic. Used for Call 2 (relationship JSON).
         // Normal path: temperature + top-k + top-p + dist gives natural varied responses.
+        let free_text = effective_schema.is_none();
         let mut sampler = if let Some(schema) = effective_schema {
             let grammar_str = json_schema_to_grammar(schema)
                 .map_err(|e| LLMError::RequestFailed(format!("JSON schema → grammar failed: {}", e)))?;
@@ -921,7 +922,19 @@ impl LocalModelSession {
 
         for _iteration in 0..max_output_tokens {
             if background && foreground_waiting() { return Err(interrupted()); }
-            let new_token_id = sampler.sample(&ctx, -1);
+            let mut new_token_id = sampler.sample(&ctx, -1);
+            // A reply of nothing helps nobody. The 4B fine-tune sometimes draws the end-of-reply
+            // token first (KI-136, KI-141: "Name it" got 0 tokens, the same every time, since
+            // the seed is fixed); then the likeliest token that does not end the reply is taken
+            // and the reply goes on from there. Plain replies only: a grammar cannot end empty.
+            if token_count == 0 && free_text && self.model.vocab().is_eog(new_token_id) {
+                let best = ctx.candidates().filter(|c| !self.model.vocab().is_eog(c.id()))
+                    .max_by(|a, b| a.logit().partial_cmp(&b.logit()).unwrap_or(std::cmp::Ordering::Equal));
+                if let Some(best) = best {
+                    println!("[Rust Local Models] The reply would have been empty; begun with the likeliest word instead");
+                    new_token_id = best.id();
+                }
+            }
             sampler.accept(new_token_id);
 
             if self.model.vocab().is_eog(new_token_id) {

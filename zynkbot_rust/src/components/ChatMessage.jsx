@@ -4,6 +4,32 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { invoke } from '@tauri-apps/api/core';
 import "../styles/ChatMessage.css";
 
+// A button under a message is its symbol alone (Matt, 2026-12-08: "go ahead and change the
+// icons, dropping the text"; with the words, five buttons wrapped on a phone). The word is
+// still there for whoever wants it: the tooltip on a desktop, a small label above the button
+// when it is held on a phone (the hold does not press it), and the name a screen reader says.
+export function ActionButton({ icon, word, label, onClick }) {
+  const [hint, setHint] = useState(false);
+  const hold = React.useRef(null);
+  const hide = React.useRef(null);
+  const held = React.useRef(false);
+  useEffect(() => () => { clearTimeout(hold.current); clearTimeout(hide.current); }, []);
+  const start = () => {
+    held.current = false; clearTimeout(hold.current);
+    hold.current = setTimeout(() => { held.current = true; setHint(true); clearTimeout(hide.current); hide.current = setTimeout(() => setHint(false), 1800); }, 450);
+  };
+  const end = () => clearTimeout(hold.current);
+  return (
+    <button className="message-action-btn" title={label || word} aria-label={label || word}
+      onTouchStart={start} onTouchEnd={end} onTouchMove={end} onTouchCancel={end}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => { if (held.current) { held.current = false; return; } onClick?.(e); }}>
+      <Icon name={icon} size={18} />
+      {hint && <span className="message-action-hint" role="tooltip">{word}</span>}
+    </button>
+  );
+}
+
 export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, actionsShown = true }) {
   const [editDraft, setEditDraft] = useState(message.content || "");
   // The buttons under a message (Copy, Edit, Regenerate, Report, Read aloud) show on the latest
@@ -153,19 +179,8 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
               <div className="message-content">{content}</div>
               {actionsVisible && (
               <div className="message-action-row">
-                <button className="message-action-btn" onClick={handleCopy} title="Copy message">
-                  {copied ? <><Icon name="check" /> Copied</> : <><Icon name="copy" /> Copy</>}
-                </button>
-                {onEdit && (
-                  <button
-                    className="message-action-btn"
-                    onClick={onEdit}
-                    title="Edit and resend"
-                    aria-label="Edit last message"
-                  >
-                    <Icon name="edit" /> Edit
-                  </button>
-                )}
+                <ActionButton icon={copied ? 'check' : 'copy'} word={copied ? 'Copied' : 'Copy'} label={copied ? 'Copied' : 'Copy message'} onClick={handleCopy} />
+                {onEdit && <ActionButton icon="edit" word="Edit" label="Edit last message" onClick={onEdit} />}
               </div>
               )}
             </>
@@ -367,40 +382,15 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
         )}
         {actionsVisible && (
         <div className="message-action-row">
-          <button className="message-action-btn" onClick={handleCopy} title="Copy message">
-            {copied ? <><Icon name="check" /> Copied</> : <><Icon name="copy" /> Copy</>}
-          </button>
-          <button className="message-action-btn" onClick={handleSaveDoc} title="Save this reply as a document in the Zynkbot folder" aria-label="Save this reply as a document">
-            <Icon name="save" /> Save
-          </button>
-          {onRegenerate && (
-            <button
-              className="message-action-btn"
-              onClick={onRegenerate}
-              title="Regenerate response"
-              aria-label="Regenerate last response"
-            >
-              <Icon name="again" /> Regenerate
-            </button>
-          )}
-          {onReport && (
-            <button
-              className="message-action-btn"
-              onClick={() => onReport(content)}
-              title="Report a problem with this reply"
-              aria-label="Report a problem with this reply"
-            >
-              <Icon name="report" /> Report
-            </button>
-          )}
-          {onSpeak && (
-            <button
-              className={isSpeaking ? 'message-action-btn message-stop-btn' : 'message-action-btn'}
-              onClick={onSpeak}
-              title={isSpeaking ? 'Stop reading' : 'Read this reply aloud'}
-              aria-label={isSpeaking ? 'Stop reading' : 'Read this reply aloud'}
-            >
-              {isSpeaking ? <><Icon name="stop" /> Stop</> : <><Icon name="speak" /> Read aloud</>}
+          <ActionButton icon={copied ? 'check' : 'copy'} word={copied ? 'Copied' : 'Copy'} label={copied ? 'Copied' : 'Copy message'} onClick={handleCopy} />
+          <ActionButton icon="save" word="Save as a document" label="Save this reply as a document" onClick={handleSaveDoc} />
+          {onRegenerate && <ActionButton icon="again" word="Regenerate" label="Regenerate last response" onClick={onRegenerate} />}
+          {onReport && <ActionButton icon="report" word="Report a problem" label="Report a problem with this reply" onClick={() => onReport(content)} />}
+          {/* Reading aloud: the symbol starts it; while it reads, the red Stop keeps its word. */}
+          {onSpeak && !isSpeaking && <ActionButton icon="speak" word="Read aloud" label="Read this reply aloud" onClick={onSpeak} />}
+          {onSpeak && isSpeaking && (
+            <button className="message-action-btn message-stop-btn" onClick={onSpeak} title="Stop reading" aria-label="Stop reading">
+              <Icon name="stop" /> Stop
             </button>
           )}
           {/* While this reply is arriving, its Stop is here (2026-11-10). */}

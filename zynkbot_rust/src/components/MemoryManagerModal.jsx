@@ -171,7 +171,9 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       const res = await invoke('backup_memories_to_r2', { userId });
       setBackupStatus('ok'); setBackupMsg(res.message);
     } catch (err) { setBackupStatus('error'); setBackupMsg(String(err)); }
-    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 4000);
+    // The line with the counts stays long enough to be read (it was gone in four seconds;
+    // tester Mike, beta 2, did not see the links in it: KI-139).
+    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 20000);
   };
 
   const handleBackup = async () => {
@@ -207,7 +209,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       const res = await doRestoreData();
       setBackupStatus('ok'); setBackupMsg(res.message);
     } catch (err) { setBackupStatus('error'); setBackupMsg(String(err)); }
-    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 5000);
+    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 20000);
   };
 
   const handleCopyKey = async () => {

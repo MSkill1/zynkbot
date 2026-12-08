@@ -9,6 +9,10 @@ const mockInvoke = jest.fn();
 const bridge = async (cmd) => {
   if (cmd === 'send_message_with_memory') return { reply_text: 'Fixed.' };
   if (cmd === 'set_session_title') return null;
+  if (cmd === 'get_conversation_messages') return [
+    { id: 1, role: 'user', content: 'how tall is Everest', created_at: '2026-12-01T10:00:00Z' },
+    { id: 2, role: 'assistant', content: 'About 8,849 metres.', created_at: '2026-12-01T10:00:05Z' },
+  ];
   throw new Error('unexpected ' + cmd);
 };
 beforeEach(() => { mockInvoke.mockImplementation(bridge); localStorage.clear(); });
@@ -50,4 +54,23 @@ test('the choice is kept for the next open', () => {
   open();
   expect(screen.getByRole('radio', { name: 'Fix the text' })).toHaveAttribute('aria-checked', 'true');
   expect(screen.getByRole('button', { name: 'Fix' })).toBeInTheDocument();
+});
+
+test('a quick question makes no memories, and Quick History sits with the controls at the top', async () => {
+  open();
+  fireEvent.change(screen.getByPlaceholderText('Type or dictate a question…'), { target: { value: 'how far is the moon' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0].skipMemoryStorage).toBe(true);
+
+  const history = screen.getByRole('button', { name: /Quick History/ });
+  // Before the question box in the page, not at its foot.
+  expect(history.compareDocumentPosition(screen.getByPlaceholderText('Type or dictate a question…')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByText('Earlier')).not.toBeInTheDocument();
+  fireEvent.click(history);
+  expect(await screen.findByText('how tall is Everest')).toBeInTheDocument();
+  expect(screen.getByText('About 8,849 metres.')).toBeInTheDocument();
+  expect(history).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(history);
+  await waitFor(() => expect(screen.queryByText('how tall is Everest')).not.toBeInTheDocument());
 });

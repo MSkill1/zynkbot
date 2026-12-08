@@ -23,6 +23,8 @@ pub fn due(user_turns: usize) -> bool {
 const TURNS: usize = 12;
 /// How much of one turn the model is given.
 const TURN_CHARS: usize = 500;
+/// Of a long thread, how many of the turns given come from its start.
+const OPENING: usize = 4;
 const MAX_CHARS: usize = 80;
 
 /// The first way of asking, and Matt's own (2026-12-08: "it sends a prompt with the thread, or
@@ -73,23 +75,75 @@ pub fn prompt_again(turns: &[(String, String)]) -> String {
 /// The wordings in the order they are tried. The 4B on-device model answers some threads
 /// with nothing at all under one wording and with a good title under another (KI-136,
 /// measured with `title_trial`), so the first usable title of the three is taken.
-pub fn prompts(turns: &[(String, String)]) -> Vec<String> { vec![prompt(turns), prompt_fenced(turns), prompt_again(turns)] }
+/// How many times the model is asked at most.
+pub const STEPS: usize = 3;
+
+/// What to ask at each step: the plain request, the fenced wording, the list of what the
+/// person said. (A fourth idea, handing the model its own long sentence to shorten, was tried
+/// on Matt's thread of KI-141 and gave the same sentence back.)
+pub fn next_prompt(turns: &[(String, String)], step: usize) -> Option<String> {
+    match step { 0 => Some(prompt(turns)), 1 => Some(prompt_fenced(turns)), 2 => Some(prompt_again(turns)), _ => None }
+}
 
 /// The model's answer as a title, or None when it is not one: the first line, quotes and
 /// a trailing full stop taken off, "Title:" taken off, two to ten words, at most 80 characters.
 pub fn clean(raw: &str) -> Option<String> {
-    let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let line = line.trim_start_matches("Title:").trim_start_matches("title:").trim();
-    let line = line.trim_start_matches("The title is:").trim_start_matches("the title is:").trim();
-    let line = line.trim_matches(|c: char| c == '"' || c == '\'' || c == '“' || c == '”' || c == '*' || c == '#').trim();
+    let line = line_of(raw)?;
+    if fits(&line) { return Some(line); }
+    // A word or two over (KI-141: the same thread gave ten words on the desktop and no name on
+    // the phone): "Subject: the longer telling of it" keeps its subject. A plain long sentence
+    // is not a title here; see `cut`.
+    let head = [": ", " - ", " – ", " — "].iter().filter_map(|sep| line.find(sep)).min().map(|at| line[..at].trim());
+    match head { Some(h) if fits(h) => Some(h.to_string()), _ => None }
+}
+
+fn fits(t: &str) -> bool { let w = t.split_whitespace().count(); (2..=10).contains(&w) && t.chars().count() <= MAX_CHARS }
+
+/// The line of the model's answer that would be the title, labels and quotes taken off. Asked
+/// to "summarize and give a title", the model may write a summary line and then "Title: ..."
+/// under it: a line that is labelled as the title wins over the first line.
+fn line_of(raw: &str) -> Option<String> {
+    let bare = |l: &str| l.trim().trim_matches(|c: char| c == '*' || c == '#' || c == '-').trim().to_string();
+    let lines: Vec<String> = raw.lines().map(bare).filter(|l| !l.is_empty()).collect();
+    let labelled = lines.iter().find(|l| { let low = l.to_lowercase(); low.starts_with("title:") || low.starts_with("the title is:") });
+    let line = labelled.or_else(|| lines.iter().find(|l| !l.to_lowercase().starts_with("summary:")))?;
+    let low = line.to_lowercase();
+    let line = if low.starts_with("title:") { &line[6..] } else if low.starts_with("the title is:") { &line[13..] } else { &line[..] };
+    let line = line.trim().trim_matches(|c: char| c == '"' || c == '\'' || c == '“' || c == '”' || c == '*' || c == '#').trim();
     let line = line.trim_end_matches('.').trim();
-    let words = line.split_whitespace().count();
-    if words < 2 || words > 10 || line.chars().count() > MAX_CHARS || line.contains("</") { return None; }
+    if line.is_empty() || line.contains("</") { return None; }
     Some(line.to_string())
+}
+
+/// The last resort, when no wording gave a title but the model did say something: its first
+/// answer cut at the last comma or full stop that fits, or to its first eight words. A thread
+/// named a little long-windedly is better than the button doing nothing (Matt, 2026-12-08,
+/// twice: "it didn't name it").
+pub fn cut(raw: &str) -> Option<String> {
+    let line = line_of(raw)?;
+    if fits(&line) { return Some(line); }
+    let mut best: Option<&str> = None;
+    for (at, _) in line.match_indices(", ").chain(line.match_indices(". ")).chain(line.match_indices("; ")) {
+        let h = line[..at].trim();
+        if fits(h) && best.map_or(true, |b| h.len() > b.len()) { best = Some(h); }
+    }
+    let cut = match best { Some(b) => b.to_string(), None => line.split_whitespace().take(8).collect::<Vec<_>>().join(" ") };
+    let cut = cut.trim_end_matches(|c: char| c == ',' || c == ':' || c == ';' || c == '.').to_string();
+    if fits(&cut) { Some(cut) } else { None }
 }
 
 /// Names the thread from its turns, by the local model. `force` is the button: it names
 /// even when not due, but still never over a title the person typed. Returns the new title.
+/// The turns the model is given: the whole of a short thread; of a long one its opening, which
+/// is where the subject was set, and its latest turns (KI-141: the last twelve turns alone of a
+/// 43-turn thread were small talk, and the model had nothing to name).
+pub fn picked(all: &[(String, String)]) -> Vec<(String, String)> {
+    if all.len() <= TURNS { return all.to_vec(); }
+    let mut v: Vec<(String, String)> = all.iter().take(OPENING).cloned().collect();
+    v.extend(all.iter().skip(all.len() - (TURNS - OPENING)).cloned());
+    v
+}
+
 pub async fn name_thread(pool: &SqlitePool, session_id: &str, user_id: &str, force: bool) -> Result<Option<String>, String> {
     // The button (`force`) is told why nothing happened; the naming after an exchange is silent.
     let why = |text: &str| if force { Err(text.to_string()) } else { Ok(None) };
@@ -100,17 +154,20 @@ pub async fn name_thread(pool: &SqlitePool, session_id: &str, user_id: &str, for
     let user_turns = messages.iter().filter(|m| m.role == "user").count();
     if !force && !due(user_turns) { return Ok(None); }
     if messages.len() < 2 { return why("nothing has been said in this thread yet."); }
-    let first_time = user_turns <= 3;
-    let picked: Vec<&crate::conversation_history::ConversationMessage> = if first_time { messages.iter().take(TURNS).collect() } else { messages.iter().skip(messages.len().saturating_sub(TURNS)).collect() };
-    let slice: Vec<(String, String)> = picked.into_iter().map(|m| (m.role.clone(), m.content.clone())).collect();
+    let all: Vec<(String, String)> = messages.iter().map(|m| (m.role.clone(), m.content.clone())).collect();
+    let slice = picked(&all);
     let mut title = None;
-    for (n, p) in prompts(&slice).iter().enumerate() {
-        let raw = crate::ask_local_model(p).await?;
+    let mut first_said: Option<String> = None;
+    for step in 0..STEPS {
+        let Some(p) = next_prompt(&slice, step) else { break };
+        let raw = crate::ask_local_model(&p).await?;
         match clean(&raw) {
-            Some(t) => { if n > 0 { println!("[Thread names] wording {} gave the title", n + 1); } title = Some(t); break; }
-            None => println!("[Thread names] wording {}: the model's answer was not a title ({} characters)", n + 1, raw.chars().count()),
+            Some(t) => { if step > 0 { println!("[Thread names] asking {} gave the title", step + 1); } title = Some(t); break; }
+            None => println!("[Thread names] asking {}: the model's answer was not a title ({} characters)", step + 1, raw.chars().count()),
         }
+        if first_said.is_none() && !raw.trim().is_empty() { first_said = Some(raw); }
     }
+    if title.is_none() { title = first_said.as_deref().and_then(cut); if title.is_some() { println!("[Thread names] no wording gave a title; the first answer was cut to one"); } }
     let Some(title) = title else { return why("the model on this device gave no usable title for it. Try again after another message or two.") };
     let wrote = crate::conversation_history::set_session_title_auto(pool, session_id, user_id, &title).await.map_err(|e| e.to_string())?;
     if !wrote { return Ok(None); }
@@ -147,6 +204,33 @@ mod tests {
 
     /// THREAD_NAME_MODEL=/path/model.gguf: the title prompt against a real model, five times
     /// over three made-up threads, printing what came back and what `clean` made of it.
+    /// One real thread that would not take a name, tried against the model without showing what
+    /// was said in it: THREAD_NAME_TURNS is a JSON list of [role, text] pairs. Only the shape of
+    /// each answer is printed (letters as x), with its length and whether it passed as a title.
+    #[test]
+    #[ignore]
+    fn title_trial_thread() {
+        let Ok(model) = std::env::var("THREAD_NAME_MODEL") else { return };
+        let Ok(file) = std::env::var("THREAD_NAME_TURNS") else { return };
+        let all: Vec<(String, String)> = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let slice = picked(&all);
+        println!("THREAD {} turns, {} given to the model", all.len(), slice.len());
+        for n in 0..STEPS {
+            let Some(p) = next_prompt(&slice, n) else { break };
+            let r = crate::llm::local_models::generate_with_local_model(&model, vec![crate::llm::Message { role: "user".into(), content: p.clone() }], Some(4096), Some(0.3));
+            let named = r.as_ref().map(|r| clean(&r.content).is_some()).unwrap_or(false);
+            match r {
+                Ok(r) => {
+                    let first = r.content.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+                    let shape: String = first.chars().take(140).map(|c| if c.is_alphabetic() { 'x' } else if c.is_numeric() { '9' } else { c }).collect();
+                    println!("THREAD wording {}: prompt {} chars, answer {} chars in {} lines, first line {} words; a title: {}; cut to {:?} words; shape: {}", n + 1, p.chars().count(), r.content.chars().count(), r.content.lines().count(), first.split_whitespace().count(), clean(&r.content).is_some(), cut(&r.content).map(|c| c.split_whitespace().count()), shape);
+                }
+                Err(e) => println!("THREAD wording {}: error {}", n + 1, e),
+            }
+            if named { break; }
+        }
+    }
+
     #[test]
     #[ignore]
     fn title_trial() {
@@ -166,8 +250,9 @@ mod tests {
         let mut named = 0;
         for (i, t) in threads.iter().enumerate() {
             let mut got = None;
-            for (n, p) in prompts(t).iter().enumerate() {
-                let r = crate::llm::local_models::generate_with_local_model(&model, vec![crate::llm::Message { role: "user".into(), content: p.clone() }], Some(4096), Some(0.3));
+            for n in 0..STEPS {
+                let Some(p) = next_prompt(t, n) else { break };
+                let r = crate::llm::local_models::generate_with_local_model(&model, vec![crate::llm::Message { role: "user".into(), content: p }], Some(4096), Some(0.3));
                 if let Some(title) = r.ok().and_then(|r| clean(&r.content)) { got = Some((n + 1, title)); break; }
             }
             if got.is_some() { named += 1; }
@@ -199,9 +284,28 @@ mod tests {
         assert!(p.len() < 700);
         let f = prompt_fenced(&turns);
         assert!(f.starts_with("Below, between the lines of dashes") && !f.contains("thanks") && f.ends_with("The title is:"));
-        assert_eq!(prompts(&turns).len(), 3);
+        // The chain: the plain request, the fenced wording, the list.
+        assert_eq!(next_prompt(&turns, 0).as_deref(), Some(p.as_str()));
+        assert_eq!(next_prompt(&turns, 1).as_deref(), Some(f.as_str()));
+        assert!(next_prompt(&turns, 2).unwrap().starts_with("These are the things one person asked"));
+        assert_eq!(next_prompt(&turns, STEPS), None);
+        // The last resort: a long answer cut at a comma that fits, or to eight words.
+        assert_eq!(cut("The person asked about juggling, but the assistant gave irrelevant information about phone numbers").as_deref(), Some("The person asked about juggling"));
+        assert_eq!(cut("Title: Brakes and rotors, garden shade, clay soil, business numbers, juggling, knee pain when running").as_deref(), Some("Brakes and rotors, garden shade, clay soil, business numbers, juggling"));
+        assert_eq!(cut("one two three four five six seven eight nine ten eleven twelve").as_deref(), Some("one two three four five six seven eight"));
+        assert_eq!(cut("   "), None);
+        // A long thread gives its opening and its latest turns.
+        let long: Vec<(String, String)> = (0..43).map(|i| (if i % 2 == 0 { "user" } else { "assistant" }.to_string(), format!("turn {i}"))).collect();
+        let given = picked(&long);
+        assert_eq!(given.len(), 12);
+        assert_eq!((given[0].1.as_str(), given[3].1.as_str(), given[4].1.as_str(), given[11].1.as_str()), ("turn 0", "turn 3", "turn 35", "turn 42"));
+        assert_eq!(picked(&long[..5]).len(), 5);
         assert_eq!(clean("The title is: Business number application refusal").as_deref(), Some("Business number application refusal"));
         assert_eq!(clean("Title: Apply for business number: steps and info").as_deref(), Some("Apply for business number: steps and info"));
         assert_eq!(clean("The person asked about juggling, but the assistant gave irrelevant information about phone numbers"), None);
+        // A title line under a summary line, and a title a few words too long (KI-141).
+        assert_eq!(clean("Summary: they talked about brakes and what a repair costs.\n**Title:** Grinding brakes and repair cost").as_deref(), Some("Grinding brakes and repair cost"));
+        assert_eq!(clean("Shade garden in clay: hostas, ferns and astilbe do well there and compost helps them along").as_deref(), Some("Shade garden in clay"));
+        assert_eq!(clean("Knee pain - what to do about it when walking downhill hurts more than uphill does").as_deref(), Some("Knee pain"));
     }
 }

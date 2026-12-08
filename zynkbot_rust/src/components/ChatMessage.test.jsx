@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ChatMessage from './ChatMessage';
 
@@ -30,4 +30,38 @@ test('on a phone the line names the Zynkbot folder, and a failure is said', asyn
 test('a message of your own has no Save', () => {
   render(<ChatMessage message={{ role: 'user', content: 'make me a list' }} />);
   expect(screen.queryByLabelText('Save this reply as a document')).not.toBeInTheDocument();
+});
+
+test('the buttons under a message are symbols with their words as names, and no words on the page', () => {
+  const onRegenerate = jest.fn();
+  render(<ChatMessage message={reply} onRegenerate={onRegenerate} onReport={() => {}} onSpeak={() => {}} />);
+  for (const name of ['Copy message', 'Save this reply as a document', 'Regenerate last response', 'Report a problem with this reply', 'Read this reply aloud']) {
+    expect(screen.getByLabelText(name)).toBeInTheDocument();
+  }
+  for (const word of ['Copy', 'Save', 'Regenerate', 'Report', 'Read aloud']) expect(screen.queryByText(word)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Regenerate last response'));
+  expect(onRegenerate).toHaveBeenCalledTimes(1);
+});
+
+test('holding a button on a phone shows its word and does not press it', () => {
+  jest.useFakeTimers();
+  const onRegenerate = jest.fn();
+  render(<ChatMessage message={reply} onRegenerate={onRegenerate} />);
+  const b = screen.getByLabelText('Regenerate last response');
+  fireEvent.touchStart(b);
+  act(() => { jest.advanceTimersByTime(500); });
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Regenerate');
+  fireEvent.touchEnd(b);
+  fireEvent.click(b);
+  expect(onRegenerate).not.toHaveBeenCalled();
+  act(() => { jest.advanceTimersByTime(2000); });
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  fireEvent.click(b);
+  expect(onRegenerate).toHaveBeenCalledTimes(1);
+  jest.useRealTimers();
+});
+
+test('while a reply is read aloud its Stop keeps the word', () => {
+  render(<ChatMessage message={reply} onSpeak={() => {}} isSpeaking />);
+  expect(screen.getByLabelText('Stop reading')).toHaveTextContent('Stop');
 });

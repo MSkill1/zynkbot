@@ -19,17 +19,38 @@
   margin-top: 6px;
 }
 
+/* A symbol alone since 2026-12-08, so the box is a touch target of its own size. */
 .message-action-btn {
+  position: relative;
   background: transparent;
   border: 1px solid #44475a;
   color: #8be9fd;
   font-size: 0.8rem;
-  padding: 3px 8px;
+  padding: 6px 10px;
+  min-width: 40px;
+  min-height: 34px;
   border-radius: 6px;
   cursor: pointer;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+}
+
+/* The button's word, shown above it for a moment when it is held on a phone. */
+.message-action-hint {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  background: #44475a;
+  color: #f8f8f2;
+  font-size: 0.78rem;
+  font-weight: normal;
+  padding: 4px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
 }
 
 .message-action-btn:hover {
@@ -122,39 +143,10 @@
   margin-bottom: 4px;
 }
 
-/* Wide screens (2026-10-29, Matt): the buttons sit on the name line, right-aligned,
-   instead of on a row of their own under the text; a row per message made every
-   exchange about 60 px taller than the early UI. Phones keep the row below, where it
-   stopped landing on top of short replies (2026-09-07). The grid places the name
-   and the buttons on row 1 and everything else full-width below them.
-   2026-11-26 (Matt, on trial): only the user's own messages keep the buttons on the
-   "You:" line; Zynkbot's replies get the row back under the text, because Copy and
-   Regenerate are what you do after reading, and the eye is at the bottom then. */
-@media (min-width: 769px) {
-  .message-user {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 8px;
-    align-items: center;
-  }
-  .message-user > * {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
-  .message-user > .message-header {
-    grid-column: 1;
-    grid-row: 1;
-    margin-bottom: 0;
-  }
-  .message-user > .message-action-row {
-    grid-column: 2;
-    grid-row: 1;
-    margin-top: 0;
-  }
-  .message-user > .message-content {
-    margin-top: 4px;
-  }
-}
+/* A user's own buttons sit under the message on every screen, as a reply's do (2026-12-08).
+   From 2026-10-29 a wide screen had them on the "You:" line, to save a row per message; since
+   2026-11-29 an older message shows its buttons only on a tap, so the row costs nothing, and
+   the two places read as "Confusing" to tester Mike on beta 2. */
 
 .message-header strong {
   color: #8be9fd;

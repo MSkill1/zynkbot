@@ -298,7 +298,7 @@ Nothing is sent automatically. The report is a block of text on your screen. Rea
 - ZynkSync was rebuilt in beta 4. If a memory or a thread does not arrive on a paired device, report it; it is not a known problem any more.
 - The wake word can fire on a loud TV or radio nearby. Loudness cannot tell your voice from the TV at room distance; that is what the verifier and the back-off in section 5 are for. Expect some misfires with a TV on.
 - The chime, the close tone and spoken replies all use the phone's media volume, the same slider as music and videos. If replies are too quiet, turn up media volume.
-- Hands-free replies in the app are always spoken. The "Speak replies in the app" switch only affects replies to typed or mic-button messages, and that uses OpenAI's voice, so it needs the OpenAI key. A 🔊 Read aloud button under each reply reads that one reply the same way.
+- Hands-free replies in the app are always spoken. The "Speak replies in the app" switch only affects replies to typed or mic-button messages, and that uses OpenAI's voice, so it needs the OpenAI key. The 🔊 button under each reply reads that one reply the same way. The buttons under a message are symbols without words: copy, save as a document, regenerate, report a problem, read aloud, and on your own message copy and edit. Hold one for a moment to see its name.
 
 ## 12. Privacy notes
 
