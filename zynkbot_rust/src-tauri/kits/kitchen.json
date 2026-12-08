@@ -3,6 +3,7 @@
   "name": "Kitchen",
   "version": 4,
   "icon": "🍳",
+  "lucide": "kitchen",
   "paid": true,
   "price": "$9.99, one time",
   "tagline": "Knows what is in your kitchen and what you can make from it tonight.",

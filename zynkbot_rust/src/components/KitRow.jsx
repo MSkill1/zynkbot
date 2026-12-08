@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import Icon, { KitIcon } from './Icon';
 
 /**
  * The kits button (2026-12-07): a small button first in the message box's own row, before
@@ -31,7 +32,7 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, disabled
         title={open ? 'Hide your kits and snap-ins' : 'Your kits and snap-ins'} aria-label={open ? 'Hide your kits and snap-ins' : 'Your kits and snap-ins'}
         style={{ height: '28px', padding: '0 10px', background: open ? 'linear-gradient(135deg, #8be9fd 0%, #50fa7b 100%)' : 'linear-gradient(135deg, #6272a4 0%, #44475a 100%)',
           color: open ? '#282a36' : '#f8f8f2', border: 'none', borderRadius: '6px', cursor: disabled ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '0.7rem', transition: 'all 0.2s' }}>
-        🧩
+        <Icon name="kits" />
       </button>
       {open && (
         <>
@@ -43,11 +44,11 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, disabled
             {openKit ? (
               <>
                 <button type="button" onClick={() => setKitOpen(null)} title="Back to the kits" aria-label="Back to the kits" style={tab}>
-                  ‹ {openKit.icon}
+                  ‹ <KitIcon kit={openKit} />
                 </button>
                 {(openKit.prompts || []).map((pr) => (
                   <button key={`${openKit.id}-${pr.label}`} type="button" onClick={() => choose(openKit, pr)} title={`${openKit.name} kit`} style={pill}>
-                    {pr.action ? openKit.icon : ''} {pr.label}
+                    {pr.action ? <KitIcon kit={openKit} /> : null} {pr.label}
                   </button>
                 ))}
               </>
@@ -56,7 +57,7 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, disabled
               return (
                 <button key={kit.id} type="button" onClick={() => (only ? choose(kit, only) : setKitOpen(kit.id))}
                   title={only ? `${kit.name} kit: ${only.label}` : `${kit.name} kit: show its messages`} style={pill}>
-                  {kit.icon} {kit.name}
+                  <KitIcon kit={kit} /> {kit.name}
                 </button>
               );
             })}

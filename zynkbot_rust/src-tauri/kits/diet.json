@@ -3,6 +3,7 @@
   "name": "Diet",
   "version": 1,
   "icon": "🥗",
+  "lucide": "diet",
   "paid": true,
   "price": "$4.99 a month, or $39 a year",
   "includes": [

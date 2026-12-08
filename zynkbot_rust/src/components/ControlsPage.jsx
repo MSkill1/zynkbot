@@ -1,4 +1,5 @@
 import React from 'react';
+import Icon, { hasIcon } from './Icon';
 import '../styles/ControlsPage.css';
 import PageIntro from './PageIntro';
 
@@ -35,7 +36,7 @@ export default function ControlsPage({ icon, title, subtitle, accent = '#44475a'
         aria-label={title}
       >
         <div className="controls-page-head" style={{ borderBottomColor: accent }}>
-          <span className="controls-page-icon">{icon}</span>
+          <span className="controls-page-icon">{hasIcon(icon) ? <Icon name={icon} size={22} /> : icon}</span>
           <div className="controls-page-title">
             <b style={{ color: accent === '#44475a' ? '#f8f8f2' : accent }}>{title}</b>
             {subtitle && <small>{subtitle}</small>}

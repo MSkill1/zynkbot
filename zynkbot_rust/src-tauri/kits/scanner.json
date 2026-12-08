@@ -3,6 +3,7 @@
   "name": "Scanner",
   "version": 1,
   "icon": "📷",
+  "lucide": "scanner",
   "paid": true,
   "price": "$3.99, one time",
   "tagline": "Point the phone at a barcode to see what the package is and what is in it, and put it on your grocery list.",

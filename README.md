@@ -607,3 +607,5 @@ Copyright (c) 2024-2026 Matthew Skillman / ContainAI
 **Maintained**: Matthew Skillman
 
 *Memory without surveillance. Intelligence without manipulation.*
+
+Icons by [Lucide](https://lucide.dev), ISC licence.

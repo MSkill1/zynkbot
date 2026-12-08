@@ -34,6 +34,7 @@ import GroceryListModal from "./components/GroceryListModal";
 import TodoModal from "./components/TodoModal";
 import KitchenModal from "./components/KitchenModal";
 import { picturesToCarry } from './utils/picturesToCarry';
+import Icon from './components/Icon';
 import DietModal from "./components/DietModal";
 import ScanModal from "./components/ScanModal";
 import KitRow from "./components/KitRow";
@@ -2278,7 +2279,7 @@ export default function App() {
 
       {/* Collapsible Settings Sidebar */}
       <CollapsibleSidebar
-        icon="⚙️"
+        icon="settings"
         title="System Controls"
         onInfoClick={() => setShowUserIdentity(true)}
         onReportClick={() => openReport('')}
@@ -2344,7 +2345,7 @@ export default function App() {
           onClick={() => setControlsPage('link')}
         />
         <ControlsMenuButton
-          icon="📚"
+          icon="kb"
           title="Knowledge Base"
           subtitle="Your documents, searched when you ask"
           accent="#ffb86c"
@@ -2360,7 +2361,7 @@ export default function App() {
         {/* Snap-ins have their own line again now that one exists (Diet; Matt, 2026-12-06).
             From 2026-12-03 they sat under More, when all of them were only planned. */}
         <ControlsMenuButton
-          icon="🧩"
+          icon="kits"
           title="Snap-ins"
           subtitle={kitsOn.some((k) => k.kind === 'snapin') ? `On: ${kitsOn.filter((k) => k.kind === 'snapin').map((k) => k.name).join(', ')}` : 'Diet: a food log by voice. More planned'}
           accent="#ff79c6"
@@ -2661,7 +2662,7 @@ export default function App() {
       )}
 
       {controlsPage === 'kb' && (
-        <ControlsPage icon="📚" title="Knowledge Base" subtitle="Your documents, searched when you ask" accent="#ffb86c" introKey="kb" intro={<>The knowledge base is where you put files that matter to you or to a project: notes, manuals, papers, contracts. Index them and Zynkbot knows what is in them. Turn KB on in chat and it reads the parts that match your question before it answers, so you can discuss your own documents in plain conversation. <b>Try this:</b> add a text file, index it, turn on KB and ask about it.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="kb" title="Knowledge Base" subtitle="Your documents, searched when you ask" accent="#ffb86c" introKey="kb" intro={<>The knowledge base is where you put files that matter to you or to a project: notes, manuals, papers, contracts. Index them and Zynkbot knows what is in them. Turn KB on in chat and it reads the parts that match your question before it answers, so you can discuss your own documents in plain conversation. <b>Try this:</b> add a text file, index it, turn on KB and ask about it.</>} onClose={() => setControlsPage(null)}>
         <KnowledgeBasePanel userId={userId} />
         <KnowledgeBaseManager embedded isOpen={false} onClose={() => {}} userId={userId} />
         </ControlsPage>
@@ -2675,7 +2676,7 @@ export default function App() {
       )}
 
       {controlsPage === 'snap' && (
-        <ControlsPage icon="🧩" title="Snap-ins" subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)}
+        <ControlsPage icon="kits" title="Snap-ins" subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)}
           intro={<>A snap-in is a bigger piece than a kit: a tool of its own inside Zynkbot, with its own window. Diet is the first, a food log you keep by saying what you ate. Tick it to switch it on, answer its questions, and a Diet button appears above the message box. Snap-ins are paid; each is free for 7 days from the day you first switch it on, and all of them are free while Zynkbot is in beta. Zynkbot itself stays free.</>}>
           {/* Two families, as in the first plan for snap-ins (Matt, 2026-12-06). */}
           <h3 className="snapin-family">Personal <small>for your own life</small></h3>
@@ -2760,7 +2761,7 @@ export default function App() {
                   onMouseOver={(e) => { e.target.style.background = 'rgba(98,114,164,0.45)'; }}
                   onMouseOut={(e) => { e.target.style.background = 'rgba(98,114,164,0.25)'; }}
                 >
-                  ✏️ New
+                  <Icon name="new" /> New
                 </button>
                 <button
                   onClick={() => setShowConversationHistory(true)}
@@ -2816,7 +2817,7 @@ export default function App() {
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  🔑 Set up a model
+                  <Icon name="key" /> Set up a model
                 </button>
               </div>
             )}
@@ -2847,7 +2848,7 @@ export default function App() {
                     onClick={() => setEditingThreadTitle(threadTitle)}
                     title="Rename this conversation"
                     style={{ background: 'transparent', border: 'none', color: '#9aa5c4', cursor: 'pointer', fontSize: '0.95rem', padding: '0 4px' }}
-                  >✏️</button>
+                  ><Icon name="edit" /></button>
                 )}
                 {editingThreadTitle === null && (
                   <button
@@ -2965,7 +2966,7 @@ export default function App() {
                   <div className="message bot-message">
                     <div className="message-content" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        {!waitingShown ? '🔊 Reading aloud…' : null}
+                        {!waitingShown ? <><Icon name="speak" /> Reading aloud…</> : null}
                         {waitingShown && (modelType && modelType.endsWith('.gguf') ? (() => {
                             const total = localProgress?.total || 0;
                             const done = Math.min(localProgress?.done || 0, total);
@@ -3053,15 +3054,15 @@ export default function App() {
                   {/* A to-do reminder that has rung stays in sight until it is dismissed (2026-12-07). */}
                   {!ts.ringing && ts.reminder && (
                     <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '12px', background: '#1e1f29', border: '1px solid #ffb86c', color: '#f8f8f2', marginBottom: '6px' }}>
-                      <span style={{ overflowWrap: 'anywhere' }}>🔔 Reminder: {ts.reminder.name} <span style={{ color: '#9aa5c4', fontSize: '0.8rem' }}>· {dueWords(ts.reminder.at)}</span></span>
+                      <span style={{ overflowWrap: 'anywhere' }}><Icon name="bell" /> Reminder: {ts.reminder.name} <span style={{ color: '#9aa5c4', fontSize: '0.8rem' }}>· {dueWords(ts.reminder.at)}</span></span>
                       <button style={{ ...btn, marginLeft: 'auto' }} onClick={voice.dismissReminder}>Dismiss</button>
                     </div>
                   )}
                   <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
-                    {timers.map((t) => <span key={`t${t.id}`} style={chip}>⏱ {fmt((t.end - Date.now()) / 1000)} <button style={btn} onClick={() => voice.cancelTimerById(t.id)}>Cancel</button></span>)}
-                    {alarms.map((al) => <span key={`a${al.id}`} style={chip}>⏰ {new Date(al.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} <button style={btn} onClick={() => voice.cancelAlarmById(al.id)}>Cancel</button></span>)}
-                    {ts.sw_running && <span style={chip}>⏱ Stopwatch {fmt(ts.sw_elapsed_ms / 1000)} <button style={btn} onClick={voice.stopStopwatch}>Stop</button></span>}
-                    {!ts.sw_running && ts.sw_elapsed_ms > 0 && <span style={chip}>⏱ Stopped at {fmt(ts.sw_elapsed_ms / 1000)} <button style={btn} onClick={voice.resetStopwatch}>Reset</button></span>}
+                    {timers.map((t) => <span key={`t${t.id}`} style={chip}><Icon name="timer" /> {fmt((t.end - Date.now()) / 1000)} <button style={btn} onClick={() => voice.cancelTimerById(t.id)}>Cancel</button></span>)}
+                    {alarms.map((al) => <span key={`a${al.id}`} style={chip}><Icon name="alarm" /> {new Date(al.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} <button style={btn} onClick={() => voice.cancelAlarmById(al.id)}>Cancel</button></span>)}
+                    {ts.sw_running && <span style={chip}><Icon name="timer" /> Stopwatch {fmt(ts.sw_elapsed_ms / 1000)} <button style={btn} onClick={voice.stopStopwatch}>Stop</button></span>}
+                    {!ts.sw_running && ts.sw_elapsed_ms > 0 && <span style={chip}><Icon name="timer" /> Stopped at {fmt(ts.sw_elapsed_ms / 1000)} <button style={btn} onClick={voice.resetStopwatch}>Reset</button></span>}
                   </div>
                 </div>
               );
@@ -3075,7 +3076,7 @@ export default function App() {
                   onClick={() => setTipIdx(i => (i + 1) % TIPS.length)}
                   title="Next tip"
                   style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.45)', fontSize: '13px', padding: '0 2px', lineHeight: 1, flexShrink: 0 }}
-                >↻</button>
+                ><Icon name="again" size={13} /></button>
               </div>
             )}
 
@@ -3243,7 +3244,7 @@ export default function App() {
                     onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                   >
                     {/* The books alone; the word only when locked on (Matt, 2026-12-07: "it's important that it be clear that the locked word come up when it's locked"). */}
-                    {kbLocked ? '📚 Locked' : '📚'}
+                    <Icon name="kb" />{kbLocked ? ' Locked' : ''}
                   </button>
 
                   {/* Attach File Button (documents; on Android the photo picker is the next button) */}
@@ -3272,7 +3273,7 @@ export default function App() {
                     onMouseOver={(e) => !isLoading && (e.currentTarget.style.transform = 'translateY(-1px)')}
                     onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                   >
-                    {attachedFiles.length > 0 ? `📎 ${attachedFiles.length} file${attachedFiles.length > 1 ? 's' : ''}` : '📎'}
+                    <Icon name="attach" />{attachedFiles.length > 0 ? ` ${attachedFiles.length} file${attachedFiles.length > 1 ? 's' : ''}` : ''}
                   </button>
 
                   {/* Photos button — Android only: the phone's photo picker, several at once */}
@@ -3300,7 +3301,7 @@ export default function App() {
                       onMouseOver={(e) => !isLoading && (e.currentTarget.style.transform = 'translateY(-1px)')}
                       onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                     >
-                      🖼️
+                      <Icon name="picture" />
                     </button>
                   )}
 
@@ -3329,7 +3330,7 @@ export default function App() {
                       onMouseOver={(e) => !isLoading && (e.currentTarget.style.transform = 'translateY(-1px)')}
                       onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                     >
-                      📷
+                      <Icon name="camera" />
                     </button>
                   )}
 
@@ -3524,7 +3525,7 @@ export default function App() {
                   onMouseOver={(e) => !isLoading && (e.target.style.transform = 'translateY(-2px)')}
                   onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
                 >
-                  ⚡ Quick
+                  <Icon name="quick" /> Quick
                 </button>
 
                 {/* Send. It never doubles as Stop: a Send that changes meaning mid-request was
@@ -3599,7 +3600,7 @@ export default function App() {
                       gridRow: 1,
                     }}
                   >
-                    📚 Memories
+                    <Icon name="memory" /> Memories
                   </button>
                 )}
               </div>

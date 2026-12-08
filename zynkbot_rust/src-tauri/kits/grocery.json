@@ -3,6 +3,7 @@
   "name": "Grocery",
   "version": 1,
   "icon": "🛒",
+  "lucide": "grocery",
   "tagline": "A shopping list you add to by voice, grouped the way you walk the store.",
   "intro": [
     "Just say it, typed or with \"Hey Zynk\": \"we're out of coffee\", \"add eggs and bread\", \"two pounds of ground beef\". It goes on the list in the right part of the store.",

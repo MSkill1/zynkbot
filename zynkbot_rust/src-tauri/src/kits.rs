@@ -48,6 +48,8 @@ pub struct Kit {
     pub name: String,
     #[serde(default)] pub version: u32,
     #[serde(default)] pub icon: String,
+    /// The kit's symbol in the app's icon set (components/Icon.jsx), 2026-12-07; the emoji in `icon` is the fallback.
+    #[serde(default)] pub lucide: String,
     pub tagline: String,
     /// A one-time purchase on containai.ai (the Kitchen kit, Matt, 2026-12-03): the kit
     /// stays off until a purchase code is entered on the Kits page, or while the kit store

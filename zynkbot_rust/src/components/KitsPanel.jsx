@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { KitIcon } from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import ControlsPage from './ControlsPage';
 
@@ -117,19 +118,19 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
           {locked ? (
             <button type="button" onClick={() => setAbout(kit.id)} aria-label={`${kit.name}: what it does and what it costs`}
               style={{ display: 'flex', alignItems: 'center', gap: '12px', width: '100%', background: 'none', border: 'none', padding: 0, margin: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}>
-              {snap && <span className="controls-menu-icon">{kit.icon}</span>}
+              {snap && <span className="controls-menu-icon"><KitIcon kit={kit} size={20} /></span>}
               <span style={{ flex: 1, minWidth: 0, paddingLeft: snap ? 0 : '26px' }}>
-                {snap ? <b style={{ display: 'block', fontSize: '1rem' }}>{kit.name}</b> : <strong>{kit.icon} {kit.name}</strong>}
+                {snap ? <b style={{ display: 'block', fontSize: '1rem' }}>{kit.name}</b> : <strong><KitIcon kit={kit} /> {kit.name}</strong>}
                 <div style={small}>{kit.tagline}</div>
                 <div style={{ color: '#8be9fd', fontSize: '0.8rem', marginTop: '3px' }}>What it does and what it costs ›</div>
               </span>
             </button>
           ) : (
           <label style={{ display: 'flex', alignItems: snap ? 'center' : 'flex-start', gap: snap ? '12px' : '10px', cursor: 'pointer' }}>
-            {snap && <span className="controls-menu-icon">{kit.icon}</span>}
+            {snap && <span className="controls-menu-icon"><KitIcon kit={kit} size={20} /></span>}
             {!snap && <input type="checkbox" checked={kit.enabled} onChange={() => toggle(kit)} style={{ width: 'auto', margin: '4px 0 0' }} />}
             <span style={{ flex: 1, minWidth: 0 }}>
-              {snap ? <b style={{ display: 'block', fontSize: '1rem' }}>{kit.name}</b> : <strong>{kit.icon} {kit.name}</strong>}
+              {snap ? <b style={{ display: 'block', fontSize: '1rem' }}>{kit.name}</b> : <strong><KitIcon kit={kit} /> {kit.name}</strong>}
               <div style={small}>{kit.tagline}</div>
             </span>
             {snap && <input type="checkbox" checked={kit.enabled} onChange={() => toggle(kit)} aria-label={`${kit.name} on`} style={{ width: '20px', height: '20px', margin: 0, flexShrink: 0 }} />}
@@ -211,7 +212,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
 
           {showIntro === kit.id && (
             <div style={{ marginTop: '10px', marginLeft: '26px', padding: '10px 12px', borderRadius: '8px', background: '#282a36', borderLeft: '3px solid #50fa7b' }}>
-              <div style={{ fontSize: '0.9rem', marginBottom: '6px' }}><strong>{kit.icon} {kit.name} is on.</strong> {kit.id === 'scanner' ? 'How to use it:' : 'What you can say:'}</div>
+              <div style={{ fontSize: '0.9rem', marginBottom: '6px' }}><strong><KitIcon kit={kit} /> {kit.name} is on.</strong> {kit.id === 'scanner' ? 'How to use it:' : 'What you can say:'}</div>
               {(kit.intro || []).map((t, i) => <div key={i} style={{ ...small, color: '#f8f8f2', marginBottom: '5px' }}>{t}</div>)}
               <button type="button" style={{ ...btn, marginTop: '4px', background: '#50fa7b', color: '#282a36' }} onClick={() => setShowIntro(null)}>Got it</button>
             </div>
@@ -254,7 +255,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
         const para = { fontSize: '0.9rem', lineHeight: 1.5, marginBottom: '7px' };
         const start = () => { setAbout(null); toggle(kit); };
         return (
-          <ControlsPage icon={kit.icon} title={kit.name} subtitle={kit.tagline} accent="#50fa7b" zIndex={1100} closeLabel={`Back to the ${snap ? 'snap-ins' : 'kits'}`} onClose={() => setAbout(null)}>
+          <ControlsPage icon={kit.lucide || kit.id} title={kit.name} subtitle={kit.tagline} accent="#50fa7b" zIndex={1100} closeLabel={`Back to the ${snap ? 'snap-ins' : 'kits'}`} onClose={() => setAbout(null)}>
             {(kit.intro || []).length > 0 && <div style={{ ...head, marginTop: 0 }}>What you do with it</div>}
             {(kit.intro || []).map((t, i) => <div key={`i${i}`} style={para}>{t}</div>)}
 

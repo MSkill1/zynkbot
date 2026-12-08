@@ -3,6 +3,7 @@
   "name": "To-do",
   "version": 2,
   "icon": "✅",
+  "lucide": "todo",
   "tagline": "A list of things to do that you add to by voice and tick off when they are done.",
   "starts_on": true,
   "loose_match": true,

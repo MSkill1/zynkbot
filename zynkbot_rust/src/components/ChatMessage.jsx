@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import Icon from './Icon';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { invoke } from '@tauri-apps/api/core';
 import "../styles/ChatMessage.css";
@@ -153,7 +154,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
               {actionsVisible && (
               <div className="message-action-row">
                 <button className="message-action-btn" onClick={handleCopy} title="Copy message">
-                  {copied ? '✓ Copied' : '📋 Copy'}
+                  {copied ? <><Icon name="check" /> Copied</> : <><Icon name="copy" /> Copy</>}
                 </button>
                 {onEdit && (
                   <button
@@ -162,7 +163,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                     title="Edit and resend"
                     aria-label="Edit last message"
                   >
-                    ✏️ Edit
+                    <Icon name="edit" /> Edit
                   </button>
                 )}
               </div>
@@ -182,12 +183,12 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
           <strong>Zynkbot:</strong>
           {recalled_memories.length > 0 && (
             <span className="memory-indicator">
-              📚 {recalled_memories.length} {recalled_memories.length === 1 ? 'memory' : 'memories'}
+              <Icon name="memory" /> {recalled_memories.length} {recalled_memories.length === 1 ? 'memory' : 'memories'}
             </span>
           )}
           {kbNote && (
             <span className="memory-indicator" title="This reply is not grounded in your Knowledge Base documents">
-              📂 {kbNote}
+              <Icon name="folder" /> {kbNote}
             </span>
           )}
         </div>
@@ -203,7 +204,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
             borderRadius: '8px'
           }}>
             <p style={{ margin: '0 0 10px 0', color: '#f8f8f2', fontSize: '0.9rem' }}>
-              🌐 <strong>Web Search Required</strong>
+              <Icon name="web" /> <strong>Web Search Required</strong>
             </p>
             <p style={{ margin: '0 0 10px 0', color: '#9aa5c4', fontSize: '0.85rem' }}>
               To answer this question, I need to search the web for current information.
@@ -275,7 +276,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                   e.target.style.boxShadow = 'none';
                 }}
               >
-                🔍 Search the Web
+                <Icon name="search" /> Search the Web
               </button>
 
               <button
@@ -300,7 +301,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                   e.target.style.transform = 'scale(1)';
                 }}
               >
-                ✕ Cancel
+                <Icon name="close" /> Cancel
               </button>
             </div>
           </div>
@@ -317,7 +318,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
           }}>
             <details>
               <summary style={{ cursor: 'pointer', color: '#8be9fd', fontWeight: '500' }}>
-                🌐 View {webSearchResults.results.length} search source{webSearchResults.results.length !== 1 ? 's' : ''}
+                <Icon name="web" /> View {webSearchResults.results.length} search source{webSearchResults.results.length !== 1 ? 's' : ''}
               </summary>
               <div style={{ marginTop: '10px' }}>
                 {webSearchResults.results.map((result, idx) => (
@@ -367,10 +368,10 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
         {actionsVisible && (
         <div className="message-action-row">
           <button className="message-action-btn" onClick={handleCopy} title="Copy message">
-            {copied ? '✓ Copied' : '📋 Copy'}
+            {copied ? <><Icon name="check" /> Copied</> : <><Icon name="copy" /> Copy</>}
           </button>
           <button className="message-action-btn" onClick={handleSaveDoc} title="Save this reply as a document in the Zynkbot folder" aria-label="Save this reply as a document">
-            💾 Save
+            <Icon name="save" /> Save
           </button>
           {onRegenerate && (
             <button
@@ -389,7 +390,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
               title="Report a problem with this reply"
               aria-label="Report a problem with this reply"
             >
-              ⚑ Report
+              <Icon name="report" /> Report
             </button>
           )}
           {onSpeak && (
@@ -399,7 +400,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
               title={isSpeaking ? 'Stop reading' : 'Read this reply aloud'}
               aria-label={isSpeaking ? 'Stop reading' : 'Read this reply aloud'}
             >
-              {isSpeaking ? '■ Stop' : '🔊 Read aloud'}
+              {isSpeaking ? <><Icon name="stop" /> Stop</> : <><Icon name="speak" /> Read aloud</>}
             </button>
           )}
           {/* While this reply is arriving, its Stop is here (2026-11-10). */}

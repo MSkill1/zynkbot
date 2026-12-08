@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import Icon from './Icon';
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirmDialog } from '../utils/confirmDialog';
@@ -237,11 +238,11 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
     return (
       <div className="conv-history-panel" style={panelStyle}>
         <div style={{ padding: "20px", paddingTop: "20px" /* status bar reserved natively (build27) */, borderBottom: "1px solid #44475a", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h2 style={{ margin: 0, color: "#f8f8f2", fontSize: "1rem" }}>🕐 Conversation History</h2>
+          <h2 style={{ margin: 0, color: "#f8f8f2", fontSize: "1rem" }}><Icon name="history" /> Conversation History</h2>
         </div>
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "40px", textAlign: "center", color: "#6272a4" }}>
           <div>
-            <div style={{ fontSize: "2rem", marginBottom: "12px" }}>🔒</div>
+            <div style={{ fontSize: "2rem", marginBottom: "12px" }}><Icon name="lock" size={32} /></div>
             <p>Conversation history is disabled in HIPAA mode.</p>
             <p style={{ fontSize: "0.85rem" }}>No conversation records are stored when HIPAA containment is active.</p>
           </div>
@@ -319,7 +320,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                 {selectedSession.title || "Conversation"}
               </span>
             </span>
-          ) : "🕐 Conversation History"}
+          ) : <><Icon name="history" /> Conversation History</>}
         </h2>
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
           {selectedSession && onResume && (
@@ -506,14 +507,14 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                       title={renaming?.id === session.session_id ? "Save name" : "Rename"}
                       style={{ background: "none", border: "none", color: "#f8f8f2", cursor: "pointer", fontSize: "1.05rem", padding: "0 0 0 8px", flexShrink: 0 }}
                     >
-                      ✏️
+                      <Icon name="edit" />
                     </button>
                     <button
                       onClick={(e) => togglePin(e, session)}
                       title={session.pinned ? "Unpin" : "Pin to top"}
                       style={{ background: "none", border: "none", cursor: "pointer", fontSize: "1rem", padding: "0 0 0 8px", flexShrink: 0, opacity: session.pinned ? 1 : 0.35, transform: session.pinned ? "none" : "rotate(45deg)" }}
                     >
-                      📌
+                      <Icon name="pin" />
                     </button>
                     <button
                       onClick={(e) => deleteSession(e, session.session_id)}
@@ -570,7 +571,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                     style={{ background: "none", border: "none", color: copiedMsgId === msg.id ? "#50fa7b" : "#6272a4", fontSize: "0.7rem", cursor: "pointer", padding: "0", lineHeight: 1 }}
                     title="Copy message"
                   >
-                    {copiedMsgId === msg.id ? "✓ Copied" : "📋"}
+                    {copiedMsgId === msg.id ? <><Icon name="check" /> Copied</> : <Icon name="copy" />}
                   </button>
                 </div>
               </div>
