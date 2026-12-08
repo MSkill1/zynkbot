@@ -53,11 +53,12 @@ const bridge = async (cmd, args) => {
   if (cmd === 'list_kits') return { kits: [{ ...baseKit, answers: store.answers }], future: [] };
   throw new Error('unexpected ' + cmd);
 };
-// The lists start closed; most tests work inside them, so they start with every section open.
-const ALL_OPEN = JSON.stringify({ week: true, meals: true, cupboard: true, freezer: true, grocery: true });
+// Every section starts closed; most tests work inside them, so they start with every section open.
+const ALL_OPEN = { week: true, meals: true, cupboard: true, freezer: true, grocery: true };
+let startOpen = ALL_OPEN;
 beforeEach(() => {
   mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; store.week = [];
-  localStorage.setItem('zynkbot_kitchen_open', ALL_OPEN);
+  startOpen = ALL_OPEN;
 });
 jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
 jest.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
@@ -80,7 +81,7 @@ const baseKit = {
 function Host() {
   const [kitsOn, setKitsOn] = useState([{ ...baseKit, answers: store.answers }]);
   const loadKits = async () => { const v = await mockInvoke('list_kits'); setKitsOn(v.kits.filter((k) => k.enabled)); };
-  return <KitchenModal kit={kitsOn.find((k) => k.id === 'kitchen')} userId="u" onClose={() => {}} onChanged={loadKits} onAsk={onAsk} />;
+  return <KitchenModal kit={kitsOn.find((k) => k.id === 'kitchen')} userId="u" onClose={() => {}} onChanged={loadKits} onAsk={onAsk} startOpen={startOpen} />;
 }
 const onAsk = jest.fn();
 
@@ -216,22 +217,24 @@ test('an answered dish is not asked about again; its answer and note can be chan
   expect(store.meals).toHaveLength(1);
 });
 
-test('the lists start closed with what they hold in the heading; meals are first and open; an opened section is remembered', async () => {
-  localStorage.removeItem('zynkbot_kitchen_open');
+test('every section starts closed with what it holds in the heading, and is closed again the next time the Kitchen is opened', async () => {
+  startOpen = undefined;
   store.answers = { cupboard: 'rice, flour' };
   store.grocery = [{ id: 1, name: 'rice', state: 'needed', last_bought: null, bought_count: 0 }];
   const view = render(<Host />);
-  expect(screen.getByLabelText('What did you make?')).toBeInTheDocument();
+  expect(screen.queryByLabelText('What did you make?')).not.toBeInTheDocument();
   expect(screen.queryByText('flour')).not.toBeInTheDocument();
+  for (const h of screen.getAllByRole('button', { expanded: false })) expect(h).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryAllByRole('button', { expanded: true })).toHaveLength(0);
   const heading = screen.getByRole('button', { name: /Cupboard/ });
-  expect(heading).toHaveAttribute('aria-expanded', 'false');
   await waitFor(() => expect(heading).toHaveTextContent('2, 1 on the Grocery list'));
   fireEvent.click(heading);
   expect(screen.getByText('flour')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Meals you made/ }));
+  expect(screen.getByLabelText('What did you make?')).toBeInTheDocument();
   view.unmount();
   render(<Host />);
-  expect(screen.getByText('flour')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: /Meals you made/ }));
+  expect(screen.queryByText('flour')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('What did you make?')).not.toBeInTheDocument();
 });
 

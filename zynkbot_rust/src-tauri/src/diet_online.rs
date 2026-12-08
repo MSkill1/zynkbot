@@ -171,15 +171,36 @@ pub fn best<'a>(food: &str, products: &'a [Product]) -> Option<&'a Product> {
 
 /// The weight of an amount of a product: a weight as said ("6 oz"), else so many servings
 /// ("2", "a cup", "half"), else 100 g when the entry gives no serving.
-pub fn grams_for(serving_g: f32, amount: &str) -> f32 {
+pub fn grams_for(serving_g: f32, amount: &str) -> f32 { grams_of_product(serving_g, "", "", amount) }
+
+/// The same, knowing the food and how the package words its serving. Slices, spoonfuls and
+/// the like are not servings unless the package says so: "2 slices" of a bread whose entry
+/// gives no serving was 200 g and 760 kcal (Matt's dinner of 2026-12-07). The package's own
+/// count is used when it names the unit ("2 slices (56 g)"), else the food table's weight
+/// for that unit of that food.
+pub fn grams_of_product(serving_g: f32, serving: &str, food: &str, amount: &str) -> f32 {
     let a = crate::diet::parse_amount(amount);
     if let Some(g) = crate::diet::weight_of(&a) { return g; }
+    if matches!(a.unit.as_str(), "slice" | "tbsp" | "tablespoon" | "tsp" | "teaspoon" | "strip" | "link" | "patty" | "stick" | "clove") {
+        let unit = a.unit.as_str();
+        let words: Vec<String> = serving.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '/')).filter(|w| !w.is_empty()).map(|w| w.to_string()).collect();
+        let named = words.iter().position(|w| w.trim_end_matches('s') == unit || (unit == "tablespoon" && w == "tbsp") || (unit == "tbsp" && w.starts_with("tablespoon")) || (unit == "teaspoon" && w == "tsp") || (unit == "tsp" && w.starts_with("teaspoon")));
+        if let (Some(i), true) = (named, serving_g > 0.0) {
+            let n = if i > 0 { crate::diet::parse_amount(&words[i - 1]).qty } else { 1.0 };
+            return a.qty * serving_g / if n > 0.0 { n } else { 1.0 };
+        }
+        // The table's weight for that unit of that food, when it is a believable one (a food
+        // the table does not know by the slice comes back as 100 g a slice).
+        let usual = crate::diet::unit_grams(unit);
+        if !food.trim().is_empty() { if let Some(f) = crate::diet::lookup(food, amount) { if f.grams > 0.0 && usual.map_or(true, |u| f.grams <= a.qty * u * 2.0) { return f.grams; } } }
+        if let Some(g) = usual { return a.qty * g; }
+    }
     a.qty * if serving_g > 0.0 { serving_g } else { 100.0 }
 }
 
 /// Put a product's numbers on an entry, for the entry's amount.
 pub fn put_on(e: &mut Entry, p: &Product) {
-    let g = grams_for(p.serving_g, &e.amount);
+    let g = grams_of_product(p.serving_g, &p.serving, &e.food, &e.amount);
     e.grams = g;
     e.numbers = p.per100.times(g / 100.0).rounded();
     e.fdc_id = None;

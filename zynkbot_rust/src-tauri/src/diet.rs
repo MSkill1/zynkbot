@@ -136,24 +136,37 @@ fn overlap(q: &[String], n: usize) -> Vec<(f32, usize)> {
     out
 }
 
-/// A common name inside what was said: the longest run of words that is one, and whether
-/// the words left over only say how it was made or how big it was.
-fn alias_in(q: &[String]) -> Option<(usize, f32, &'static str, bool)> {
+/// Words that name a made dish. "Turkey sandwich" is not turkey and "chicken noodle soup" is
+/// not chicken (Matt, 2026-12-08: a turkey sandwich came out as 4 oz of roast turkey, 180
+/// kcal and no carbs): a food that says one of these is that dish or is not found.
+const DISH: &[&str] = &["sandwich", "sub", "soup", "stew", "chowder", "salad", "casserole", "wrap", "curry", "pie", "chili", "burger", "pizza", "omelet", "omelette", "stroganoff", "lasagna"];
+/// Dish words whose plain form says nothing of one with more words: a "chicken salad" or a
+/// "caesar salad" is not the side salad of lettuce that "salad" alone is.
+const DISH_NOT_GENERIC: &[&str] = &["salad", "pie", "wrap", "curry", "casserole", "omelet", "omelette"];
+
+/// A common name inside what was said: the longest run of words that is one, whether the
+/// words left over only say how it was made or how big it was, and where the run is.
+fn alias_run(q: &[String]) -> Option<(usize, f32, &'static str, bool, std::ops::Range<usize>)> {
     for len in (1..=q.len()).rev() {
         // Of the runs this long, one that leaves only such words is the food: "grilled chicken
-        // breast" is "chicken breast" grilled, not "grilled chicken" with a breast.
-        let mut first = None;
+        // breast" is "chicken breast" grilled, not "grilled chicken" with a breast. Failing
+        // that, the run that names the dish: "grilled cheese sandwich" is a sandwich.
+        let mut first: Option<(usize, f32, &'static str, bool, std::ops::Range<usize>)> = None;
         for start in 0..=(q.len() - len) {
             if let Some(&(idx, grams, label)) = ALIASES.get(&q[start..start + len].join(" ")) {
                 let rest_neutral = q.iter().enumerate().all(|(i, t)| (i >= start && i < start + len) || NEUTRAL.contains(&t.as_str()));
-                if rest_neutral { return Some((idx, grams, label, true)); }
-                first.get_or_insert((idx, grams, label, false));
+                if rest_neutral { return Some((idx, grams, label, true, start..start + len)); }
+                // 2: names a dish that stands for its kind (a sandwich); 1: one that does not (a salad); 0: no dish.
+                let rank = |r: &[String]| r.iter().map(|t| if !DISH.contains(&t.as_str()) { 0 } else if DISH_NOT_GENERIC.contains(&t.as_str()) { 1 } else { 2 }).max().unwrap_or(0);
+                if first.as_ref().map_or(true, |f| rank(&q[start..start + len]) > rank(&q[f.4.clone()])) { first = Some((idx, grams, label, false, start..start + len)); }
             }
         }
         if first.is_some() { return first; }
     }
     None
 }
+
+fn alias_in(q: &[String]) -> Option<(usize, f32, &'static str, bool)> { alias_run(q).map(|(i, g, l, n, _)| (i, g, l, n)) }
 
 /// What one piece weighs when a common name's portion is a measure that says how many pieces
 /// it holds: "28 g, 1 oz (about 23 almonds)" makes an almond 1.2 g, so "10 almonds" is 12 g
@@ -192,16 +205,26 @@ const UNIT_WORDS: &[&str] = &["cup", "cups", "tbsp", "tablespoon", "tablespoons"
 
 /// What an amount says: how many, and of what unit ("" when it is a plain count).
 #[derive(Debug, PartialEq, Clone)]
-pub struct Amount { pub qty: f32, pub unit: String }
+pub struct Amount { pub qty: f32, pub unit: String,
+    /// "A large bowl", "a small glass": 1.5 or 0.7 of the usual one; 1 when no size was said.
+    pub size: f32 }
+
+/// What "large" or "small" before a bowl, a glass, a slice or a serving does to it. A guess,
+/// and marked as one nowhere: the entry is already a guess when the portion is by the bowl.
+fn size_word(w: &str) -> Option<f32> {
+    Some(match w { "large" | "big" | "generous" | "heaping" => 1.5, "huge" | "giant" | "massive" => 2.0, "small" | "little" => 0.7, "tiny" => 0.5, _ => return None })
+}
 
 /// "2", "3 slices", "6 oz", "200g", "1/2 cup", "a cup", "two", "half". Empty or unreadable is one.
 pub fn parse_amount(text: &str) -> Amount {
     let mut qty: Option<f32> = None;
     let mut unit = String::new();
     let (mut article, mut saw_and) = (false, false);
+    let mut size = 1.0f32;
     for raw in text.to_lowercase().split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()) {
         let w = raw.trim_matches(|c: char| c == '.' || c == '(' || c == ')');
         if w == "and" { saw_and = true; continue; }
+        if let Some(k) = size_word(w) { size = k; continue; }
         if w == "a" || w == "an" { if qty.is_none() { qty = Some(1.0); article = true; } continue; }
         // "200g", "6oz"
         let split = w.find(|c: char| c.is_alphabetic()).filter(|i| *i > 0 && w[..*i].chars().all(|c| c.is_ascii_digit() || c == '.' || c == '/'));
@@ -220,7 +243,7 @@ pub fn parse_amount(text: &str) -> Amount {
         }
         if unit.is_empty() && (weight_unit(w).is_some() || UNIT_WORDS.contains(&w)) { unit = w.to_string(); }
     }
-    Amount { qty: qty.unwrap_or(1.0), unit: singular(&unit) }
+    Amount { qty: qty.unwrap_or(1.0), unit: singular(&unit), size }
 }
 
 /// "2 eggs" -> ("2", "eggs"); "a cup of white rice" -> ("a cup", "white rice"); "bacon" -> ("", "bacon").
@@ -233,7 +256,10 @@ pub fn split_amount(text: &str) -> (String, String) {
         number(l).is_some() || weight_unit(l).is_some() || UNIT_WORDS.contains(&l)
             || l.find(|c: char| c.is_alphabetic()).map_or(false, |k| k > 0 && number(&l[..k]).is_some() && (weight_unit(&l[k..]).is_some() || UNIT_WORDS.contains(&&l[k..])))
     };
-    while i < words.len() && is_amount(words[i]) { i += 1; }
+    // "A large bowl of chili": a size word is part of the amount when a measure follows it
+    // ("a large egg" is an egg, and stays with the food).
+    let is_unit = |w: &str| { let l = w.to_lowercase(); UNIT_WORDS.contains(&l.trim_matches(|c: char| c == ',' || c == '.')) };
+    while i < words.len() && (is_amount(words[i]) || (i > 0 && size_word(&words[i].to_lowercase()).is_some() && words.get(i + 1).map_or(false, |n| is_unit(n)))) { i += 1; }
     // "a" alone before a food is an article, and the amount ("a banana" is one banana).
     let mut j = i;
     if j < words.len() && words[j].eq_ignore_ascii_case("of") { j += 1; }
@@ -242,6 +268,11 @@ pub fn split_amount(text: &str) -> (String, String) {
     // A food whose name starts with an amount word ("half and half"): the whole text is a common name and what is left is not.
     if i > 0 && ALIASES.contains_key(&toks(text).join(" ")) && alias_in(&toks(&food)).is_none() { return (String::new(), text.trim().to_string()); }
     (words[..i].join(" "), food)
+}
+
+/// What a measure weighs when nothing better is known (a slice of bread, a spoonful).
+pub fn unit_grams(unit: &str) -> Option<f32> {
+    match unit { "slice" => Some(30.0), "strip" => Some(10.0), "link" => Some(45.0), "patty" => Some(85.0), "stick" => Some(113.0), "clove" => Some(3.0), _ => fallback_unit_grams(unit) }
 }
 
 fn fallback_unit_grams(unit: &str) -> Option<f32> {
@@ -259,6 +290,12 @@ fn unit_names(unit: &str) -> &'static [&'static str] {
 /// name's own weight); without it the food's first household portion, else 100 g.
 fn grams_of(food: &Food, amount: &Amount, one: Option<f32>) -> f32 {
     if let Some(per) = weight_unit(&amount.unit) { return amount.qty * per; }
+    // "A large bowl", "a small glass", "a big slice", "a large serving": more or less of it.
+    // A measured cup or spoon is not made larger by the word, and "1 large egg" has no unit.
+    if amount.size != 1.0 && matches!(amount.unit.as_str(), "bowl" | "glass" | "slice" | "piece" | "serving" | "scoop" | "handful") {
+        let usual = Amount { qty: amount.qty, unit: amount.unit.clone(), size: 1.0 };
+        return grams_of(food, &usual, one) * amount.size;
+    }
     if !amount.unit.is_empty() && !matches!(amount.unit.as_str(), "piece" | "serving") {
         // "A glass", "a bowl", "a can", "a scoop" of a food with a common name is that name's
         // own portion (a glass of wine is 5 oz, not a cup), unless USDA measured that very unit.
@@ -314,16 +351,27 @@ pub fn lookup(food: &str, amount: &str) -> Option<Found> {
     let q = toks(food);
     if q.is_empty() { return None; }
     let amt = parse_amount(amount);
-    if let Some((idx, one, label, rest_neutral)) = alias_in(&q) {
+    // The dish words said. With one, a common name that leaves words over counts only when
+    // it names the dish itself ("turkey chili" is chili; "chicken noodle soup" is not chicken).
+    let dishes: Vec<&String> = q.iter().filter(|t| DISH.contains(&t.as_str())).collect();
+    let all_words_row = |q: &[String]| -> Option<usize> {
+        let &(score, o) = overlap(q, 1).first()?;
+        (score >= 1.5 && !FOODS[o].brand && q.iter().all(|t| FOODS[o].toks.contains(t)) && !FOODS[o].toks.iter().any(|t| !q.contains(t) && ODD.contains(&t.as_str()))).then_some(o)
+    };
+    if let Some((mut idx, mut one, mut label, rest_neutral, run)) = alias_run(&q) {
         // "chicken salad" holds the common name "chicken" and a word that changes what it is:
         // a row that has every word said is the better guess; either way it is marked unsure.
         if !rest_neutral {
-            if let Some(&(score, o)) = overlap(&q, 1).first() {
-                if score >= 1.5 && !FOODS[o].brand && q.iter().all(|t| FOODS[o].toks.contains(t)) && !FOODS[o].toks.iter().any(|t| !q.contains(t) && ODD.contains(&t.as_str())) {
-                    let f = &FOODS[o];
-                    let grams = grams_of(f, &amt, None);
-                    return Some(Found { fdc_id: f.id, matched: f.desc.to_string(), grams, numbers: Numbers::of(f, grams), sure: false });
-                }
+            if let Some(o) = all_words_row(&q) {
+                let f = &FOODS[o];
+                let grams = grams_of(f, &amt, None);
+                return Some(Found { fdc_id: f.id, matched: f.desc.to_string(), grams, numbers: Numbers::of(f, grams), sure: false });
+            }
+            if !dishes.is_empty() && !q[run].iter().any(|t| DISH.contains(&t.as_str()) && !DISH_NOT_GENERIC.contains(&t.as_str())) {
+                // "Peanut butter and jelly sandwich" holds the common name "peanut butter": it is
+                // a sandwich, a typical one, when the dish said stands for its kind; else not found.
+                let kind = dishes.iter().rev().filter(|d| !DISH_NOT_GENERIC.contains(&d.as_str())).find_map(|d| ALIASES.get(d.as_str()));
+                match kind { Some(&(i, g, l)) => { idx = i; one = g; label = l; } None => return None }
             }
         }
         let f = &FOODS[idx];
@@ -331,11 +379,14 @@ pub fn lookup(food: &str, amount: &str) -> Option<Found> {
         // or no amount, is the portion itself (a model writes "1" for "some almonds").
         let counted = amt.unit.is_empty() && amt.qty >= 2.0;
         let grams = match piece_weight(one, label) { Some(piece) if counted => amt.qty * piece, _ => grams_of(f, &amt, Some(one)) };
-        return Some(Found { fdc_id: f.id, matched: f.desc.to_string(), grams, numbers: Numbers::of(f, grams), sure: rest_neutral });
+        // A made dish's numbers are a typical recipe's: worth a look, so it is marked unsure.
+        return Some(Found { fdc_id: f.id, matched: f.desc.to_string(), grams, numbers: Numbers::of(f, grams), sure: rest_neutral && !label.contains("typical") });
     }
     let (score, idx) = *overlap(&q, 1).first()?;
     if score < 0.9 { return None; }
     let f = &FOODS[idx];
+    // A dish no common name covers is the row that says the dish, or is not found.
+    if !dishes.is_empty() && !dishes.iter().any(|t| f.toks.contains(t)) { return None; }
     let grams = grams_of(f, &amt, None);
     Some(Found { fdc_id: f.id, matched: f.desc.to_string(), grams, numbers: Numbers::of(f, grams), sure: false })
 }
@@ -784,7 +835,7 @@ impl OwnFood {
     /// Put the correction on a new entry. `found` is what the table made of the food and amount.
     fn apply(&self, e: &mut Entry, found: Option<&Found>) {
         if !self.label.is_empty() && self.grams > 0.0 {
-            let g = crate::diet_online::grams_for(self.serving_g, &e.amount);
+            let g = crate::diet_online::grams_of_product(self.serving_g, "", &e.food, &e.amount);
             e.grams = g; e.numbers = self.numbers.times(g / self.grams); e.fdc_id = None; e.matched = self.label.clone(); e.source = "online".into();
             return;
         }
@@ -1048,6 +1099,8 @@ pub fn kcal_fix(message: &str) -> Option<KcalFix> {
     let said = c.name("food").map_or("", |f| f.as_str()).trim();
     let food = WHEN.replace_all(said, " ").split_whitespace().collect::<Vec<_>>().join(" ");
     let food = food.trim_matches(|ch: char| !ch.is_alphanumeric()).to_string();
+    // "The bowl of chili is about 600 calories": the food is the chili.
+    let food = { let (a, name) = split_amount(&food); if !a.is_empty() && !toks(&name).is_empty() { name } else { food } };
     // "Today was 1800 calories, not 2000" is about a day, not an entry: the model's.
     if !said.is_empty() && food.is_empty() { return None; }
     if matches!(food.as_str(), "it" | "that" | "this" | "one" | "calories" | "total" | "count") { return if not.is_some() { Some(KcalFix { kcal, not, food: String::new(), yesterday, outright }) } else { None }; }
@@ -1104,6 +1157,77 @@ fn cap(s: &str) -> String { let mut c = s.chars(); c.next().map_or(String::new()
 pub fn says_more_eaten(message: &str) -> bool {
     let m = message.to_lowercase();
     m.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "had" | "ate" | "eaten" | "eat" | "eating" | "having" | "have" | "drank" | "drink" | "drinking" | "snacked" | "another" | "again" | "more" | "second" | "seconds" | "also" | "plus"))
+}
+
+/// The parts of a message that each say one thing: sentences, and the halves of "the chili
+/// is about 600 calories and I'm also having a cup of yogurt". "Mac and cheese" stays whole:
+/// an "and" divides only before a word that starts a new statement.
+pub fn clauses(message: &str) -> Vec<String> {
+    use once_cell::sync::Lazy; use regex::Regex;
+    static THOUSANDS: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d),(\d{3})").unwrap());
+    static AND: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\s+(?:and|but|plus)\s+(i|i'm|i’m|i've|i’ve|im|we|we're|also|then|the|my|a|an|it|that|this|for|today|yesterday|\d)").unwrap());
+    static END: Lazy<Regex> = Lazy::new(|| Regex::new(r"[.;!?]+(?:\s+|$)|,\s+|\x01").unwrap());
+    let m = THOUSANDS.replace_all(message.trim(), "$1$2").to_string();
+    let m = AND.replace_all(&m, "\x01$1").to_string();
+    END.split(&m).map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect()
+}
+
+/// Whether the message says more of this food was eaten: looked for in the part of the
+/// message that names the food ("the chili is about 600 calories and I'm also having a cup of
+/// yogurt" says more yogurt, not more chili: Matt's dinner of 2026-12-07). When no part names
+/// it, the whole message is read.
+pub fn says_more_eaten_of(message: &str, food: &str) -> bool {
+    let q = toks(&split_amount(food).1);
+    let parts: Vec<String> = clauses(message).into_iter().filter(|c| { let t = toks(c); q.iter().any(|w| !NEUTRAL.contains(&w.as_str()) && t.contains(w)) }).collect();
+    if parts.is_empty() { says_more_eaten(message) } else { parts.iter().any(|c| says_more_eaten(c)) }
+}
+
+/// The calories a message states for a food already in the log, in a part of the message
+/// that does not say more of it was eaten: "The bowl of chili is about 600 calories and I'm
+/// also having a cup of yogurt" is a correction of the chili and a cup of yogurt. `food` is
+/// the food of a line the model wrote or of a log entry.
+pub fn clause_fix(message: &str, food: &str) -> Option<KcalFix> {
+    let q = toks(&split_amount(food).1);
+    if q.is_empty() { return None; }
+    let yesterday = { let m = message.to_lowercase(); m.contains("yesterday") || m.contains("last night") };
+    for c in clauses(message) {
+        if says_more_eaten(&c) { continue; }
+        let Some(mut fix) = kcal_fix(&c) else { continue };
+        let said = toks(&fix.food);
+        // The same food: every word said of it is in the name ("chili" for "chili, no beans"; "mac and
+        // cheese" is not the cheese).
+        if said.is_empty() || !said.iter().all(|w| q.contains(w)) { continue; }
+        fix.yesterday = fix.yesterday || yesterday;
+        return Some(fix);
+    }
+    None
+}
+
+/// Foods in the log whose calories the message puts right in one of its parts, when the
+/// reply has no line about them: the app writes the change itself (as `missed_removals` does
+/// for a food taken back). Each is the food as the log has it and the calories said.
+pub fn missed_kcal_fixes(message: &str, logged_foods: &[String], actions: &[crate::kits::KitAction]) -> Vec<(String, f32)> {
+    if clauses(message).len() < 2 { return vec![]; }      // a correction alone is read before the model (kcal_fix in chat.rs)
+    let about: Vec<Vec<String>> = actions.iter().filter(|a| a.kit == "diet").filter_map(|a| a.fields.first()).map(|f| toks(&split_amount(f).1)).collect();
+    let mut out: Vec<(String, f32)> = Vec::new();
+    for food in logged_foods {
+        let t = toks(food);
+        if t.is_empty() || out.iter().any(|(o, _)| food_key(o) == food_key(food)) { continue; }
+        if about.iter().any(|a| !a.is_empty() && (a.iter().all(|w| t.contains(w)) || t.iter().all(|w| a.contains(w)))) { continue; }
+        if let Some(fix) = clause_fix(message, food) { out.push((food.clone(), fix.kcal)); }
+    }
+    out
+}
+
+/// Numbers the person stated for a food already in the log, put on its entry: the calories
+/// as `apply_kcal_fix` does, then any other number they gave as they gave it.
+pub async fn apply_stated_fix(pool: &SqlitePool, user_id: &str, fix: &KcalFix, stated: Option<&Numbers>) -> Result<Option<(Entry, f32)>, String> {
+    let Some((e, was)) = apply_kcal_fix(pool, user_id, fix).await? else { return Ok(None) };
+    let Some(n) = stated else { return Ok(Some((e, was))) };
+    let given = |v: f32| if v > 0.0 { Some(v) } else { None };
+    if n.protein <= 0.0 && n.fat <= 0.0 && n.carbs <= 0.0 && n.fiber <= 0.0 { return Ok(Some((e, was))); }
+    let ch = Change { kcal: Some(fix.kcal), protein: given(n.protein), fat: given(n.fat), carbs: given(n.carbs), fiber: given(n.fiber), ..Default::default() };
+    Ok(Some((update(pool, e.id, ch).await?, was)))
 }
 
 /// When a correction said outright names nothing that is in the log.
@@ -1894,6 +2018,20 @@ mod tests {
         assert_eq!((r.logged.len(), r.changed.len(), count(&now), now.iter().find(|e| e.id == stew.id).unwrap().numbers.kcal), (0, 1, 1, 600.0), "{:?}", r.log);
         let r = crate::kits::apply_actions(&pool, "u", &[act("log", &["beef stew", "1 bowl", "dinner", "today", "700 kcal"])], Some("I had another bowl of stew, 700 calories")).await;
         assert_eq!((r.logged.len(), r.changed.len()), (1, 0), "{:?}", r.log);
+        // Matt's dinner of 2026-12-07: "The bowl of chili is about 600 calories and I'm also having a
+        // cup of yogurt". Whatever line the model writes for the chili (a change with calories, a
+        // second log, a change with nothing), the chili is put right and only the yogurt is logged.
+        let said = "The bowl of chili is about 600 calories and I'm also having a cup of yogurt that has 2 grams of carbs.";
+        for line in [act("change", &["chili", "600 kcal"]), act("log", &["chili", "1 bowl", "dinner", "today", "600 kcal"]), act("log", &["bowl of chili", "1", "dinner"]), act("change", &["chili"])] {
+            let chili = log(&pool, "u", "chili, no beans", "1 large bowl", "dinner", "today", None).await.unwrap().remove(0);
+            assert!(chili.numbers.kcal > 600.0 && chili.source == "guess", "a large bowl of chili without beans is about 640 kcal and a guess: {:?}", chili);
+            let r = crate::kits::apply_actions(&pool, "u", &[line.clone(), act("log", &["yogurt", "1 cup", "dinner", "today"])], Some(said)).await;
+            let now = entries(&pool, "u", &day, &day).await;
+            assert_eq!((r.logged.iter().map(|e| e.food.as_str()).collect::<Vec<_>>(), r.changed.len(), now.iter().filter(|e| e.food.contains("chili")).count(), now.iter().find(|e| e.id == chili.id).unwrap().numbers.kcal),
+                (vec!["yogurt"], 1, 1, 600.0), "{:?}: {:?}", line.fields, r.log);
+            for e in now.iter().filter(|e| e.food.contains("chili") || e.food == "yogurt") { delete(&pool, e.id).await.unwrap(); }
+            forget_own(&pool, "u", "chili, no beans").await.unwrap();
+        }
         for e in entries(&pool, "u", &today_s, &today_s).await.into_iter().filter(|e| e.food == "beef stew") { delete(&pool, e.id).await.unwrap(); }
         forget_own(&pool, "u", "beef stew").await.unwrap();
         let r = crate::kits::apply_actions(&pool, "u", &[act("change", &["eggs", "2", "today"])], Some("make that two eggs, not three")).await;
@@ -1921,6 +2059,57 @@ mod tests {
             assert_eq!(kcal_fix(m), None, "{m}");
         }
         assert!(said_to_change("actually it was half a cup of hash browns", "hash browns") && !said_to_change("take bread off the list", "bread") && !said_to_change("I need more eggs", "eggs") && !said_to_change("I’m out of eggs", "eggs"));
+    }
+
+    #[test]
+    fn a_made_dish_is_the_dish_or_is_not_found() {
+        let k = |food: &str, amount: &str| lookup(food, amount).map(|f| (f.numbers.kcal.round() as i32, f.sure));
+        let near = |got: Option<(i32, bool)>, want: i32| got.map_or(false, |(v, sure)| !sure && (v - want).abs() <= want / 12);
+        // Matt, 2026-12-08: a turkey sandwich was 4 oz of roast turkey, 180 kcal and no carbs.
+        let t = lookup("turkey sandwich", "1").unwrap();
+        assert!(t.matched.contains("sandwich") && t.numbers.carbs > 20.0 && !t.sure && (t.numbers.kcal - 270.0).abs() < 15.0, "{:?}", t);
+        assert!(near(k("ham sandwich", ""), 278) && near(k("grilled cheese sandwich", ""), 417) && near(k("egg salad sandwich", "1"), 417) && near(k("peanut butter and jelly sandwich", ""), 417), "a sandwich with no row of its own is a typical sandwich, marked unsure");
+        assert!(lookup("ice cream sandwich", "1").unwrap().matched.starts_with("Ice cream sandwich"));
+        // A bowl of chili is a cup and a half; a large one half as much again (he said about 600).
+        assert!(near(k("chili", "1 bowl"), 388) && near(k("chili, no beans", "1 large bowl"), 637) && near(k("chili", "1 cup"), 259) && near(k("turkey chili", "1 bowl"), 388), "{:?} {:?}", k("chili, no beans", "1 large bowl"), k("chili", "1 cup"));
+        assert!(near(k("beef stew", "1 bowl"), 356) && near(k("chicken noodle soup", "1 bowl"), 150) && near(k("soup", "1 bowl"), 180) && near(k("lasagna", "1 piece"), 518) && near(k("spaghetti and meatballs", ""), 680));
+        // An ingredient is never taken for the dish: with no row for it, it is not found.
+        for dish in ["chicken salad", "caesar salad", "cobb salad", "tuna casserole", "chicken curry", "turkey wrap"] { assert!(lookup(dish, "1").is_none(), "{dish}: {:?}", lookup(dish, "1")); }
+        assert_eq!(k("salad", "1").map(|x| x.0), Some(16));
+        // Plain foods are as they were.
+        assert_eq!((k("eggs", "2"), k("turkey", "4 oz").map(|x| x.1), k("grilled chicken breast", "1").map(|x| x.1)), (Some((155, true)), Some(true), Some(true)));
+        // Sizes: by the bowl, glass, slice or serving; an egg is not made larger.
+        assert_eq!((split_amount("a large bowl of chili"), split_amount("1 large egg")), (("a large bowl".into(), "chili".into()), ("1".into(), "large egg".into())));
+        assert_eq!((parse_amount("1 large bowl").size, parse_amount("a small glass").size, parse_amount("2 cups").size), (1.5, 0.7, 1.0));
+        assert_eq!(lookup("egg", "1 large").map(|f| f.grams), Some(50.0));
+        assert!((lookup("pizza", "1 large slice").unwrap().grams - 160.5).abs() < 1.0 && (lookup("rice", "1 large cup").unwrap().grams - 158.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_correction_in_part_of_a_message_is_found() {
+        let said = "The bowl of chili is about 600 calories and I'm also having a cup of yogurt that has 2 grams of carbs.";
+        assert_eq!(clauses(said), vec!["The bowl of chili is about 600 calories", "I'm also having a cup of yogurt that has 2 grams of carbs"]);
+        assert_eq!(clauses("I had mac and cheese and a salad, 1,200 calories."), vec!["I had mac and cheese", "a salad", "1200 calories"]);
+        assert_eq!(clause_fix(said, "chili, no beans").map(|f| (f.kcal, f.food)), Some((600.0, "chili".into())));
+        assert_eq!(clause_fix(said, "bowl of chili").map(|f| f.kcal), Some(600.0));
+        assert!(clause_fix(said, "yogurt").is_none() && clause_fix("I had another bowl of chili, about 600 calories", "chili").is_none() && clause_fix("mac and cheese was 400 calories", "cheese").is_none());
+        assert!(!says_more_eaten_of(said, "chili") && says_more_eaten_of(said, "yogurt") && says_more_eaten_of("I had another bowl of stew, 700 calories", "beef stew") && !says_more_eaten_of("no, the stew is only 600", "beef stew"));
+        let log = vec!["chili, no beans".to_string(), "keto bread".to_string(), "butter".to_string()];
+        let line = |verb: &str, food: &str| crate::kits::KitAction { kit: "diet".into(), verb: verb.into(), fields: vec![food.into()] };
+        assert_eq!(missed_kcal_fixes(said, &log, &[line("log", "1 cup yogurt")]), vec![("chili, no beans".to_string(), 600.0)]);
+        assert!(missed_kcal_fixes(said, &log, &[line("change", "chili"), line("log", "yogurt")]).is_empty(), "the reply has a line about the chili: that line is put right in kits.rs");
+        assert!(missed_kcal_fixes("The chili was 600 calories.", &log, &[]).is_empty() && missed_kcal_fixes("I had a cup of yogurt and the butter was fine", &log, &[]).is_empty());
+    }
+
+    #[test]
+    fn slices_of_a_product_are_not_servings_unless_the_package_says_so() {
+        use crate::diet_online::grams_of_product as g;
+        // Matt's keto bread: no serving in the entry, "2 slices" was 200 g.
+        assert_eq!(g(0.0, "", "keto bread", "2 slices"), 58.0);
+        assert_eq!((g(28.0, "1 slice (28 g)", "keto bread", "2 slices"), g(56.0, "2 slices (56 g)", "keto bread", "2 slices"), g(56.0, "2 Slices", "keto bread", "1 slice")), (56.0, 56.0, 28.0));
+        assert_eq!((g(100.0, "100 g", "keto bread", "2 slices"), g(0.0, "", "zzz loaf", "2 slices")), (58.0, 60.0));
+        // By weight, by the serving and by the cup it is as it was.
+        assert_eq!((g(247.0, "1 serving (247 g)", "chili", "2"), g(0.0, "", "chili", ""), g(170.0, "1 container", "yogurt", "a cup"), g(30.0, "", "x", "6 oz").round()), (494.0, 100.0, 170.0, 170.0));
     }
 
     /// A look at what lines come out as: DIET_TRY=/path/lines.txt (one "amount food" per line),

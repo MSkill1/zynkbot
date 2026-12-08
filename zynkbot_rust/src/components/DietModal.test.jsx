@@ -346,7 +346,9 @@ test('a food is kept as a favorite, stays when its entry goes, and logs again wi
   expect(screen.queryByText(/Favorites \(/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('2 eggs'));
   fireEvent.click(await screen.findByRole('button', { name: /Add to favorites/ }));
-  await screen.findByRole('button', { name: /Favorites \(1\)/ });
+  const favorites = await screen.findByRole('button', { name: /Favorites \(1\)/ });
+  expect(favorites).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(favorites);
   expect(notify).toHaveBeenCalledWith(expect.stringMatching(/stays there if you remove this entry/));
   expect(screen.getByText(/In your favorites/)).toBeInTheDocument();
   // The entry goes; the favorite stays and logs the food again.

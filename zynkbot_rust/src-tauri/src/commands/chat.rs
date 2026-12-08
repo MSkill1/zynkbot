@@ -2003,6 +2003,22 @@ pub async fn generate_reply(
             }
         }
     }
+    // And a food in the log whose calories the message puts right in passing ("The bowl of chili
+    // is about 600 calories and I'm also having a cup of yogurt"), with no line about it in the
+    // reply, is changed (diet::missed_kcal_fixes; Matt's dinner of 2026-12-07, where the reply
+    // said the chili was corrected and the log still said 283).
+    if kit_block.as_deref().map_or(false, |b| b.contains("Diet kit is on.")) && crate::diet::clauses(&query).len() > 1 {
+        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            let t = crate::diet::today();
+            let (from, to) = ((t - chrono::Duration::days(1)).format("%Y-%m-%d").to_string(), t.format("%Y-%m-%d").to_string());
+            let logged: Vec<String> = crate::diet::entries(&pool, &user_id, &from, &to).await.into_iter().map(|e| e.food).collect();
+            pool.close().await;
+            for (food, kcal) in crate::diet::missed_kcal_fixes(&query, &logged, &kit_actions) {
+                println!("[Kits] diet: the message puts right the calories of a food in the log and the reply had no line for it; changed by the app");
+                kit_actions.push(crate::kits::KitAction { kit: "diet".into(), verb: "change".into(), fields: vec![food, format!("{} kcal", kcal)] });
+            }
+        }
+    }
     // A question touching the to-do list changes nothing, whatever lines the model wrote; when
     // it wrote nothing else, the app reads the list (kits::drop_todo_lines_on_a_question,
     // 2026-12-06). The plain forms never reach here: the app answered them before the model.

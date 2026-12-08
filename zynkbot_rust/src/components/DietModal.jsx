@@ -76,7 +76,8 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   // Favorites: foods kept to log again with one tap, whether or not they are in the log
   // (Matt, 2026-12-06: he took a looked-up dish out of the log and wanted it kept).
   const [favs, setFavs] = useState([]);
-  const [favsOpen, setFavsOpen] = useState(() => { try { return localStorage.getItem('zynkbot_diet_favorites_open') !== 'no'; } catch (_) { return true; } });
+  // Closed each time the food log is opened (Matt, 2026-12-08); it was remembered on the device before.
+  const [favsOpen, setFavsOpen] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
   const [goalsOpen, setGoalsOpen] = useState(false);
   const [answers, setAnswers] = useState(kit.answers || {});
@@ -171,7 +172,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     try { await invoke('diet_favorite_log', { userId, memoryId: f.id, meal: meal || null, day }); await load(); }
     catch (err) { notify?.(`Could not log ${f.food}: ${err}`); }
   };
-  const toggleFavs = () => { const v = !favsOpen; setFavsOpen(v); try { localStorage.setItem('zynkbot_diet_favorites_open', v ? 'yes' : 'no'); } catch (_) { /* private mode */ } };
+  const toggleFavs = () => setFavsOpen((v) => !v);
   const remove = async (e) => {
     try { await invoke('diet_delete', { memoryId: e.id }); setOpen(null); await load(); }
     catch (err) { notify?.(`Could not remove ${e.food}: ${err}`); }

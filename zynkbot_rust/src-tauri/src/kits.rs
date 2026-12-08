@@ -1265,14 +1265,19 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
                     if let Some(m) = message { if !crate::diet::said_they_ate(m, item) { done.push(format!("diet: not logged, the message does not say {} was eaten", item)); refused += 1; continue; } }
                     let mut p = crate::diet::read_fields(item, &rest);
                     if let (Some(m), Some(n)) = (message, &p.stated) { if !crate::diet::stated_by_user(m, n) { p.stated = None; } }
-                    // "No, the chili is only 600": calories stated for a food already in the log, in
-                    // a message with no word of eating more, put that entry right (KI-143). The
-                    // plainer wordings never get here (diet::kcal_fix, in chat.rs).
-                    if let (Some(m), Some(n)) = (message, &p.stated) {
-                        if n.kcal > 0.0 && !crate::diet::says_more_eaten(m) {
-                            let fix = crate::diet::KcalFix { kcal: n.kcal, not: None, food: p.food.clone(), yesterday: p.day == (crate::diet::today() - chrono::Duration::days(1)).format("%Y-%m-%d").to_string(), outright: false };
-                            match crate::diet::apply_kcal_fix(pool, user_id, &fix).await {
+                    // Calories stated for a food already in the log, where the message does not say
+                    // more of that food was eaten, put that entry right (KI-143): "No, the chili is
+                    // only 600", and "The bowl of chili is about 600 calories and I'm also having a
+                    // cup of yogurt", whose chili is a correction and whose yogurt is logged. The
+                    // number is the message's own when a part of it states one, else the line's.
+                    if let Some(m) = message {
+                        let yesterday = p.day == (crate::diet::today() - chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+                        let fix = crate::diet::clause_fix(m, &p.food).filter(|_| !crate::diet::says_more_eaten_of(m, &p.food)).or_else(|| p.stated.as_ref().filter(|n| n.kcal > 0.0 && !crate::diet::says_more_eaten_of(m, &p.food))
+                            .map(|n| crate::diet::KcalFix { kcal: n.kcal, not: None, food: p.food.clone(), yesterday, outright: false }));
+                        if let Some(fix) = fix {
+                            match crate::diet::apply_stated_fix(pool, user_id, &fix, p.stated.as_ref().filter(|n| (n.kcal - fix.kcal).abs() < 0.5)).await {
                                 Ok(Some((e, was))) if (was - e.numbers.kcal).abs() >= 0.5 => { done.push(format!("diet: {} put right, {} kcal (was {})", e.food, e.numbers.kcal.round(), was.round())); changed.push(e); continue; }
+                                Ok(Some((e, _))) if crate::diet::clause_fix(m, &p.food).is_some() => { done.push(format!("diet: {} already says {} kcal; nothing logged", e.food, e.numbers.kcal.round())); continue; }
                                 _ => {}
                             }
                         }
@@ -1293,7 +1298,22 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
                 }
                 "change" | "update" | "correct" | "set" => {
                     if let Some(m) = message { if !crate::diet::said_to_change(m, item) { done.push(format!("diet: not changed, the message is not about {} in the food log", item)); refused += 1; continue; } }
-                    let p = crate::diet::read_fields(item, &rest);
+                    let mut p = crate::diet::read_fields(item, &rest);
+                    if let (Some(m), Some(n)) = (message, &p.stated) { if !crate::diet::stated_by_user(m, n) { p.stated = None; } }
+                    // "Change the chili to 600 calories", in a message that says more besides: the
+                    // calories are what changes (until 2026-12-08 a change knew only amounts, the
+                    // line did nothing, and the reply still said the chili was corrected).
+                    let yesterday = p.day == (crate::diet::today() - chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+                    let fix = message.and_then(|m| crate::diet::clause_fix(m, &p.food)).or_else(|| p.stated.as_ref().filter(|n| n.kcal > 0.0)
+                        .map(|n| crate::diet::KcalFix { kcal: n.kcal, not: None, food: p.food.clone(), yesterday, outright: true }));
+                    if let Some(fix) = fix {
+                        match crate::diet::apply_stated_fix(pool, user_id, &fix, p.stated.as_ref().filter(|n| (n.kcal - fix.kcal).abs() < 0.5)).await {
+                            Ok(Some((e, was))) => { done.push(format!("diet: {} put right, {} kcal (was {})", e.food, e.numbers.kcal.round(), was.round())); changed.push(e); }
+                            Ok(None) => { done.push(format!("diet: {} was not in the log for today or yesterday", p.food)); not_in_log.push(p.food.clone()); }
+                            Err(e) => done.push(format!("diet change failed: {}", e)),
+                        }
+                        continue;
+                    }
                     if p.amount.trim().is_empty() { done.push(format!("diet: no new amount for {}", item)); continue; }
                     match crate::diet::change_by_name(pool, user_id, &p.food, &p.amount, &p.day).await {
                         Ok(Some(e)) => { done.push(format!("diet: {} is now {} ({} kcal)", e.food, e.amount, e.numbers.kcal.round())); changed.push(e); }

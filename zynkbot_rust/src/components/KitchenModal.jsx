@@ -21,7 +21,6 @@ export const typedCount = (text) => {
 };
 /** How long a bought grocery item counts as in the kitchen; the same number as kits.rs. */
 const PANTRY_DAYS = 14;
-const OPEN_KEY = 'zynkbot_kitchen_open';
 
 /**
  * The Kitchen kit's window: one list of everything in the kitchen, and the way things get
@@ -52,7 +51,7 @@ const OPEN_KEY = 'zynkbot_kitchen_open';
  *
  * Props: kit (from list_kits), userId, onClose, onAsk(text), onChanged, notify.
  */
-export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, notify }) {
+export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, notify, startOpen }) {
   const [answers, setAnswers] = useState(kit.answers || {});
   useEffect(() => { setAnswers(kit.answers || {}); }, [kit.answers]);
   // The lists as they are now, not as the page last loaded them: something said by voice with
@@ -84,15 +83,12 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const [rated, setRated] = useState(null);
   const [notes, setNotes] = useState({});     // dish id -> the note as it is being typed
   const [kept, setKept] = useState({});       // dish id -> its note was just saved
-  // Which sections are open: remembered on this device. Meals open, the lists closed.
-  const [open, setOpen] = useState(() => {
-    try { return { week: true, meals: true, ...JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') }; } catch (_) { return { week: true, meals: true }; }
-  });
-  const toggle = (id) => setOpen((o) => {
-    const next = { ...o, [id]: !o[id] };
-    try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)); } catch (_) {}
-    return next;
-  });
+  // Which sections are open. Every one is closed each time the Kitchen is opened (Matt,
+  // 2026-12-08: "When you open any of the kits, all of the drop-downs should be closed");
+  // until then Meals and This week began open and the rest were remembered on the device.
+  // `startOpen` is for the tests, most of which work inside a section.
+  const [open, setOpen] = useState(() => ({ ...(startOpen || {}) }));
+  const toggle = (id) => setOpen((o) => ({ ...o, [id]: !o[id] }));
   const loadMeals = useCallback(async () => {
     try { setMeals(await invoke('kitchen_meals', { userId })); } catch (_) { setMeals([]); }
     try { setWeek(await invoke('kitchen_week', { userId })); } catch (_) { setWeek([]); }

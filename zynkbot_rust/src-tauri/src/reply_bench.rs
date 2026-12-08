@@ -210,6 +210,7 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             if c.kit.as_deref().map_or(false, |k| k.contains("diet")) {
                 let logged: Vec<String> = c.list.iter().map(|n| crate::diet::split_amount(n).1).collect();
                 for food in crate::diet::missed_removals(&c.message, &logged, &found) { found.push(crate::kits::KitAction { kit: "diet".into(), verb: "remove".into(), fields: vec![food, "today".into()] }); }
+                for (food, kcal) in crate::diet::missed_kcal_fixes(&c.message, &logged, &found) { found.push(crate::kits::KitAction { kit: "diet".into(), verb: "change".into(), fields: vec![food, format!("{} kcal", kcal)] }); }
             }
             }
             // What the app does with the food log's lines before anything is written: a line the
@@ -232,6 +233,10 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
                     if logged { a.verb = if intent == crate::diet::Intent::Remove { "remove".into() } else { "change".into() }; return vec![a]; }
                     if intent == crate::diet::Intent::Remove { return vec![]; }
                 }
+                // A `log` line for a food in the log whose calories a part of the message puts
+                // right, with no word of eating more of it, is applied as the change (kits::apply_actions).
+                if crate::diet::clause_fix(&c.message, &food).is_some() && !crate::diet::says_more_eaten_of(&c.message, &food)
+                    && c.list.iter().any(|n| { let have = crate::diet::split_amount(n).1.to_lowercase(); crate::diet::split_amount(&food).1.to_lowercase().split_whitespace().all(|w| have.contains(w)) }) { a.verb = "change".into(); return vec![a]; }
                 if !crate::diet::said_they_ate(&c.message, &food) { return vec![]; }
                 crate::diet::split_foods(&food).into_iter().map(|f| { let mut b = a.clone(); b.fields[0] = f; b }).collect()
             }).collect() };

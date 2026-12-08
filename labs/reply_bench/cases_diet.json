@@ -468,6 +468,21 @@
    "must": [
     "changed in the food log"
    ]
+  },
+  {
+   "id": "f03",
+   "kind": "kit_line",
+   "kit": "diet",
+   "message": "The bowl of chili is about 600 calories and I'm also having a cup of yogurt that has 2 grams of carbs.",
+   "list": [
+    "1 large bowl chili, no beans",
+    "2 slices keto bread",
+    "2 tablespoons butter"
+   ],
+   "actions": [
+    "change chili",
+    "log|add yogurt"
+   ]
   }
  ]
 }
