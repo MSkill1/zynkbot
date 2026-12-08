@@ -184,10 +184,18 @@ object ZynkTimer {
         } catch (e: Exception) { Log.w(TAG, "reminders: unreadable list: ${e.message}"); return reminders(ctx).size }
         val have = reminders(ctx)
         have.filter { h -> want.none { it == h } }.forEach { alarmManager(ctx).cancel(firePending(ctx, "reminder", it.id)) }
-        want.filter { w -> have.none { it == w } }.forEach { scheduleReminder(ctx, it) }
+        // The saved list says what was asked for, not what the system still holds: an update of
+        // the app or a force stop takes every alarm away and leaves the saved list as it was
+        // (KI-135, 2026-12-08: a 9:30 reminder never rang after a build was installed at 9:10).
+        // So the first hand-over of each run of the app sets every reminder again; setting one
+        // that is still there only replaces it.
+        val again = !armedThisRun
+        want.filter { w -> again || have.none { it == w } }.forEach { scheduleReminder(ctx, it) }
+        if (again) { armedThisRun = true; if (want.isNotEmpty()) Log.i(TAG, "reminders: ${want.size} set again at the start of this run") }
         if (want != have) { saveReminders(ctx, want); Log.i(TAG, "reminders: ${want.size} set (were ${have.size})"); changed() }
         return want.size
     }
+    @Volatile private var armedThisRun = false
 
     private fun scheduleReminder(ctx: Context, r: ReminderEntry) {
         try {
@@ -269,6 +277,7 @@ object ZynkTimer {
     }
 
     /** After a reboot alarms are gone: put back the ones still in the future. */
+    /** After a boot and after an update of the app (PackageReplacedReceiver): both take every alarm away. */
     fun rescheduleAfterBoot(ctx: Context) {
         val now = System.currentTimeMillis()
         val keepT = timers(ctx).filter { it.endMs > now }
