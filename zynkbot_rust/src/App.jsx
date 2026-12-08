@@ -437,7 +437,7 @@ export default function App() {
     try {
       const title = await invoke('name_thread_now', { sessionId, userId });
       if (title) { setThreadTitle(title); window.dispatchEvent(new CustomEvent('zynk-session-renamed', { detail: { sessionId, title } })); }
-      else notify?.('Could not name it: too little said yet, no local model here, or you named it yourself.');
+      else notify?.('Could not name it just now. Try again in a moment.');
     } catch (e) { notify?.(`Could not name it: ${e}`); }
     finally { setNamingThread(false); }
   };

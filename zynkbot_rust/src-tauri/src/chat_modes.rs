@@ -53,8 +53,16 @@ pub fn editing_prompt(message: &str, last_reply: Option<&str>, with_picture: boo
         p.push_str("\n\n");
     }
     p.push_str("TEXT:\n");
-    p.push_str(message.trim());
+    p.push_str(&spoken_forms(message.trim()));
     p
+}
+
+/// "Gonna" is written out as "going to" before the editor sees the text (Matt, 2026-12-08:
+/// "it doesn't fix the word gonna. I say that all the time"). The editor is told to keep the
+/// wording, so it kept the word; done here it is the same on every model.
+pub fn spoken_forms(text: &str) -> String {
+    static RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(r"\b([Gg])(?:onna|ONNA)\b").unwrap());
+    RE.replace_all(text, |c: &regex::Captures| if &c[1] == "G" { "Going to" } else { "going to" }).into_owned()
 }
 
 /// The prompt with the mode's block in front of it, when there is one.
@@ -83,6 +91,13 @@ mod tests {
         assert!(records_memory(Some("debate")));
         assert!(records_memory(Some("banana")));
         for m in ["tool", "premise", "editing", "Editing", " editing "] { assert!(!records_memory(Some(m)), "{m}"); }
+    }
+
+    #[test]
+    fn gonna_is_written_out_for_the_editor() {
+        assert_eq!(spoken_forms("I'm gonna call them. Gonna be late, gonna."), "I'm going to call them. Going to be late, going to.");
+        assert_eq!(spoken_forms("Gonnard is a name; begonna is not a word"), "Gonnard is a name; begonna is not a word");
+        assert!(editing_prompt("i'm gonna go", None, false).ends_with("TEXT:\ni'm going to go"));
     }
 
     #[test]
