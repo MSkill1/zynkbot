@@ -984,10 +984,17 @@ pub fn kitchen_have(message: &str) -> Option<(&'static str, Vec<String>)> {
     let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
     let c = RE.captures(&m)?;
     let things = c.name("a").or(c.name("b")).or(c.name("c")).or(c.name("d"))?.as_str();
+    // One plain sentence only (KI-140, 2026-12-08: "I have some brisket left over. It's quite a
+    // bit. How does it work if you want to freeze a cooked brisket? Is that a good idea?" was
+    // noted into the fridge whole, and the question never reached the model). A question is
+    // read here only as a request, "can you add X to my freezer?"; anything with a second
+    // sentence in it, or a thing of more than six words, is the model's to answer.
+    if m.contains('?') && c.name("a").is_none() { return None; }
+    if things.contains(|ch: char| matches!(ch, '?' | '!')) || things.contains(". ") { return None; }
     // "I froze the rest of the chili": the freezer, with no place said.
     let place = c.name("pa").or(c.name("pb")).or(c.name("pc")).map(|p| p.as_str().to_lowercase()).or_else(|| c.name("d").map(|_| "freezer".to_string()));
     let things: Vec<String> = things.split(|ch: char| ch == ',' || ch == ';').flat_map(|s| s.split(" and ")).map(|s| s.trim().trim_start_matches("some ").trim_start_matches("a ").trim_start_matches("plenty of ").trim_start_matches("lots of ").trim().to_string()).filter(|s| s.chars().filter(|ch| ch.is_alphabetic()).count() >= 2).collect();
-    if things.is_empty() { return None; }
+    if things.is_empty() || things.iter().any(|t| t.split_whitespace().count() > 6) { return None; }
     let list = match place.as_deref() {
         Some("fridge") | Some("refrigerator") => "fridge",
         // The freezer (freezer.rs, 2026-12-08): its things carry counts, "six pounds of hamburger".
@@ -1980,6 +1987,12 @@ mod tests {
         assert_eq!(kitchen_have("can you add 6 lbs of chicken to my freezer list?"), Some(("freezer", vec!["6 lbs of chicken".to_string()])));
         assert_eq!(kitchen_have("I'd like to put two bags of peas in the freezer"), Some(("freezer", vec!["two bags of peas".to_string()])));
         assert_eq!(crate::freezer::said("6 pounds of chicken"), ("chicken (1 lb)".to_string(), 6));
+        // A question, or more than one sentence, is not a thing to note (KI-140).
+        assert_eq!(kitchen_have("I have some brisket left over. It's quite a bit. How does it work if you want to freeze a cooked brisket? Is that a good idea?"), None);
+        assert_eq!(kitchen_have("I have chicken in the freezer, what can I make?"), None);
+        assert_eq!(kitchen_have("we have eggs?"), None);
+        assert_eq!(kitchen_have("I have a pound of that ground beef we bought at the farm stand last month"), None);
+        assert_eq!(kitchen_have("I froze the chili. Was that a mistake"), None);
         assert_eq!(kitchen_have("we have a problem"), None);
         assert_eq!(kitchen_have("I have a meeting at 3"), None);
         assert_eq!(kitchen_have("add marinara to my grocery list"), None);

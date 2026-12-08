@@ -616,6 +616,10 @@ Deletions are not propagated at all (no tombstones), which is #12.
 **Cause:** on the voice path the message carries the hands-free preface after the words, and `chat.rs` gave that whole text to `kits::add_missed_out_of`, `diet::intent_of`, `diet::missed_removals` and `kits::apply_actions`. The thing they were "out of" became "chicken [hands-free voice input ...", which is too long to be an item. Typed messages and the bench were not affected, which is why e8a5b45 measured 6 of 6.  
 **Fix:** those four read `query`, the person's words alone.
 
+### KI-140 — A question that began "I have some brisket left over" was noted into the fridge instead of answered (Pixel, 2026-12-08; fixed on `v1` 2026-12-08; Matt's check pending)
+
+Matt asked, in one message of four sentences, whether freezing a cooked brisket is a good idea. The reply was "Noted: brisket left over. It's quite a bit. How does it work ... in your fridge.": the app's own kitchen path (kits::kitchen_have) took everything after "I have" as a thing in the kitchen, put the whole text on the fridge list as one entry, and the question never reached the model. Two causes. The pattern had no limit on what a thing could be, so several sentences passed as one; and the fix for KI-133 that morning let a sentence end in a question mark, meant for "can you add X to my freezer?", which opened the door to questions of every form. Now a question is read by the app only in the add-or-put form, anything holding a second sentence or an exclamation is left to the model, and a thing is six words at most. The entry it made is still on the fridge list of Matt's devices; the ✕ beside it takes it off.
+
 ### KI-139 — The backup summary does not show the relationship links that the backup carries (tester Mike, beta 2, reported 2026-12-08; open)
 
 From Mike's beta 2 checklist, on "Relationship links are now in the cloud backup": "Not reflected in the backup summary". The links have been in the backup since 0.9.7 beta 1; the summary shown after a backup counts memories, conversations and keys and says nothing of links, so there is no way to see that they went. To do: a count of links in the summary.
