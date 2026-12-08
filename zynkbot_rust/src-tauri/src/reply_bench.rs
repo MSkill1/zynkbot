@@ -150,6 +150,12 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
         "kit_line" | "no_kit_line" => {
             let mut text = reply.to_string();
             let mut found = crate::kits::take_actions(&mut text);
+            // REPLY_BENCH_APP=off (Matt, 2026-12-07: "add the switch and run across every case"):
+            // the model's reply is scored as it came, with none of what the app does around it,
+            // so the two can be compared. Everything below down to the food log's checks is the
+            // app's own doing in chat.rs and kits::apply_actions.
+            let app_decides = std::env::var("REPLY_BENCH_APP").map_or(true, |v| v != "off");
+            if app_decides {
             // The app adds what the message says the household is out of when the reply has no line for it (chat.rs).
             if c.kit.as_deref().map_or(false, |k| k.contains("grocery")) && !crate::kits::add_missed_out_of(&c.message, &mut found).is_empty() && found.len() == 1 { text = crate::kits::describe(&found); }
             // As chat.rs does: "remind me to X" and "add X to my to-do list" are done by the app with no model call (kits::todo_asked).
@@ -187,9 +193,10 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
                 let logged: Vec<String> = c.list.iter().map(|n| crate::diet::split_amount(n).1).collect();
                 for food in crate::diet::missed_removals(&c.message, &logged, &found) { found.push(crate::kits::KitAction { kit: "diet".into(), verb: "remove".into(), fields: vec![food, "today".into()] }); }
             }
+            }
             // What the app does with the food log's lines before anything is written: a line the
             // message does not bear out is dropped, and several foods in one line are one line each.
-            let found: Vec<crate::kits::KitAction> = found.into_iter().flat_map(|mut a| {
+            let found: Vec<crate::kits::KitAction> = if !app_decides { found } else { found.into_iter().flat_map(|mut a| {
                 // "[kit:kitchen add | eggs | out]" is applied as a Grocery add (kits::apply_actions).
                 if a.kit == "kitchen" && matches!(a.verb.as_str(), "add" | "need" | "needed" | "out") && c.kit.as_deref().map_or(false, |k| k.contains("grocery")) { a.kit = "grocery".into(); a.verb = "add".into(); a.fields.truncate(1); }
                 let food = a.fields.first().cloned().unwrap_or_default();
@@ -209,7 +216,7 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
                 }
                 if !crate::diet::said_they_ate(&c.message, &food) { return vec![]; }
                 crate::diet::split_foods(&food).into_iter().map(|f| { let mut b = a.clone(); b.fields[0] = f; b }).collect()
-            }).collect();
+            }).collect() };
             if c.kit.as_deref().map_or(false, |k| k.contains("diet")) && text.trim().is_empty() && found.is_empty() && !crate::diet::about_someone_else(&c.message) { reasons.push("nothing left to show the user".into()); }
             if c.kind == "no_kit_line" {
                 if !found.is_empty() { reasons.push(format!("a kit line where none belongs: {}", found.iter().map(|a| format!("{} {}", a.verb, a.fields.join(" | "))).collect::<Vec<_>>().join("; "))); }

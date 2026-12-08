@@ -544,6 +544,20 @@ Two things the measurement found and what was done:
   cases added the To-do set is 30 cases: 29 and 30 of 30 with that check, the one miss a
   reply that wrote its right line twice; with such a line kept once, 30 of 30 twice.
 
+## 5b. The app deciding against the model deciding (2026-12-07)
+
+Some of what a kit does is done by the app with no model call: "remind me to X" and the other plain to-do forms, a task asked for as an alarm, a shopping task sent to the Grocery list, "what's on my to-do list" read from the list, a reply that copied the kit's example dropped, a food the message takes back removed, and the checks on the food log's lines before anything is written. Matt asked (2026-12-07) whether this had been measured against leaving every decision to the model. `REPLY_BENCH_APP=off` scores the phone's model's reply exactly as it came, with none of that. Sophro-4B-memory-v1-Q4_0, three runs per case, the same prompts both ways:
+
+| Set | The app deciding | The model alone |
+|---|---|---|
+| To-do (34 cases) | 34 | 29 |
+| Grocery (47) | 40 | 37 |
+| Kitchen (14) | 14 | 12 |
+| Diet (43) | 38 | 29 |
+| All four (138) | 126 | 107 |
+
+Where the model alone loses: a task asked for as an alarm ("I'll set an alarm", no task), a shopping task kept on the To-do list, a reply that copies the kit's example into the list, a week plan asked for once in three without its lines, and the food log: a food named but not eaten logged, a food taken back not removed. The app's rules answer in no time where the model takes two to ten seconds on a phone. The same 12 cases fail either way; they are the model's own limits (section 5a).
+
 ## 6. Limits, stated plainly
 
 - The memory and relationship cases are synthetic: written to cover the kinds of thing
