@@ -1,4 +1,5 @@
 import React from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import "../styles/AboutModal.css";
 import ControlsPage from "./ControlsPage";
@@ -119,7 +120,7 @@ export default function ZynkClusterModal({ isOpen, onClose }) {
               flex: '0 0 auto'
             }}
           >
-            📂 The plan and the measurements, on GitHub
+            <Icon name="folder" /> The plan and the measurements, on GitHub
           </button>
         </div>
     </ControlsPage>

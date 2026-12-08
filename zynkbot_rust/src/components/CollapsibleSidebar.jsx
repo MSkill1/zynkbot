@@ -114,7 +114,7 @@ export default function CollapsibleSidebar({ children, icon, title, onInfoClick,
                   e.target.style.color = '#8be9fd';
                 }}
               >
-                🎙️ Voice
+                <Icon name="mic" /> Voice
               </button>
             )}
             {onReportClick && (
@@ -142,7 +142,7 @@ export default function CollapsibleSidebar({ children, icon, title, onInfoClick,
                 onMouseOver={(e) => { e.target.style.background = '#8be9fd'; e.target.style.color = '#22232a'; }}
                 onMouseOut={(e) => { e.target.style.background = '#44475a'; e.target.style.color = '#8be9fd'; }}
               >
-                ⚑ Report
+                <Icon name="report" /> Report
               </button>
             )}
             {onInfoClick && (

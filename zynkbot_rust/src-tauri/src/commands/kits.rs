@@ -212,6 +212,15 @@ pub async fn kitchen_plan_made(user_id: String, memory_id: i32) -> Result<crate:
     r
 }
 
+/// Leftovers of a dish (meals.rs, 2026-12-07): `until` is "finished", "keep", or a number of days.
+#[tauri::command]
+pub async fn kitchen_meal_keep(memory_id: i32, until: Option<String>) -> Result<crate::meals::Meal, String> {
+    let pool = pool().await?;
+    let r = crate::meals::set_until(&pool, memory_id, until.as_deref()).await;
+    pool.close().await;
+    r
+}
+
 #[tauri::command]
 pub async fn kitchen_meal_forget(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;

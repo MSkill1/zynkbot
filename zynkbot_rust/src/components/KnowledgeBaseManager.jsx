@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import '../styles/KnowledgeBaseManager.css';
@@ -416,7 +417,7 @@ export default function KnowledgeBaseManager({ isOpen, onClose, userId, embedded
             {(treeNode.files || []).map((doc) => (
               <div key={doc.id} className="kb-document-item" style={{ marginBottom: '8px' }}>
                 <div className="kb-doc-main">
-                  <div className="kb-doc-icon">📄</div>
+                  <div className="kb-doc-icon"><Icon name="file" /></div>
                   <div className="kb-doc-info">
                     <div className="kb-doc-name">{doc.file_name}</div>
                     <div className="kb-doc-meta">
@@ -454,7 +455,7 @@ export default function KnowledgeBaseManager({ isOpen, onClose, userId, embedded
                     className="kb-action-btn kb-delete-btn"
                     title="Delete the file from the Knowledge Base"
                   >
-                    ✕ Delete
+                    <Icon name="close" /> Delete
                   </button>
                 </div>
               </div>
@@ -518,7 +519,7 @@ export default function KnowledgeBaseManager({ isOpen, onClose, userId, embedded
                   ></div>
                 </div>
                 <div className="progress-note">
-                  ⏱️ Embedding runs on CPU — large files (100KB+) can take 5–15 minutes each. Do not close the app.
+                  <Icon name="timer" /> Embedding runs on CPU — large files (100KB+) can take 5–15 minutes each. Do not close the app.
                 </div>
               </div>
             )}
@@ -625,7 +626,7 @@ export default function KnowledgeBaseManager({ isOpen, onClose, userId, embedded
                   {shownFiles.map((file, index) => (
                     <div key={index} className="kb-file-item">
                       <div className="kb-file-main">
-                        <div className="kb-file-icon">📄</div>
+                        <div className="kb-file-icon"><Icon name="file" /></div>
                         <div className="kb-file-info">
                           <div className="kb-file-name">{file.name}</div>
                           <div className="kb-file-meta">
@@ -637,7 +638,7 @@ export default function KnowledgeBaseManager({ isOpen, onClose, userId, embedded
                       <div className="kb-doc-actions" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                       {remoteIndexing[file.name] ? (
                         <div className="kb-file-meta" style={{ minWidth: '160px' }}>
-                          <div>⚙ Indexing{remoteIndexing[file.name].total > 0 ? ` ${remoteIndexing[file.name].done} / ${remoteIndexing[file.name].total} chunks` : '…'}</div>
+                          <div><Icon name="settings" /> Indexing{remoteIndexing[file.name].total > 0 ? ` ${remoteIndexing[file.name].done} / ${remoteIndexing[file.name].total} chunks` : '…'}</div>
                           <div style={{ height: '4px', background: '#44475a', borderRadius: '2px', marginTop: '4px' }}>
                             <div style={{ height: '4px', background: '#50fa7b', borderRadius: '2px', width: `${remoteIndexing[file.name].total > 0 ? Math.min(100, remoteIndexing[file.name].done / remoteIndexing[file.name].total * 100) : 5}%` }} />
                           </div>
@@ -657,7 +658,7 @@ export default function KnowledgeBaseManager({ isOpen, onClose, userId, embedded
                         className="kb-action-btn kb-delete-btn"
                         title="Delete the file from the Knowledge Base"
                       >
-                        ✕ Delete
+                        <Icon name="close" /> Delete
                       </button>
                       </div>
                     </div>
@@ -694,7 +695,7 @@ export default function KnowledgeBaseManager({ isOpen, onClose, userId, embedded
           boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
           zIndex: 1010, display: 'flex', alignItems: 'center', justifyContent: 'center'
         }}
-      >✕</button>
+      ><Icon name="close" /></button>
       )}
     </div>
   );

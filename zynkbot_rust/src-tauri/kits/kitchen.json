@@ -1,7 +1,7 @@
 {
   "id": "kitchen",
   "name": "Kitchen",
-  "version": 4,
+  "version": 5,
   "icon": "🍳",
   "lucide": "kitchen",
   "paid": true,
@@ -152,6 +152,7 @@
     "Ask what you can make tonight and it suggests from what is there, within your way of eating, allergies and refusals, and names what is missing. With the Grocery kit on, the missing items go straight onto the list.",
     "Give it a recipe and ask for it keto, vegetarian or for two. It never comments on your weight.",
     "Meals you made: type a dish after you cook it. The top of the Kitchen asks how the last one went, Good, OK or Not again, and then for anything to change next time, such as \"less paprika\". Zynkbot is told your last eight dishes and how each went, and the note for a dish when you name that dish. You can change an answer or a note, or take a dish off, in the same place.",
+    "Leftovers: a dish you made counts as food in the fridge for four days, and the week plan and \"what can I make\" use it. Under the dish, \"Leftovers, clears Thursday\" is a tap: keep them ten more days, keep them until you say, or finished. \"We finished the brisket\" by voice does the same.",
     "Plan my week: in the Kitchen window, under This week, tap Plan my week. Zynkbot gives one dinner for each of the next seven days, from the dishes you liked first and then from what is in the kitchen, and the plan appears in the window, a day at a time. Type over any day to change it. When you cook one, tap Made it and it moves to Meals you made. \"What's for dinner tonight?\" is answered from the plan.",
     "Everything stays on your devices. The one thing ever sent to ContainAI is the purchase code, once, when you enter it."
   ],

@@ -259,7 +259,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
           boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
           zIndex: 1010, display: 'flex', alignItems: 'center', justifyContent: 'center'
         }}
-      >✕</button>
+      ><Icon name="close" /></button>
       </div>
     );
   }
@@ -591,7 +591,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
           boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
           zIndex: 1010, display: 'flex', alignItems: 'center', justifyContent: 'center'
         }}
-      >✕</button>
+      ><Icon name="close" /></button>
     </div>
   );
 }

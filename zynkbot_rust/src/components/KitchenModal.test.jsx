@@ -7,6 +7,7 @@ import { localDay } from './GroceryListModal';
 
 // The Tauri bridge, as the app sees it: set_kit_enabled stores the answers, list_kits reads them back.
 const store = { answers: {}, grocery: [], meals: [], week: [] };
+const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return localDay(d); };
 // react-scripts resets mocks before each test, so the bridge is given its behaviour in beforeEach.
 const mockInvoke = jest.fn();
 const bridge = async (cmd, args) => {
@@ -29,12 +30,16 @@ const bridge = async (cmd, args) => {
     const p = store.week.find((q) => q.id === args.memoryId); store.week = store.week.filter((q) => q !== p);
     const m = { id: 500 + store.meals.length, name: p.dish, made: localDay(), verdict: '', note: '', times: 1 }; store.meals = [m, ...store.meals]; return m;
   }
-  if (cmd === 'kitchen_meal_add') { const m = { id: 500 + store.meals.length, name: args.name, made: localDay(), verdict: '', note: '', times: 1 }; store.meals = [m, ...store.meals]; return m; }
+  if (cmd === 'kitchen_meal_add') { const m = { id: 500 + store.meals.length, name: args.name, made: localDay(), verdict: '', note: '', times: 1, until: inDays(4) }; store.meals = [m, ...store.meals]; return m; }
   if (cmd === 'kitchen_meal_set') {
     store.meals = store.meals.map((m) => (m.id === args.memoryId ? { ...m, verdict: args.verdict === null ? m.verdict : args.verdict, note: args.note === null ? m.note : args.note.trim() } : m));
     return store.meals.find((m) => m.id === args.memoryId);
   }
   if (cmd === 'kitchen_meal_forget') { store.meals = store.meals.filter((m) => m.id !== args.memoryId); return null; }
+  if (cmd === 'kitchen_meal_keep') {
+    const until = args.until === 'finished' ? '' : args.until === 'keep' ? 'keep' : inDays(Number(args.until));
+    store.meals = store.meals.map((m) => (m.id === args.memoryId ? { ...m, until } : m)); return store.meals.find((m) => m.id === args.memoryId);
+  }
   if (cmd === 'list_kits') return { kits: [{ ...baseKit, answers: store.answers }], future: [] };
   throw new Error('unexpected ' + cmd);
 };
@@ -252,4 +257,17 @@ test('this week: eight days, a dish typed on a day is planned, Made it moves it 
   // Plan my week sends the question to Zynkbot.
   fireEvent.click(screen.getByRole('button', { name: 'Plan my week' }));
   expect(onAsk).toHaveBeenCalledWith(expect.stringMatching(/^Plan my dinners for the next seven days/));
+});
+
+test('a dish made today has leftovers that clear in four days; a tap keeps them or ends them', async () => {
+  render(<Host />);
+  fireEvent.change(await screen.findByLabelText('What did you make?'), { target: { value: 'brisket' } });
+  fireEvent.keyDown(screen.getByLabelText('What did you make?'), { key: 'Enter' });
+  const left = await screen.findByLabelText(/^Leftovers of brisket: clears/);
+  fireEvent.click(left);
+  fireEvent.click(screen.getByText('Keep until I say'));
+  await waitFor(() => expect(screen.getByLabelText('Leftovers of brisket: kept until you say')).toBeInTheDocument());
+  fireEvent.click(screen.getByLabelText('Leftovers of brisket: kept until you say'));
+  fireEvent.click(screen.getByText('Finished'));
+  await waitFor(() => expect(screen.queryByLabelText(/^Leftovers of brisket/)).not.toBeInTheDocument());
 });

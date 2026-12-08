@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import Icon from './Icon';
 import ControlsPage from './ControlsPage';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
@@ -667,7 +668,7 @@ export default function VoiceModal({
               width: '100%',
             }}
           >
-            📋 View Voice Commands
+            <Icon name="copy" /> View Voice Commands
           </button>
         </div>
 

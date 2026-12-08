@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import MemoryReportModal from './MemoryReportModal';
@@ -723,7 +724,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                 onClick={() => setPassphraseMode(true)}
                 style={{ padding: '8px 16px', borderRadius: '4px', border: '1px solid #6272a4', cursor: 'pointer', background: 'none', color: '#bd93f9', fontSize: '0.85rem' }}
               >
-                🔐 Use passphrase instead
+                <Icon name="keyhole" /> Use passphrase instead
               </button>
             </div>
             <p style={{ fontSize: '0.78rem', color: '#6272a4', margin: '0 0 16px' }}>
@@ -939,7 +940,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                   stray tap (Matt, 2026-10-25). */}
               <button onClick={() => setShowReport(true)} title="What Zynkbot knows about you, read from this device"
                 style={{ width: '100%', background: '#bd93f9', border: 'none', color: '#282a36', fontSize: '0.9rem', fontWeight: 'bold', padding: '10px', borderRadius: '6px', cursor: 'pointer', minHeight: '44px' }}>
-                🧠 About me
+                <Icon name="memory" /> About me
               </button>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', width: '100%' }}>
                 <button onClick={handleBackup} disabled={backupStatus === 'busy'}
@@ -971,7 +972,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             onClick={() => setShowKeySaveModal(true)}
             style={{ padding: '6px 16px', background: '#3a2800', borderBottom: '1px solid #ffb86c44', flexShrink: 0, fontSize: '0.78rem', color: '#ffb86c', textAlign: 'center', cursor: 'pointer' }}
           >
-            ⚠ Backup key not saved — tap to secure it
+            <Icon name="warning" /> Backup key not saved — tap to secure it
           </div>
         )}
 
@@ -1017,7 +1018,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                   <option value="illness">Illness</option>
                   <option value="achievement">Achievement</option>
                 </select>
-                <button onClick={fetchMemories} style={{ padding: '8px 14px', background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', flexShrink: 0, fontSize: '1rem' }}>🔄</button>
+                <button onClick={fetchMemories} style={{ padding: '8px 14px', background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', flexShrink: 0, fontSize: '1rem' }}><Icon name="sync" /></button>
               </div>
             </div>
 
@@ -1036,7 +1037,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               <button
                 onClick={() => setShowGraphModal(true)}
                 style={{ padding: '5px 12px', background: '#bd93f9', color: '#282a36', border: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.8rem', cursor: 'pointer' }}
-              >🗺️ Map</button>
+              ><Icon name="map" /> Map</button>
               <button
                 onClick={handleBulkDelete}
                 disabled={selectedMemoryIds.length === 0}
@@ -1086,13 +1087,13 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             <div style={{ padding: '10px 16px', background: '#21222c', borderBottom: '1px solid #44475a', display: 'flex', gap: '8px', flexShrink: 0 }}>
               {isEditing ? (
                 <>
-                  <button onClick={handleSaveEdit} className="save-button" style={{ flex: 1, height: '42px' }}>💾 Save</button>
-                  <button onClick={handleCancelEdit} className="cancel-button" style={{ flex: 1, height: '42px' }}>✕ Cancel</button>
+                  <button onClick={handleSaveEdit} className="save-button" style={{ flex: 1, height: '42px' }}><Icon name="save" /> Save</button>
+                  <button onClick={handleCancelEdit} className="cancel-button" style={{ flex: 1, height: '42px' }}><Icon name="close" /> Cancel</button>
                 </>
               ) : (
                 <>
-                  <button onClick={() => handleStartEdit(selectedMemory)} className="edit-button" style={{ flex: 1, height: '42px' }}>✏️ Edit</button>
-                  <button onClick={() => handleDelete(selectedMemory.id)} className="delete-button" style={{ flex: 1, height: '42px' }}>🗑️ Delete</button>
+                  <button onClick={() => handleStartEdit(selectedMemory)} className="edit-button" style={{ flex: 1, height: '42px' }}><Icon name="edit" /> Edit</button>
+                  <button onClick={() => handleDelete(selectedMemory.id)} className="delete-button" style={{ flex: 1, height: '42px' }}><Icon name="trash" /> Delete</button>
                 </>
               )}
             </div>
@@ -1180,7 +1181,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           style={{ height: '36px', padding: '0 14px' }}
                           title="Open the conversation this memory came from, at the exchange that produced it"
                           onClick={() => onOpenConversation(selectedMemory)}
-                        >💬 Open conversation</button>
+                        ><Icon name="chat" /> Open conversation</button>
                       </div>
                     )}
                     <div className="detail-section">
@@ -1224,7 +1225,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       Relationships ({relationships.length})
                     </span>
                     <button onClick={() => setShowGraphModal(true)} className="graph-button" style={{ padding: '6px 12px', fontSize: '0.85rem' }}>
-                      🗺️ View on the map
+                      <Icon name="map" /> View on the map
                     </button>
                   </div>
                   {relationships.length === 0 ? (
@@ -1249,7 +1250,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           <button
                             onClick={() => handleDeleteRelationship(rel.id)}
                             style={{ marginLeft: 'auto', background: '#ff5555', border: 'none', color: '#fff', borderRadius: '4px', width: '26px', height: '26px', cursor: 'pointer', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                          >✕</button>
+                          ><Icon name="close" /></button>
                         </div>
                         {rel.related_memory ? (
                           <>
@@ -1321,7 +1322,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
             <button onClick={() => setShowReport(true)} title="What Zynkbot knows about you, read from this device"
               style={{ background: '#bd93f9', border: 'none', color: '#282a36', padding: '8px 14px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}>
-              🧠 About me
+              <Icon name="memory" /> About me
             </button>
             <button onClick={handleBackup} disabled={backupStatus === 'busy'}
               title="Encrypt and back up all memories to Cloudflare R2"
@@ -1419,7 +1420,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             maxLength={10}
           />
           <button onClick={fetchMemories} className="refresh-button">
-            🔄 Refresh
+            <Icon name="sync" /> Refresh
           </button>
         </div>
 
@@ -1453,7 +1454,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       className="delete-button"
                       style={{ padding: '4px 10px', fontSize: '0.85rem' }}
                     >
-                      🗑️ Delete ({selectedMemoryIds.length})
+                      <Icon name="trash" /> Delete ({selectedMemoryIds.length})
                     </button>
                   )}
                 </div>
@@ -1498,13 +1499,13 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           onClick={handleSaveEdit}
                           className="save-button"
                         >
-                          💾 Save
+                          <Icon name="save" /> Save
                         </button>
                         <button
                           onClick={handleCancelEdit}
                           className="cancel-button"
                         >
-                          ✕ Cancel
+                          <Icon name="close" /> Cancel
                         </button>
                       </>
                     ) : (
@@ -1513,13 +1514,13 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           onClick={() => handleStartEdit(selectedMemory)}
                           className="edit-button"
                         >
-                          ✏️ Edit
+                          <Icon name="edit" /> Edit
                         </button>
                         <button
                           onClick={() => handleDelete(selectedMemory.id)}
                           className="delete-button"
                         >
-                          🗑️ Delete
+                          <Icon name="trash" /> Delete
                         </button>
                       </>
                     )}
@@ -1627,7 +1628,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           style={{ height: '36px', padding: '0 14px' }}
                           title="Open the conversation this memory came from, at the exchange that produced it"
                           onClick={() => onOpenConversation(selectedMemory)}
-                        >💬 Open conversation</button>
+                        ><Icon name="chat" /> Open conversation</button>
                       </div>
                     )}
                     <div className="detail-section">
@@ -1704,7 +1705,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                     disabled={!selectedMemory}
                     title={selectedMemory ? "View interactive knowledge graph" : "Select a memory first"}
                   >
-                    🗺️ View on the map
+                    <Icon name="map" /> View on the map
                   </button>
                 </div>
                 {relationships.length === 0 ? (

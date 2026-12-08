@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import Icon from './Icon';
 import ReactDOM from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -650,16 +651,16 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
                 + Add Files
               </button>
               <button className="zfb-refresh-btn" style={{ width: '100%' }} onClick={handleRefreshOwn} disabled={loading}>
-                🔄 Refresh
+                <Icon name="sync" /> Refresh
               </button>
             </div>
           ) : isOwnShare ? (
             <button className="zfb-refresh-btn" onClick={handleRefreshOwn} disabled={loading} title="Refresh">
-              🔄 Refresh
+              <Icon name="sync" /> Refresh
             </button>
           ) : (
             <button className="zfb-refresh-btn" onClick={loadFiles} disabled={loading} title="Refresh">
-              🔄 Refresh
+              <Icon name="sync" /> Refresh
             </button>
           )}
         </div>
@@ -782,7 +783,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
                 return (
                   <div key={relPath} className="zfb-download-row">
                     <div className="zfb-download-header">
-                      <div className="zfb-download-name">⚙ {filename}</div>
+                      <div className="zfb-download-name"><Icon name="settings" /> {filename}</div>
                     </div>
                     <div className="zfb-download-bar-wrapper">
                       <div
@@ -809,7 +810,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
                       onClick={() => handleCancelDownload(relPath)}
                       title="Cancel this download"
                     >
-                      ✕ Cancel
+                      <Icon name="close" /> Cancel
                     </button>
                   </div>
                   <div className="zfb-download-bar-wrapper">

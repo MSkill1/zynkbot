@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, forwardRef, useImperativeHandle } from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import MemoryManagerModal from "./MemoryManagerModal";
@@ -142,7 +143,7 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
                 opacity: isHipaaMode ? 0.6 : 1
               }}
             >
-              📚 Memory Manager
+              <Icon name="kb" /> Memory Manager
             </button>
           </div>
         </div>
@@ -159,7 +160,7 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
               border: '1px solid rgba(98, 114, 164, 0.3)',
               textAlign: 'center'
             }}>
-              🔒 Personal memory storage is disabled in HIPAA mode
+              <Icon name="lock" /> Personal memory storage is disabled in HIPAA mode
             </div>
           ) : (
           <>

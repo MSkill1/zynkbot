@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -174,7 +175,7 @@ export default function SetupWizard({ onComplete, onAddKey }) {
           <p style={{ ...S.body, marginBottom: 0 }}>
             Next, Zynkbot offers its own model (2.4 GB): it runs on this phone with no key and nothing sent anywhere.
             A cloud model is the other choice; add its key after setup via{' '}
-            <strong style={{ color: '#ccc' }}>⚙ Settings → Keys and servers</strong>.
+            <strong style={{ color: '#ccc' }}><Icon name="settings" /> Settings → Keys and servers</strong>.
           </p>
         ) : (
           <>
@@ -223,7 +224,7 @@ export default function SetupWizard({ onComplete, onAddKey }) {
           Local models run entirely on your device with no internet needed.
           Select any you want to download now — 2.4 to 5 GB each.
           You can skip this and use an API key instead — add yours after setup
-          via the <strong style={{ color: '#ccc' }}>⚙</strong> button in the bottom-left corner (System Controls).
+          via the <strong style={{ color: '#ccc' }}><Icon name="settings" /></strong> button in the bottom-left corner (System Controls).
           Local models can also be added from there at any time.
         </p>
 
@@ -245,7 +246,7 @@ export default function SetupWizard({ onComplete, onAddKey }) {
           <div style={{ color: '#aaa', fontSize: '13px', marginBottom: '4px' }}>
             <strong style={{ color: '#ccc' }}>Prefer Ollama?</strong> Ollama is free, open-source, and gives you access to hundreds of models.
             Install it from <strong style={{ color: '#7c5cbf' }}>ollama.com</strong> before or after setup — once running, configure it in{' '}
-            <strong style={{ color: '#ccc' }}>⚙ Settings → API Keys</strong>.
+            <strong style={{ color: '#ccc' }}><Icon name="settings" /> Settings → API Keys</strong>.
           </div>
         </div>
 

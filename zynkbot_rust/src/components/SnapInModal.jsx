@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import ControlsPage from './ControlsPage';
 
@@ -98,7 +99,7 @@ export default function SnapInModal({ isOpen, onClose, userId }) {
             </div>
 
             <div style={{marginBottom: '25px', padding: '15px', background: '#44475a', borderRadius: '8px'}}>
-              <h4 style={{color: '#ffb86c', marginTop: 0, marginBottom: '10px'}}>⚠️ Current Status: Proof-of-Concept</h4>
+              <h4 style={{color: '#ffb86c', marginTop: 0, marginBottom: '10px'}}><Icon name="warning" /> Current Status: Proof-of-Concept</h4>
               <p style={{color: '#f8f8f2', lineHeight: '1.7', margin: 0, fontSize: '0.9rem'}}>
                 A complete snap-in bundles seven things: a workspace page, a knowledge base folder, a memory
                 namespace of its own, a <strong>mode</strong> that shapes every reply while it is active (a legal
@@ -127,7 +128,7 @@ export default function SnapInModal({ isOpen, onClose, userId }) {
             </div>
 
             <div style={{padding: '15px', background: '#44475a', borderRadius: '8px', marginBottom: '20px', borderLeft: '4px solid #8be9fd'}}>
-              <h4 style={{color: '#8be9fd', marginTop: 0, marginBottom: '10px'}}>💡 Once Notes Are Indexed</h4>
+              <h4 style={{color: '#8be9fd', marginTop: 0, marginBottom: '10px'}}><Icon name="idea" /> Once Notes Are Indexed</h4>
               <p style={{color: '#f8f8f2', lineHeight: '1.7', margin: 0, fontSize: '0.9rem'}}>
                 After indexing session notes, you can query them naturally through the Knowledge Base:
               </p>
@@ -143,7 +144,7 @@ export default function SnapInModal({ isOpen, onClose, userId }) {
             </div>
 
             <div style={{padding: '15px', background: '#44475a', borderRadius: '8px', marginBottom: '20px'}}>
-              <h4 style={{color: '#f1fa8c', marginTop: 0, marginBottom: '10px'}}>🔒 Production vs. Demo</h4>
+              <h4 style={{color: '#f1fa8c', marginTop: 0, marginBottom: '10px'}}><Icon name="lock" /> Production vs. Demo</h4>
               <p style={{color: '#f8f8f2', lineHeight: '1.7', margin: 0, fontSize: '0.9rem'}}>
                 This demo stores everything under one user_id for simplicity. A production therapist snap-in would include:
               </p>
@@ -173,7 +174,7 @@ export default function SnapInModal({ isOpen, onClose, userId }) {
               onMouseOver={(e) => e.target.style.transform = 'translateY(-2px)'}
               onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
             >
-              📝 Try Sample: Therapist Journal
+              <Icon name="notes" /> Try Sample: Therapist Journal
             </button>
           </>
         ) : (
@@ -275,18 +276,18 @@ export default function SnapInModal({ isOpen, onClose, userId }) {
 
             <div style={{marginBottom: '20px', padding: '12px', background: '#44475a', borderRadius: '6px', borderLeft: '3px solid #50fa7b'}}>
               <p style={{color: '#50fa7b', margin: 0, fontSize: '0.9rem', lineHeight: '1.6'}}>
-                ✓ Notes will be indexed locally using RAG (vector embeddings)
+                <Icon name="check" /> Notes will be indexed locally using RAG (vector embeddings)
                 <br />
-                ✓ Searchable via semantic similarity
+                <Icon name="check" /> Searchable via semantic similarity
                 <br />
-                ✓ Stored at: snap_ins/therapist/{patientName ? patientName.toLowerCase().replace(/ /g, '_') : 'patient'}/{sessionTitle || 'session'}.txt
+                <Icon name="check" /> Stored at: snap_ins/therapist/{patientName ? patientName.toLowerCase().replace(/ /g, '_') : 'patient'}/{sessionTitle || 'session'}.txt
                 <br />
-                ✓ Fully private, stays on your device
+                <Icon name="check" /> Fully private, stays on your device
               </p>
             </div>
 
             <p style={{color: 'rgba(255,255,255,0.65)', fontSize: '0.82rem', margin: '0 0 12px 0', fontStyle: 'italic'}}>
-              ⏱️ First-time indexing may take 1–2 minutes while the embedding model loads. Subsequent indexing is instant.
+              <Icon name="timer" /> First-time indexing may take 1–2 minutes while the embedding model loads. Subsequent indexing is instant.
             </p>
 
             <div style={{display: 'flex', gap: '10px'}}>

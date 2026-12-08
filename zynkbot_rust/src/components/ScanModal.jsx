@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import ControlsPage from './ControlsPage';
 
@@ -87,7 +88,7 @@ export default function ScanModal({ userId, groceryOn, dietOn, notify, onClose }
   return (
     <ControlsPage icon="📷" title="Scanner" subtitle="What is this package, and what is in it" accent="#8be9fd" onClose={onClose} closeLabel="Close" zIndex={1200}>
       {canScan
-        ? <button type="button" style={{ ...btn, width: '100%', padding: '14px', fontSize: '1rem' }} onClick={scan}>📷 Scan a barcode</button>
+        ? <button type="button" style={{ ...btn, width: '100%', padding: '14px', fontSize: '1rem' }} onClick={scan}><Icon name="camera" /> Scan a barcode</button>
         : <div style={small}>Scanning uses a phone's camera. On this device, type the number printed under the barcode.</div>}
       <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
         <input type="text" inputMode="numeric" aria-label="The number under a barcode" placeholder={canScan ? 'Or type the number under the barcode' : 'The number under the barcode'}

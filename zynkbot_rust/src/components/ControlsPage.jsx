@@ -41,7 +41,7 @@ export default function ControlsPage({ icon, title, subtitle, accent = '#44475a'
             <b style={{ color: accent === '#44475a' ? '#f8f8f2' : accent }}>{title}</b>
             {subtitle && <small>{subtitle}</small>}
           </div>
-          {onClose && <button className="controls-page-close" onClick={onClose} title={closeLabel} aria-label={closeLabel}>✕</button>}
+          {onClose && <button className="controls-page-close" onClick={onClose} title={closeLabel} aria-label={closeLabel}><Icon name="close" /></button>}
         </div>
         <div className="controls-page-body">
           {intro && <PageIntro introKey={introKey || title} accent={accent === '#44475a' ? '#6272a4' : accent}>{intro}</PageIntro>}

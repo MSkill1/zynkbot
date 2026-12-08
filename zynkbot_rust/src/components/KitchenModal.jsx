@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
@@ -196,6 +197,17 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const VERDICTS = [['good', 'Good', '#50fa7b'], ['ok', 'OK', '#f1fa8c'], ['bad', 'Not again', '#ff5555']];
   const field = { flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem' };
   const pill = (on, color, big) => ({ background: on ? color : '#44475a', color: on ? '#282a36' : '#f8f8f2', border: 'none', borderRadius: '8px', padding: big ? '10px 16px' : '5px 10px', fontSize: big ? '0.95rem' : '0.8rem', fontWeight: on || big ? 'bold' : 'normal', cursor: 'pointer' });
+  // Leftovers (2026-12-07): a dish made in the last four days counts as food in the fridge; the
+  // line under it says when that stops, and a tap offers ten more days, until told, or finished.
+  const [keeping, setKeeping] = useState(null);
+  const todayKey = localDay();
+  const hasLeftovers = (m) => m.until === 'keep' || (!!m.until && m.until >= todayKey);
+  const leftoverWords = (m) => {
+    if (m.until === 'keep') return 'kept until you say';
+    const d = new Date(`${m.until}T12:00:00`);
+    return Number.isNaN(d.getTime()) ? 'kept' : `clears ${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
+  };
+  const keep = async (m, until) => { if (await meal('save that', () => invoke('kitchen_meal_keep', { memoryId: m.id, until }))) setKeeping(null); };
   const madeOn = (m) => {
     const d = new Date(`${m.made}T12:00:00`);
     const day = Number.isNaN(d.getTime()) ? m.made : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -207,7 +219,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
         <input type="checkbox" checked={checked} onChange={onToggle} style={box} aria-label={checked ? `${name}, on the Grocery list` : `${name}, add to the Grocery list`} />
         <span style={{ overflowWrap: 'anywhere', color: checked ? '#ffb86c' : undefined }}>{name}</span>
       </label>
-      <button type="button" style={x} title="Remove from your kitchen for good" aria-label={`Remove ${name} from your kitchen`} onClick={onDrop}>✕</button>
+      <button type="button" style={x} title="Remove from your kitchen for good" aria-label={`Remove ${name} from your kitchen`} onClick={onDrop}><Icon name="close" /></button>
     </div>
   );
 
@@ -268,7 +280,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
                 <input type="text" value={dishOf(d)} onChange={(e) => setDishes({ ...dishes, [dayKey(d)]: e.target.value })} onBlur={() => savePlan(d)} placeholder="Nothing planned"
                   aria-label={`Dinner on ${dayLabel(d, i)}`} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} style={field} />
                 {p && <button type="button" style={pill(true, '#50fa7b', false)} aria-label={`Made ${p.dish}`} title="Move it to Meals you made" onClick={() => meal('save that', () => invoke('kitchen_plan_made', { userId, memoryId: p.id }))}>Made it</button>}
-                {p && <button type="button" style={x} aria-label={`Clear ${dayLabel(d, i)}`} title="Clear this day" onClick={() => meal('clear that', () => invoke('kitchen_plan_clear', { memoryId: p.id }))}>✕</button>}
+                {p && <button type="button" style={x} aria-label={`Clear ${dayLabel(d, i)}`} title="Clear this day" onClick={() => meal('clear that', () => invoke('kitchen_plan_clear', { memoryId: p.id }))}><Icon name="close" /></button>}
               </div>
             );
           })}
@@ -290,7 +302,22 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 'bold', fontSize: '0.92rem', overflowWrap: 'anywhere' }}>{m.name}</span>
                 <span style={small}>{madeOn(m)}</span>
-                <button type="button" style={x} title="Take this dish off the list for good" aria-label={`Forget ${m.name}`} onClick={() => meal('remove that', () => invoke('kitchen_meal_forget', { memoryId: m.id }))}>✕</button>
+                {hasLeftovers(m) && (
+                  <span style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button type="button" style={{ ...linkBtn, color: '#ffb86c' }} aria-expanded={keeping === m.id} aria-label={`Leftovers of ${m.name}: ${leftoverWords(m)}`}
+                      title="Tap to keep them longer, or say they are finished" onClick={() => setKeeping(keeping === m.id ? null : m.id)}>
+                      Leftovers, {leftoverWords(m)} ▾
+                    </button>
+                    {keeping === m.id && (
+                      <>
+                        <button type="button" style={pill(false, '', false)} onClick={() => keep(m, '10')}>Keep 10 days</button>
+                        <button type="button" style={pill(false, '', false)} onClick={() => keep(m, 'keep')}>Keep until I say</button>
+                        <button type="button" style={pill(false, '', false)} onClick={() => keep(m, 'finished')}>Finished</button>
+                      </>
+                    )}
+                  </span>
+                )}
+                <button type="button" style={x} title="Take this dish off the list for good" aria-label={`Forget ${m.name}`} onClick={() => meal('remove that', () => invoke('kitchen_meal_forget', { memoryId: m.id }))}><Icon name="close" /></button>
               </div>
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '6px 0' }}>
                 {VERDICTS.map(([v, label, color]) => (

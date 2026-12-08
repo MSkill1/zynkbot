@@ -1,4 +1,5 @@
 import React from "react";
+import Icon from './Icon';
 import "../styles/WhyZynkbotModal.css";
 import ControlsPage from "./ControlsPage";
 
@@ -80,7 +81,7 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
           <div className="modes-grid">
             <div className="mode-card">
               <div className="mode-header">
-                <span className="mode-icon">🛡️</span>
+                <span className="mode-icon"><Icon name="shield" /></span>
                 <span className="mode-name">Guardian</span>
               </div>
               <p>Default mode: Blocks harmful content while allowing thoughtful conversation. Similar to corporate content filtering - no potentially risky or controversial responses.</p>
@@ -88,7 +89,7 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
 
             <div className="mode-card">
               <div className="mode-header">
-                <span className="mode-icon">👶</span>
+                <span className="mode-icon"><Icon name="baby" /></span>
                 <span className="mode-name">Child</span>
               </div>
               <p>Enhanced safety for minors: Explicit content filtering + semantic analysis. Let Zynkbot filter your child's access to the internet for harmful or mature content.</p>
@@ -96,7 +97,7 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
 
             <div className="mode-card">
               <div className="mode-header">
-                <span className="mode-icon">👑</span>
+                <span className="mode-icon"><Icon name="crown" /></span>
                 <span className="mode-name">Sovereign</span>
               </div>
               <p>Model responses unfiltered.  Shows a warning if info is potentially harmful.</p>
@@ -104,7 +105,7 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
 
             <div className="mode-card">
               <div className="mode-header">
-                <span className="mode-icon">👁️</span>
+                <span className="mode-icon"><Icon name="eye" /></span>
                 <span className="mode-name">Witness</span>
               </div>
               <p>Research/testing mode: No filtering. Used for debugging, simulations, and academic work.</p>
@@ -112,7 +113,7 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
 
             <div className="mode-card">
               <div className="mode-header">
-                <span className="mode-icon">🏥</span>
+                <span className="mode-icon"><Icon name="hospital" /></span>
                 <span className="mode-name">HIPAA</span>
               </div>
               <p>Healthcare mode: a message with a patient identifier in it is not sent, identifiers in recalled text are removed before the model call, diagnostic and dosing advice is refused, and nothing is stored. Check the documentation for its limits.</p>
@@ -139,76 +140,76 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
 
           <div className="feature-cards">
             <div className="feature-card">
-              <div className="feature-icon">🤝</div>
+              <div className="feature-icon"><Icon name="handshake" /></div>
               <h3>Ensemble Mode</h3>
               <p>
-                <strong>✅ Available:</strong> Query multiple AI models simultaneously and synthesize
+                <strong><Icon name="done" /> Available:</strong> Query multiple AI models simultaneously and synthesize
                 their answers into a consensus response. Compare Claude, GPT, local models, and more
                 side by side — great for fact-checking and catching AI hallucinations.
               </p>
             </div>
 
             <div className="feature-card">
-              <div className="feature-icon">🌐</div>
+              <div className="feature-icon"><Icon name="web" /></div>
               <h3>Web Search</h3>
               <p>
-                <strong>✅ Available:</strong> Built-in DuckDuckGo web search. When the AI needs
+                <strong><Icon name="done" /> Available:</strong> Built-in DuckDuckGo web search. When the AI needs
                 current information, it displays the query to edit first and synthesizes results into its
                 answer with source context included.
               </p>
             </div>
 
             <div className="feature-card">
-              <div className="feature-icon">📚</div>
+              <div className="feature-icon"><Icon name="kb" /></div>
               <h3>Knowledge Base (RAG)</h3>
               <p>
-                <strong>✅ Available:</strong> Upload your own documents (.txt, .md, code files, and
+                <strong><Icon name="done" /> Available:</strong> Upload your own documents (.txt, .md, code files, and
                 more) for semantic retrieval — automatic chunking, embedding, and search included. Unlike most AI assistants,
                 you can see exactly what's indexed, remove individual documents, and control what your AI knows.
               </p>
             </div>
 
             <div className="feature-card">
-              <div className="feature-icon">🧩</div>
+              <div className="feature-icon"><Icon name="snapins" /></div>
               <h3>Snap-Ins</h3>
               <p>
-                <strong>🧩 Ongoing Development:</strong> Industry specific tools with isolated data and specialized interfaces. Proof-of-concept: Therapist notes with patient session. Zynkbot is a development platform. Build custom snap-ins for your workflow.
+                <strong><Icon name="snapins" /> Ongoing Development:</strong> Industry specific tools with isolated data and specialized interfaces. Proof-of-concept: Therapist notes with patient session. Zynkbot is a development platform. Build custom snap-ins for your workflow.
               </p>
             </div>
 
             <div className="feature-card">
-              <div className="feature-icon">🔄</div>
+              <div className="feature-icon"><Icon name="sync" /></div>
               <h3>ZynkSync — Memory Sync</h3>
               <p>
-                <strong>✅ Available:</strong> Pair your devices and keep memories in sync across
+                <strong><Icon name="done" /> Available:</strong> Pair your devices and keep memories in sync across
                 your laptop, desktop, and phone over your local network. No cloud required —
                 everything stays on your hardware.
               </p>
             </div>
 
             <div className="feature-card">
-              <div className="feature-icon">🔗</div>
+              <div className="feature-icon"><Icon name="link" /></div>
               <h3>ZynkLink — File Sharing</h3>
               <p>
-                <strong>✅ Available:</strong> Share directories between paired devices without cloud
+                <strong><Icon name="done" /> Available:</strong> Share directories between paired devices without cloud
                 storage. Download shared files directly into your bot's knowledge base with one click.
                 Large file sharing supported - share AI models without the internet.
               </p>
             </div>
 
             <div className="feature-card">
-              <div className="feature-icon">💬</div>
+              <div className="feature-icon"><Icon name="chat" /></div>
               <h3>ZChat — Device Messaging</h3>
               <p>
-                <strong>✅ Available:</strong> Direct text messaging with other Zynkbot users you've linked to via ZynkLink. Messages travel directly between devices over your local network — no intermediary servers, no cloud storage. Messages are saved locally in your database.
+                <strong><Icon name="done" /> Available:</strong> Direct text messaging with other Zynkbot users you've linked to via ZynkLink. Messages travel directly between devices over your local network — no intermediary servers, no cloud storage. Messages are saved locally in your database.
               </p>
             </div>
 
             <div className="feature-card">
-              <div className="feature-icon">🔬</div>
+              <div className="feature-icon"><Icon name="microscope" /></div>
               <h3>ZynkCluster — Distributed Inference</h3>
               <p>
-                <strong>🔬 In the lab:</strong> a model too large for any one computer, run across
+                <strong><Icon name="microscope" /> In the lab:</strong> a model too large for any one computer, run across
                 several ordinary PCs on your own network. First step measured in November 2026: a
                 120-billion-parameter open model answered across a desktop and a laptop that could
                 not hold it alone. See ZynkCluster under System Controls.
@@ -216,7 +217,7 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
             </div>
 
             <div className="feature-card">
-              <div className="feature-icon">🏢</div>
+              <div className="feature-icon"><Icon name="building" /></div>
               <h3>Offline &amp; Air-Gapped Deployment</h3>
               <p>
                 <strong>Enterprise Solutions:</strong> Enterprise AI for environments where cloud
@@ -250,15 +251,15 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
           </p>
 
           <div className="cta-checklist">
-            <div className="cta-item">✓ Switch between 5 containment modes (Guardian, Child, Sovereign, Witness, HIPAA)</div>
-            <div className="cta-item">✓ View and edit your memories, and see what each one updates or contradicts</div>
-            <div className="cta-item">✓ Test API models (Claude, GPT, Grok) or add local .gguf models</div>
-            <div className="cta-item">✓ Pair devices with ZynkSync for memory synchronization</div>
-            <div className="cta-item">✓ Share files with ZynkLink across your network</div>
-            <div className="cta-item">✓ Send private messages with ZChat directly between devices</div>
-            <div className="cta-item">✓ Search the web with built-in DuckDuckGo integration</div>
-            <div className="cta-item">✓ Upload documents for Knowledge Base RAG search</div>
-            <div className="cta-item">✓ Query multiple models simultaneously with Ensemble mode</div>
+            <div className="cta-item"><Icon name="check" /> Switch between 5 containment modes (Guardian, Child, Sovereign, Witness, HIPAA)</div>
+            <div className="cta-item"><Icon name="check" /> View and edit your memories, and see what each one updates or contradicts</div>
+            <div className="cta-item"><Icon name="check" /> Test API models (Claude, GPT, Grok) or add local .gguf models</div>
+            <div className="cta-item"><Icon name="check" /> Pair devices with ZynkSync for memory synchronization</div>
+            <div className="cta-item"><Icon name="check" /> Share files with ZynkLink across your network</div>
+            <div className="cta-item"><Icon name="check" /> Send private messages with ZChat directly between devices</div>
+            <div className="cta-item"><Icon name="check" /> Search the web with built-in DuckDuckGo integration</div>
+            <div className="cta-item"><Icon name="check" /> Upload documents for Knowledge Base RAG search</div>
+            <div className="cta-item"><Icon name="check" /> Query multiple models simultaneously with Ensemble mode</div>
           </div>
 
           <button className="cta-button" onClick={onClose}>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
@@ -131,7 +132,7 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
                   <button type="button" style={step} aria-label={`One more ${i.name}`} onClick={(e) => { e.preventDefault(); setCount(i, countOf(i) + 1); }}>+</button>
                 </span>
               )}
-              <button type="button" style={countOf(i) !== null ? { ...x, marginLeft: '4px' } : x} title="Remove from the list" onClick={() => remove(i)}>✕</button>
+              <button type="button" style={countOf(i) !== null ? { ...x, marginLeft: '4px' } : x} title="Remove from the list" onClick={() => remove(i)}><Icon name="close" /></button>
             </label>
           ))}
         </div>
@@ -162,7 +163,7 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
               <button type="button" title="Put it back on the list" onClick={() => setState(i, 'needed')}
                 style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '0 10px', height: '26px', cursor: 'pointer', flexShrink: 0 }}>Put back</button>
               <span>{i.name} <span style={small}>· removed {when((i.updated_at || '').slice(0, 10))}</span></span>
-              <button type="button" style={x} title="Forget this item" aria-label={`Forget ${i.name}`} onClick={() => forget(i)}>✕</button>
+              <button type="button" style={x} title="Forget this item" aria-label={`Forget ${i.name}`} onClick={() => forget(i)}><Icon name="close" /></button>
             </div>
           ))}
         </div>
@@ -176,7 +177,7 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
               <button type="button" title="Put it back on the list" onClick={() => setState(i, 'needed')}
                 style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', width: '26px', height: '26px', cursor: 'pointer', flexShrink: 0 }}>+</button>
               <span>{i.name} <span style={small}>· bought {when(i.last_bought)}{i.bought_count > 1 ? `, ${i.bought_count} times` : ''}</span></span>
-              <button type="button" style={x} title="Forget this item" onClick={() => remove(i)}>✕</button>
+              <button type="button" style={x} title="Forget this item" onClick={() => remove(i)}><Icon name="close" /></button>
             </div>
           ))}
         </div>

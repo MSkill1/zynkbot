@@ -2486,7 +2486,7 @@ export default function App() {
           {!isMobile ? (
             <button className="model-add-btn" title="Open the models folder to add .gguf files"
               onClick={async () => { try { await invoke('open_models_folder'); } catch (error) { alert('Failed to open models folder: ' + error); } }}>
-              📁 Add a model file
+              <Icon name="folderShut" /> Add a model file
             </button>
           ) : (
             <div style={{ fontSize: '0.85rem', color: '#9aa5c4', margin: '6px 0 14px' }}>To add a model file on this phone: the ZynkLink menu, Browse files, pick the file, then "→ Models".</div>
@@ -2600,7 +2600,7 @@ export default function App() {
 
           {/* Start Using Zynkbot */}
           <div style={{padding: '15px', background: '#282a36', borderRadius: '6px', border: '1px solid #44475a'}}>
-          <h4 style={{color: '#4CAF50', fontSize: '0.95rem', marginTop: 0, marginBottom: '10px'}}>🎯 Begin Your Journey</h4>
+          <h4 style={{color: '#4CAF50', fontSize: '0.95rem', marginTop: 0, marginBottom: '10px'}}><Icon name="target" /> Begin Your Journey</h4>
           <p style={{fontSize: '0.85rem', color: '#9aa5c4', lineHeight: '1.6', marginBottom: '15px'}}>
             Once you've explored the Einstein demo, complete this quick 5-minute onboarding to let Zynkbot start getting to know you.
             Your conversations stay private on your device, and you can edit or delete anything at any time.
@@ -2623,7 +2623,7 @@ export default function App() {
             onMouseOver={(e) => e.target.style.transform = 'translateY(-2px)'}
             onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
           >
-            🎯 Start 5-Minute Onboarding
+            <Icon name="target" /> Start 5-Minute Onboarding
           </button>
           <p style={{fontSize: '0.85rem', color: '#8be9fd', lineHeight: '1.6', padding: '10px', background: '#1e1f29', borderRadius: '4px', border: '1px solid #44475a'}}>
             💡 <strong>Tip:</strong> To ask about Zynkbot's features, include "Zynkbot" in your question — e.g., <em>"Zynkbot, how does Ensemble Mode work?"</em>
@@ -2801,7 +2801,7 @@ export default function App() {
                 flexWrap: 'wrap',
               }}>
                 <span style={{ color: '#f1c40f', fontSize: '0.9rem' }}>
-                  ⚠️ No AI model configured — add an API key to start chatting.
+                  <Icon name="warning" /> No AI model configured — add an API key to start chatting.
                 </span>
                 <button
                   onClick={() => setControlsPage('model')}
@@ -3048,7 +3048,7 @@ export default function App() {
                   {ts.ringing && (
                     <button onClick={voice.stopRinging}
                       style={{ width: '100%', padding: '18px', borderRadius: '12px', border: 'none', background: '#ffb86c', color: '#282a36', fontSize: '1.15rem', fontWeight: 'bold', cursor: 'pointer', marginBottom: '6px' }}>
-                      🔔 {ts.reminder ? `Reminder: ${ts.reminder.name} · Stop` : 'Stop'}
+                      <Icon name="bell" /> {ts.reminder ? `Reminder: ${ts.reminder.name} · Stop` : 'Stop'}
                     </button>
                   )}
                   {/* A to-do reminder that has rung stays in sight until it is dismissed (2026-12-07). */}
@@ -3103,13 +3103,13 @@ export default function App() {
                         alt="preview"
                         style={{ width: '32px', height: '32px', objectFit: 'cover', borderRadius: '4px', flexShrink: 0 }}
                       />
-                    ) : <span style={{ flexShrink: 0 }}>📎</span>}
+                    ) : <span style={{ flexShrink: 0 }}><Icon name="attach" /></span>}
                     <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{file.name}</span>
                     {file.isImage && (
-                      <span style={{ color: '#bd93f9', fontSize: '0.75rem', flexShrink: 0, whiteSpace: 'nowrap' }}>🖼️ vision</span>
+                      <span style={{ color: '#bd93f9', fontSize: '0.75rem', flexShrink: 0, whiteSpace: 'nowrap' }}><Icon name="picture" /> vision</span>
                     )}
                     {!file.isImage && file.size > 50000 && (
-                      <span style={{ color: '#ffb86c', fontSize: '0.75rem', flexShrink: 0, whiteSpace: 'nowrap' }}>⚠️ large</span>
+                      <span style={{ color: '#ffb86c', fontSize: '0.75rem', flexShrink: 0, whiteSpace: 'nowrap' }}><Icon name="warning" /> large</span>
                     )}
                     <button
                       onClick={() => setAttachedFiles(prev => prev.filter((_, i) => i !== idx))}
@@ -3127,7 +3127,7 @@ export default function App() {
                 title="Tap to dismiss"
                 style={{ fontSize: '0.8rem', color: '#9aa5c4', padding: '4px 8px', marginTop: '6px', borderLeft: '3px solid #50fa7b', background: '#282a36', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px' }}
               >
-                <span style={{ flex: 1 }}>🔁 {memoryUpdateNotice}</span>
+                <span style={{ flex: 1 }}><Icon name="repeat" /> {memoryUpdateNotice}</span>
                 {memoryUpdateUndo != null && (
                   <button
                     type="button"
@@ -3381,7 +3381,7 @@ export default function App() {
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      ✕ Clear
+                      <Icon name="close" /> Clear
                     </button>
                   )}
                 </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
@@ -321,8 +322,8 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
               <button type="button" style={linkBtn} onClick={() => showAlts(e)}>Not the right food?</button>
               {goals.online && <button type="button" style={linkBtn} onClick={() => setLook({ text: e.food, busy: false, found: null, error: null })}>Look up online</button>}
               {favs.some((f) => sameFood(f, e))
-                ? <span style={small}>★ In your favorites</span>
-                : <button type="button" style={linkBtn} onClick={() => keepFav(e)}>☆ Add to favorites</button>}
+                ? <span style={small}><Icon name="star" /> In your favorites</span>
+                : <button type="button" style={linkBtn} onClick={() => keepFav(e)}><Icon name="star" /> Add to favorites</button>}
               <button type="button" style={{ ...linkBtn, color: '#ff5555', marginLeft: 'auto' }} onClick={() => remove(e)}>Remove from the log</button>
             </div>
             <div style={{ ...small, marginTop: '8px' }}>
@@ -417,7 +418,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       )}
 
       {goals.online && canScan && !scanned && (
-        <div style={{ marginTop: '8px' }}><button type="button" style={{ ...linkBtn, fontSize: '0.9rem' }} onClick={scan}>📷 Scan a barcode</button></div>
+        <div style={{ marginTop: '8px' }}><button type="button" style={{ ...linkBtn, fontSize: '0.9rem' }} onClick={scan}><Icon name="camera" /> Scan a barcode</button></div>
       )}
       {scanned && (
         <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '8px' }}>
@@ -478,7 +479,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
 
       <button type="button" onClick={() => setProgressOpen(true)}
         style={{ display: 'flex', justifyContent: 'space-between', width: '100%', background: '#21222c', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', marginTop: '14px', font: 'inherit', fontSize: '0.9rem', cursor: 'pointer' }}>
-        <span>📈 Progress: thirty days, weight if you want it, and the log as a file</span><span aria-hidden="true" style={{ color: '#6272a4' }}>›</span>
+        <span><Icon name="trend" /> Progress: thirty days, weight if you want it, and the log as a file</span><span aria-hidden="true" style={{ color: '#6272a4' }}>›</span>
       </button>
 
       <div style={sec}>Your goals</div>

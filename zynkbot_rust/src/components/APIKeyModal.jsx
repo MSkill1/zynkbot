@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -585,7 +586,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
     <div className={embedded ? 'api-keys-embedded' : 'modal-overlay'} onClick={embedded ? undefined : onClose}>
       <div className={embedded ? 'api-keys-embedded-body' : 'api-key-modal-container'} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '4px' }}>
-          {embedded ? <b style={{ fontSize: '1rem' }}>🔑 Keys and servers</b> : <h2 style={{ margin: 0 }}>API Key Management</h2>}
+          {embedded ? <b style={{ fontSize: '1rem' }}><Icon name="key" /> Keys and servers</b> : <h2 style={{ margin: 0 }}>API Key Management</h2>}
           <button
             onClick={handlePushAllKeys}
             disabled={pushingKeys}
@@ -601,7 +602,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
           <button
             onClick={() => setShowCostGuide(true)}
             style={{ background: 'none', border: 'none', color: '#50fa7b', cursor: 'pointer', fontSize: 'inherit', padding: 0 }}
-          >💰 <span style={{ textDecoration: 'underline' }}>What will this cost?</span></button>
+          ><Icon name="wallet" /><span style={{ textDecoration: 'underline' }}>What will this cost?</span></button>
         </p>
 
         <div className="api-keys-list">
@@ -614,9 +615,9 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                 </div>
                 <div className="provider-status">
                   {isConfigured(provider.key) ? (
-                    <span className="status-configured">✅ Configured</span>
+                    <span className="status-configured"><Icon name="done" /> Configured</span>
                   ) : (
-                    <span className="status-missing">⚠️ Not set</span>
+                    <span className="status-missing"><Icon name="warning" /> Not set</span>
                   )}
                   <span style={{ color: '#9aa5c4', marginLeft: '8px' }}>{openGroups[provider.key] ? '▾' : '▸'}</span>
                 </div>
@@ -639,7 +640,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                       disabled={isSaving || !tempValue.trim()}
                       className="btn-save"
                     >
-                      💾 Save
+                      <Icon name="save" /> Save
                     </button>
                     <button
                       onClick={() => {
@@ -648,7 +649,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                       }}
                       className="btn-cancel"
                     >
-                      ✕ Cancel
+                      <Icon name="close" /> Cancel
                     </button>
                   </div>
                 </div>
@@ -681,13 +682,13 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                           }}
                           className="btn-edit"
                         >
-                          ✏️ Edit
+                          <Icon name="edit" /> Edit
                         </button>
                         <button
                           onClick={() => handleDelete(provider.key)}
                           className="btn-delete"
                         >
-                          🗑️ Remove
+                          <Icon name="trash" /> Remove
                         </button>
                         {/* With a key already stored, the reason to open the provider's
                             site is almost always billing (topping up credits), not
@@ -698,7 +699,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                           className="btn-get-key"
                           title="Open your account at the provider: plan, usage, credits"
                         >
-                          💳 Open website
+                          <Icon name="card" /> Open website
                         </button>
                       </div>
                     </>
@@ -708,13 +709,13 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                         onClick={() => setEditingKey(provider.key)}
                         className="btn-add"
                       >
-                        ➕ Add Key
+                        <Icon name="new" /> Add Key
                       </button>
                       <button
                         onClick={() => openUrl(provider.link)}
                         className="btn-get-key"
                       >
-                        🔗 Get API key
+                        <Icon name="link" /> Get API key
                       </button>
                     </div>
                   )}
@@ -810,9 +811,9 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                   </span>
                 )}
                 {isCustomConfigured() ? (
-                  <span className="status-configured">✅ Configured</span>
+                  <span className="status-configured"><Icon name="done" /> Configured</span>
                 ) : (
-                  <span className="status-missing">⚠️ Not set</span>
+                  <span className="status-missing"><Icon name="warning" /> Not set</span>
                 )}
                 <span style={{ background: '#44475a', color: '#f8f8f2', fontSize: '0.75rem', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>
                   {showOllama ? 'Hide ▴' : 'Show ▾'}
@@ -840,7 +841,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                           fontSize: '0.9rem', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '10px'
                         }}
                       >
-                        <span style={{ fontSize: '1.3rem' }}>🖥</span>
+                        <span style={{ fontSize: '1.3rem' }}><Icon name="monitor" /></span>
                         <span>
                           {isConnecting ? "Connecting..." : "Connect to Ollama on "}
                           <strong>{peer.device_name}</strong>
@@ -863,7 +864,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
 
                 {isCustomConfigured() && (
                   <button onClick={handleRemoveCustom} className="btn-delete" style={{ alignSelf: 'flex-start' }}>
-                    🗑️ Disconnect
+                    <Icon name="trash" /> Disconnect
                   </button>
                 )}
               </div>
@@ -947,7 +948,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                   </button>
                   {isCustomConfigured() && (
                     <button onClick={handleRemoveCustom} className="btn-delete">
-                      🗑️ Remove
+                      <Icon name="trash" /> Remove
                     </button>
                   )}
                   {customModel.trim() && (
@@ -1070,7 +1071,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
               pointerEvents: 'auto',
               display: 'flex', alignItems: 'center', justifyContent: 'center'
             }}
-          >✕</button>
+          ><Icon name="close" /></button>
         </div>
         </>)}
       </div>

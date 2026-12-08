@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -94,7 +95,7 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: '#282a36', border: '1px solid #44475a', borderRadius: '8px', padding: '12px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <strong style={{ color: '#f8f8f2', fontSize: '0.95rem' }}>☁ Backup storage</strong>
+        <strong style={{ color: '#f8f8f2', fontSize: '0.95rem' }}><Icon name="cloud" /> Backup storage</strong>
         <span style={{ fontSize: '0.75rem', padding: '2px 7px', borderRadius: '10px', background: configured ? '#1a3a1a' : '#3a2a1a', color: configured ? '#50fa7b' : '#ffb86c' }}>
           {configured ? 'Set up' : 'Not set up'}
         </span>
@@ -161,7 +162,7 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
         {onShowKey && (
           <button onClick={onShowKey} title="Show the encryption key so you can store it somewhere safe"
             style={{ background: '#ffb86c', border: 'none', color: '#282a36', fontSize: '0.8rem', fontWeight: 'bold', padding: '8px 12px', borderRadius: '4px', cursor: 'pointer', whiteSpace: 'nowrap', minHeight: '40px', flexShrink: 0 }}>
-            🔑 Key
+            <Icon name="key" /> Key
           </button>
         )}
       </div>

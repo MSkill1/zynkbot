@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import '../styles/UserIdentityModal.css';
 import { confirmDialog } from '../utils/confirmDialog';
@@ -112,7 +113,7 @@ export default function UserIdentityModal({ isOpen, onClose, apiBaseUrl, session
             borderRadius: '6px',
             marginBottom: '20px'
           }}>
-            <h3 style={{ margin: '0 0 10px 0' }}>⚠️ Error</h3>
+            <h3 style={{ margin: '0 0 10px 0' }}><Icon name="warning" /> Error</h3>
             <p style={{ margin: 0 }}>{error}</p>
           </section>
         )}
@@ -133,7 +134,7 @@ export default function UserIdentityModal({ isOpen, onClose, apiBaseUrl, session
 
         {/* Current Identity Section */}
         <section className="identity-section">
-          <h3>📱 Device Information</h3>
+          <h3><Icon name="phone" /> Device Information</h3>
           {identity ? (
             <>
               <div className="identity-field" style={{ marginBottom: '20px' }}>
@@ -199,7 +200,7 @@ export default function UserIdentityModal({ isOpen, onClose, apiBaseUrl, session
 
         {/* Info Section */}
         <section className="identity-section info-section">
-          <h3>ℹ️ About Identity</h3>
+          <h3><Icon name="info" /> About Identity</h3>
           <div style={{ fontSize: '0.9rem', lineHeight: '1.6', color: '#f8f8f2' }}>
             <div style={{ marginBottom: '12px' }}>
               <strong style={{ color: '#50fa7b' }}>User ID:</strong> Identifies YOU across all your devices.
@@ -221,12 +222,12 @@ export default function UserIdentityModal({ isOpen, onClose, apiBaseUrl, session
 
         {/* Danger Zone */}
         <section className="identity-section danger-section">
-          <h3>⚠️ Danger Zone</h3>
+          <h3><Icon name="warning" /> Danger Zone</h3>
           <button
             onClick={handleResetIdentity}
             className="danger-button"
           >
-            🔄 Create New User ID
+            <Icon name="sync" /> Create New User ID
           </button>
           <p className="help-text">
             This creates a completely new User ID for this device. Use only if you want to start fresh or disconnect from synced devices.

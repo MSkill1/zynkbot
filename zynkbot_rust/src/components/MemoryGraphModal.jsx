@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import ForceGraph2D from 'react-force-graph-2d';
 import "../styles/MemoryGraphModal.css";
@@ -426,13 +427,13 @@ export default function MemoryGraphModal({ isOpen, onClose, memoryId, userId, on
             }}
             className="control-button"
           >
-            📐 Zoom to Selected
+            <Icon name="ruler" /> Zoom to Selected
           </button>
           <button onClick={() => fitView(800)} className="control-button">
-            🎯 Whole map
+            <Icon name="target" /> Whole map
           </button>
           <button onClick={fetchGraphData} className="control-button">
-            🔄 Refresh
+            <Icon name="sync" /> Refresh
           </button>
         </div>
 
@@ -494,7 +495,7 @@ export default function MemoryGraphModal({ isOpen, onClose, memoryId, userId, on
               <button
                 onClick={() => setSelectedNode(null)}
                 style={{ background: 'none', border: 'none', color: '#9aa5c4', fontSize: '1.2rem', cursor: 'pointer', padding: '0 0 0 8px', lineHeight: 1 }}
-              >✕</button>
+              ><Icon name="close" /></button>
             </div>
 
             {selectedNode.hub ? (

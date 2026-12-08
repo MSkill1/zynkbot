@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ZChatModal from './ZChatModal';
@@ -396,7 +397,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
           onMouseOut={(e) => e.target.style.background = '#bd93f9'}
           title="Manage your identity"
         >
-          👤 Identity
+          <Icon name="user" /> Identity
         </button>
       </div>
 
@@ -409,7 +410,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
         border: '1px solid #44475a'
       }}>
         <div style={{ color: '#ffb86c', fontWeight: 'bold', fontSize: '0.95rem', marginBottom: '10px' }}>
-          🔑 Generate Code (Current Device)
+          <Icon name="key" /> Generate Code (Current Device)
         </div>
         <p style={{ fontSize: '0.85rem', color: '#9aa5c4', marginBottom: '10px', lineHeight: '1.5' }}>
           Generate a pairing code to link this device with another for file sharing and chat (code expires in 5 minutes):
@@ -430,7 +431,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
             width: '100%'
           }}
         >
-          🔗 Generate Code (For New Device)
+          <Icon name="link" /> Generate Code (For New Device)
         </button>
         {generatedIP && generatedNumCode && (
           <div>
@@ -482,7 +483,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                 fontWeight: 'bold'
               }}
             >
-              📋 Copy IP Address + Code
+              <Icon name="copy" /> Copy IP Address + Code
             </button>
           </div>
         )}
@@ -497,7 +498,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
         border: '1px solid #44475a'
       }}>
         <div style={{ color: '#ffb86c', fontWeight: 'bold', fontSize: '0.95rem', marginBottom: '10px' }}>
-          ➕ Enter Code (From Other User's Device)
+          <Icon name="new" /> Enter Code (From Other User's Device)
         </div>
         <p style={{ fontSize: '0.85rem', color: '#9aa5c4', marginBottom: '10px', lineHeight: '1.5' }}>
           Enter the IP:code from another user's device to link for file sharing and chat:
@@ -517,7 +518,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
               width: '100%'
             }}
           >
-            ➕ Enter Code From Other User's Device
+            <Icon name="new" /> Enter Code From Other User's Device
           </button>
         ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
@@ -615,7 +616,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
             onClick={() => setShowLinkedDevices(v => !v)}
             style={{ color: '#ffb86c', fontWeight: 'bold', fontSize: '0.95rem', marginBottom: showLinkedDevices ? '10px' : 0, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
           >
-            <span>🔗 Linked Devices ({linkedUsers.length})</span>
+            <span><Icon name="link" /> Linked Devices ({linkedUsers.length})</span>
             <span style={{ fontSize: '0.8rem' }}>{showLinkedDevices ? '▼' : '▶'}</span>
           </div>
           {showLinkedDevices && linkedUsers.map(user => (
@@ -666,7 +667,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                     flex: 1
                   }}
                 >
-                  💬 Chat{!user.is_paused && unreadCounts[user.device_id] > 0 && ` (${unreadCounts[user.device_id]})`}
+                  <Icon name="chat" /> Chat{!user.is_paused && unreadCounts[user.device_id] > 0 && ` (${unreadCounts[user.device_id]})`}
                 </button>
                 <button
                   onClick={() => handleTogglePause(user.device_id, user.is_paused)}
@@ -701,7 +702,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                     flex: 1
                   }}
                 >
-                  ✕ Unlink
+                  <Icon name="close" /> Unlink
                 </button>
               </div>
             </div>
@@ -713,7 +714,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
       {isAndroid && (
         <div style={{ marginBottom: '20px' }}>
           <div style={{ color: '#f8f8f2', fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '8px' }}>
-            📁 My shared folder
+            <Icon name="folderShut" /> My shared folder
           </div>
           <div style={{
             background: '#1e1f29',
@@ -750,7 +751,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                   cursor: 'pointer'
                 }}
               >
-                📋 Browse shared files on this device
+                <Icon name="copy" /> Browse shared files on this device
               </button>
             )}
           </div>
@@ -761,7 +762,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
       {!isAndroid && (
         <div style={{ marginBottom: '20px' }}>
           <label style={{ display: 'block', color: '#f8f8f2', fontSize: '0.9rem', marginBottom: '5px' }}>
-            <strong>📁 Share a Directory:</strong> <span style={{ color: '#9aa5c4', fontWeight: 'normal' }}>name it, pick the folder, tap Share.</span>
+            <strong><Icon name="folderShut" /> Share a Directory:</strong> <span style={{ color: '#9aa5c4', fontWeight: 'normal' }}>name it, pick the folder, tap Share.</span>
           </label>
           <input
             type="text"
@@ -820,7 +821,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
       {/* My Shared Directories (desktop only — Android shows unified section above) */}
       {!isAndroid && <div style={{ marginBottom: '15px' }}>
         <div style={{ color: '#f8f8f2', fontWeight: 'bold', marginBottom: '8px', fontSize: '0.9rem' }}>
-          📂 My Shared Directories ({sharedDirs.length})
+          <Icon name="folder" /> My Shared Directories ({sharedDirs.length})
         </div>
         {sharedDirs.length === 0 ? (
           <div style={{ color: '#9aa5c4', fontSize: '0.85rem', padding: '10px' }}>
@@ -866,7 +867,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                           fontWeight: 'bold'
                         }}
                       >
-                        📂 Browse Files
+                        <Icon name="folder" /> Browse Files
                       </button>
                       <button
                         onClick={() => handleRescanDirectory(dir.id, dir.share_name)}
@@ -884,7 +885,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                         }}
                         title="Rescan directory for new files"
                       >
-                        🔄 Rescan
+                        <Icon name="sync" /> Rescan
                       </button>
                       {!isAndroid && (
                         <button
@@ -915,7 +916,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
       {/* Shared With Me (Remote Directories) */}
       <div style={{ marginBottom: '15px' }}>
         <div style={{ color: '#f8f8f2', fontWeight: 'bold', marginBottom: '8px', fontSize: '0.9rem' }}>
-          📂 Shared With Me ({remoteDirs.length})
+          <Icon name="folder" /> Shared With Me ({remoteDirs.length})
         </div>
         {remoteDirs.length === 0 ? (
           <div style={{ color: '#9aa5c4', fontSize: '0.85rem', padding: '10px' }}>
@@ -959,7 +960,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                         fontWeight: 'bold'
                       }}
                     >
-                      📂 Browse Files
+                      <Icon name="folder" /> Browse Files
                     </button>
                   </div>
                 </div>

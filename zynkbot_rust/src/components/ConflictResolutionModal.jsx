@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import Icon from './Icon';
 import "../styles/ConflictResolutionModal.css";
 import VoiceButton from "./VoiceButton";
 import ControlsPage from "./ControlsPage";
@@ -219,7 +220,7 @@ export default function ConflictResolutionModal({ isOpen, conflict, onResolve, o
                     />
                   </div>
                   <div className="explanation-note">
-                    💡 Be specific about the context that makes both memories true
+                    <Icon name="idea" /> Be specific about the context that makes both memories true
                   </div>
                 </div>
               )}

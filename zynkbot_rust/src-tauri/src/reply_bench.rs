@@ -335,7 +335,7 @@ async fn reply_bench() {
                         // As prompt_block does: the dishes follow the kit's own lines.
                         let meals: Vec<crate::meals::Meal> = c.meals.iter().enumerate().map(|(i, m)| {
                             let f: Vec<&str> = m.split('|').map(|s| s.trim()).collect();
-                            crate::meals::Meal { id: i as i32 + 1, name: f[0].to_string(), made: today.clone(), verdict: f.get(1).unwrap_or(&"").to_string(), note: f.get(2).unwrap_or(&"").to_string(), times: 1 }
+                            crate::meals::Meal { id: i as i32 + 1, name: f[0].to_string(), made: today.clone(), verdict: f.get(1).unwrap_or(&"").to_string(), note: f.get(2).unwrap_or(&"").to_string(), times: 1, until: String::new() }
                         }).collect();
                         if let Some(l) = crate::meals::line(&meals) { block.push('\n'); block.push_str(&l); }
                         let today_d = chrono::Local::now().date_naive();

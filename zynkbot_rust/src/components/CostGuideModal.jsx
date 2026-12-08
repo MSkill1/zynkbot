@@ -1,4 +1,5 @@
 import React from "react";
+import Icon from './Icon';
 import ControlsPage from "./ControlsPage";
 
 export default function CostGuideModal({ isOpen, onClose }) {
@@ -14,7 +15,7 @@ export default function CostGuideModal({ isOpen, onClose }) {
     <ControlsPage icon="💰" title="What Will API Keys Cost Me?" accent="#50fa7b" closeLabel="Close" zIndex={2500} onClose={onClose}>
       {/* The shared page shell (ui-redo, 2026-11-18). */}
         <p style={{ color: '#ff5555', fontSize: '0.85rem', marginBottom: '20px', lineHeight: 1.5 }}>
-          <strong>⚠️ Speculative estimates.</strong> Prices change frequently. Always check each provider's site and watch your usage dashboard during your first month.
+          <strong><Icon name="warning" /> Speculative estimates.</strong> Prices change frequently. Always check each provider's site and watch your usage dashboard during your first month.
         </p>
 
         <h3 style={{ color: '#8be9fd', marginBottom: '10px' }}>The short version</h3>

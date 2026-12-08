@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import Icon, { hasIcon } from './Icon';
 import '../styles/ControlsPage.css';
 
 /**
@@ -38,7 +39,7 @@ export default function SnapInPlans({ onTrySample }) {
         return (
           <div key={p.key} className="controls-menu-btn controls-menu-row" style={{ borderColor: p.color, flexDirection: 'column', alignItems: 'stretch', cursor: 'pointer' }} onClick={() => setOpen(isOpen ? null : p.key)}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <span className="controls-menu-icon">{p.icon}</span>
+              <span className="controls-menu-icon">{hasIcon(p.icon) ? <Icon name={p.icon} size={20} /> : p.icon}</span>
               <span className="controls-menu-text">
                 <b>{p.name}</b>
                 <small>Planned</small>

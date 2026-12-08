@@ -63,10 +63,10 @@ test('a task with a time shows it, and the time can be cleared without losing th
   render(<TodoModal kit={kit} userId="u" onClose={() => {}} />);
   await screen.findByText('Walk');
   // The clock time is the device's own way of writing it; "today" or "tomorrow" follows.
-  expect(screen.getByText(/⏰ .*(today|tomorrow)/)).toBeInTheDocument();
+  expect(screen.getByText(/(today|tomorrow)/)).toBeInTheDocument();
   expect(screen.queryByLabelText('Clear the time of "Renew my passport"')).not.toBeInTheDocument();
   fireEvent.click(screen.getByLabelText('Clear the time of "Walk"'));
-  await waitFor(() => expect(screen.queryByText(/⏰/)).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText(/(today|tomorrow)/)).not.toBeInTheDocument());
   expect(store.calls.find(([c]) => c === 'todo_clear_time')[1]).toEqual({ memoryId: 3 });
   expect(screen.getByText('Walk')).toBeInTheDocument();
 });

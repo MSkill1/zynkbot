@@ -87,7 +87,7 @@ test('until it is bought, a paid kit that is off shows its description, price an
   render(<KitsPanel userId="u" kind="snapin" />);
   fireEvent.click(await screen.findByLabelText('Diet: what it does and what it costs'));
   const diet = await screen.findByRole('dialog', { name: 'Diet' });
-  expect(diet).toHaveTextContent('🎁 Bonus');
+  expect(diet).toHaveTextContent('Bonus');
   expect(diet).toHaveTextContent('The Scanner kit comes with it, as a thank you.');
   expect(diet).toHaveTextContent('$4.99 a month, or $39 a year');
   fireEvent.click(screen.getByText('Back to the snap-ins'));

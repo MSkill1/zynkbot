@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
@@ -106,12 +107,12 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
             {i.name}
             {i.due && (
               <span style={{ display: 'block', ...small, color: i.due * 1000 < Date.now() ? '#ffb86c' : '#9aa5c4' }}>
-                ⏰ {i.due * 1000 < Date.now() ? 'was ' : ''}{dueWords(i.due)}
+                <Icon name="alarm" /> {i.due * 1000 < Date.now() ? 'was ' : ''}{dueWords(i.due)}
                 <button type="button" style={{ ...link, marginLeft: '10px' }} aria-label={`Clear the time of "${i.name}"`} onClick={(e) => { e.preventDefault(); clearTime(i); }}>Clear time</button>
               </span>
             )}
           </span>
-          <button type="button" style={x} title="Take it off the list" aria-label={`Take "${i.name}" off the list`} onClick={(e) => { e.preventDefault(); remove(i); }}>✕</button>
+          <button type="button" style={x} title="Take it off the list" aria-label={`Take "${i.name}" off the list`} onClick={(e) => { e.preventDefault(); remove(i); }}><Icon name="close" /></button>
         </label>
       ))}
 
@@ -136,7 +137,7 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
               <button type="button" title="Put it back on the list" onClick={() => setState(i, 'needed')}
                 style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '0 10px', height: '26px', cursor: 'pointer', flexShrink: 0 }}>Put back</button>
               <span style={{ overflowWrap: 'anywhere' }}>{i.name}</span>
-              <button type="button" style={x} title="Forget this task" aria-label={`Forget "${i.name}"`} onClick={() => forget([i])}>✕</button>
+              <button type="button" style={x} title="Forget this task" aria-label={`Forget "${i.name}"`} onClick={() => forget([i])}><Icon name="close" /></button>
             </div>
           ))}
         </div>

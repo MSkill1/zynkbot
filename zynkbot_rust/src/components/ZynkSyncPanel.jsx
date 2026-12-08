@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { confirmDialog } from '../utils/confirmDialog';
@@ -416,7 +417,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
           onClick={() => openNamePrompt(null)}
           title="Rename this device"
           style={{ background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', fontSize: '0.85rem', padding: '2px 4px' }}
-        >✎ Rename</button>
+        ><Icon name="edit" /> Rename</button>
       </div>
 
       {/* 4-Button Control Row */}
@@ -503,7 +504,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
           }}
           title="Manage your identity"
         >
-          👤 Identity
+          <Icon name="user" /> Identity
         </button>
 
       </div>
@@ -533,7 +534,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
           border: '1px solid #44475a'
         }}>
           <div style={{ color: '#ffb86c', fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '8px' }}>
-            🔑 Generate Code
+            <Icon name="key" /> Generate Code
           </div>
           <p style={{ fontSize: '0.82rem', color: '#9aa5c4', marginBottom: '6px', lineHeight: '1.5' }}>
             Any device can generate a code. The device that <em>enters</em> the code joins the existing network.
@@ -592,7 +593,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
                   fontWeight: 'bold'
                 }}
               >
-                📋 Copy IP Address + Code
+                <Icon name="copy" /> Copy IP Address + Code
               </button>
               <button
                 onClick={handleGetPairingCode}
@@ -610,7 +611,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
                   fontSize: '0.88rem'
                 }}
               >
-                🔑 Generate New Code
+                <Icon name="key" /> Generate New Code
               </button>
             </div>
           ) : (
@@ -628,7 +629,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
                 fontSize: '0.88rem'
               }}
             >
-              🔑 Generate Code
+              <Icon name="key" /> Generate Code
             </button>
           )}
         </div>
@@ -644,7 +645,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
           border: '1px solid #44475a'
         }}>
           <div style={{ color: '#ffb86c', fontWeight: 'bold', marginBottom: '8px', fontSize: '0.9rem' }}>
-            ➕ Enter Code from Another Device
+            <Icon name="new" /> Enter Code from Another Device
           </div>
           {!showAddDevice ? (
             <button
@@ -661,7 +662,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
                 fontWeight: 'bold'
               }}
             >
-              ➕ Enter IP:Code
+              <Icon name="new" /> Enter IP:Code
             </button>
           ) : (
             <div>
@@ -718,7 +719,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
                       opacity: loading ? 0.5 : 1
                     }}
                   >
-                    ➕ Join Network
+                    <Icon name="new" /> Join Network
                   </button>
                   <button
                     onClick={() => { setShowAddDevice(false); setPairingInput(''); setPairingIPPart(''); setPairingNumPart(''); }}
@@ -746,7 +747,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
         {/* Listed flat (Matt, 2026-10-25): the page has the room, and a fold-out hid
             which devices were online. */}
         <div style={{ color: '#ffb86c', fontWeight: 'bold', marginBottom: '8px', fontSize: '0.9rem' }}>
-          📡 Synced Devices ({peers.length})
+          <Icon name="radio" /> Synced Devices ({peers.length})
         </div>
 
         {!isRunning ? (
@@ -853,7 +854,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
                         flex: 1
                       }}
                     >
-                      💬 Chat{unreadCounts[peer.device_id] > 0 && ` (${unreadCounts[peer.device_id]})`}
+                      <Icon name="chat" /> Chat{unreadCounts[peer.device_id] > 0 && ` (${unreadCounts[peer.device_id]})`}
                     </button>
                   </div>
                 )}

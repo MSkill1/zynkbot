@@ -34,7 +34,17 @@ pub struct Meal {
     /// What to change next time, in the person's words.
     pub note: String,
     pub times: u32,
+    /// Leftovers: the last day they count as in the fridge (YYYY-MM-DD), "keep" for until
+    /// told, or "" for none (finished, or a dish made before this existed). A dish made
+    /// today gets four days (Matt, 2026-12-07: "a dish made in the last four days counts as
+    /// leftovers ... wherever you say clears in 4 days, I can tap it and say keep, or keep
+    /// 10 days").
+    #[serde(default)]
+    pub until: String,
 }
+
+/// How long leftovers count, unless told otherwise.
+pub const LEFTOVER_DAYS: i64 = 4;
 
 fn clean(text: &str, max: usize) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect::<String>().trim().to_string()
@@ -53,6 +63,7 @@ fn words(verdict: &str) -> &'static str {
 
 fn tags_of(m: &Meal) -> Vec<String> {
     let mut t = vec![KIT_TAG.to_string(), MEAL_TAG.to_string(), format!("made:{}", m.made), format!("times:{}", m.times)];
+    if !m.until.is_empty() { t.push(format!("until:{}", m.until)); }
     if !m.verdict.is_empty() { t.push(format!("verdict:{}", m.verdict)); }
     if !m.note.is_empty() { t.push(format!("note:{}", m.note)); }
     t
@@ -70,7 +81,7 @@ fn from_row(id: i32, title: Option<String>, raw_tags: &str) -> Option<Meal> {
     let tags = crate::kits::parse_tags(raw_tags);
     if !tags.iter().any(|t| t == MEAL_TAG) { return None; }
     let v = |p: &str| crate::kits::tag_value(&tags, p).unwrap_or("").to_string();
-    Some(Meal { id, name: title.unwrap_or_default(), made: v("made:"), verdict: v("verdict:"), note: v("note:"), times: v("times:").parse().unwrap_or(1) })
+    Some(Meal { id, name: title.unwrap_or_default(), made: v("made:"), verdict: v("verdict:"), note: v("note:"), times: v("times:").parse().unwrap_or(1), until: v("until:") })
 }
 
 /// The dishes, newest first.
@@ -101,12 +112,14 @@ pub async fn add(pool: &SqlitePool, user_id: &str, name: &str) -> Result<Meal, S
     let name = clean(name, 80);
     if name.is_empty() { return Err("Type what you made first.".into()); }
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let until = (chrono::Local::now() + chrono::Duration::days(LEFTOVER_DAYS)).format("%Y-%m-%d").to_string();
     if let Some(mut m) = list(pool, user_id).await.into_iter().find(|m| m.name.to_lowercase() == name.to_lowercase()) {
         if m.made != today { m.times += 1; m.made = today; }
+        if m.until != "keep" { m.until = until; }
         save(pool, &m).await?;
         return Ok(m);
     }
-    let mut m = Meal { id: 0, name, made: today, verdict: String::new(), note: String::new(), times: 1 };
+    let mut m = Meal { id: 0, name, made: today, verdict: String::new(), note: String::new(), times: 1, until };
     m.id = crate::memory::insert_memory(pool, Some(&m.name), &text_of(&m), Some("kit"), None, None, None, None,
         Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
     crate::kits::write_tags(pool, m.id, &tags_of(&m)).await?;
@@ -121,6 +134,45 @@ pub async fn set(pool: &SqlitePool, id: i32, verdict: Option<&str>, note: Option
     if let Some(n) = note { m.note = clean(n, 200); }
     save(pool, &m).await?;
     Ok(m)
+}
+
+/// Leftovers of a dish: `None` is finished, `Some("keep")` is until told, `Some(days)` counts
+/// from today. The Kitchen window's control, and "we finished the X" by voice.
+pub async fn set_until(pool: &SqlitePool, id: i32, until: Option<&str>) -> Result<Meal, String> {
+    let mut m = one(pool, id).await?;
+    m.until = match until {
+        None | Some("") | Some("finished") => String::new(),
+        Some("keep") => "keep".to_string(),
+        Some(d) => {
+            let days: i64 = d.trim().parse().map_err(|_| format!("'{}' is not a number of days", d))?;
+            (chrono::Local::now() + chrono::Duration::days(days.clamp(0, 365))).format("%Y-%m-%d").to_string()
+        }
+    };
+    save(pool, &m).await?;
+    Ok(m)
+}
+
+/// Whether a dish still counts as leftovers on `today` (YYYY-MM-DD).
+pub fn has_leftovers(m: &Meal, today: &str) -> bool {
+    m.until == "keep" || (!m.until.is_empty() && m.until.as_str() >= today)
+}
+
+/// "We finished the brisket", "the chili is all gone", "no more brisket": the dish whose
+/// leftovers are finished, by the words after the verb; None for anything else.
+pub fn finished_dish(message: &str) -> Option<String> {
+    static RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
+        r"(?i)^\s*(?:hey zynk,?\s+)?(?:(?:we|i)\s+(?:finished|ate|polished off|used up)\s+(?:the\s+|all\s+(?:of\s+)?the\s+)?(?P<a>.+?)|(?:the\s+)?(?P<b>.+?)\s+(?:is|are)\s+(?:all\s+)?(?:gone|finished|used up|eaten)|no more\s+(?P<c>.+?))\s*(?:now|leftovers)?\s*[.!]*\s*$"
+    ).unwrap());
+    let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
+    let c = RE.captures(&m)?;
+    let dish = c.name("a").or(c.name("b")).or(c.name("c"))?.as_str().trim().trim_start_matches("leftover ").trim_start_matches("the ").trim();
+    if dish.chars().filter(|ch| ch.is_alphabetic()).count() < 3 || dish.split_whitespace().count() > 5 { return None; }
+    Some(dish.to_string())
+}
+
+/// The dish in the list that a message names, if any (meals::named_in).
+pub fn find_named<'a>(meals: &'a [Meal], words: &str) -> Option<&'a Meal> {
+    meals.iter().find(|m| named_in(words, &m.name) || named_in(&m.name, words))
 }
 
 /// The ✕ on a dish: it goes for good, on every device.
@@ -153,6 +205,13 @@ pub fn line(meals: &[Meal]) -> Option<String> {
     let mut s = String::new();
     if !parts.is_empty() { s.push_str(&format!("Dishes made in this kitchen, newest first. {}", parts.join(" "))); }
     if !no.is_empty() { s.push_str(&format!("{}Never suggest {}: the user would not make it again.", if s.is_empty() { "" } else { " " }, no.join(" or "))); }
+    // Leftovers are food in the fridge (2026-12-07): the plan and "what can I make" count them.
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let left: Vec<String> = meals.iter().filter(|m| has_leftovers(m, &today)).map(|m| {
+        let day = chrono::NaiveDate::parse_from_str(&m.made, "%Y-%m-%d").map(|d| d.format("%A").to_string()).unwrap_or_default();
+        if day.is_empty() { m.name.clone() } else { format!("{} (made {})", m.name, day) }
+    }).collect();
+    if !left.is_empty() { s.push_str(&format!("{}Leftovers in the fridge, to eat or to use: {}.", if s.is_empty() { "" } else { " " }, left.join(", "))); }
     Some(s)
 }
 
@@ -299,6 +358,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn leftovers_count_for_four_days_and_are_told_and_can_be_kept_or_finished() {
+        let today = "2026-12-07";
+        let m = |until: &str| Meal { id: 1, name: "brisket".into(), made: "2026-12-06".into(), verdict: String::new(), note: String::new(), times: 1, until: until.into() };
+        assert!(has_leftovers(&m("2026-12-10"), today) && has_leftovers(&m("keep"), today) && !has_leftovers(&m("2026-12-06"), today) && !has_leftovers(&m(""), today));
+        assert_eq!(finished_dish("we finished the brisket").as_deref(), Some("brisket"));
+        assert_eq!(finished_dish("The chili is all gone.").as_deref(), Some("chili"));
+        assert_eq!(finished_dish("no more leftover brisket").as_deref(), Some("brisket"));
+        assert_eq!(finished_dish("I finished the report for work and sent it"), None);
+        assert_eq!(finished_dish("we're out of milk"), None);
+    }
+
+    #[tokio::test]
+    async fn a_dish_made_today_has_leftovers_until_kept_or_finished() {
+        let pool = pool().await;
+        let m = add(&pool, "u", "brisket").await.unwrap();
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        assert!(has_leftovers(&m, &today));
+        assert!(line(&[m.clone()]).unwrap().contains("Leftovers in the fridge, to eat or to use: brisket (made"));
+        let kept = set_until(&pool, m.id, Some("keep")).await.unwrap();
+        assert_eq!(kept.until, "keep");
+        let ten = set_until(&pool, m.id, Some("10")).await.unwrap();
+        assert!(ten.until > today);
+        let done = set_until(&pool, m.id, None).await.unwrap();
+        assert!(!has_leftovers(&done, &today));
+        assert!(!line(&[done]).unwrap().contains("Leftovers"));
+    }
+
+    #[test]
     fn a_day_is_read_from_its_name() {
         let sunday = chrono::NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
         let d = |m, d| chrono::NaiveDate::from_ymd_opt(2026, m, d).unwrap();
@@ -401,7 +488,7 @@ mod tests {
     #[test]
     fn the_model_is_told_the_last_few_dishes_and_the_note_of_the_one_named() {
         assert_eq!(line(&[]), None);
-        let m = |name: &str, verdict: &str, note: &str| Meal { id: 1, name: name.into(), made: "2026-12-06".into(), verdict: verdict.into(), note: note.into(), times: 1 };
+        let m = |name: &str, verdict: &str, note: &str| Meal { id: 1, name: name.into(), made: "2026-12-06".into(), verdict: verdict.into(), note: note.into(), times: 1, until: String::new() };
         let meals = [m("Chili con carne", "good", "less paprika."), m("meatloaf", "bad", ""), m("Tacos", "ok", "warm the tortillas first"), m("soup", "", "")];
         assert_eq!(line(&meals).unwrap(), "Dishes made in this kitchen, newest first. Chili con carne: liked it. Tacos: it was OK. soup. Never suggest meatloaf: the user would not make it again.");
         assert_eq!(line(&meals[1..2]).unwrap(), "Never suggest meatloaf: the user would not make it again.");

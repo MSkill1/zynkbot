@@ -425,6 +425,34 @@ pub async fn generate_reply(
     // 2026-12-07: "I don't have any problem with having the user begin with a command phrase
     // like add to the to-do list, if that makes it easier"). Anything said more loosely
     // still goes to the model with the kit's instructions.
+    // "We finished the brisket": its leftovers are done (meals.rs, 2026-12-07), by the app.
+    if image_data.is_none() && !skip_containment.unwrap_or(false) {
+        if let Some(dish) = crate::meals::finished_dish(&query) {
+            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                if crate::kits::is_enabled(&pool, "kitchen").await {
+                    let meals = crate::meals::list(&pool, &user_id).await;
+                    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                    if let Some(m) = crate::meals::find_named(&meals, &dish).filter(|m| crate::meals::has_leftovers(m, &today)) {
+                        let text = match crate::meals::set_until(&pool, m.id, None).await {
+                            Ok(_) => { println!("[Kits] kitchen: leftovers finished by the app"); format!("Noted: the {} is finished.", m.name) }
+                            Err(e) => { eprintln!("[Kits] kitchen: could not clear leftovers ({})", e); String::new() }
+                        };
+                        if !text.is_empty() {
+                            sink.token(&text);
+                            if containment_mode.to_lowercase() != "hipaa" {
+                                if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                                    eprintln!("[ConvHistory] ⚠️ Failed to log the kitchen exchange: {}", e);
+                                }
+                            }
+                            pool.close().await;
+                            return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("kitchen".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
+                        }
+                    }
+                }
+                pool.close().await;
+            }
+        }
+    }
     // "Add marinara to my kitchen", "I have brisket in the fridge": the kitchen's own lists, by
     // the app (KI-131, 2026-12-07; the model had put the marinara on the Grocery list).
     if image_data.is_none() && !skip_containment.unwrap_or(false) {

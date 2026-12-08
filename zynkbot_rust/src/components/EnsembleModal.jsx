@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -236,7 +237,7 @@ export default function EnsembleModal({
               textAlign: 'center'
             }}>
               <p style={{ color: '#ffb86c', fontSize: '1.1rem', marginBottom: '10px', fontWeight: 'bold' }}>
-                🔒 Ensemble Mode Disabled
+                <Icon name="lock" /> Ensemble Mode Disabled
               </p>
               <p style={{ color: '#f8f8f2', fontSize: '0.95rem', lineHeight: '1.6' }}>
                 Ensemble mode is not available in Child safety mode. This feature requires multiple AI models and is designed for research and comparison tasks.
@@ -418,7 +419,7 @@ export default function EnsembleModal({
               </div>
               {selectedModels.length === 1 && (
                 <p style={{ color: '#ffb86c', fontSize: '0.85rem', marginTop: '8px' }}>
-                  ⚠️ Select at least one more model
+                  <Icon name="warning" /> Select at least one more model
                 </p>
               )}
               {selectedModels.length >= 2 && (
@@ -459,13 +460,13 @@ export default function EnsembleModal({
                       alt="preview"
                       style={{ width: '32px', height: '32px', objectFit: 'cover', borderRadius: '4px' }}
                     />
-                  ) : <span>📎</span>}
+                  ) : <span><Icon name="attach" /></span>}
                   <span style={{ fontWeight: 600 }}>{attachedFile.name}</span>
                   {attachedFile.isImage && (
-                    <span style={{ color: '#bd93f9', fontSize: '0.75rem' }}>🖼️ Image — vision model required</span>
+                    <span style={{ color: '#bd93f9', fontSize: '0.75rem' }}><Icon name="picture" /> Image — vision model required</span>
                   )}
                   {!attachedFile.isImage && attachedFile.size > 50000 && (
-                    <span style={{ color: '#ffb86c', fontSize: '0.75rem' }}>⚠️ Large file — uses significant context</span>
+                    <span style={{ color: '#ffb86c', fontSize: '0.75rem' }}><Icon name="warning" /> Large file — uses significant context</span>
                   )}
                   <button
                     onClick={() => setAttachedFile(null)}
@@ -572,7 +573,7 @@ export default function EnsembleModal({
                 marginBottom: '20px',
                 fontSize: '0.9rem'
               }}>
-                ❌ {error}
+                <Icon name="cross" /> {error}
               </div>
             )}
 
@@ -617,7 +618,7 @@ export default function EnsembleModal({
             {/* Results Display */}
             <div style={{ marginBottom: '20px' }}>
               <h3 style={{ color: '#50fa7b', fontSize: '1.1rem', marginBottom: '15px' }}>
-                ✅ Ensemble Complete
+                <Icon name="done" /> Ensemble Complete
               </h3>
 
               {/* Question Asked */}
@@ -674,7 +675,7 @@ export default function EnsembleModal({
 
               {/* Synthesized Answer */}
               <h4 style={{ color: '#8be9fd', fontSize: '1rem', marginBottom: '10px' }}>
-                🎯 Synthesized Answer (Coordinator: {nameOf(result.coordinator_model)}):
+                <Icon name="target" /> Synthesized Answer (Coordinator: {nameOf(result.coordinator_model)}):
               </h4>
               {result.coordinator_switched_from && (
                 <p style={{ color: '#ffb86c', fontSize: '0.85rem', margin: '0 0 10px' }}>
@@ -711,7 +712,7 @@ export default function EnsembleModal({
                     border: '1px solid #44475a',
                     marginBottom: '10px'
                   }}>
-                    🔍 External Verification Sources ({result.search_results.num_results} results)
+                    <Icon name="search" /> External Verification Sources ({result.search_results.num_results} results)
                   </summary>
                   <div style={{
                     padding: '15px',
@@ -779,7 +780,7 @@ export default function EnsembleModal({
                   fontWeight: 'bold'
                 }}
               >
-                ✗ Cancel
+                <Icon name="cross" /> Cancel
               </button>
               <button
                 onClick={handleClose}
@@ -793,7 +794,7 @@ export default function EnsembleModal({
                   fontWeight: 'bold'
                 }}
               >
-                ✓ Add to Conversation
+                <Icon name="check" /> Add to Conversation
               </button>
             </div>
           </>

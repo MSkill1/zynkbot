@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { KitIcon } from './Icon';
+import Icon, { KitIcon } from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import ControlsPage from './ControlsPage';
 
@@ -261,7 +261,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
 
             {(kit.bonus || from.length > 0) && (
               <div style={{ margin: '16px 0 4px', padding: '10px 12px', borderRadius: '8px', background: '#282a36', borderLeft: '3px solid #f1fa8c' }}>
-                <div style={{ fontSize: '0.9rem', marginBottom: '4px' }}><strong>🎁 Bonus</strong></div>
+                <div style={{ fontSize: '0.9rem', marginBottom: '4px' }}><strong><Icon name="gift" /> Bonus</strong></div>
                 {kit.bonus && <div style={{ ...para, marginBottom: 0 }}>{kit.bonus}</div>}
                 {from.map((k) => <div key={k.id} style={{ ...para, marginBottom: 0 }}>This {w} comes free with the {k.name} {kindOf(k)}: buy {k.name} and it is yours for good.</div>)}
               </div>

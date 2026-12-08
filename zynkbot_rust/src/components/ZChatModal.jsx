@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import Icon from './Icon';
 import ReactDOM from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import VoiceButton from './VoiceButton';
@@ -200,7 +201,7 @@ export default function ZChatModal({
             }}
             title="Clear chat history"
           >
-            🗑 Clear
+            <Icon name="trash" /> Clear
           </button>
         </div>
 
