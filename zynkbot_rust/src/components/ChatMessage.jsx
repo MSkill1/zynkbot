@@ -380,7 +380,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
               title="Regenerate response"
               aria-label="Regenerate last response"
             >
-              ↻ Regenerate
+              <Icon name="again" /> Regenerate
             </button>
           )}
           {onReport && (

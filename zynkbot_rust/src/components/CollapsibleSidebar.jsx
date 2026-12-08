@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import Icon, { hasIcon } from './Icon';
 
 export default function CollapsibleSidebar({ children, icon, title, onInfoClick, onVoiceClick, onReportClick, hideToggle, onOpen, onClose }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -42,7 +43,7 @@ export default function CollapsibleSidebar({ children, icon, title, onInfoClick,
         }}
         title={isOpen ? 'Close sidebar' : `Open ${title}`}
       >
-        {isOpen ? '✕' : icon}
+        {isOpen ? <Icon name="close" size={22} /> : (hasIcon(icon) ? <Icon name={icon} size={22} /> : icon)}
       </button>
       )}
 
