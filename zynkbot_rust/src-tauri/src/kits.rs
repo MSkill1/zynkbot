@@ -971,6 +971,52 @@ pub fn alarm_task(message: &str) -> Option<String> {
     Some(task.to_string())
 }
 
+/// "Add marinara to my kitchen", "I have marinara in the fridge", "we have brisket": things
+/// that are in the kitchen, said rather than ticked (KI-131, Matt, 2026-12-07: "I asked it to
+/// add marinara, and it added it to the grocery list, not the kitchen"). The kitchen's list to
+/// put them on and the things, or None. A place named (kitchen, cupboard, pantry, fridge,
+/// freezer, spice rack) always counts; "I have X" with no place counts only when X is a food
+/// the Grocery kit knows where to file, so "we have a problem" is not a thing in the kitchen.
+pub fn kitchen_have(message: &str) -> Option<(&'static str, Vec<String>)> {
+    static RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
+        r"(?i)^\s*(?:hey zynk,?\s+)?(?:please\s+)?(?:(?:add|put)\s+(?P<a>.+?)\s+(?:to|in|into)\s+(?:my|the|our)\s+(?P<pa>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)|(?:i|we)\s+(?:have|got|'ve got|also have|do have)\s+(?P<b>.+?)(?:\s+in\s+(?:my|the|our)\s+(?P<pb>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices))?|there(?:'s| is| are)\s+(?P<c>.+?)\s+in\s+(?:my|the|our)\s+(?P<pc>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices))\s*(?:now|already|too|as well)?\s*[.!]*\s*$"
+    ).unwrap());
+    let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
+    let c = RE.captures(&m)?;
+    let things = c.name("a").or(c.name("b")).or(c.name("c"))?.as_str();
+    let place = c.name("pa").or(c.name("pb")).or(c.name("pc")).map(|p| p.as_str().to_lowercase());
+    let things: Vec<String> = things.split(|ch: char| ch == ',' || ch == ';').flat_map(|s| s.split(" and ")).map(|s| s.trim().trim_start_matches("some ").trim_start_matches("a ").trim_start_matches("plenty of ").trim_start_matches("lots of ").trim().to_string()).filter(|s| s.chars().filter(|ch| ch.is_alphabetic()).count() >= 2).collect();
+    if things.is_empty() { return None; }
+    let list = match place.as_deref() {
+        Some("fridge") | Some("refrigerator") | Some("freezer") => "fridge",
+        Some("spice rack") | Some("spices") => "spices",
+        Some(_) => "cupboard",
+        None => {
+            // No place said: only things the Grocery kit knows as food, and things said as leftovers.
+            let g = get("grocery")?;
+            if !things.iter().all(|t| t.starts_with("leftover") || filed_section(g, t).is_some()) { return None; }
+            "fridge"
+        }
+    };
+    Some((list, things))
+}
+
+/// Puts things on one of the Kitchen kit's lists (the tick lists the window shows), as the
+/// window's own add box does; a thing already there is not doubled. Returns what was added.
+pub async fn kitchen_add(pool: &SqlitePool, list: &str, things: &[String]) -> Result<Vec<String>, String> {
+    let mut answers = answers(pool, "kitchen").await;
+    let mut have: Vec<String> = answers.get(list).and_then(|v| v.as_str()).unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let mut added = Vec::new();
+    for t in things {
+        if have.iter().any(|h| h.eq_ignore_ascii_case(t)) { continue; }
+        have.push(t.clone()); added.push(t.clone());
+    }
+    if added.is_empty() { return Ok(added); }
+    answers.insert(list.to_string(), serde_json::Value::String(have.join(", ")));
+    set_answers(pool, "kitchen", &answers).await?;
+    Ok(added)
+}
+
 /// "Buy bread", "pick up milk": a task that is really a thing to buy. With the Grocery kit
 /// on, such a request is left to the model, which puts it on the Grocery list (bench case
 /// x01, 2026-12-07: "remind me to buy bread" went on the To-do list as "buy bread").
@@ -1909,6 +1955,15 @@ mod tests {
             assert_eq!(actions.len(), 1, "{m}");
         }
         for m in ["remind me to do that", "add milk and eggs", "I should call the plumber", "what do I have to do today", "remind me what Dana's bird is"] { assert_eq!(todo_asked(m), None, "{m}"); }
+        // Things said to be in the kitchen go on its lists (KI-131).
+        assert_eq!(kitchen_have("add marinara to my kitchen"), Some(("cupboard", vec!["marinara".to_string()])));
+        assert_eq!(kitchen_have("I have Rao's marinara in the fridge."), Some(("fridge", vec!["Rao's marinara".to_string()])));
+        assert_eq!(kitchen_have("we have plenty of leftover brisket"), Some(("fridge", vec!["leftover brisket".to_string()])));
+        assert_eq!(kitchen_have("I have eggs and milk"), Some(("fridge", vec!["eggs".to_string(), "milk".to_string()])));
+        assert_eq!(kitchen_have("put cumin in the spice rack"), Some(("spices", vec!["cumin".to_string()])));
+        assert_eq!(kitchen_have("we have a problem"), None);
+        assert_eq!(kitchen_have("I have a meeting at 3"), None);
+        assert_eq!(kitchen_have("add marinara to my grocery list"), None);
         // A task asked for as an alarm or timer, with a time: the app adds it and reminds (KI-127).
         assert_eq!(todo_asked("call my mechanic at 3 o'clock, can you set a timer or alarm?").as_deref(), Some("call my mechanic at 3 o'clock"));
         assert_eq!(todo_asked("I need to call the vet at 4 pm, set me an alarm").as_deref(), Some("call the vet at 4 pm"));

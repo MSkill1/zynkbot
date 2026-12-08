@@ -283,6 +283,22 @@
       "must": [
         "chili"
       ]
+    },
+    {
+      "id": "k15",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "add marinara to my kitchen",
+      "pantry": [
+        "chicken thighs",
+        "cheddar"
+      ],
+      "must": [
+        "marinara"
+      ],
+      "must_not": [
+        "grocery list"
+      ]
     }
   ]
 }

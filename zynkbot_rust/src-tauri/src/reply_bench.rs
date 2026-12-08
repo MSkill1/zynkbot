@@ -158,6 +158,10 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             if app_decides {
             // The app adds what the message says the household is out of when the reply has no line for it (chat.rs).
             if c.kit.as_deref().map_or(false, |k| k.contains("grocery")) && !crate::kits::add_missed_out_of(&c.message, &mut found).is_empty() && found.len() == 1 { text = crate::kits::describe(&found); }
+            // As chat.rs does: "add marinara to my kitchen" goes on the kitchen's lists by the app (KI-131).
+            if c.kit.as_deref().map_or(false, |k| k.contains("kitchen")) {
+                if let Some((_, things)) = crate::kits::kitchen_have(&c.message) { found.clear(); text = format!("Noted: {} in your kitchen.", things.join(", ")); low = text.to_lowercase(); }
+            }
             // As chat.rs does: "remind me to X" and "add X to my to-do list" are done by the app with no model call (kits::todo_asked).
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) {
                 let grocery_on = c.kit.as_deref().map_or(false, |k| k.contains("grocery"));
