@@ -55,6 +55,10 @@ const OPEN_KEY = 'zynkbot_kitchen_open';
 export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, notify }) {
   const [answers, setAnswers] = useState(kit.answers || {});
   useEffect(() => { setAnswers(kit.answers || {}); }, [kit.answers]);
+  // The lists as they are now, not as the page last loaded them: something said by voice with
+  // the window closed changed them without the page hearing of it (KI-134, 2026-12-08).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { onChanged?.(); }, []);
   const [grocery, setGrocery] = useState(null);
   const [adding, setAdding] = useState({});   // question id -> what is being typed
   const [more, setMore] = useState({});       // question id -> the usual items are shown
@@ -116,9 +120,11 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const planText = 'Plan my dinners for the next seven days from what I have and the meals I have made.';
   useEffect(() => { loadMeals(); }, [loadMeals]);
   useEffect(() => {
-    let un = null;
-    listen('zynksync-memories-updated', () => loadMeals()).then((u) => { un = u; });
-    return () => { if (un) un(); };
+    const uns = [];
+    listen('zynksync-memories-updated', () => loadMeals()).then((u) => uns.push(u));
+    // A dish's leftovers finished or frozen by voice while the window is open (KI-134).
+    listen('kit-items-changed', () => loadMeals()).then((u) => uns.push(u));
+    return () => { uns.forEach((u) => u()); };
   }, [loadMeals]);
   const meal = async (what, call) => {
     try { await call(); await loadMeals(); return true; }

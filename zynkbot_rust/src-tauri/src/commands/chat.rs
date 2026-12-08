@@ -438,6 +438,7 @@ pub async fn generate_reply(
                             Err(e) => { eprintln!("[Kits] kitchen: could not clear leftovers ({})", e); String::new() }
                         };
                         if !text.is_empty() {
+                            sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] }));
                             sink.token(&text);
                             if containment_mode.to_lowercase() != "hipaa" {
                                 if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
@@ -474,12 +475,16 @@ pub async fn generate_reply(
                                     }
                                 }
                             }
+                            sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] }));
                             format!("In the freezer now: {}.", added.join(", "))
                         }
                         Ok(added) => { println!("[Kits] kitchen: {} put in the {} by the app", added.len(), list); format!("Noted: {} in your {}.", added.join(", "), match list { "fridge" => "fridge", "spices" => "spice rack", _ => "cupboard" }) }
                         Err(e) => { eprintln!("[Kits] kitchen: could not add ({})", e); String::new() }
                     };
                     if !text.is_empty() {
+                        // The Kitchen window shows the kit's answers as the page last loaded them: tell it
+                        // they changed (KI-134, 2026-12-08: chicken went into the freezer and did not appear).
+                        sink.event("kits-updated", serde_json::json!({}));
                         sink.token(&text);
                         if containment_mode.to_lowercase() != "hipaa" {
                             if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
@@ -506,6 +511,7 @@ pub async fn generate_reply(
                         Err(e) => { eprintln!("[Kits] kitchen: could not change the freezer ({})", e); String::new() }
                     };
                     if !text.is_empty() {
+                        sink.event("kits-updated", serde_json::json!({}));
                         sink.token(&text);
                         if containment_mode.to_lowercase() != "hipaa" {
                             if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
@@ -527,7 +533,7 @@ pub async fn generate_reply(
                 if crate::kits::is_enabled(&pool, "kitchen").await {
                     for t in &outs {
                         match crate::freezer::take(&pool, t, None).await {
-                            Ok(Some(_)) => println!("[Kits] kitchen: out of a thing, so out of the freezer too"),
+                            Ok(Some(_)) => { println!("[Kits] kitchen: out of a thing, so out of the freezer too"); sink.event("kits-updated", serde_json::json!({})); }
                             Ok(None) => {}
                             Err(e) => eprintln!("[Kits] kitchen: could not change the freezer ({})", e),
                         }
