@@ -280,7 +280,7 @@ test('a dish made today has leftovers that clear in four days; a tap keeps them 
   await waitFor(() => expect(screen.getByLabelText('Leftovers of brisket: kept until you say')).toBeInTheDocument());
   fireEvent.click(screen.getByLabelText('Leftovers of brisket: kept until you say'));
   fireEvent.click(screen.getByText('Finished'));
-  await waitFor(() => expect(screen.queryByLabelText(/^Leftovers of brisket/)).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByLabelText('Leftovers of brisket: none counted')).toBeInTheDocument());
 });
 
 test('the freezer counts: + and − change a count, − at one takes the thing out, and a typed "3 chilis" adds three', async () => {
@@ -321,7 +321,17 @@ test('Froze it moves a dish into the freezer, so many portions, and ends its lef
   fireEvent.click(screen.getByLabelText('One portion more'));
   expect(screen.getByLabelText('3 portion')).toBeInTheDocument();
   fireEvent.click(screen.getByText('Into the freezer'));
-  await waitFor(() => expect(screen.queryByLabelText(/^Leftovers of chili/)).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByLabelText('Leftovers of chili: none counted')).toBeInTheDocument());
   expect(mockInvoke).toHaveBeenCalledWith('kitchen_freeze', { memoryId: 500, count: 3 });
   await waitFor(() => expect(screen.getByLabelText('3 chili')).toBeInTheDocument());
+});
+
+test('a dish with no leftovers counted says "Leftovers?", and a tap gives them', async () => {
+  store.meals = [{ id: 501, name: 'brisket', made: '2026-12-01', verdict: 'good', note: '', times: 1, until: '' }];
+  render(<Host />);
+  fireEvent.click(await screen.findByLabelText('Leftovers of brisket: none counted'));
+  expect(screen.queryByText('Finished')).not.toBeInTheDocument();
+  expect(screen.getByText('Froze it')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Keep until I say'));
+  await waitFor(() => expect(screen.getByLabelText('Leftovers of brisket: kept until you say')).toBeInTheDocument());
 });

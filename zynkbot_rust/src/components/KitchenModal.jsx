@@ -350,17 +350,27 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 'bold', fontSize: '0.92rem', overflowWrap: 'anywhere' }}>{m.name}</span>
                 <span style={small}>{madeOn(m)}</span>
-                {hasLeftovers(m) && (
+                {/* Every dish has the line (Matt, 2026-12-08): one with no leftovers counted, an older
+                    dish or one made before leftovers existed, says "Leftovers?" and the tap gives them. */}
+                {(
                   <span style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button type="button" style={{ ...linkBtn, color: '#ffb86c' }} aria-expanded={keeping === m.id} aria-label={`Leftovers of ${m.name}: ${leftoverWords(m)}`}
-                      title="Tap to keep them longer, say they are finished, or move them to the freezer" onClick={() => { setKeeping(keeping === m.id ? null : m.id); setFreezing(null); }}>
-                      Leftovers, {leftoverWords(m)} ▾
-                    </button>
+                    {hasLeftovers(m) ? (
+                      <button type="button" style={{ ...linkBtn, color: '#ffb86c' }} aria-expanded={keeping === m.id} aria-label={`Leftovers of ${m.name}: ${leftoverWords(m)}`}
+                        title="Tap to keep them longer, say they are finished, or move them to the freezer" onClick={() => { setKeeping(keeping === m.id ? null : m.id); setFreezing(null); }}>
+                        Leftovers, {leftoverWords(m)} ▾
+                      </button>
+                    ) : (
+                      <button type="button" style={{ ...linkBtn, color: '#9aa5c4' }} aria-expanded={keeping === m.id} aria-label={`Leftovers of ${m.name}: none counted`}
+                        title="Tap if there are leftovers of this dish" onClick={() => { setKeeping(keeping === m.id ? null : m.id); setFreezing(null); }}>
+                        Leftovers? ▾
+                      </button>
+                    )}
                     {keeping === m.id && freezing?.id !== m.id && (
                       <>
+                        {!hasLeftovers(m) && <button type="button" style={pill(false, '', false)} onClick={() => keep(m, '4')}>Keep 4 days</button>}
                         <button type="button" style={pill(false, '', false)} onClick={() => keep(m, '10')}>Keep 10 days</button>
                         <button type="button" style={pill(false, '', false)} onClick={() => keep(m, 'keep')}>Keep until I say</button>
-                        <button type="button" style={pill(false, '', false)} onClick={() => keep(m, 'finished')}>Finished</button>
+                        {hasLeftovers(m) && <button type="button" style={pill(false, '', false)} onClick={() => keep(m, 'finished')}>Finished</button>}
                         <button type="button" style={pill(false, '', false)} onClick={() => setFreezing({ id: m.id, n: 1 })}>Froze it</button>
                       </>
                     )}

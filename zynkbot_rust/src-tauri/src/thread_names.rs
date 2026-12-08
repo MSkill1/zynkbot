@@ -20,10 +20,28 @@ pub fn due(user_turns: usize) -> bool {
 }
 
 /// How many turns are read: the first six messages for the first title, the last six after.
-const TURNS: usize = 6;
-const MAX_CHARS: usize = 60;
+const TURNS: usize = 12;
+/// How much of one turn the model is given.
+const TURN_CHARS: usize = 500;
+const MAX_CHARS: usize = 80;
 
+/// The first way of asking, and Matt's own (2026-12-08: "it sends a prompt with the thread, or
+/// as much as it can hold, and says, summarize and give a title for this thread in 10 words or
+/// less"): the turns as they were said, then that one request. Measured with `title_trial` on
+/// the 4B on-device model: six threads of six, where the wording before it named one.
 pub fn prompt(turns: &[(String, String)]) -> String {
+    let mut s = String::new();
+    for (role, content) in turns {
+        let who = if role == "user" { "Person" } else { "Assistant" };
+        let text: String = content.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(TURN_CHARS).collect();
+        s.push_str(&format!("{}: {}\n", who, text));
+    }
+    s.push_str("\nSummarize this thread and give it a title in ten words or less. Reply with the title only.");
+    s
+}
+
+/// A second way, tried when the first gives nothing usable: the conversation fenced.
+pub fn prompt_fenced(turns: &[(String, String)]) -> String {
     // The task comes after the conversation and the conversation is fenced, each turn cut
     // short: with the task first and whole turns, the 4B on-device model carried the
     // conversation on instead of naming it (KI-136, 2026-12-08; measured with `title_trial`).
@@ -41,8 +59,7 @@ pub fn prompt(turns: &[(String, String)]) -> String {
     s
 }
 
-/// A second way of asking, tried when the first comes back with nothing or with something
-/// that is not a title: only what the person said, as a list.
+/// A third way: only what the person said, as a list.
 pub fn prompt_again(turns: &[(String, String)]) -> String {
     let mut s = String::from("These are the things one person asked or said in a conversation:\n");
     for (_, content) in turns.iter().filter(|(r, c)| r == "user" && c.split_whitespace().count() >= 3) {
@@ -53,25 +70,13 @@ pub fn prompt_again(turns: &[(String, String)]) -> String {
     s
 }
 
-/// A third way: the conversation with one line under it to complete.
-pub fn prompt_subject(turns: &[(String, String)]) -> String {
-    let mut s = String::new();
-    for (role, content) in turns.iter().filter(|(_, c)| c.split_whitespace().count() >= 3) {
-        let who = if role == "user" { "Person" } else { "Assistant" };
-        let text: String = content.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
-        s.push_str(&format!("{}: {}\n", who, text));
-    }
-    s.push_str("\nSubject of the conversation above, in three to six words:");
-    s
-}
-
 /// The wordings in the order they are tried. The 4B on-device model answers some threads
 /// with nothing at all under one wording and with a good title under another (KI-136,
 /// measured with `title_trial`), so the first usable title of the three is taken.
-pub fn prompts(turns: &[(String, String)]) -> Vec<String> { vec![prompt(turns), prompt_again(turns), prompt_subject(turns)] }
+pub fn prompts(turns: &[(String, String)]) -> Vec<String> { vec![prompt(turns), prompt_fenced(turns), prompt_again(turns)] }
 
 /// The model's answer as a title, or None when it is not one: the first line, quotes and
-/// a trailing full stop taken off, "Title:" taken off, two to eight words, at most 60 characters.
+/// a trailing full stop taken off, "Title:" taken off, two to ten words, at most 80 characters.
 pub fn clean(raw: &str) -> Option<String> {
     let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
     let line = line.trim_start_matches("Title:").trim_start_matches("title:").trim();
@@ -79,7 +84,7 @@ pub fn clean(raw: &str) -> Option<String> {
     let line = line.trim_matches(|c: char| c == '"' || c == '\'' || c == '“' || c == '”' || c == '*' || c == '#').trim();
     let line = line.trim_end_matches('.').trim();
     let words = line.split_whitespace().count();
-    if words < 2 || words > 8 || line.chars().count() > MAX_CHARS || line.contains("</") { return None; }
+    if words < 2 || words > 10 || line.chars().count() > MAX_CHARS || line.contains("</") { return None; }
     Some(line.to_string())
 }
 
@@ -187,14 +192,16 @@ mod tests {
 
     #[test]
     fn the_prompt_names_the_speakers_and_keeps_each_turn_short() {
-        let p = prompt(&[("user".into(), "what   can I make tonight".into()), ("assistant".into(), "x ".repeat(500)), ("user".into(), "thanks".into())]);
-        assert!(p.starts_with("Below, between the lines of dashes"));
-        assert!(p.contains("Person: what can I make tonight\nAssistant: x x x"));
-        assert!(!p.contains("thanks"), "a turn of a word or two is left out");
+        let turns = [("user".to_string(), "what   can I make tonight".to_string()), ("assistant".to_string(), "x ".repeat(500)), ("user".to_string(), "thanks".to_string())];
+        let p = prompt(&turns);
+        assert!(p.starts_with("Person: what can I make tonight\nAssistant: x x x"));
+        assert!(p.ends_with("Summarize this thread and give it a title in ten words or less. Reply with the title only."));
         assert!(p.len() < 700);
-        assert!(p.ends_with("The title is:"));
-        assert_eq!(prompts(&[("user".into(), "what can I make tonight".into()), ("assistant".into(), "A stir fry would work".into())]).len(), 3);
+        let f = prompt_fenced(&turns);
+        assert!(f.starts_with("Below, between the lines of dashes") && !f.contains("thanks") && f.ends_with("The title is:"));
+        assert_eq!(prompts(&turns).len(), 3);
         assert_eq!(clean("The title is: Business number application refusal").as_deref(), Some("Business number application refusal"));
-        assert_eq!(clean("A phone number, a website and the line of business"), None, "a sentence out of the conversation is not a title");
+        assert_eq!(clean("Title: Apply for business number: steps and info").as_deref(), Some("Apply for business number: steps and info"));
+        assert_eq!(clean("The person asked about juggling, but the assistant gave irrelevant information about phone numbers"), None);
     }
 }
