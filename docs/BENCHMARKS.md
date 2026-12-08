@@ -553,6 +553,8 @@ Some of what a kit does is done by the app with no model call: "remind me to X" 
 | To-do (34 cases) | 34 | 29 |
 | Grocery (47) | 40 | 37 |
 | Kitchen (14) | 14 | 12 |
+
+The Kitchen set has 18 cases since 2026-12-08 (the freezer: k16 the model reading the counts, k17 and k18 the app's own paths); 18 of 18 with the app deciding, three runs each.
 | Diet (43) | 38 | 29 |
 | All four (138) | 126 | 107 |
 

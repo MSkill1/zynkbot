@@ -7,6 +7,18 @@ import { localDay } from './GroceryListModal';
 
 const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 const key = (name) => String(name || '').trim().toLowerCase();
+/** The freezer's entries carry a count (freezer.rs, 2026-12-08): "chili ×3" is chili, three. */
+export const parseEntry = (e) => { const m = /^(.+?)\s*[×x]\s*(\d+)\s*$/i.exec(String(e || '').trim()); return m ? { name: m[1].trim(), count: Math.max(1, Number(m[2])) } : { name: String(e || '').trim(), count: 1 }; };
+const entryOf = (name, count) => `${name} ×${Math.max(1, count)}`;
+/** "hamburger (1 lb)" is hamburger on the Grocery list. */
+const baseName = (name) => String(name || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+/** What was typed into the freezer's box: "3 chilis", "chili x3" or just "chili". */
+export const typedCount = (text) => {
+  const t = String(text || '').trim();
+  let m = /^(\d+)\s*[×x]?\s+(.+)$/.exec(t); if (m) return { name: m[2].trim(), count: Math.max(1, Number(m[1])) };
+  m = /^(.+?)\s*[×x]\s*(\d+)$/i.exec(t); if (m) return { name: m[1].trim(), count: Math.max(1, Number(m[2])) };
+  return { name: t, count: 1 };
+};
 /** How long a bought grocery item counts as in the kitchen; the same number as kits.rs. */
 const PANTRY_DAYS = 14;
 const OPEN_KEY = 'zynkbot_kitchen_open';
@@ -21,7 +33,7 @@ const OPEN_KEY = 'zynkbot_kitchen_open';
  *   puts the item on the Grocery list; unchecking takes it off again, which is also how a
  *   mistaken check is undone and how "I had it after all" is said.
  * - The ✕ removes an item from the kitchen for good (and from the Grocery list if it is on it).
- * - The tick lists given when the kit went on (cupboard, fridge and freezer, spice rack) are
+ * - The tick lists given when the kit went on (cupboard, fridge, freezer, spice rack) are
  *   the kit's answers (kit_kitchen_answers, which sync). "From the Grocery list" holds what
  *   those lists do not name: things bought in the last two weeks, and things on the list now
  *   (something new added by voice shows there checked until "Done shopping" unchecks it).
@@ -141,27 +153,44 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     const next = [...q.options.filter((o) => cur.includes(o)), ...cur.filter((x) => !q.options.includes(x))];
     save({ ...answers, [q.id]: next.join(', ') });
   };
+  // The freezer's entries keep a count; the usual items first, the user's own after them.
+  const counted = (q) => q.id === 'freezer';
+  const countOf = (q, name) => { const e = splitList(answers[q.id]).map(parseEntry).find((x) => key(x.name) === key(name)); return e ? e.count : 0; };
+  const setCount = (q, name, n) => {
+    const cur = splitList(answers[q.id]);
+    const i = cur.findIndex((e) => key(parseEntry(e).name) === key(name));
+    const next = i >= 0 ? cur.map((e, j) => (j === i ? entryOf(name, n) : e)).filter((_, j) => j !== i || n > 0) : (n > 0 ? [...cur, entryOf(name, n)] : cur);
+    const nameOf = (e) => parseEntry(e).name;
+    const usual = q.options.map((o) => next.find((e) => nameOf(e) === o)).filter(Boolean);
+    save({ ...answers, [q.id]: [...usual, ...next.filter((e) => !q.options.includes(nameOf(e)))].join(', ') });
+  };
   const add = (q) => {
-    const name = (adding[q.id] || '').trim();
-    if (!name) return;
+    const typed = (adding[q.id] || '').trim();
+    if (!typed) return;
     setAdding({ ...adding, [q.id]: '' });
-    const usual = q.options.find((o) => o.toLowerCase() === name.toLowerCase());
-    setItem(q, usual || name, true);
+    if (counted(q)) {
+      const { name, count } = typedCount(typed);
+      const usual = q.options.find((o) => o.toLowerCase() === name.toLowerCase());
+      setCount(q, usual || name, countOf(q, usual || name) + count);
+      return;
+    }
+    const usual = q.options.find((o) => o.toLowerCase() === typed.toLowerCase());
+    setItem(q, usual || typed, true);
   };
 
   // The Grocery list's rows by name. "On the list" is needed, in the cart or not.
   const byName = new Map((grocery || []).map((i) => [key(i.name), i]));
-  const onList = (name) => byName.get(key(name))?.state === 'needed';
+  const onList = (name) => byName.get(key(baseName(name)))?.state === 'needed';
   const run = async (what, name, call) => {
     try { await call(); await loadGrocery(); }
     catch (e) { notify?.(`Could not ${what} ${name}: ${e}`); }
   };
   // Checked: on the Grocery list (an existing row keeps its section and history).
-  const need = (name) => run('add', name, () => invoke('kit_add_item', { kitId: 'grocery', userId, name, section: null, quantity: null }));
+  const need = (name) => run('add', name, () => invoke('kit_add_item', { kitId: 'grocery', userId, name: baseName(name), section: null, quantity: null }));
   // Unchecked, an item of the tick lists: off the Grocery list. A row that was never bought
   // was only this check, so it goes without a trace; one with a history is bought again.
   const haveListed = (name) => {
-    const row = byName.get(key(name));
+    const row = byName.get(key(baseName(name)));
     if (!row) return;
     run('change', name, () => (row.bought_count > 0
       ? invoke('kit_set_item_state', { memoryId: row.id, state: 'bought' })
@@ -171,19 +200,19 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const haveRow = (row) => run('change', row.name, () => invoke('kit_set_item_state', { memoryId: row.id, state: 'bought' }));
   // ✕: out of the kitchen for good, and off the Grocery list if it is on it.
   const dropListed = async (q, name) => {
-    const row = byName.get(key(name));
+    const row = byName.get(key(baseName(name)));
     if (row && row.state === 'needed') await run('remove', name, () => invoke('kit_remove_item', { memoryId: row.id }));
-    setItem(q, name, false);
+    if (counted(q)) setCount(q, name, 0); else setItem(q, name, false);
   };
   const dropRow = (row) => run('remove', row.name, () => invoke('kit_remove_item', { memoryId: row.id }));
 
-  const listed = new Set(lists.flatMap((q) => splitList(answers[q.id]).map(key)));
+  const listed = new Set(lists.flatMap((q) => splitList(answers[q.id]).map((e) => key(baseName(parseEntry(e).name)))));
   const cutoff = localDay(new Date(Date.now() - PANTRY_DAYS * 86400000));
   const fromGrocery = (grocery || [])
     .filter((i) => !listed.has(key(i.name)))
     .filter((i) => i.state === 'needed' || (i.state === 'bought' && i.last_bought && i.last_bought >= cutoff))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const outCount = lists.reduce((n, q) => n + splitList(answers[q.id]).filter(onList).length, 0) + fromGrocery.filter((i) => i.state === 'needed').length;
+  const outCount = lists.reduce((n, q) => n + splitList(answers[q.id]).filter((e) => onList(parseEntry(e).name)).length, 0) + fromGrocery.filter((i) => i.state === 'needed').length;
   const count = lists.reduce((n, q) => n + splitList(answers[q.id]).length, 0) + fromGrocery.length - outCount;
 
   const sec = { color: '#bd93f9', fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '14px 0 4px' };
@@ -208,6 +237,19 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     return Number.isNaN(d.getTime()) ? 'kept' : `clears ${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
   };
   const keep = async (m, until) => { if (await meal('save that', () => invoke('kitchen_meal_keep', { memoryId: m.id, until }))) setKeeping(null); };
+  // Froze it: so many portions into the freezer's list, and the leftovers in the fridge are done.
+  const [freezing, setFreezing] = useState(null);   // { id, n } while the number is being chosen
+  const freeze = async (m, n) => {
+    if (await meal('save that', () => invoke('kitchen_freeze', { memoryId: m.id, count: n }))) { setKeeping(null); setFreezing(null); onChanged?.(); }
+  };
+  const stepBtn = { background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', width: '28px', height: '28px', fontSize: '1rem', lineHeight: 1, cursor: 'pointer', flexShrink: 0 };
+  const stepper = (n, name, less, more) => (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+      <button type="button" style={stepBtn} aria-label={`One ${name} less`} onClick={less}>−</button>
+      <span aria-label={`${n} ${name}`} style={{ minWidth: '1.6em', textAlign: 'center', fontWeight: 'bold', fontSize: '0.92rem' }}>{n}</span>
+      <button type="button" style={stepBtn} aria-label={`One ${name} more`} onClick={more}>+</button>
+    </span>
+  );
   const madeOn = (m) => {
     const d = new Date(`${m.made}T12:00:00`);
     const day = Number.isNaN(d.getTime()) ? m.made : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -305,14 +347,22 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
                 {hasLeftovers(m) && (
                   <span style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                     <button type="button" style={{ ...linkBtn, color: '#ffb86c' }} aria-expanded={keeping === m.id} aria-label={`Leftovers of ${m.name}: ${leftoverWords(m)}`}
-                      title="Tap to keep them longer, or say they are finished" onClick={() => setKeeping(keeping === m.id ? null : m.id)}>
+                      title="Tap to keep them longer, say they are finished, or move them to the freezer" onClick={() => { setKeeping(keeping === m.id ? null : m.id); setFreezing(null); }}>
                       Leftovers, {leftoverWords(m)} ▾
                     </button>
-                    {keeping === m.id && (
+                    {keeping === m.id && freezing?.id !== m.id && (
                       <>
                         <button type="button" style={pill(false, '', false)} onClick={() => keep(m, '10')}>Keep 10 days</button>
                         <button type="button" style={pill(false, '', false)} onClick={() => keep(m, 'keep')}>Keep until I say</button>
                         <button type="button" style={pill(false, '', false)} onClick={() => keep(m, 'finished')}>Finished</button>
+                        <button type="button" style={pill(false, '', false)} onClick={() => setFreezing({ id: m.id, n: 1 })}>Froze it</button>
+                      </>
+                    )}
+                    {keeping === m.id && freezing?.id === m.id && (
+                      <>
+                        <span style={small}>How many?</span>
+                        {stepper(freezing.n, 'portion', () => setFreezing({ id: m.id, n: Math.max(1, freezing.n - 1) }), () => setFreezing({ id: m.id, n: freezing.n + 1 }))}
+                        <button type="button" style={pill(true, '#8be9fd', false)} onClick={() => freeze(m, freezing.n)}>Into the freezer</button>
                       </>
                     )}
                   </span>
@@ -345,16 +395,28 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
 
       {lists.map((q) => {
         const have = splitList(answers[q.id]);
-        const rest = q.options.filter((o) => !have.includes(o));
+        const names = counted(q) ? have.map((e) => parseEntry(e).name) : have;
+        const rest = q.options.filter((o) => !names.includes(o));
         return (
           <div key={q.id}>
-            {fold(q.id, q.label || q.text, holding(have.length, have.filter(onList).length))}
+            {fold(q.id, q.label || q.text, holding(have.length, names.filter(onList).length))}
             {open[q.id] && (<div style={body}>
+            {counted(q) && <div style={{ ...small, marginBottom: '4px' }}>Each thing has a count: − when one comes out, + when one goes in. "Put six pounds of hamburger in the freezer" works by voice.</div>}
             <div style={grid}>
-              {have.map((name) => row(name, name, onList(name), () => (onList(name) ? haveListed(name) : need(name)), () => dropListed(q, name)))}
+              {counted(q)
+                ? have.map((e) => { const { name, count } = parseEntry(e); return (
+                  <div key={name} style={cell}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', minWidth: 0, flex: 1 }}>
+                      <input type="checkbox" checked={onList(name)} onChange={() => (onList(name) ? haveListed(name) : need(name))} style={box} aria-label={onList(name) ? `${name}, on the Grocery list` : `${name}, add to the Grocery list`} />
+                      <span style={{ overflowWrap: 'anywhere', color: onList(name) ? '#ffb86c' : undefined }}>{name}</span>
+                    </label>
+                    {stepper(count, name, () => setCount(q, name, count - 1), () => setCount(q, name, count + 1))}
+                    <button type="button" style={{ ...x, marginLeft: 0 }} title="Remove from your freezer for good" aria-label={`Remove ${name} from your freezer`} onClick={() => dropListed(q, name)}><Icon name="close" /></button>
+                  </div>); })
+                : have.map((name) => row(name, name, onList(name), () => (onList(name) ? haveListed(name) : need(name)), () => dropListed(q, name)))}
             </div>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
-              <input type="text" value={adding[q.id] || ''} onChange={(e) => setAdding({ ...adding, [q.id]: e.target.value })} placeholder="Add something…"
+              <input type="text" value={adding[q.id] || ''} onChange={(e) => setAdding({ ...adding, [q.id]: e.target.value })} placeholder={counted(q) ? 'Add something, "3 chilis"…' : 'Add something…'} aria-label={`Add to ${q.label || q.text}`}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(q); } }}
                 style={{ flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem' }} />
               <button type="button" onClick={() => add(q)} disabled={!(adding[q.id] || '').trim()}
@@ -371,9 +433,9 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
             {more[q.id] && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
                 {q.options.map((o) => {
-                  const on = have.includes(o);
+                  const on = names.includes(o);
                   return (
-                    <button key={o} type="button" disabled={on} onClick={() => setItem(q, o, true)}
+                    <button key={o} type="button" disabled={on} onClick={() => (counted(q) ? setCount(q, o, 1) : setItem(q, o, true))}
                       style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '5px 10px', fontSize: '0.85rem', cursor: on ? 'default' : 'pointer', opacity: on ? 0.4 : 1 }}>
                       {on ? '✓' : '+'} {o}
                     </button>

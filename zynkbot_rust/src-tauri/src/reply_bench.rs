@@ -63,6 +63,8 @@ struct Case {
     #[serde(default)] meals: Vec<String>,
     /// Dinners planned (meals.rs, 2026-12-07), each "today, tomorrow or a weekday | dish".
     #[serde(default)] plan: Vec<String>,
+    /// What the freezer holds (freezer.rs, 2026-12-08), each "chili ×3".
+    #[serde(default)] freezer: Vec<String>,
 }
 #[derive(Deserialize, Clone)]
 struct CaseMemory { content: String, #[serde(default)] days_ago: i64 }
@@ -160,7 +162,13 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             if c.kit.as_deref().map_or(false, |k| k.contains("grocery")) && !crate::kits::add_missed_out_of(&c.message, &mut found).is_empty() && found.len() == 1 { text = crate::kits::describe(&found); }
             // As chat.rs does: "add marinara to my kitchen" goes on the kitchen's lists by the app (KI-131).
             if c.kit.as_deref().map_or(false, |k| k.contains("kitchen")) {
-                if let Some((_, things)) = crate::kits::kitchen_have(&c.message) { found.clear(); text = format!("Noted: {} in your kitchen.", things.join(", ")); low = text.to_lowercase(); }
+                if let Some((list, things)) = crate::kits::kitchen_have(&c.message) {
+                    found.clear();
+                    text = if list == crate::freezer::LIST { crate::freezer::noted(&things.iter().map(|t| crate::freezer::said(t)).collect::<Vec<_>>()) } else { format!("Noted: {} in your kitchen.", things.join(", ")) };
+                    low = text.to_lowercase();
+                }
+                // As chat.rs does: "I took a chili out of the freezer" counts it down (the bench has no freezer to count: one left).
+                if let Some((name, n)) = crate::freezer::took(&c.message) { found.clear(); text = crate::freezer::took_text(&name, n, if n.is_none() { 0 } else { 1 }); low = text.to_lowercase(); }
             }
             // As chat.rs does: "remind me to X" and "add X to my to-do list" are done by the app with no model call (kits::todo_asked).
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) {
@@ -330,7 +338,10 @@ async fn reply_bench() {
                         blocks.push(crate::kits::kit_block_with(kit, &Default::default(), &[], Some(&status)));
                         continue;
                     }
-                    let mut block = crate::kits::kit_block(kit, &Default::default(), &items);
+                    // The freezer is the one answer a case can give: its line carries the counts.
+                    let mut answers = serde_json::Map::new();
+                    if kit_id == "kitchen" && !c.freezer.is_empty() { answers.insert(crate::freezer::LIST.into(), serde_json::Value::String(c.freezer.join(", "))); }
+                    let mut block = crate::kits::kit_block(kit, &answers, &items);
                     if kit_id == "kitchen" {
                         // As prompt_block does: the dishes follow the kit's own lines.
                         let meals: Vec<crate::meals::Meal> = c.meals.iter().enumerate().map(|(i, m)| {
@@ -429,7 +440,7 @@ async fn reply_bench() {
 mod scoring_tests {
     use super::*;
     fn case(kind: &str, must: &[&str]) -> Case {
-        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], list: vec![], pantry: vec![], meals: vec![], plan: vec![] }
+        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], list: vec![], pantry: vec![], meals: vec![], plan: vec![], freezer: vec![] }
     }
     #[test]
     fn a_statement_fails_when_the_reply_is_a_memory_line() {

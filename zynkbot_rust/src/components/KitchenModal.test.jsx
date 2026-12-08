@@ -36,6 +36,16 @@ const bridge = async (cmd, args) => {
     return store.meals.find((m) => m.id === args.memoryId);
   }
   if (cmd === 'kitchen_meal_forget') { store.meals = store.meals.filter((m) => m.id !== args.memoryId); return null; }
+  if (cmd === 'kitchen_freeze') {
+    const m = store.meals.find((x) => x.id === args.memoryId);
+    store.meals = store.meals.map((x) => (x === m ? { ...x, until: '' } : x));
+    const cur = String(store.answers.freezer || '').split(',').map((e) => e.trim()).filter(Boolean);
+    const i = cur.findIndex((e) => e.toLowerCase().startsWith(m.name.toLowerCase()));
+    const n = (i >= 0 ? Number(/×(\d+)/.exec(cur[i])?.[1] || 1) : 0) + args.count;
+    if (i >= 0) cur[i] = `${m.name} ×${n}`; else cur.push(`${m.name} ×${n}`);
+    store.answers = { ...store.answers, freezer: cur.join(', ') };
+    return store.meals.find((x) => x.id === args.memoryId);
+  }
   if (cmd === 'kitchen_meal_keep') {
     const until = args.until === 'finished' ? '' : args.until === 'keep' ? 'keep' : inDays(Number(args.until));
     store.meals = store.meals.map((m) => (m.id === args.memoryId ? { ...m, until } : m)); return store.meals.find((m) => m.id === args.memoryId);
@@ -44,7 +54,7 @@ const bridge = async (cmd, args) => {
   throw new Error('unexpected ' + cmd);
 };
 // The lists start closed; most tests work inside them, so they start with every section open.
-const ALL_OPEN = JSON.stringify({ week: true, meals: true, cupboard: true, grocery: true });
+const ALL_OPEN = JSON.stringify({ week: true, meals: true, cupboard: true, freezer: true, grocery: true });
 beforeEach(() => {
   mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; store.week = [];
   localStorage.setItem('zynkbot_kitchen_open', ALL_OPEN);
@@ -61,6 +71,7 @@ const baseKit = {
   questions: [
     { id: 'diet', text: 'Diet?' },
     { id: 'cupboard', text: 'Cupboard?', label: 'Cupboard', options: ['rice', 'flour', 'sugar', 'chocolate'] },
+    { id: 'freezer', text: 'Freezer?', label: 'Freezer', options: ['frozen peas', 'pizza', 'fries'] },
   ],
   prompts: [{ label: 'My kitchen', action: 'open_kitchen', text: 'What can I make tonight from what I have?' }],
 };
@@ -127,7 +138,7 @@ test('an own item is added after the usual ones and survives adding a usual one'
   fireEvent.change(inputs[0], { target: { value: 'plantain flour' } });
   fireEvent.keyDown(inputs[0], { key: 'Enter' });
   await waitFor(() => expect(store.answers.cupboard).toBe('rice, plantain flour'));
-  fireEvent.click(screen.getByText(/Usual items/));
+  fireEvent.click(screen.getAllByText(/Usual items/)[0]);
   fireEvent.click(screen.getByText('+ sugar'));
   await waitFor(() => expect(store.answers.cupboard).toBe('rice, sugar, plantain flour'));
 });
@@ -270,4 +281,47 @@ test('a dish made today has leftovers that clear in four days; a tap keeps them 
   fireEvent.click(screen.getByLabelText('Leftovers of brisket: kept until you say'));
   fireEvent.click(screen.getByText('Finished'));
   await waitFor(() => expect(screen.queryByLabelText(/^Leftovers of brisket/)).not.toBeInTheDocument());
+});
+
+test('the freezer counts: + and − change a count, − at one takes the thing out, and a typed "3 chilis" adds three', async () => {
+  store.answers = { freezer: 'chili ×2, hamburger (1 lb) ×6' };
+  render(<Host />);
+  expect(await screen.findByLabelText('2 chili')).toBeInTheDocument();
+  expect(screen.getByLabelText('6 hamburger (1 lb)')).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('One chili more'));
+  await waitFor(() => expect(screen.getByLabelText('3 chili')).toBeInTheDocument());
+  expect(store.answers.freezer).toBe('chili ×3, hamburger (1 lb) ×6');
+  fireEvent.click(screen.getByLabelText('One hamburger (1 lb) less'));
+  await waitFor(() => expect(screen.getByLabelText('5 hamburger (1 lb)')).toBeInTheDocument());
+  // The hamburger's box puts plain "hamburger" on the Grocery list.
+  fireEvent.click(screen.getByLabelText('hamburger (1 lb), add to the Grocery list'));
+  await waitFor(() => expect(store.grocery.map((i) => i.name)).toEqual(['hamburger']));
+  expect(await screen.findByLabelText('hamburger (1 lb), on the Grocery list')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Add to Freezer'), { target: { value: '3 chilis' } });
+  fireEvent.keyDown(screen.getByLabelText('Add to Freezer'), { key: 'Enter' });
+  await waitFor(() => expect(screen.getByLabelText('3 chilis')).toBeInTheDocument());
+  expect(store.answers.freezer).toBe('chili ×3, hamburger (1 lb) ×5, chilis ×3');
+  // A usual item goes in as one, ahead of the user's own things; − at one takes it out.
+  fireEvent.click(screen.getByText('Usual items (3 more)'));
+  fireEvent.click(screen.getByText('+ pizza'));
+  await waitFor(() => expect(screen.getByLabelText('1 pizza')).toBeInTheDocument());
+  expect(store.answers.freezer).toBe('pizza ×1, chili ×3, hamburger (1 lb) ×5, chilis ×3');
+  fireEvent.click(screen.getByLabelText('One pizza less'));
+  await waitFor(() => expect(screen.queryByLabelText('1 pizza')).not.toBeInTheDocument());
+  expect(store.answers.freezer).toBe('chili ×3, hamburger (1 lb) ×5, chilis ×3');
+});
+
+test('Froze it moves a dish into the freezer, so many portions, and ends its leftovers in the fridge', async () => {
+  render(<Host />);
+  fireEvent.change(await screen.findByLabelText('What did you make?'), { target: { value: 'chili' } });
+  fireEvent.keyDown(screen.getByLabelText('What did you make?'), { key: 'Enter' });
+  fireEvent.click(await screen.findByLabelText(/^Leftovers of chili: clears/));
+  fireEvent.click(screen.getByText('Froze it'));
+  fireEvent.click(screen.getByLabelText('One portion more'));
+  fireEvent.click(screen.getByLabelText('One portion more'));
+  expect(screen.getByLabelText('3 portion')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Into the freezer'));
+  await waitFor(() => expect(screen.queryByLabelText(/^Leftovers of chili/)).not.toBeInTheDocument());
+  expect(mockInvoke).toHaveBeenCalledWith('kitchen_freeze', { memoryId: 500, count: 3 });
+  await waitFor(() => expect(screen.getByLabelText('3 chili')).toBeInTheDocument());
 });

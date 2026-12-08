@@ -461,6 +461,21 @@ pub async fn generate_reply(
                 if crate::kits::is_enabled(&pool, "kitchen").await {
                     let text = match crate::kits::kitchen_add(&pool, list, &things).await {
                         Ok(added) if added.is_empty() => format!("{} already in your kitchen.", if things.len() == 1 { format!("{} is", things[0]) } else { "Those are".to_string() }),
+                        // The freezer counts (freezer.rs, 2026-12-08): "In the freezer now: chili ×3, hamburger (1 lb) ×6."
+                        // "I froze the rest of the chili": its leftovers in the fridge are finished too.
+                        Ok(added) if list == crate::freezer::LIST => {
+                            println!("[Kits] kitchen: {} put in the freezer by the app", added.len());
+                            if crate::freezer::moved_from_fridge(&query) {
+                                let meals = crate::meals::list(&pool, &user_id).await;
+                                let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                                for t in &things {
+                                    if let Some(m) = crate::meals::find_named(&meals, t).filter(|m| crate::meals::has_leftovers(m, &today)) {
+                                        if let Err(e) = crate::meals::set_until(&pool, m.id, None).await { eprintln!("[Kits] kitchen: could not clear leftovers ({})", e); }
+                                    }
+                                }
+                            }
+                            format!("In the freezer now: {}.", added.join(", "))
+                        }
                         Ok(added) => { println!("[Kits] kitchen: {} put in the {} by the app", added.len(), list); format!("Noted: {} in your {}.", added.join(", "), match list { "fridge" => "fridge", "spices" => "spice rack", _ => "cupboard" }) }
                         Err(e) => { eprintln!("[Kits] kitchen: could not add ({})", e); String::new() }
                     };
@@ -473,6 +488,49 @@ pub async fn generate_reply(
                         }
                         pool.close().await;
                         return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("kitchen".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
+                    }
+                }
+                pool.close().await;
+            }
+        }
+    }
+    // "I took a chili out of the freezer", "thawed a pound of hamburger": the freezer's count goes
+    // down by the app (freezer.rs, 2026-12-08). A thing the freezer does not hold goes to the model.
+    if image_data.is_none() && !skip_containment.unwrap_or(false) {
+        if let Some((name, n)) = crate::freezer::took(&query) {
+            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                if crate::kits::is_enabled(&pool, "kitchen").await {
+                    let text = match crate::freezer::take(&pool, &name, n).await {
+                        Ok(Some((had, left))) => { println!("[Kits] kitchen: freezer count changed by the app ({} left)", left); crate::freezer::took_text(&had, n, left) }
+                        Ok(None) => String::new(),
+                        Err(e) => { eprintln!("[Kits] kitchen: could not change the freezer ({})", e); String::new() }
+                    };
+                    if !text.is_empty() {
+                        sink.token(&text);
+                        if containment_mode.to_lowercase() != "hipaa" {
+                            if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                                eprintln!("[ConvHistory] ⚠️ Failed to log the kitchen exchange: {}", e);
+                            }
+                        }
+                        pool.close().await;
+                        return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("kitchen".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
+                    }
+                }
+                pool.close().await;
+            }
+        }
+        // "We're out of chili": whatever else happens to the message (the Grocery kit puts it on
+        // the list), the freezer no longer holds it.
+        let outs = crate::kits::out_of(&query);
+        if !outs.is_empty() {
+            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                if crate::kits::is_enabled(&pool, "kitchen").await {
+                    for t in &outs {
+                        match crate::freezer::take(&pool, t, None).await {
+                            Ok(Some(_)) => println!("[Kits] kitchen: out of a thing, so out of the freezer too"),
+                            Ok(None) => {}
+                            Err(e) => eprintln!("[Kits] kitchen: could not change the freezer ({})", e),
+                        }
                     }
                 }
                 pool.close().await;

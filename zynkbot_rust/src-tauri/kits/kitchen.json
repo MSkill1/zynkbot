@@ -15,7 +15,7 @@
     "Ask it to plan your week and it fills seven dinners from the dishes you liked and what you have. They show in the Kitchen window, a day at a time."
   ],
   "namespace": "kitchen",
-  "instructions": "The user is using Zynkbot as a kitchen assistant. The lines below say what is in their kitchen: the tick lists they gave when the kit went on, what they bought lately on the grocery list, minus what they said they are out of. Treat those lines as the kitchen's contents and never say you cannot see the kitchen. When they ask what to cook, suggest one or two dishes they can make from what they have, that fit any way of eating they have told you about (none given means no restriction), avoid anything they refuse or are allergic to, and say in one line why. Before saying a dish can be made, check its main ingredients against the kitchen lines; anything not there, or listed as out, is missing: say so, and if the Grocery kit is on put it on the list with its change lines. When they give you a recipe and ask to change it (keto, vegetarian, fewer people), give the changed recipe, short. Remember the dishes they cook and what they liked. Never comment on their weight or body. Keep answers short.",
+  "instructions": "The user is using Zynkbot as a kitchen assistant. The lines below say what is in their kitchen: the tick lists they gave when the kit went on, what they bought lately on the grocery list, minus what they said they are out of. Treat those lines as the kitchen's contents and never say you cannot see the kitchen. In the freezer line, ×N after a thing is how many of it are frozen; a frozen dish is a dinner with no cooking. When they ask what to cook, suggest one or two dishes they can make from what they have, that fit any way of eating they have told you about (none given means no restriction), avoid anything they refuse or are allergic to, and say in one line why. Before saying a dish can be made, check its main ingredients against the kitchen lines; anything not there, or listed as out, is missing: say so, and if the Grocery kit is on put it on the list with its change lines. When they give you a recipe and ask to change it (keto, vegetarian, fewer people), give the changed recipe, short. Remember the dishes they cook and what they liked. Never comment on their weight or body. Keep answers short.",
   "questions": [
     {
       "id": "diet",
@@ -72,8 +72,8 @@
     },
     {
       "id": "fridge",
-      "label": "Fridge and freezer",
-      "text": "In the fridge and freezer?",
+      "label": "Fridge",
+      "text": "In the fridge?",
       "options": [
         "milk",
         "butter",
@@ -101,13 +101,35 @@
         "apples",
         "bananas",
         "berries",
-        "frozen vegetables",
-        "frozen fruit",
-        "ice cream",
         "mayonnaise",
         "mustard",
         "ketchup",
         "hot sauce"
+      ]
+    },
+    {
+      "id": "freezer",
+      "text": "In the freezer? Each thing keeps a count, so \"chili ×3\" is three.",
+      "label": "Freezer",
+      "options": [
+        "frozen vegetables",
+        "frozen peas",
+        "frozen fruit",
+        "frozen berries",
+        "ice cream",
+        "chicken",
+        "ground beef",
+        "steak",
+        "pork chops",
+        "fish",
+        "shrimp",
+        "sausages",
+        "bacon",
+        "bread",
+        "pizza",
+        "fries",
+        "stock",
+        "ice"
       ]
     },
     {
@@ -148,11 +170,12 @@
     }
   ],
   "how": [
-    "A kitchen assistant that knows what you have. When it goes on you tick what is in your cupboard, fridge and spice rack; from then on what you buy on the Grocery list counts as in the kitchen for two weeks, and \"we're out of eggs\" takes eggs out. The Kitchen button above the message box opens the list: check a box when you run out of something and it goes on the Grocery list, uncheck it if you have it after all, ✕ removes it for good, and you can add what the lists missed.",
+    "A kitchen assistant that knows what you have. When it goes on you tick what is in your cupboard, fridge, freezer and spice rack; from then on what you buy on the Grocery list counts as in the kitchen for two weeks, and \"we're out of eggs\" takes eggs out. The Kitchen button above the message box opens the list: check a box when you run out of something and it goes on the Grocery list, uncheck it if you have it after all, ✕ removes it for good, and you can add what the lists missed.",
     "Ask what you can make tonight and it suggests from what is there, within your way of eating, allergies and refusals, and names what is missing. With the Grocery kit on, the missing items go straight onto the list.",
     "Give it a recipe and ask for it keto, vegetarian or for two. It never comments on your weight.",
     "Meals you made: type a dish after you cook it. The top of the Kitchen asks how the last one went, Good, OK or Not again, and then for anything to change next time, such as \"less paprika\". Zynkbot is told your last eight dishes and how each went, and the note for a dish when you name that dish. You can change an answer or a note, or take a dish off, in the same place.",
-    "Leftovers: a dish you made counts as food in the fridge for four days, and the week plan and \"what can I make\" use it. Under the dish, \"Leftovers, clears Thursday\" is a tap: keep them ten more days, keep them until you say, or finished. \"We finished the brisket\" by voice does the same.",
+    "Leftovers: a dish you made counts as food in the fridge for four days, and the week plan and \"what can I make\" use it. Under the dish, \"Leftovers, clears Thursday\" is a tap: keep them ten more days, keep them until you say, finished, or Froze it, which moves the dish into the freezer with a count. \"We finished the brisket\" by voice does the same.",
+    "The freezer: its own list in the Kitchen window, and every thing in it has a count with − and + beside it, \"hamburger (1 lb) ×6\", \"chili ×3\". By voice, \"put six pounds of hamburger in the freezer\" adds six, \"I took a chili out of the freezer\" counts one down, \"I froze the rest of the chili\" moves the leftovers in, and \"no more chili in the freezer\" clears it. Zynkbot is told the counts, so a frozen dish can be dinner.",
     "Plan my week: in the Kitchen window, under This week, tap Plan my week. Zynkbot gives one dinner for each of the next seven days, from the dishes you liked first and then from what is in the kitchen, and the plan appears in the window, a day at a time. Type over any day to change it. When you cook one, tap Made it and it moves to Meals you made. \"What's for dinner tonight?\" is answered from the plan.",
     "Everything stays on your devices. The one thing ever sent to ContainAI is the purchase code, once, when you enter it."
   ],
@@ -212,7 +235,10 @@
       "meal plan",
       "this week",
       "dinners",
-      "week of"
+      "week of",
+      "thaw",
+      "defrost",
+      "frozen"
     ],
     "like": [
       "what can I make tonight from what I have",

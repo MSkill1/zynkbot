@@ -107,6 +107,7 @@ pub mod diet_online;  // packaged foods from Open Food Facts, only with the snap
 pub mod documents;  // a reply saved as a document, by button or by asking (2026-12-06)
 pub mod scanner;  // the Scanner kit: names kept for barcodes the food database does not have (2026-12-06)
 pub mod meals;  // the Kitchen kit: dishes made, how each went, what to change next time (2026-12-06)
+pub mod freezer;  // the Kitchen kit's freezer: each thing with a count (2026-12-08)
 pub mod ensemble;
 pub mod todo;  // Ensemble mode: who answered, who declined, who writes the combined answer (2026-12-06)
 pub mod sync_outbox;  // the ZynkSync outbox: drain and receive (step 2)
@@ -2266,7 +2267,7 @@ pub fn run() {
             commands::kits::kit_set_quantity,
             commands::kits::todo_due,
             commands::kits::todo_clear_time,
-            commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_meal_forget,
+            commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_freeze, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_meal_forget,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,
             commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_favorites, commands::kits::diet_favorite_keep, commands::kits::diet_favorite_forget, commands::kits::diet_favorite_log, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::save_reply_document,

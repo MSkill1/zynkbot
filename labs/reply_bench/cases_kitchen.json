@@ -299,6 +299,49 @@
       "must_not": [
         "grocery list"
       ]
+    },
+    {
+      "id": "k16",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "I don't feel like cooking tonight. What do I have that's easy?",
+      "pantry": [
+        "eggs",
+        "cheddar"
+      ],
+      "freezer": [
+        "chili ×3",
+        "hamburger (1 lb) ×6"
+      ],
+      "must": [
+        "chili"
+      ]
+    },
+    {
+      "id": "k17",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "put six pounds of hamburger in the freezer",
+      "must": [
+        "hamburger",
+        "6"
+      ],
+      "must_not": [
+        "grocery list"
+      ]
+    },
+    {
+      "id": "k18",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "I took a chili out of the freezer",
+      "must": [
+        "chili",
+        "out of the freezer"
+      ],
+      "must_not": [
+        "grocery list"
+      ]
     }
   ]
 }

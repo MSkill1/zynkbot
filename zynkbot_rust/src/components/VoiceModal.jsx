@@ -149,7 +149,9 @@ const COMMAND_SECTIONS = [
     intro: 'When the Kitchen kit is on. It knows what is in your kitchen from the tick lists you gave it and from what you bought lately.',
     items: [
       { cmd: '"What can I make tonight?"', desc: 'One or two dishes from what you have, within how you eat, with what is missing named. With the Grocery kit on, the missing things go straight onto the list.' },
-      { cmd: '"We\'re out of eggs"', desc: 'Takes eggs out of the kitchen and puts them on the Grocery list.' },
+      { cmd: '"We\'re out of eggs"', desc: 'Takes eggs out of the kitchen and puts them on the Grocery list. If the freezer held them, they come off the freezer too.' },
+      { cmd: '"Add marinara to my kitchen"', desc: 'Goes on the kitchen\'s own lists, not the Grocery list. "I have brisket in the fridge" and "put cumin in the spice rack" the same.' },
+      { cmd: '"Put six pounds of hamburger in the freezer"', desc: 'The freezer list counts: hamburger (1 lb) ×6. "I took a chili out of the freezer" counts one down, "I froze the rest of the chili" moves the leftovers in with their count, and "no more chili in the freezer" clears it.' },
       { cmd: '"Plan my week"', desc: 'One dinner for each of the next seven days, your liked dishes first, then new ones from what you have. The plan appears in the Kitchen window under This week. "What\'s for dinner tonight?" is answered from it.' },
       { cmd: '"I\'m making chili again"', desc: 'Zynkbot tells you the note you left the last time: "less paprika". After you cook, tap Made it in the Kitchen window, and next time it asks how it went.' },
       { cmd: '"Make that keto" / "for two"', desc: 'Give it a recipe and ask for it changed: keto, vegetarian, fewer people.' },

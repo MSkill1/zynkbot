@@ -221,6 +221,20 @@ pub async fn kitchen_meal_keep(memory_id: i32, until: Option<String>) -> Result<
     r
 }
 
+/// "Froze it" on a dish's leftovers (freezer.rs, 2026-12-08): `count` portions go into the
+/// freezer and the leftovers in the fridge are finished.
+#[tauri::command]
+pub async fn kitchen_freeze(memory_id: i32, count: u32) -> Result<crate::meals::Meal, String> {
+    let pool = pool().await?;
+    let r = async {
+        let m = crate::meals::set_until(&pool, memory_id, None).await?;
+        crate::freezer::add(&pool, &[(m.name.clone(), count.max(1))]).await?;
+        Ok(m)
+    }.await;
+    pool.close().await;
+    r
+}
+
 #[tauri::command]
 pub async fn kitchen_meal_forget(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;

@@ -979,16 +979,19 @@ pub fn alarm_task(message: &str) -> Option<String> {
 /// the Grocery kit knows where to file, so "we have a problem" is not a thing in the kitchen.
 pub fn kitchen_have(message: &str) -> Option<(&'static str, Vec<String>)> {
     static RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
-        r"(?i)^\s*(?:hey zynk,?\s+)?(?:please\s+)?(?:(?:add|put)\s+(?P<a>.+?)\s+(?:to|in|into)\s+(?:my|the|our)\s+(?P<pa>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)|(?:i|we)\s+(?:have|got|'ve got|also have|do have)\s+(?P<b>.+?)(?:\s+in\s+(?:my|the|our)\s+(?P<pb>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices))?|there(?:'s| is| are)\s+(?P<c>.+?)\s+in\s+(?:my|the|our)\s+(?P<pc>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices))\s*(?:now|already|too|as well)?\s*[.!]*\s*$"
+        r"(?i)^\s*(?:hey zynk,?\s+)?(?:please\s+)?(?:(?:add|put)\s+(?P<a>.+?)\s+(?:to|in|into)\s+(?:my|the|our)\s+(?P<pa>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)|(?:i|we)\s+(?:have|got|'ve got|also have|do have)\s+(?P<b>.+?)(?:\s+in\s+(?:my|the|our)\s+(?P<pb>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices))?|there(?:'s| is| are)\s+(?P<c>.+?)\s+in\s+(?:my|the|our)\s+(?P<pc>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)|(?:i|we)\s+(?:just\s+)?froze\s+(?P<d>.+?))\s*(?:now|already|too|as well|tonight|today)?\s*[.!]*\s*$"
     ).unwrap());
     let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
     let c = RE.captures(&m)?;
-    let things = c.name("a").or(c.name("b")).or(c.name("c"))?.as_str();
-    let place = c.name("pa").or(c.name("pb")).or(c.name("pc")).map(|p| p.as_str().to_lowercase());
+    let things = c.name("a").or(c.name("b")).or(c.name("c")).or(c.name("d"))?.as_str();
+    // "I froze the rest of the chili": the freezer, with no place said.
+    let place = c.name("pa").or(c.name("pb")).or(c.name("pc")).map(|p| p.as_str().to_lowercase()).or_else(|| c.name("d").map(|_| "freezer".to_string()));
     let things: Vec<String> = things.split(|ch: char| ch == ',' || ch == ';').flat_map(|s| s.split(" and ")).map(|s| s.trim().trim_start_matches("some ").trim_start_matches("a ").trim_start_matches("plenty of ").trim_start_matches("lots of ").trim().to_string()).filter(|s| s.chars().filter(|ch| ch.is_alphabetic()).count() >= 2).collect();
     if things.is_empty() { return None; }
     let list = match place.as_deref() {
-        Some("fridge") | Some("refrigerator") | Some("freezer") => "fridge",
+        Some("fridge") | Some("refrigerator") => "fridge",
+        // The freezer (freezer.rs, 2026-12-08): its things carry counts, "six pounds of hamburger".
+        Some("freezer") => crate::freezer::LIST,
         Some("spice rack") | Some("spices") => "spices",
         Some(_) => "cupboard",
         None => {
@@ -1003,7 +1006,13 @@ pub fn kitchen_have(message: &str) -> Option<(&'static str, Vec<String>)> {
 
 /// Puts things on one of the Kitchen kit's lists (the tick lists the window shows), as the
 /// window's own add box does; a thing already there is not doubled. Returns what was added.
+/// The freezer counts instead: "3 chilis" raises the chili count, and the entries touched
+/// come back with their counts ("chili ×3").
 pub async fn kitchen_add(pool: &SqlitePool, list: &str, things: &[String]) -> Result<Vec<String>, String> {
+    if list == crate::freezer::LIST {
+        let said: Vec<(String, u32)> = things.iter().map(|t| crate::freezer::said(t)).collect();
+        return Ok(crate::freezer::add(pool, &said).await?.iter().map(|(n, c)| crate::freezer::entry(n, *c)).collect());
+    }
     let mut answers = answers(pool, "kitchen").await;
     let mut have: Vec<String> = answers.get(list).and_then(|v| v.as_str()).unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     let mut added = Vec::new();
@@ -1961,6 +1970,11 @@ mod tests {
         assert_eq!(kitchen_have("we have plenty of leftover brisket"), Some(("fridge", vec!["leftover brisket".to_string()])));
         assert_eq!(kitchen_have("I have eggs and milk"), Some(("fridge", vec!["eggs".to_string(), "milk".to_string()])));
         assert_eq!(kitchen_have("put cumin in the spice rack"), Some(("spices", vec!["cumin".to_string()])));
+        // The freezer keeps counts (freezer.rs, 2026-12-08); the numbers travel with the things.
+        assert_eq!(kitchen_have("put six pounds of hamburger in the freezer"), Some(("freezer", vec!["six pounds of hamburger".to_string()])));
+        assert_eq!(kitchen_have("I have three chilis and two bags of peas in the freezer"), Some(("freezer", vec!["three chilis".to_string(), "two bags of peas".to_string()])));
+        assert_eq!(kitchen_have("I froze the rest of the chili."), Some(("freezer", vec!["the rest of the chili".to_string()])));
+        assert_eq!(kitchen_have("we froze two chilis tonight"), Some(("freezer", vec!["two chilis".to_string()])));
         assert_eq!(kitchen_have("we have a problem"), None);
         assert_eq!(kitchen_have("I have a meeting at 3"), None);
         assert_eq!(kitchen_have("add marinara to my grocery list"), None);
