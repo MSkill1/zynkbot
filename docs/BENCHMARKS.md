@@ -521,6 +521,8 @@ four kits on; "before" is `REPLY_BENCH_ROUTE=off`):
 | General, second set, 29 cases | 25, 25 | 28, 28, 27, 27 |
 | Grocery, 47 cases | 39, 41 | 39, 42, 40, 39, 40 |
 | Diet, 43 cases | 38, 37 | 37, 37, 37, 38 |
+
+Since 2026-12-08 the Diet set has 45 cases: f01 and f02 are calorie corrections the app reads itself (KI-143). One run that day: 39 of 45, the two new cases passing and 37 of the earlier 43.
 | Kitchen, 12 cases | 11, 11 | 11, 12, 12, 12 |
 | To-do, 26 cases | 25, 25 | 26, 26 |
 

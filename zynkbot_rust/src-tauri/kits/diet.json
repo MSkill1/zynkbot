@@ -23,7 +23,7 @@
   "how": [
     "A food log that lives in Zynkbot's memory. Tell it what you ate and how much; it finds each food in the USDA food table that ships inside the app (7,793 foods, public domain) and adds up calories, carbohydrate, protein and fat for the day.",
     "You set the goals: a way of eating if you follow one, and daily numbers such as 2,500 calories or 25 grams of carbs. The Food log window shows the day as bars against those goals and the last seven days beside it. On keto or low carb, carbs are counted with the fiber taken off (net carbs), and the window shows the sum.",
-    "The AI only names the foods; the app does the arithmetic. When the app is not sure which food you meant it says so, and you can pick another or type the numbers from the package.",
+    "The AI only names the foods; the app does the arithmetic. When the app is not sure which food you meant it says so, and you can pick another or type the numbers from the package. A count that is wrong can be put right in words: \"it was 600, not 1200\", or \"change the turkey sandwich to 400 calories\". Your number is kept for the next time.",
     "Better together: with the Kitchen kit on, dinner ideas fit what is left of your day. It never comments on your weight.",
     "The log is on every device you have paired and nowhere else."
   ],

@@ -444,6 +444,30 @@
    "actions": [
     "diet:remove toast"
    ]
+  },
+  {
+   "id": "f01",
+   "kind": "no_kit_line",
+   "kit": "diet",
+   "message": "It was 600, not 1200.",
+   "list": [
+    "2 bowls chili"
+   ],
+   "must": [
+    "changed in the food log"
+   ]
+  },
+  {
+   "id": "f02",
+   "kind": "no_kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "Change the turkey sandwich I had yesterday to 400 calories",
+   "list": [
+    "turkey sandwich"
+   ],
+   "must": [
+    "changed in the food log"
+   ]
   }
  ]
 }

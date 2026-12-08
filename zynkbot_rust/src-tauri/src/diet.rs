@@ -985,6 +985,128 @@ pub async fn change_by_name(pool: &SqlitePool, user_id: &str, food: &str, amount
     Ok(Some(n))
 }
 
+/// A calorie count put right in words (KI-143, Matt, 2026-12-08: "I said it was 600, not 1200,
+/// and instead it added another 600"; the model wrote a second `log` line, and `change` only
+/// knew amounts). Read by the app before the model sees the message.
+#[derive(Debug, PartialEq, Clone)]
+pub struct KcalFix {
+    /// What it should be.
+    pub kcal: f32,
+    /// What it wrongly says, when that was said ("not 1200").
+    pub not: Option<f32>,
+    /// The food named, or "" for "it".
+    pub food: String,
+    /// "yesterday" or "last night" was said.
+    pub yesterday: bool,
+    /// Said as a correction outright ("N, not M", "change X to N calories"), so a food that is
+    /// not in the log is answered by the app; false for "the chili was 600 calories", which is
+    /// a correction only if chili is in the log, and is the model's to log otherwise.
+    pub outright: bool,
+}
+
+pub fn kcal_fix(message: &str) -> Option<KcalFix> {
+    use once_cell::sync::Lazy; use regex::Regex;
+    const CAL: &str = r"(?:calories|calorie|kcals|kcal|cals|cal)";
+    const BE: &str = r"(?:was|is|were|are|has|had|should be|should have been|should only be|comes to|came to)";
+    const SOFT: &str = r"(?:(?:only|just|about|actually|really|more like|around)\s+)*";
+    // "It was 600, not 1200"; with a food named, a verb is needed ("the chili was 600, not 1200"),
+    // so that "remind me at 600, not 1200" is not read as a food.
+    static IT_NOT: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
+        r"^(?:it|that|this|it's|that's)\s*(?:{BE}\s+)?{SOFT}(?P<n>\d+)\s*{CAL}?\s*,?\s*(?:and |but )?not\s+(?P<m>\d+)\s*{CAL}?$")).unwrap());
+    static FOOD_NOT: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
+        r"^(?:the |my )?(?P<food>.+?)\s+{BE}\s+{SOFT}(?P<n>\d+)\s*{CAL}?\s*,?\s*(?:and |but )?not\s+(?P<m>\d+)\s*{CAL}?$")).unwrap());
+    static NOT_FIRST: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
+        r"^(?:(?:it|that|this)\s+{BE}\s+|(?:the |my )?(?P<food>.+?)\s+{BE}\s+)?not\s+(?P<m>\d+)\s*{CAL}?\s*[,;.]?\s*(?:it was|it's|it is|but|it should be)?\s*{SOFT}(?P<n>\d+)\s*{CAL}?$")).unwrap());
+    static CHANGE: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
+        r"^(?:please\s+)?(?:can you\s+|could you\s+)?(?:change|correct|fix|make|set|update)\s+(?:the |my )?(?:{CAL}\s+(?:for|of|on|in)\s+)?(?:the |my )?(?P<food>.+?)\s+(?:to\s+|at\s+|to be\s+)?{SOFT}(?P<n>\d+)\s*{CAL}?$")).unwrap());
+    static STATED: Lazy<Regex> = Lazy::new(|| Regex::new(&format!(
+        r"^(?:the |my )?(?P<food>.+?)\s+{BE}\s+{SOFT}(?P<n>\d+)\s*{CAL}$")).unwrap());
+    let raw = message.trim();
+    if raw.contains('?') || raw.split_whitespace().count() > 24 { return None; }
+    // "1,200" is one number; a lead-in and the closing full stop say nothing.
+    static THOUSANDS: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d),(\d{3})").unwrap());
+    let mut m = THOUSANDS.replace_all(&raw.to_lowercase().replace('’', "'"), "$1$2").to_string();
+    m = m.trim_end_matches(|c: char| c == '.' || c == '!').trim().to_string();
+    for lead in ["hey zynk, ", "hey zynk ", "zynk, ", "no, ", "no ", "sorry, ", "actually, ", "actually ", "correction: ", "correction, ", "i said ", "i meant "] {
+        if let Some(rest) = m.strip_prefix(lead) { m = rest.trim().to_string(); }
+    }
+    let yesterday = m.contains("yesterday") || m.contains("last night");
+    // A change without the word calories is about an amount ("change the eggs to 3"): not this.
+    let names_calories = Regex::new(&format!(r"\b{CAL}\b")).map_or(false, |r| r.is_match(&m));
+    let (c, outright) = if let Some(c) = IT_NOT.captures(&m) { (c, true) }
+        else if let Some(c) = FOOD_NOT.captures(&m) { (c, true) }
+        else if let Some(c) = NOT_FIRST.captures(&m) { (c, true) }
+        else if let Some(c) = CHANGE.captures(&m).filter(|_| names_calories) { (c, true) }
+        else if let Some(c) = STATED.captures(&m) { (c, false) }
+        else { return None };
+    let kcal: f32 = c.name("n")?.as_str().parse().ok()?;
+    let not: Option<f32> = c.name("m").and_then(|v| v.as_str().parse().ok());
+    if kcal <= 0.0 || kcal > 20000.0 || not == Some(kcal) { return None; }
+    // The food, without the words that say when it was eaten.
+    static WHEN: Lazy<Regex> = Lazy::new(|| Regex::new(
+        r"\b(?:(?:that |which )?i (?:had|ate|logged|entered)|we had|from|for|at|yesterday|today|tonight|last night|this morning|breakfast|lunch|dinner|supper|snack|entry|in the food log|in my food log|in the log)\b").unwrap());
+    let said = c.name("food").map_or("", |f| f.as_str()).trim();
+    let food = WHEN.replace_all(said, " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let food = food.trim_matches(|ch: char| !ch.is_alphanumeric()).to_string();
+    // "Today was 1800 calories, not 2000" is about a day, not an entry: the model's.
+    if !said.is_empty() && food.is_empty() { return None; }
+    if matches!(food.as_str(), "it" | "that" | "this" | "one" | "calories" | "total" | "count") { return if not.is_some() { Some(KcalFix { kcal, not, food: String::new(), yesterday, outright }) } else { None }; }
+    if food.is_empty() && not.is_none() { return None; }
+    // A day's count is not an entry: "today was 1800 calories, not 2000" is the model's.
+    if ["day", "goal", "limit", "target", "budget"].iter().any(|w| toks(&food).iter().any(|t| t == w)) { return None; }
+    Some(KcalFix { kcal, not, food, yesterday, outright })
+}
+
+/// Put the correction on the entry it is about: the newest entry of the named food, or, for
+/// "it was 600, not 1200", the newest entry that says 1,200. Today is looked at first, then
+/// yesterday (a dinner is often put right the next morning). The other numbers follow the
+/// calories in proportion, and the numbers are kept as the person's own for the next time
+/// that food is logged, as numbers typed in the window are. Returns the entry as it is now
+/// and the calories it had, or None when no entry fits.
+pub async fn apply_kcal_fix(pool: &SqlitePool, user_id: &str, fix: &KcalFix) -> Result<Option<(Entry, f32)>, String> {
+    let t = today();
+    let fmt = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+    let days = if fix.yesterday { vec![fmt(t - chrono::Duration::days(1))] } else { vec![fmt(t), fmt(t - chrono::Duration::days(1))] };
+    let q = toks(&fix.food);
+    for d in days {
+        let es = entries(pool, user_id, &d, &d).await;
+        let hit = if !q.is_empty() {
+            es.iter().rev().find(|e| { let have = toks(&e.food); q.iter().all(|w| have.contains(w)) })
+        } else if let Some(m) = fix.not {
+            es.iter().rev().find(|e| (e.numbers.kcal - m).abs() < 0.5)
+        } else { None };
+        let Some(e) = hit else { continue };
+        let was = e.numbers.kcal;
+        if (was - fix.kcal).abs() < 0.5 { return Ok(Some((e.clone(), was))); }
+        let k = if was > 0.0 { fix.kcal / was } else { 0.0 };
+        let ch = if was > 0.0 {
+            Change { kcal: Some(fix.kcal), protein: Some(e.numbers.protein * k), fat: Some(e.numbers.fat * k), carbs: Some(e.numbers.carbs * k), fiber: Some(e.numbers.fiber * k), ..Default::default() }
+        } else { Change { kcal: Some(fix.kcal), ..Default::default() } };
+        return Ok(Some((update(pool, e.id, ch).await?, was)));
+    }
+    Ok(None)
+}
+
+/// What is said after the correction, for the page or for the ear.
+pub fn kcal_fix_text(e: &Entry, was: f32, day_total: &Numbers, goals: &Goals, today: &str, spoken: bool) -> String {
+    let unit = if spoken { "calories" } else { "kcal" };
+    let head = if (was - e.numbers.kcal).abs() < 0.5 { format!("{} already says {} {}.", cap(&e.food), whole(e.numbers.kcal), unit) }
+        else if was > 0.0 { format!("Changed in the food log: {} is {} {}, not {}. Nothing was added.", e.food, whole(e.numbers.kcal), unit, whole(was)) }
+        else { format!("Changed in the food log: {} is {} {}.", e.food, whole(e.numbers.kcal), unit) };
+    let day = if e.day == today { "Today so far" } else { "That day now" };
+    format!("{} {}: {}. Your number is kept for the next time you log {}.", head, day, if spoken { spoken_day(day_total, goals) } else { against_goals(day_total, goals) }, e.food)
+}
+
+fn cap(s: &str) -> String { let mut c = s.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str()) }
+
+/// When a correction said outright names nothing that is in the log.
+pub fn kcal_fix_missed(fix: &KcalFix) -> String {
+    if fix.food.is_empty() {
+        match fix.not { Some(m) => format!("Nothing in your food log for today or yesterday says {} calories, so nothing was changed. Say the food, for example: the chili was {} calories, not {}.", whole(m), whole(fix.kcal), whole(m)),
+            None => "I could not tell which entry you mean. Say the food and its calories.".to_string() }
+    } else { format!("There is no {} in your food log for {}, so nothing was changed.", fix.food, if fix.yesterday { "yesterday" } else { "today or yesterday" }) }
+}
+
 /// The app's own check on a line that changes or removes a food log entry (2026-12-06): the
 /// message must name the food and must not be about a list. With Grocery and Kitchen on, a 4B
 /// model wrote `[kit:diet remove | eggs]` for "we're out of eggs", and "take bread off the
@@ -1710,6 +1832,28 @@ mod tests {
         assert!(day_note(&left, &Goals::default()).starts_with("Today so far: "));
         assert!(day_note(&[], &Goals::default()).starts_with("Nothing is in your food log"));
 
+        // A calorie count put right in words changes the entry and adds nothing (KI-143).
+        let chili = log(&pool, "u", "chili, no beans", "2 bowls", "dinner", "today", Some(Numbers { kcal: 1200.0, protein: 80.0, fat: 60.0, carbs: 40.0, fiber: 10.0 })).await.unwrap().remove(0);
+        let before = entries(&pool, "u", &day, &day).await.len();
+        let fix = kcal_fix("It was 600, not 1200.").unwrap();
+        let (fixed, was) = apply_kcal_fix(&pool, "u", &fix).await.unwrap().unwrap();
+        assert_eq!((fixed.id, was, fixed.numbers.kcal, fixed.numbers.protein, fixed.source.as_str()), (chili.id, 1200.0, 600.0, 40.0, "stated"));
+        assert_eq!(entries(&pool, "u", &day, &day).await.len(), before);
+        let text = kcal_fix_text(&fixed, was, &total(&entries(&pool, "u", &day, &day).await), &Goals::default(), &day, false);
+        assert!(text.starts_with("Changed in the food log: chili, no beans is 600 kcal, not 1,200. Nothing was added. Today so far: ") && text.ends_with("Your number is kept for the next time you log chili, no beans."), "{text}");
+        // By name, and the number is used the next time the food is logged.
+        let (again, was) = apply_kcal_fix(&pool, "u", &kcal_fix("change the chili to 500 calories").unwrap()).await.unwrap().unwrap();
+        assert_eq!((again.id, was, again.numbers.kcal), (chili.id, 600.0, 500.0));
+        let next = log(&pool, "u", "chili, no beans", "2 bowls", "lunch", "today", None).await.unwrap().remove(0);
+        assert_eq!((next.numbers.kcal, next.source.as_str()), (500.0, "stated"));
+        delete(&pool, next.id).await.unwrap();
+        // Nothing in the log says 900, and there is no lasagna: nothing is changed, and it is said.
+        assert!(apply_kcal_fix(&pool, "u", &kcal_fix("it was 300, not 900").unwrap()).await.unwrap().is_none());
+        assert!(apply_kcal_fix(&pool, "u", &kcal_fix("the lasagna was 700 calories, not 900").unwrap()).await.unwrap().is_none());
+        assert!(kcal_fix_missed(&kcal_fix("it was 300, not 900").unwrap()).starts_with("Nothing in your food log for today or yesterday says 900 calories"));
+        delete(&pool, chili.id).await.unwrap();
+        forget_own(&pool, "u", "chili, no beans").await.unwrap();
+
         // A correction is kept (Matt, 2026-12-06). Numbers typed for a cup of broccoli are used the
         // next time, by weight: two cups is twice them. A food picked by hand is that food from then on.
         let b = log(&pool, "u", "steamed broccoli", "1 cup", "dinner", "today", None).await.unwrap().remove(0);
@@ -1743,6 +1887,20 @@ mod tests {
         assert_eq!(r.unlogged, vec!["eggs".to_string()], "{:?}", r.log);
         let r = crate::kits::apply_actions(&pool, "u", &[act("remove", &["toast"])], Some("take the toast out of my food log")).await;
         assert_eq!(r.not_in_log, vec!["toast".to_string()]);
+        // Calories put right in words (KI-143).
+        let fix = |m: &str| kcal_fix(m).map(|f| (f.kcal, f.not, f.food, f.yesterday, f.outright));
+        assert_eq!(fix("It was 600, not 1200."), Some((600.0, Some(1200.0), String::new(), false, true)));
+        assert_eq!(fix("No, it was 600 calories, not 1,200"), Some((600.0, Some(1200.0), String::new(), false, true)));
+        assert_eq!(fix("the chili was only 600 calories not 1200"), Some((600.0, Some(1200.0), "chili".into(), false, true)));
+        assert_eq!(fix("not 1200, it was 600"), Some((600.0, Some(1200.0), String::new(), false, true)));
+        assert_eq!(fix("Change the turkey sandwich I had yesterday to 400 calories"), Some((400.0, None, "turkey sandwich".into(), true, true)));
+        assert_eq!(fix("change the calories for the turkey sandwich to 400"), Some((400.0, None, "turkey sandwich".into(), false, true)));
+        assert_eq!(fix("the chili should be 600 calories"), Some((600.0, None, "chili".into(), false, false)));
+        // Not corrections of an entry's calories.
+        for m in ["I had a 600 calorie chili", "change the eggs to 3", "it was 600 calories", "how many calories was the chili?", "it was half a cup, not a cup",
+                  "today was 1800 calories, not 2000", "I had 2 eggs and 3 strips of bacon", "make my calorie goal 1800 calories", "remind me at 600, not 1200"] {
+            assert_eq!(kcal_fix(m), None, "{m}");
+        }
         assert!(said_to_change("actually it was half a cup of hash browns", "hash browns") && !said_to_change("take bread off the list", "bread") && !said_to_change("I need more eggs", "eggs") && !said_to_change("I’m out of eggs", "eggs"));
     }
 

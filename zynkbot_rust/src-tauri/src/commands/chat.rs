@@ -543,6 +543,43 @@ pub async fn generate_reply(
             }
         }
     }
+    // "It was 600, not 1200", "change the turkey sandwich to 400 calories": the calories of an
+    // entry already in the food log are put right by the app (diet::kcal_fix, KI-143, Matt,
+    // 2026-12-08). Left to the model, the correction was written as a second `log` line and the
+    // day's count went up by the corrected number.
+    if image_data.is_none() && !skip_containment.unwrap_or(false) {
+        if let Some(fix) = crate::diet::kcal_fix(&query) {
+            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                if crate::kits::is_enabled(&pool, "diet").await {
+                    let text = match crate::diet::apply_kcal_fix(&pool, &user_id, &fix).await {
+                        Ok(Some((e, was))) => {
+                            println!("[Kits] diet: calories of an entry put right by the app");
+                            let goals = crate::diet::goals_from(&crate::kits::answers(&pool, "diet").await);
+                            let today = crate::diet::today().format("%Y-%m-%d").to_string();
+                            let day_entries = crate::diet::entries(&pool, &user_id, &e.day, &e.day).await;
+                            crate::diet::kcal_fix_text(&e, was, &crate::diet::total(&day_entries), &goals, &today, hands_free)
+                        }
+                        // Said outright as a correction, and nothing in the log fits: say so, and log nothing.
+                        Ok(None) if fix.outright => { println!("[Kits] diet: a correction named nothing in the log"); crate::diet::kcal_fix_missed(&fix) }
+                        Ok(None) => String::new(),
+                        Err(e) => { eprintln!("[Kits] diet: could not change the entry ({})", e); String::new() }
+                    };
+                    if !text.is_empty() {
+                        sink.event("kit-items-changed", serde_json::json!({ "kits": ["diet"] }));
+                        sink.token(&text);
+                        if containment_mode.to_lowercase() != "hipaa" {
+                            if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "diet", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                                eprintln!("[ConvHistory] ⚠️ Failed to log the diet exchange: {}", e);
+                            }
+                        }
+                        pool.close().await;
+                        return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("diet".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
+                    }
+                }
+                pool.close().await;
+            }
+        }
+    }
     let plain_task = if image_data.is_none() && !skip_containment.unwrap_or(false) { crate::kits::todo_asked(&query) } else { None };
     if let Some(task) = plain_task {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {

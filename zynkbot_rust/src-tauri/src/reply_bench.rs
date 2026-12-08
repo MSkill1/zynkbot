@@ -200,6 +200,12 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
                 text = crate::kits::todo_reading(&items);
                 low = text.to_lowercase();
             }
+            // As chat.rs does: calories put right in words are the app's, with no line and no model (KI-143; the bench has no log to change).
+            if c.kit.as_deref().map_or(false, |k| k.contains("diet")) {
+                if let Some(fix) = crate::diet::kcal_fix(&c.message).filter(|f| f.outright || c.list.iter().any(|n| { let have = crate::diet::split_amount(n).1.to_lowercase(); f.food.split_whitespace().all(|w| have.contains(w)) })) {
+                    found.clear(); text = format!("Changed in the food log: {} kcal.", fix.kcal); low = text.to_lowercase();
+                }
+            }
             // And removes a food in the log that the message takes back when the reply has no line about it (the case's `list` is the log).
             if c.kit.as_deref().map_or(false, |k| k.contains("diet")) {
                 let logged: Vec<String> = c.list.iter().map(|n| crate::diet::split_amount(n).1).collect();
