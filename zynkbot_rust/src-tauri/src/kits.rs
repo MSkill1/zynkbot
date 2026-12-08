@@ -1265,6 +1265,18 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
                     if let Some(m) = message { if !crate::diet::said_they_ate(m, item) { done.push(format!("diet: not logged, the message does not say {} was eaten", item)); refused += 1; continue; } }
                     let mut p = crate::diet::read_fields(item, &rest);
                     if let (Some(m), Some(n)) = (message, &p.stated) { if !crate::diet::stated_by_user(m, n) { p.stated = None; } }
+                    // "No, the chili is only 600": calories stated for a food already in the log, in
+                    // a message with no word of eating more, put that entry right (KI-143). The
+                    // plainer wordings never get here (diet::kcal_fix, in chat.rs).
+                    if let (Some(m), Some(n)) = (message, &p.stated) {
+                        if n.kcal > 0.0 && !crate::diet::says_more_eaten(m) {
+                            let fix = crate::diet::KcalFix { kcal: n.kcal, not: None, food: p.food.clone(), yesterday: p.day == (crate::diet::today() - chrono::Duration::days(1)).format("%Y-%m-%d").to_string(), outright: false };
+                            match crate::diet::apply_kcal_fix(pool, user_id, &fix).await {
+                                Ok(Some((e, was))) if (was - e.numbers.kcal).abs() >= 0.5 => { done.push(format!("diet: {} put right, {} kcal (was {})", e.food, e.numbers.kcal.round(), was.round())); changed.push(e); continue; }
+                                _ => {}
+                            }
+                        }
+                    }
                     match crate::diet::log(pool, user_id, &p.food, &p.amount, &p.meal, &p.day, p.stated).await {
                         Ok(es) => for e in es { done.push(format!("diet: logged {} {} as {} ({}, {} kcal)", e.amount, e.food, if e.matched.is_empty() { "nothing in the table" } else { &e.matched }, e.source, e.numbers.kcal.round())); logged.push(e); },
                         Err(e) => done.push(format!("diet log failed: {}", e)),

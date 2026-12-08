@@ -1099,6 +1099,13 @@ pub fn kcal_fix_text(e: &Entry, was: f32, day_total: &Numbers, goals: &Goals, to
 
 fn cap(s: &str) -> String { let mut c = s.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str()) }
 
+/// Whether a message says more was eaten: a verb of eating, or "another", "again", "also".
+/// Without one, calories stated for a food already in the log are a correction (kits.rs).
+pub fn says_more_eaten(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "had" | "ate" | "eaten" | "eat" | "eating" | "having" | "have" | "drank" | "drink" | "drinking" | "snacked" | "another" | "again" | "more" | "second" | "seconds" | "also" | "plus"))
+}
+
 /// When a correction said outright names nothing that is in the log.
 pub fn kcal_fix_missed(fix: &KcalFix) -> String {
     if fix.food.is_empty() {
@@ -1877,6 +1884,18 @@ mod tests {
 
         // By voice: a new amount, and an entry taken out; never for a sentence about a list.
         let act = |verb: &str, fields: &[&str]| crate::kits::KitAction { kit: "diet".into(), verb: verb.into(), fields: fields.iter().map(|s| s.to_string()).collect() };
+        // The model's `log` line under "no, the stew is only 600" puts the entry right and logs nothing (KI-143);
+        // "I had another stew, 600 calories" is a second entry.
+        let stew = log(&pool, "u", "beef stew", "1 bowl", "dinner", "today", Some(Numbers { kcal: 1200.0, protein: 60.0, fat: 60.0, carbs: 40.0, fiber: 0.0 })).await.unwrap().remove(0);
+        let count = |es: &[Entry]| es.iter().filter(|e| e.food == "beef stew").count();
+        let r = crate::kits::apply_actions(&pool, "u", &[act("log", &["beef stew", "1 bowl", "dinner", "today", "600 kcal"])], Some("no, the stew is only 600")).await;
+        let today_s = today().format("%Y-%m-%d").to_string();
+        let now = entries(&pool, "u", &today_s, &today_s).await;
+        assert_eq!((r.logged.len(), r.changed.len(), count(&now), now.iter().find(|e| e.id == stew.id).unwrap().numbers.kcal), (0, 1, 1, 600.0), "{:?}", r.log);
+        let r = crate::kits::apply_actions(&pool, "u", &[act("log", &["beef stew", "1 bowl", "dinner", "today", "700 kcal"])], Some("I had another bowl of stew, 700 calories")).await;
+        assert_eq!((r.logged.len(), r.changed.len()), (1, 0), "{:?}", r.log);
+        for e in entries(&pool, "u", &today_s, &today_s).await.into_iter().filter(|e| e.food == "beef stew") { delete(&pool, e.id).await.unwrap(); }
+        forget_own(&pool, "u", "beef stew").await.unwrap();
         let r = crate::kits::apply_actions(&pool, "u", &[act("change", &["eggs", "2", "today"])], Some("make that two eggs, not three")).await;
         assert_eq!(r.changed.len(), 1, "{:?}", r.log);
         assert!((r.changed[0].grams - 100.0).abs() < 1.0);
