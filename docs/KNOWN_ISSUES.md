@@ -616,6 +616,20 @@ Deletions are not propagated at all (no tombstones), which is #12.
 **Cause:** on the voice path the message carries the hands-free preface after the words, and `chat.rs` gave that whole text to `kits::add_missed_out_of`, `diet::intent_of`, `diet::missed_removals` and `kits::apply_actions`. The thing they were "out of" became "chicken [hands-free voice input ...", which is too long to be an item. Typed messages and the bench were not affected, which is why e8a5b45 measured 6 of 6.  
 **Fix:** those four read `query`, the person's words alone.
 
+### KI-139 — The backup summary does not show the relationship links that the backup carries (tester Mike, beta 2, reported 2026-12-08; open)
+
+From Mike's beta 2 checklist, on "Relationship links are now in the cloud backup": "Not reflected in the backup summary". The links have been in the backup since 0.9.7 beta 1; the summary shown after a backup counts memories, conversations and keys and says nothing of links, so there is no way to see that they went. To do: a count of links in the summary.
+
+### KI-138 — Quick questions are not under a "Quick questions" heading in History (tester Mike, beta 2, reported 2026-12-08; open, not yet reproduced)
+
+From Mike's beta 2 checklist, on the Quick button: "Success but don't see this heading in history". The Quick window names its thread "Quick questions" (QuickQuestionModal, `set_session_title`). To find out: whether History shows the thread under another group or title on his devices, or does not show it at all.
+
+### KI-137 — "New closes the thread on every device, and an unclosed thread opens by itself" does not work (tester Mike, beta 2, reported 2026-12-08; open, not yet reproduced)
+
+From Mike's beta 2 checklist: "Does not work on any device". This is the change of 2026-11-17 made for his own report. Not yet looked into: which half fails (New on one device not closing the thread on the others, or the unclosed thread not opening by itself at start), and whether his VPN, which kept sync from being "always successful" in the same checklist (KI-115, fixed for beta 3), is the cause, since a close that never syncs looks the same from the other device.
+
+Also from the same checklist, not new issues: he had to teach the voice profile again on his phone, and once more in the car before it heard him at highway speed; the Z on "Hey Zynk" came back only after the digital assistant was switched off and on (KI-101, Android's); the Copy, Regenerate and Report buttons under replies with his own messages' buttons on the "You:" line read as "Confusing"; Stop on the reply itself: "I like it"; the weekly backup reminder and the new-version line have not appeared for him yet.
+
 ### KI-136 — "Name it" on a long thread answered "too little said yet, no local model here, or you named it yourself" (Pixel, 2026-12-08; fixed on `v1` 2026-12-08; Matt's check pending)
 
 Matt pressed Name it on a long thread from the day before and got the button's catch-all message. None of its three reasons was the cause. Run against the 4B on-device model (`thread_names::tests::title_trial`, six made-up threads), the title prompt named one thread of six. With the instruction first and whole turns under it, the model carried the conversation on, answering the last message instead of naming the thread; on other threads it answered with nothing at all, whatever the wording. Three changes. The prompt puts the conversation between two lines of dashes, each turn cut to 160 characters, turns of a word or two left out, and the instruction after it. Two more wordings are tried when the first gives nothing usable (only what the person said, as a list; the conversation with one line to complete), and the first usable title of the three is taken. A title is two to eight words (ten let a sentence out of the conversation through). Measured: five threads of six named, the same five on a second run. The sixth gets nothing under all three wordings, so the fault is smaller, not gone. The button now says which reason it was: named by you, nothing said yet, or "the model on this device gave no usable title for it".
