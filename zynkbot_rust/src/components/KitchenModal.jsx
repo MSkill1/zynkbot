@@ -402,10 +402,10 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
             {fold(q.id, q.label || q.text, holding(have.length, names.filter(onList).length))}
             {open[q.id] && (<div style={body}>
             {counted(q) && <div style={{ ...small, marginBottom: '4px' }}>Each thing has a count: − when one comes out, + when one goes in. "Put six pounds of hamburger in the freezer" works by voice.</div>}
-            <div style={grid}>
+            <div style={counted(q) ? undefined : grid}>
               {counted(q)
                 ? have.map((e) => { const { name, count } = parseEntry(e); return (
-                  <div key={name} style={cell}>
+                  <div key={name} style={{ ...cell, gap: '10px' }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', minWidth: 0, flex: 1 }}>
                       <input type="checkbox" checked={onList(name)} onChange={() => (onList(name) ? haveListed(name) : need(name))} style={box} aria-label={onList(name) ? `${name}, on the Grocery list` : `${name}, add to the Grocery list`} />
                       <span style={{ overflowWrap: 'anywhere', color: onList(name) ? '#ffb86c' : undefined }}>{name}</span>
@@ -416,7 +416,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
                 : have.map((name) => row(name, name, onList(name), () => (onList(name) ? haveListed(name) : need(name)), () => dropListed(q, name)))}
             </div>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
-              <input type="text" value={adding[q.id] || ''} onChange={(e) => setAdding({ ...adding, [q.id]: e.target.value })} placeholder={counted(q) ? 'Add something, "3 chilis"…' : 'Add something…'} aria-label={`Add to ${q.label || q.text}`}
+              <input type="text" value={adding[q.id] || ''} onChange={(e) => setAdding({ ...adding, [q.id]: e.target.value })} placeholder={counted(q) ? 'Add something, "3 1-pound hamburger packs"…' : 'Add something…'} aria-label={`Add to ${q.label || q.text}`}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(q); } }}
                 style={{ flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem' }} />
               <button type="button" onClick={() => add(q)} disabled={!(adding[q.id] || '').trim()}

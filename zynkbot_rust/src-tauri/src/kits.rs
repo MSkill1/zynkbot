@@ -979,7 +979,7 @@ pub fn alarm_task(message: &str) -> Option<String> {
 /// the Grocery kit knows where to file, so "we have a problem" is not a thing in the kitchen.
 pub fn kitchen_have(message: &str) -> Option<(&'static str, Vec<String>)> {
     static RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
-        r"(?i)^\s*(?:hey zynk,?\s+)?(?:please\s+)?(?:(?:add|put)\s+(?P<a>.+?)\s+(?:to|in|into)\s+(?:my|the|our)\s+(?P<pa>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)|(?:i|we)\s+(?:have|got|'ve got|also have|do have)\s+(?P<b>.+?)(?:\s+in\s+(?:my|the|our)\s+(?P<pb>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices))?|there(?:'s| is| are)\s+(?P<c>.+?)\s+in\s+(?:my|the|our)\s+(?P<pc>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)|(?:i|we)\s+(?:just\s+)?froze\s+(?P<d>.+?))\s*(?:now|already|too|as well|tonight|today)?\s*[.!]*\s*$"
+        r"(?i)^\s*(?:(?:hey\s+)?zynk(?:bot)?,?\s+)?(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?|i(?:'d| would)\s+like\s+(?:you\s+)?to\s+|i\s+(?:want|need)\s+(?:you\s+)?to\s+)?(?:please\s+)?(?:(?:add|put)\s+(?P<a>.+?)\s+(?:to|in|into)\s+(?:my|the|our)\s+(?P<pa>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)(?:\s+list)?|(?:i|we)\s+(?:have|got|'ve got|also have|do have)\s+(?P<b>.+?)(?:\s+in\s+(?:my|the|our)\s+(?P<pb>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices))?|there(?:'s| is| are)\s+(?P<c>.+?)\s+in\s+(?:my|the|our)\s+(?P<pc>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)|(?:i|we)\s+(?:just\s+)?froze\s+(?P<d>.+?))\s*(?:now|already|too|as well|tonight|today)?\s*[.!?]*\s*$"
     ).unwrap());
     let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
     let c = RE.captures(&m)?;
@@ -1975,6 +1975,11 @@ mod tests {
         assert_eq!(kitchen_have("I have three chilis and two bags of peas in the freezer"), Some(("freezer", vec!["three chilis".to_string(), "two bags of peas".to_string()])));
         assert_eq!(kitchen_have("I froze the rest of the chili."), Some(("freezer", vec!["the rest of the chili".to_string()])));
         assert_eq!(kitchen_have("we froze two chilis tonight"), Some(("freezer", vec!["two chilis".to_string()])));
+        // Said with a lead-in, as voice often is (Matt, 2026-12-08: "6 pounds of chicken to the freezer" did not go in).
+        assert_eq!(kitchen_have("Zynkbot, add 6 pounds of chicken to the freezer."), Some(("freezer", vec!["6 pounds of chicken".to_string()])));
+        assert_eq!(kitchen_have("can you add 6 lbs of chicken to my freezer list?"), Some(("freezer", vec!["6 lbs of chicken".to_string()])));
+        assert_eq!(kitchen_have("I'd like to put two bags of peas in the freezer"), Some(("freezer", vec!["two bags of peas".to_string()])));
+        assert_eq!(crate::freezer::said("6 pounds of chicken"), ("chicken (1 lb)".to_string(), 6));
         assert_eq!(kitchen_have("we have a problem"), None);
         assert_eq!(kitchen_have("I have a meeting at 3"), None);
         assert_eq!(kitchen_have("add marinara to my grocery list"), None);
