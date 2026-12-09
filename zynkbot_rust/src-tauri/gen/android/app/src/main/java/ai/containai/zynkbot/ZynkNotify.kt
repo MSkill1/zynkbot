@@ -44,6 +44,12 @@ object ZynkNotify {
         try { ZynkTimer.syncReminders(ctx.applicationContext, json) } catch (e: Exception) { android.util.Log.w("ZynkNotify", "reminders: ${e.message}") }
     }
 
+    /** A reminder's ring was stopped on another device (android_jni::stop_reminder, KI-151). */
+    @JvmStatic
+    fun reminderStopped(ctx: Context, id: Int) {
+        try { ZynkTimer.reminderStoppedElsewhere(ctx.applicationContext, id) } catch (e: Exception) { android.util.Log.w("ZynkNotify", "reminderStopped: ${e.message}") }
+    }
+
     @JvmStatic
     fun cancel(ctx: Context) {
         try { (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID) } catch (_: Exception) {}

@@ -449,13 +449,20 @@ export function useVoiceSession({ setMessages }) {
     return () => clearInterval(h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timerActive]);
+  // A reminder's ring stopped by hand on this computer stops on the other devices too
+  // (KI-151). The phone tells them itself, from its ring service.
+  const tellOthers = () => {
+    const r = desktopTimer.ringingReminder();
+    if (r) Promise.resolve().then(() => invoke('todo_ring_stopped', { at: r.at, name: r.name })).catch(() => {});
+  };
   const stopRinging = () => {
     try { window.VoiceCommandBridge?.stopRinging?.(); } catch (_) {}
+    tellOthers();
     desktopTimer.stopRing();
     refreshTimerState();
   };
   // The to-do reminder that rang (desktop): its line stays until this is called.
-  const dismissReminder = () => { desktopTimer.dismissReminder(); refreshTimerState(); };
+  const dismissReminder = () => { tellOthers(); desktopTimer.dismissReminder(); refreshTimerState(); };
   const cancelTimerById = (id) => { try { if (window.VoiceCommandBridge?.cancelTimerById) window.VoiceCommandBridge.cancelTimerById(id); else desktopTimer.cancelTimerById(id); } catch (_) {} refreshTimerState(); };
   const stopStopwatch = () => { try { runClockCommand({ type: 'stopwatch_stop' }); } catch (_) {} refreshTimerState(); };
   const resetStopwatch = () => { try { runClockCommand({ type: 'stopwatch_reset' }); } catch (_) {} refreshTimerState(); };

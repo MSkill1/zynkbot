@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { ASK_EVENT } from './DietEstimate';
 import ControlsPage from './ControlsPage';
 import DietProgress from './DietProgress';
 import { localDay } from './GroceryListModal';
@@ -301,6 +302,12 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         {open === e.id && (
           <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '6px' }}>
             {e.matched && e.source !== 'guess' && e.source !== 'online' && <div style={small}>Counted as: {e.matched}{e.grams ? `, ${whole(e.grams)} g` : ''}</div>}
+            {unsure(e) && (
+              <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { id: e.id, food: e.food, amount: e.amount } }))}
+                style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '8px', padding: '8px 12px', cursor: 'pointer', font: 'inherit' }}>
+                Ask a cloud model for an estimate
+              </button>
+            )}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px', alignItems: 'flex-end' }}>
               <label style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>Meal
                 <select aria-label="Meal of this entry" value={MEALS.includes(edit.meal) ? edit.meal : ''} onChange={(ev) => setEdit({ ...edit, meal: ev.target.value })}

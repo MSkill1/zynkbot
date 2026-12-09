@@ -48,6 +48,11 @@ object ZynkCore {
         try { nativeInit(context.applicationContext); inited = true } catch (_: Throwable) {}
     }
 
+    /** A reminder's ring was stopped by hand on this phone: Rust tells the paired devices so
+     *  theirs stop too (KI-151). [at] is the task's moment in seconds, [name] its words. */
+    @JvmStatic
+    external fun nativeReminderStopped(at: Long, name: String)
+
     @JvmStatic
     external fun nativeSendMessage(
         message: String,

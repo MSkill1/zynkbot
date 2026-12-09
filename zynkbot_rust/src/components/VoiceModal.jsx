@@ -137,7 +137,7 @@ const COMMAND_SECTIONS = [
     title: 'Grocery kit',
     intro: 'When the Grocery kit is on. The list is grouped by the part of the store, and it is the same on every device you have paired.',
     items: [
-      { cmd: '"We\'re out of milk"', desc: 'Milk goes on the list. "Add bananas and dish soap", "we need coffee", "pick up eggs" do the same. Zynkbot answers with one line: "Added milk."' },
+      { cmd: '"We\'re out of milk"', desc: 'Milk goes on the list. "Add bananas and dish soap", "we need coffee", "pick up eggs" do the same. Zynkbot answers with one line: "Added milk to your grocery list."' },
       { cmd: '"Add 2 Powerade zero"', desc: 'Say the number with the item and the list shows "Powerade zero ×2". "A dozen eggs" and "2 pounds of chicken" keep the amount in words.' },
       { cmd: '"Got the eggs"', desc: 'Ticks eggs off. "Take bread off the list" removes it, and Zynkbot says what it took off; "put bread back" undoes it.' },
       { cmd: '"What\'s on my grocery list?"', desc: 'Reads it back. "What do I usually buy?" and "when did I last buy coffee?" are answered from the list\'s history.' },

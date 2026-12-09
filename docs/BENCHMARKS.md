@@ -523,6 +523,8 @@ four kits on; "before" is `REPLY_BENCH_ROUTE=off`):
 | Diet, 43 cases | 38, 37 | 37, 37, 37, 38 |
 
 Since 2026-12-08 the Diet set has 45 cases: f01 and f02 are calorie corrections the app reads itself (KI-143). One run that day: 39 of 45, the two new cases passing and 37 of the earlier 43.
+
+Later the same day: case f03 is a correction and a new food in one message ("The bowl of chili is about 600 calories and I'm also having a cup of yogurt"), three of three on the phone's model. The Grocery and To-do kits' examples now end "to your grocery list" and "to your to-do list" (Matt asked that "Added" name the list): Grocery 42 of 47 before and 43 after, To-do 34 of 34 before and after, one run of three replies a case each.
 | Kitchen, 12 cases | 11, 11 | 11, 12, 12, 12 |
 | To-do, 26 cases | 25, 25 | 26, 26 |
 

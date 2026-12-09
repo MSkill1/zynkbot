@@ -252,8 +252,43 @@ async fn r2_put(cfg: &R2Config, object_key: &str, data: Vec<u8>) -> Result<(), S
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("R2 PUT error {}: {}", status, body));
+        return Err(r2_refusal("write", status.as_u16(), &body, &cfg.bucket));
     }
+    Ok(())
+}
+
+/// What Cloudflare's refusal means, in words a person can act on (KI-148, 2026-12-08: a token
+/// made read-only answered Backup with "R2 PUT error 403 Forbidden" and a page of XML).
+fn r2_refusal(doing: &str, status: u16, body: &str, bucket: &str) -> String {
+    let code = body.split("<Code>").nth(1).and_then(|s| s.split("</Code>").next()).unwrap_or("").trim();
+    match (status, code) {
+        (403, "AccessDenied") => format!(
+            "Cloudflare accepted this key, but the key is not allowed to {} the bucket \"{}\". In Cloudflare, under R2 API tokens, give the token the permission \"Object Read & Write\" for this bucket, then try again.",
+            if doing == "write" { "write to" } else { "read" }, bucket),
+        (403, "SignatureDoesNotMatch") => "Cloudflare did not accept the Secret Access Key. Copy it again from the token's page in Cloudflare. It is shown only once, when the token is made, so a new token may be needed.".to_string(),
+        (401, _) | (403, "InvalidAccessKeyId") => "Cloudflare does not know this Access Key ID. Copy it again from the token's page in Cloudflare.".to_string(),
+        (404, "NoSuchBucket") => format!("There is no bucket named \"{}\" in this Cloudflare account. Create it under R2, or correct the bucket name here.", bucket),
+        _ => format!("R2 {} error {}: {}", if doing == "write" { "PUT" } else { "GET" }, status, body),
+    }
+}
+
+/// Try the saved key: write a small object and take it away again. Asked for when the
+/// storage details are saved, so a key that cannot write is found then, not at a backup.
+#[tauri::command]
+pub async fn check_r2_key() -> Result<(), String> {
+    let cfg = load_r2_config()?;
+    const NAME: &str = "zynkbot-key-check";
+    match tokio::time::timeout(std::time::Duration::from_secs(20), r2_put(&cfg, NAME, b"ok".to_vec())).await {
+        Ok(r) => r?,
+        Err(_) => return Err("Cloudflare did not answer in 20 seconds. The details are saved; check the endpoint URL and the connection.".to_string()),
+    }
+    // Taking it away again is a courtesy: a two-byte object left behind harms nothing.
+    let endpoint = cfg.endpoint.trim_end_matches('/');
+    let host = endpoint.trim_start_matches("https://").trim_start_matches("http://");
+    let path = format!("/{}/{}", cfg.bucket, NAME);
+    let mut req = reqwest::Client::new().delete(format!("{}{}", endpoint, path)).timeout(std::time::Duration::from_secs(15));
+    for (k, v) in &sig_v4_headers("DELETE", host, &path, &[], &cfg.access_key, &cfg.secret_key) { req = req.header(k, v); }
+    let _ = req.send().await;
     Ok(())
 }
 
@@ -298,7 +333,7 @@ async fn r2_get(cfg: &R2Config, object_key: &str) -> Result<Vec<u8>, String> {
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("R2 GET error {}: {}", status, body));
+        return Err(r2_refusal("read", status.as_u16(), &body, &cfg.bucket));
     }
     resp.bytes().await
         .map(|b| b.to_vec())
@@ -1026,5 +1061,24 @@ mod restore_tests {
         let again = restore_links_into(&pool, "u1", &links).await;
         assert_eq!(again, RestoredLinks { inserted: 0, skipped: 1, unmatched: 1 }, "a second restore adds nothing");
         assert_eq!(restore_links_into(&pool, "u1", &[]).await, RestoredLinks::default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::r2_refusal;
+
+    #[test]
+    fn a_refusal_from_cloudflare_says_what_to_change() {
+        let xml = |code: &str| format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{}</Code><Message>x</Message></Error>", code);
+        // Matt's case, 2026-12-08: a token made read-only.
+        let w = r2_refusal("write", 403, &xml("AccessDenied"), "zynkbot-backups");
+        assert!(w.contains("not allowed to write to the bucket \"zynkbot-backups\"") && w.contains("Object Read & Write") && !w.contains("<Code>"), "{}", w);
+        assert!(r2_refusal("read", 403, &xml("AccessDenied"), "b").contains("not allowed to read the bucket \"b\""));
+        assert!(r2_refusal("write", 403, &xml("SignatureDoesNotMatch"), "b").contains("Secret Access Key"));
+        assert!(r2_refusal("write", 401, "", "b").contains("Access Key ID") && r2_refusal("write", 403, &xml("InvalidAccessKeyId"), "b").contains("Access Key ID"));
+        assert!(r2_refusal("write", 404, &xml("NoSuchBucket"), "my-bucket").contains("no bucket named \"my-bucket\""));
+        // Anything else is shown as it came.
+        assert_eq!(r2_refusal("write", 500, "oops", "b"), "R2 PUT error 500: oops");
     }
 }

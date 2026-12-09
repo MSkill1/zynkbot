@@ -273,6 +273,42 @@ pub async fn due_tasks(pool: &sqlx::SqlitePool) -> Vec<DueTask> {
     out
 }
 
+/// The task a ring is for, on this device: its moment and its words are the same on every
+/// device, the row's number is not. With one task at that moment the words need not fit.
+pub async fn task_at(pool: &sqlx::SqlitePool, at: i64, name: &str) -> Option<i32> {
+    let rows: Vec<(i32, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, tags FROM memories WHERE namespace = 'todo' AND tags LIKE ?")
+        .bind(format!("%\"due:{}\"%", at)).fetch_all(pool).await.unwrap_or_default();
+    let rows: Vec<(i32, String)> = rows.into_iter().filter(|(_, _, tags)| {
+        let tags: Vec<String> = serde_json::from_str(tags.as_deref().unwrap_or("[]")).unwrap_or_default();
+        tags.iter().any(|t| t == "kit:todo")
+    }).map(|(id, title, _)| (id, title.unwrap_or_default())).collect();
+    let same = |a: &str, b: &str| a.trim().trim_end_matches('.').eq_ignore_ascii_case(b.trim().trim_end_matches('.'));
+    rows.iter().find(|(_, t)| same(t, name)).or(if rows.len() == 1 { rows.first() } else { None }).map(|(id, _)| *id)
+}
+
+/// A reminder's ring was stopped by hand on this device: the other devices stop theirs
+/// (KI-151, Matt, 2026-12-08: "I stopped it on one phone, but it kept going off on the
+/// other"). Each device rings by its own alarm, so nothing but a message at that moment
+/// reaches a ring already going; the sync of rows is minutes too slow for a 30-second ring.
+/// Returns how many devices took it.
+pub async fn tell_peers_ring_stopped(at: i64, name: &str) -> usize {
+    let service = crate::ZYNKSYNC_SERVICE.lock().await.as_ref().cloned();
+    match service { Some(s) => s.broadcast_ring_stopped(at, name).await, None => 0 }
+}
+
+/// The same, arriving: another device says the ring for this task was stopped there.
+pub async fn ring_stopped_elsewhere(pool: &sqlx::SqlitePool, at: i64, name: &str) {
+    let id = task_at(pool, at, name).await;
+    println!("[To-do] a reminder's ring was stopped on another device: {}", if id.is_some() { "stopping it here" } else { "no such task here" });
+    #[cfg(target_os = "android")]
+    if let Some(id) = id { crate::android_jni::stop_reminder(id); }
+    // A computer's ring is the page's (zynkTimer.js).
+    if let Ok(guard) = crate::APP_HANDLE.lock() {
+        if let Some(app) = guard.as_ref() { use tauri::Emitter; let _ = app.emit("todo-ring-stopped", serde_json::json!({ "at": at, "name": name })); }
+    }
+}
+
 /// Hand this device its reminders again, after anything that may have changed the list.
 /// On the phone they become exact alarms (ZynkTimer.syncReminders); on a computer the page
 /// asks for `todo_due` itself, so there is nothing to do here.
@@ -294,6 +330,45 @@ mod tests {
     use super::*;
 
     fn at(s: &str) -> NaiveDateTime { NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap() }
+
+    /// Kotlin finds a native method by its exact name: a `Java_...` function without
+    /// `#[no_mangle]` directly above it is not in the phone's library, and the call fails at
+    /// run time with nothing said. `nativeInit` was so from 2026-11-03 to 2026-12-08, and no
+    /// to-do reminder ever reached a phone's alarms (KI-147). The file is the phone's alone,
+    /// so it is read here as text.
+    #[test]
+    fn every_jni_entry_point_is_exported() {
+        let src = include_str!("android_jni.rs");
+        let lines: Vec<&str> = src.lines().collect();
+        let mut found = 0;
+        for (i, l) in lines.iter().enumerate() {
+            if !(l.starts_with("pub extern") && l.contains("fn Java_")) { continue; }
+            found += 1;
+            let above = lines[..i].iter().rev().find(|p| { let t = p.trim(); !t.is_empty() && !t.starts_with("//") }).copied().unwrap_or("");
+            assert_eq!(above.trim(), "#[no_mangle]", "not exported: {}", l);
+        }
+        assert!(found >= 3, "nativeInit, nativeReminderStopped and nativeSendMessage are all here");
+    }
+
+    /// KI-151: the device told of a stopped ring finds its own row for that task.
+    #[tokio::test]
+    async fn the_task_a_ring_is_for_is_found_by_its_moment_and_words() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE memories (id INTEGER PRIMARY KEY, title TEXT, tags TEXT, namespace TEXT)").execute(&pool).await.unwrap();
+        for (id, title, tags, ns) in [
+            (3, "Clean up the kitchen", r#"["kit:todo","needed","due:1796666400"]"#, "todo"),
+            (4, "Walk", r#"["kit:todo","needed","due:1796670000"]"#, "todo"),
+            (5, "Stretch", r#"["kit:todo","needed","due:1796670000"]"#, "todo"),
+            (6, "Not a task", r#"["due:1796666400"]"#, "personal"),
+        ] { sqlx::query("INSERT INTO memories (id, title, tags, namespace) VALUES (?, ?, ?, ?)").bind(id).bind(title).bind(tags).bind(ns).execute(&pool).await.unwrap(); }
+        // One task at that moment: it is the one, however the other device words it.
+        assert_eq!(task_at(&pool, 1796666400, "clean up the kitchen.").await, Some(3));
+        assert_eq!(task_at(&pool, 1796666400, "").await, Some(3));
+        // Two at the same moment: the words decide, and words that fit neither stop neither.
+        assert_eq!(task_at(&pool, 1796670000, "Stretch").await, Some(5));
+        assert_eq!(task_at(&pool, 1796670000, "Something else").await, None);
+        assert_eq!(task_at(&pool, 1790000000, "Walk").await, None);
+    }
 
     #[test]
     fn a_task_says_when() {

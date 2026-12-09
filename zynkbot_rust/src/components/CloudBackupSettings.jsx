@@ -65,6 +65,11 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
       for (const [k, v] of Object.entries(vals)) {
         await invoke('set_api_key', { key: k, value: v });
       }
+      // Try the key before calling it saved or offering it to the other devices: a token made
+      // read-only went to every device and stopped all their backups (KI-148, 2026-12-08).
+      setStatus({ type: 'saving', message: 'Trying the key with Cloudflare…' });
+      try { await invoke('check_r2_key'); }
+      catch (err) { setStatus({ type: 'error', message: `Saved, but the key does not work yet. ${err}` }); return; }
       setStatus({ type: 'ok', message: 'Saved!' });
       setTimeout(() => setStatus({ type: 'idle', message: '' }), 3000);
       // Offer to push to paired devices
@@ -120,7 +125,8 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
               style={{ background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', padding: 0, font: 'inherit', textDecoration: 'underline' }}>
               create a token
             </button>{' '}
-            that can read and write objects, and copy its endpoint URL, Access Key ID and Secret Access Key into the boxes here.
+            with the permission <b style={{ color: '#f8f8f2' }}>Object Read &amp; Write</b> (a token that can only read cannot back up),
+            and copy its endpoint URL, Access Key ID and Secret Access Key into the boxes here. Save then tries the key, and says so if Cloudflare refuses it.
           </li>
         </ol>
       </div>

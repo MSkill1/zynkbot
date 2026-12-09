@@ -49,6 +49,8 @@ object ZynkTimer {
     const val ACTION_FIRE = "ai.containai.zynkbot.TIMER_FIRE"
     const val ACTION_CANCEL = "ai.containai.zynkbot.TIMER_CANCEL"
     const val ACTION_STOP_RING = "ai.containai.zynkbot.TIMER_STOP_RING"
+    /** The ring stopped because it was stopped on another device: nothing is sent back. */
+    const val ACTION_STOP_RING_QUIET = "ai.containai.zynkbot.TIMER_STOP_RING_QUIET"
     const val NOTIF_REMINDER = 77000   // + id % 1000: the notice that stays after a reminder has rung
     const val EXTRA_KIND = "kind"          // "timer" | "alarm" | "reminder"
 
@@ -180,9 +182,14 @@ object ZynkTimer {
         val now = System.currentTimeMillis()
         val want = try {
             val arr = org.json.JSONArray(json)
-            (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at") * 1000L, it.optString("name")) }.filter { it.atMs > now }
+            (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at") * 1000L, it.optString("name")) }.filter { it.atMs > now && it !in stoppedElsewhere }
         } catch (e: Exception) { Log.w(TAG, "reminders: unreadable list: ${e.message}"); return reminders(ctx).size }
-        val have = reminders(ctx)
+        // A reminder whose time has just come is no longer in Rust's list (it lists times still
+        // ahead), but its alarm may not have been delivered yet: it stays, uncancelled, until
+        // it rings (onFired looks it up here to say what it is for). Two minutes covers a late
+        // delivery; after that it is dropped like any other that is gone from the list.
+        val ringing = reminders(ctx).filter { h -> h.atMs <= now && h.atMs > now - 120_000L && want.none { it.id == h.id } }
+        val have = reminders(ctx).filter { h -> ringing.none { it == h } }
         have.filter { h -> want.none { it == h } }.forEach { alarmManager(ctx).cancel(firePending(ctx, "reminder", it.id)) }
         // The saved list says what was asked for, not what the system still holds: an update of
         // the app or a force stop takes every alarm away and leaves the saved list as it was
@@ -192,10 +199,53 @@ object ZynkTimer {
         val again = !armedThisRun
         want.filter { w -> again || have.none { it == w } }.forEach { scheduleReminder(ctx, it) }
         if (again) { armedThisRun = true; if (want.isNotEmpty()) Log.i(TAG, "reminders: ${want.size} set again at the start of this run") }
-        if (want != have) { saveReminders(ctx, want); Log.i(TAG, "reminders: ${want.size} set (were ${have.size})"); changed() }
+        if (want != have) { saveReminders(ctx, want + ringing); Log.i(TAG, "reminders: ${want.size} set (were ${have.size})"); changed() }
         return want.size
     }
     @Volatile private var armedThisRun = false
+
+    // ── A ring stopped on one device stops on the others (KI-151, Matt, 2026-12-08: "I stopped
+    //    it on one phone, but it kept going off on the other") ──────────────────────────────
+
+    /** The reminder the ring service is ringing for; null for a timer or an alarm, and when quiet. */
+    @Volatile var ringingReminder: ReminderEntry? = null
+    /** Reminders stopped on another device before this phone's clock reached them. */
+    private val stoppedElsewhere = java.util.Collections.synchronizedSet(mutableSetOf<ReminderEntry>())
+
+    /** The ring was stopped by hand here (Stop on the notice or the page, a tap in the app,
+     *  "Hey Zynk"): if it was a reminder's, the paired devices are told. Off the main thread:
+     *  the call goes out over the network. */
+    fun stoppedByHand(ctx: Context) {
+        val r = ringingReminder ?: return
+        ringingReminder = null
+        val app = ctx.applicationContext
+        Thread {
+            try { ZynkCore.ensureInit(app); ZynkCore.nativeReminderStopped(r.atMs / 1000L, r.label) }
+            catch (e: Throwable) { Log.w(TAG, "other devices not told of the stop: ${e.message}") }
+        }.start()
+    }
+
+    /** Another device says this reminder's ring was stopped there. Ringing here: it stops, and
+     *  the notice in the shade stays. Not yet rung here (this clock is a little behind): it
+     *  will not ring, and the notice is shown so the reminder is not lost. */
+    @Synchronized
+    fun reminderStoppedElsewhere(ctx: Context, id: Int) {
+        val r = ringingReminder
+        if (ringing && r != null && r.id == id) {
+            Log.i(TAG, "reminder $id: stopped on another device, stopping the ring here")
+            ringingReminder = null
+            try { ctx.startService(Intent(ctx, TimerRingService::class.java).setAction(ACTION_STOP_RING_QUIET)) } catch (e: Exception) { Log.w(TAG, "quiet stop: ${e.message}") }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val p = reminders(ctx).firstOrNull { it.id == id && kotlin.math.abs(it.atMs - now) < 120_000L } ?: return
+        Log.i(TAG, "reminder $id: stopped on another device before it rang here")
+        stoppedElsewhere.add(p)
+        alarmManager(ctx).cancel(firePending(ctx, "reminder", id))
+        saveReminders(ctx, reminders(ctx).filter { it.id != id })
+        showReminderNotice(ctx, p)
+        changed()
+    }
 
     private fun scheduleReminder(ctx: Context, r: ReminderEntry) {
         try {
@@ -246,6 +296,7 @@ object ZynkTimer {
 
     /** Called by TimerReceiver when the exact alarm goes off. */
     fun onFired(ctx: Context, kind: String, id: Int) {
+        var rung: ReminderEntry? = null
         val line = when (kind) {
             "alarm" -> {
                 val a = alarms(ctx).firstOrNull { it.id == id }
@@ -256,7 +307,9 @@ object ZynkTimer {
                 val r = reminders(ctx).firstOrNull { it.id == id }
                 saveReminders(ctx, reminders(ctx).filter { it.id != id })
                 if (r == null) { Log.i(TAG, "reminder $id fired but is no longer on the list"); return }
+                if (r in stoppedElsewhere) { Log.i(TAG, "reminder $id fired after it was stopped on another device: no ring"); return }
                 showReminderNotice(ctx, r)
+                rung = r
                 "Reminder: ${r.label.trimEnd('.', ' ')}."
             }
             else -> {
@@ -266,6 +319,7 @@ object ZynkTimer {
             }
         }
         changed()
+        ringingReminder = rung
         val i = Intent(ctx, TimerRingService::class.java).putExtra("line", line).putExtra(EXTRA_KIND, kind)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)

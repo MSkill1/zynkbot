@@ -8,6 +8,7 @@ import {
   Repeat, Smartphone, NotebookPen, Eye, Gift, Star, Monitor, LockKeyhole, Newspaper, Radio, Files, Ruler,
   ChartColumn, Laptop, CreditCard, Hospital, Building2, Music, Clapperboard, Sprout, Send, Heart, PenLine,
   Scale, Crown, Baby, Drama, Megaphone, ChevronRight, Database, Download, Upload, Play, Pause, CircleX,
+  CircleHelp,
 } from 'lucide-react';
 
 // The app's symbols, from Lucide (ISC licence; Matt, 2026-12-07: "Go ahead and do Lucide").
@@ -32,14 +33,14 @@ const ICONS = {
   card: CreditCard, hospital: Hospital, building: Building2, music: Music, film: Clapperboard,
   sprout: Sprout, send: Send, heart: Heart, pen: PenLine, scale: Scale, crown: Crown, baby: Baby,
   drama: Drama, megaphone: Megaphone, chevron: ChevronRight, database: Database, download: Download,
-  upload: Upload, play: Play, pause: Pause, cross: CircleX,
+  upload: Upload, play: Play, pause: Pause, cross: CircleX, help: CircleHelp,
 };
 
 // Emoji that the pages still pass as symbols, and the name each is drawn as.
 export const EMOJI = {
   '🛡️': 'shield', '🛡': 'shield', '🤖': 'bot', '🎤': 'mic', '🎙': 'mic', '🎙️': 'mic', '🔄': 'sync', '🔗': 'link',
   '📚': 'kb', '🧰': 'kits', '🧩': 'snapins', '▶': 'more', '⚙️': 'settings', '⚙': 'settings', 'ℹ️': 'info',
-  '🤝': 'handshake', '🛒': 'grocery', '🗺️': 'map', '🔬': 'microscope', '📷': 'camera', '📖': 'kb', '📋': 'copy',
+  '🤝': 'handshake', '🛒': 'grocery', '🗺️': 'map', '🔬': 'microscope', '📷': 'camera', '📖': 'kb', '❓': 'help', '📋': 'copy',
   '📈': 'trend', '📁': 'folderShut', '📂': 'folder', '💰': 'wallet', '💬': 'chat', '💡': 'idea', '👤': 'user',
   '⬆️': 'up', '⚡': 'quick', '⚠️': 'warning', '⚠': 'warning', '🧾': 'receipt', '🪪': 'idcard', '🧠': 'memory',
   '🧪': 'flask', '🚀': 'rocket', '✓': 'check', '✔': 'check', '✕': 'close', '✗': 'cross', '❌': 'cross', '✅': 'done',

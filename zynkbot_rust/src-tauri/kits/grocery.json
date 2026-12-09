@@ -21,7 +21,7 @@
       "[kit:grocery bought | milk]",
       "[kit:grocery remove | bananas]"
     ],
-    "worked_example": "User: we're out of milk, and get bananas too\nReply:\nAdded milk and bananas.\n[kit:grocery add | milk | dairy]\n[kit:grocery add | bananas | produce]"
+    "worked_example": "User: we're out of milk, and get bananas too\nReply:\nAdded milk and bananas to your grocery list.\n[kit:grocery add | milk | dairy]\n[kit:grocery add | bananas | produce]"
   },
   "questions": [
     {

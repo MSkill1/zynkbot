@@ -83,6 +83,12 @@ pub async fn kit_add_item(kit_id: String, user_id: String, name: String, section
     r
 }
 
+/// A reminder's ring was stopped by hand on this computer: the other devices stop theirs.
+#[tauri::command]
+pub async fn todo_ring_stopped(at: i64, name: String) -> Result<usize, String> {
+    Ok(crate::todo::tell_peers_ring_stopped(at, &name).await)
+}
+
 /// The to-do tasks whose time is still ahead: the reminders this device should hold.
 #[tauri::command]
 pub async fn todo_due() -> Result<Vec<crate::todo::DueTask>, String> {
@@ -321,13 +327,57 @@ pub async fn diet_log(app: tauri::AppHandle, user_id: String, text: String, meal
         }
         pool.close().await;
         let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] }));
+        for e in out.iter().filter(|e| e.source == "none") { let _ = app.emit("diet-estimate-wanted", serde_json::json!({ "id": e.id, "food": e.food, "amount": e.amount })); }
         return Ok(out);
     }
     let (amount, food) = crate::diet::split_amount(&food_part);
     let r = crate::diet::log(&pool, &user_id, &food, &amount, meal.as_deref().unwrap_or(""), day.as_deref().unwrap_or(""), stated).await;
     pool.close().await;
-    if r.is_ok() { let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] })); }
+    if let Ok(es) = &r {
+        let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] }));
+        for e in es.iter().filter(|e| e.source == "none") { let _ = app.emit("diet-estimate-wanted", serde_json::json!({ "id": e.id, "food": e.food, "amount": e.amount })); }
+    }
     r
+}
+
+/// The cloud model to ask for an estimate, as (backend, name to show). The chosen backend
+/// when it is a cloud one: the dish was said to that model anyway. With a local model
+/// chosen nothing is asked unless `any` (the person tapped the button in the food log):
+/// then the first provider that has a key. The local test comes first, since a local
+/// model's string is its file path and a path can hold a provider's name (2026-11-10).
+fn estimate_backend(chosen: &str, any: bool) -> Option<(&'static str, &'static str)> {
+    const CLOUD: [(&str, &str, &str); 5] = [("anthropic", "Claude", "ANTHROPIC_API_KEY"), ("openai", "GPT", "OPENAI_API_KEY"),
+        ("xai", "Grok", "XAI_API_KEY"), ("mistral", "Mistral", "MISTRAL_API_KEY"), ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY")];
+    let has = |key: &str| std::env::var(key).map(|v| !v.trim().is_empty()).unwrap_or(false);
+    let local = crate::commands::chat::is_local_backend(chosen);
+    if local && !any { return None; }
+    if !local {
+        let c = chosen.to_lowercase();
+        if let Some((b, name, key)) = CLOUD.iter().find(|(b, _, _)| c.contains(b)) {
+            return if has(key) { Some((*b, *name)) } else { None };
+        }
+    }
+    CLOUD.iter().find(|(_, _, key)| has(key)).map(|(b, name, _)| (*b, *name))
+}
+
+/// A cloud model's estimate for an entry that has no numbers (Matt, 2026-12-08). Nothing is
+/// saved here: the page shows the numbers and the person takes them (diet_update) or not.
+#[tauri::command]
+pub async fn diet_estimate(memory_id: i32, backend: Option<String>, any: Option<bool>) -> Result<crate::diet::Estimate, String> {
+    let Some((b, name)) = estimate_backend(backend.as_deref().unwrap_or("local"), any.unwrap_or(false)) else {
+        return Err("No cloud model is set up to ask.".into());
+    };
+    let pool = pool().await?;
+    let e = crate::diet::entry(&pool, memory_id).await;
+    pool.close().await;
+    let e = e?;
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(40), crate::call_backend_with_prompt(&crate::diet::estimate_prompt(&e.food, &e.amount), b)).await
+        .map_err(|_| format!("{} took too long.", name))??;
+    let (numbers, basis) = crate::diet::read_estimate(&reply).ok_or_else(|| format!("{} gave no estimate for {}.", name, e.food))?;
+    println!("[Diet] estimate from {} for entry {}: {} kcal", name, e.id, numbers.kcal);
+    let guess = e.source == "guess";
+    Ok(crate::diet::Estimate { id: e.id, food: e.food, amount: e.amount, numbers, basis, model: name.to_string(),
+        counted_as: if guess { e.matched } else { String::new() }, counted_kcal: if guess { e.numbers.kcal } else { 0.0 } })
 }
 
 /// A change to an entry: amount, meal, day, which food it is, or its numbers.

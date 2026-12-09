@@ -31,7 +31,10 @@ class TimerRingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ZynkTimer.ACTION_STOP_RING) { finish(); return START_NOT_STICKY }
+        // Stopped by hand: a reminder's ring stops on the paired devices too (KI-151). Stopped
+        // because another device said so, or by the cap running out: nothing is sent.
+        if (intent?.action == ZynkTimer.ACTION_STOP_RING) { ZynkTimer.stoppedByHand(this); finish(); return START_NOT_STICKY }
+        if (intent?.action == ZynkTimer.ACTION_STOP_RING_QUIET) { finish(); return START_NOT_STICKY }
         val line = intent?.getStringExtra("line") ?: "Your timer is done."
         ZynkTimer.ensureChannels(this)
         val stop = PendingIntent.getService(this, 21,
@@ -97,6 +100,7 @@ class TimerRingService : Service() {
         player = null
         try { NativeVoiceAnswerer.stopSpeaking() } catch (_: Exception) {}
         ZynkTimer.ringing = false
+        ZynkTimer.ringingReminder = null
         ZynkTimer.changed()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

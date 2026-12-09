@@ -253,3 +253,43 @@
 .help-examples strong {
   color: #50fa7b;
 }
+
+/* What the KB button is, at the top of the page (2026-12-08). */
+.kb-button-guide {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  background: rgba(80, 250, 123, 0.08);
+  border: 1px solid rgba(80, 250, 123, 0.35);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.kb-button-picture {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #6272a4 0%, #44475a 100%);
+  color: #f8f8f2;
+  font-weight: bold;
+  font-size: 1.2rem;
+}
+
+.kb-button-guide p {
+  color: #f8f8f2;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0 0 6px 0;
+}
+
+.kb-button-guide ul {
+  color: #f8f8f2;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+  padding-left: 18px;
+}

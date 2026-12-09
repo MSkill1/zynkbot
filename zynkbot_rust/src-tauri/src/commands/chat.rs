@@ -360,6 +360,11 @@ pub async fn generate_reply(
     // Editing mode sends its own short prompt (chat_modes::editing_prompt, 2026-11-17):
     // no memory recall, no companion prompt, no earlier pictures, no MEMORY line.
     let lean_editing = crate::chat_modes::is_lean(mode.as_deref());
+    // The Quick window answers on its own: nothing about the person is recalled for it, as
+    // nothing is remembered from it (Matt, 2026-12-08: "I think you might confuse quick
+    // responses if you send a bunch of memories"; a personal question belongs in the main
+    // window). Its thread is `quick-questions-<user>`; the searched answer it writes is the same.
+    let no_recall = lean_editing || session_id.starts_with("quick-questions-");
 
     // Put the thread in History now, not after the reply: a thread whose first
     // answer was still streaming was invisible there (2026-09-14). HIPAA keeps no
@@ -478,6 +483,8 @@ pub async fn generate_reply(
                             sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] }));
                             format!("In the freezer now: {}.", added.join(", "))
                         }
+                        // "To the kitchen": each thing where it is kept, "Noted: chicken thighs in your fridge." (KI-153).
+                        Ok(added) if list == crate::kits::KITCHEN => { println!("[Kits] kitchen: {} thing(s) put where they are kept by the app", things.len()); format!("Noted: {}.", added.join(", ")) }
                         Ok(added) => { println!("[Kits] kitchen: {} put in the {} by the app", added.len(), list); format!("Noted: {} in your {}.", added.join(", "), match list { "fridge" => "fridge", "spices" => "spice rack", _ => "cupboard" }) }
                         Err(e) => { eprintln!("[Kits] kitchen: could not add ({})", e); String::new() }
                     };
@@ -589,7 +596,7 @@ pub async fn generate_reply(
             if let (Some(thing), true) = (shopping.clone(), crate::kits::is_enabled(&pool, "grocery").await) {
                 if let Some(g) = crate::kits::get("grocery") {
                     let text = match crate::kits::add_item(&pool, &user_id, g, &thing, None, None, None).await {
-                        Ok(_) => { println!("[Kits] grocery: asked for as a task, added by the app: {}", thing); format!("Added {} to the grocery list.", thing) }
+                        Ok(_) => { println!("[Kits] grocery: asked for as a task, added by the app: {}", thing); crate::kits::added_to(&thing, "grocery list") }
                         Err(e) => { eprintln!("[Kits] grocery: could not add {} ({})", thing, e); String::new() }
                     };
                     if !text.is_empty() {
@@ -609,7 +616,7 @@ pub async fn generate_reply(
                 let kit = crate::kits::get("todo").expect("the To-do kit is shipped");
                 let text = match crate::kits::add_task(&pool, &user_id, kit, &task, &[], Some(&query)).await {
                     Ok((_, name, due)) => {
-                        let mut text = format!("Added {}.", name);
+                        let mut text = crate::kits::added_to(&name, "to-do list");
                         if let Some(note) = crate::kits::reminder_note(&due.map(|d| vec![(name.clone(), d)]).unwrap_or_default()) { text.push(' '); text.push_str(&note); }
                         crate::todo::push_reminders(&pool).await;
                         println!("[Kits] todo: asked for in plain words, added by the app: {}", name);
@@ -885,7 +892,7 @@ pub async fn generate_reply(
     // embed either: the whole-message and per-part embeddings cost two to three seconds
     // on the phone and were thrown away (code review, 2026-11-26).
     let step_start = std::time::Instant::now();
-    let query_embeddings: Vec<Vec<f32>> = if lean_editing { Vec::new() } else {
+    let query_embeddings: Vec<Vec<f32>> = if no_recall { Vec::new() } else {
         let query_text_for_embedding = query.clone();
         let query_embedding = tokio::task::spawn_blocking(move || {
             crate::llm::local_embeddings::generate_local_embedding(&query_text_for_embedding)
@@ -918,8 +925,8 @@ pub async fn generate_reply(
 
     let query_hints = crate::memory::query_hints(&query);
     println!("[RUST] Query hints: namespaces {:?}, words {:?}", query_hints.namespaces, query_hints.words);
-    let recalled_memories = if lean_editing {
-        println!("[Mode] editing: no memory recall");
+    let recalled_memories = if no_recall {
+        println!("[Mode] {}: no memory recall", if lean_editing { "editing" } else { "quick question" });
         Vec::new()
     } else {
         crate::memory::hybrid_search_multi(
@@ -1987,7 +1994,7 @@ pub async fn generate_reply(
         if !missed.is_empty() {
             println!("[Kits] grocery: the message says {} is out or gone bad; the reply had no line for it, added by the app", missed.join(", "));
             if !had_lines { final_reply_text = String::new(); }
-            else { let add = format!("\n\nAdded {}.", missed.join(" and ")); final_reply_text.push_str(&add); say(add.trim()); sink.token(&add); }
+            else { let add = format!("\n\n{}", crate::kits::added_to(&missed.join(" and "), "grocery list")); final_reply_text.push_str(&add); say(add.trim()); sink.token(&add); }
         }
     }
     // The same for the food log: a food in today's log that the message takes back by name,
@@ -2043,6 +2050,11 @@ pub async fn generate_reply(
             Ok(pool) => {
                 let applied = crate::kits::apply_actions_at(&pool, &user_id, &kit_actions, Some(&query), received).await;
                 for line in &applied.log { println!("[Kits] {}", line); }
+                // A dish logged with no numbers: the page may ask a cloud model for an estimate
+                // and show it for approval (DietEstimate.jsx; Matt, 2026-12-08).
+                for e in applied.logged.iter().filter(|e| e.source == "none") {
+                    sink.event("diet-estimate-wanted", serde_json::json!({ "id": e.id, "food": e.food, "amount": e.amount }));
+                }
                 // A removal is said back in the app's words, with the way to undo it (KI-114, 2026-11-28).
                 if let Some(note) = crate::kits::removal_note(&applied.removed) {
                     let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };

@@ -368,7 +368,7 @@ See [MODELS.md](MODELS.md) for manual model download instructions.
 1. System Controls → **Knowledge Base**
 2. Click **"Manage Documents"**
 3. Add your documents (.txt, .md, .json, code files — PDF support coming soon)
-4. Click 📚 **KB button** in chat to search them
+4. Click the 📖 **KB button** (an open book and the letters KB, under the message box) to search them
 
 ---
 

@@ -1479,6 +1479,29 @@ impl ZynkSyncService {
         count
     }
 
+    /// Tell every paired device that a reminder's ring was stopped here (todo.rs, KI-151).
+    /// All at once and briefly: a device that is off or out of reach must not hold up the
+    /// one ringing in the next room. Returns how many took it.
+    pub async fn broadcast_ring_stopped(&self, at: i64, name: &str) -> usize {
+        let peers = {
+            let peers_map = self.transport.peers.read().await;
+            peers_map.values().filter(|p| p.paired).cloned().collect::<Vec<_>>()
+        };
+        let client = self.transport.http_client.read().await.clone();
+        let body = serde_json::json!({ "at": at, "name": name });
+        let sends = peers.iter().map(|peer| {
+            let (client, body) = (client.clone(), body.clone());
+            let endpoint = format!("{}/api/zynksync/ring-stopped", peer.url);
+            async move {
+                matches!(client.post(&endpoint).header("X-Device-ID", &self.device_id).json(&body)
+                    .timeout(Duration::from_secs(4)).send().await, Ok(r) if r.status().is_success())
+            }
+        });
+        let took = futures::future::join_all(sends).await.into_iter().filter(|ok| *ok).count();
+        println!("[ZynkSync] a reminder's ring was stopped here: {} of {} paired devices told", took, peers.len());
+        took
+    }
+
     /// Broadcast a resume signal to all sync-paired peers so they also resume
     pub async fn broadcast_resume_to_peers(&self) -> usize {
         println!("[ZynkSync] Broadcasting resume to all paired devices");
@@ -1597,6 +1620,7 @@ impl ZynkSyncService {
             .route("/api/presence/goodbye", post(handle_goodbye))
             .route("/api/zynksync/pause", post(handle_pause))
             .route("/api/zynksync/resume", post(handle_resume))
+            .route("/api/zynksync/ring-stopped", post(handle_ring_stopped))
             .route("/api/ollama/*path", any(handle_ollama_proxy))
             // A history or memory push can exceed the 2 MB default (KI-068). Applies to
             // the routes above it, which is how axum layers work.
@@ -2293,6 +2317,23 @@ async fn handle_pause(
     }
     println!("[ZynkSync] ✅ Paused by peer {}", device_id);
     Ok(Json(serde_json::json!({"success": true, "action": "paused"})))
+}
+
+/// Axum handler: a paired device says a reminder's ring was stopped there (todo.rs, KI-151).
+async fn handle_ring_stopped(
+    State(service): State<Arc<ZynkSyncService>>,
+    headers: axum::http::HeaderMap,
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let device_id = headers.get("x-device-id")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing X-Device-ID header"}))))?;
+    check_sync_authorized(&service.db_pool, device_id, &headers).await?;
+    let at = payload.get("at").and_then(|v| v.as_i64())
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing at"}))))?;
+    let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    crate::todo::ring_stopped_elsewhere(&service.db_pool, at, name).await;
+    Ok(Json(serde_json::json!({"success": true})))
 }
 
 /// Axum handler: resume auto-sync on this device (called by a peer broadcasting resume)

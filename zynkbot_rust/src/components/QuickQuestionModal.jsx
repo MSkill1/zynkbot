@@ -253,7 +253,7 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
         <div style={{ color: '#9aa5c4', fontSize: '0.82rem', lineHeight: 1.5, marginBottom: '10px' }}>
           {fix
             ? 'Grammar, spelling and clarity are fixed; your wording and tone stay. Only the text comes back, ready to copy. Nothing here is remembered about you.'
-            : 'Answered on its own, without the conversation you have open. Nothing here is remembered about you; your quick questions are kept under Quick History.'}
+            : 'Answered on its own, without the conversation you have open and without your memories. Nothing here is remembered about you; your quick questions are kept under Quick History.'}
         </div>
 
         <div style={{ display: 'flex', gap: '8px', alignItems: 'stretch', marginBottom: '10px' }}>

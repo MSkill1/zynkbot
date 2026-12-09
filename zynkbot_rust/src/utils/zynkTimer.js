@@ -49,8 +49,9 @@ function fire(id) {
   save();
 }
 
-function startRing(line) {
+function startRing(line, reminder = null) {
   stopRing();
+  ringFor = reminder;
   state.ringing = true;
   try {
     ringAudio = new Audio(`${process.env.PUBLIC_URL || ''}/wake_chime.wav`);
@@ -62,7 +63,12 @@ function startRing(line) {
   if (onDone) { try { onDone(line); } catch (_) {} }
 }
 
+// The reminder the ring is for; null for a timer's ring and when quiet.
+let ringFor = null;
+export function ringingReminder() { return ringFor; }
+
 export function stopRing() {
+  ringFor = null;
   if (ringLoop) { clearInterval(ringLoop); ringLoop = null; }
   if (ringStop) { clearTimeout(ringStop); ringStop = null; }
   if (ringAudio) { try { ringAudio.pause(); } catch (_) {} ringAudio = null; }
@@ -76,21 +82,37 @@ export function setOnDone(fn) { onDone = fn; }
 // anything that may have changed it and once a minute, and the timeouts here are made to
 // match. Like a timer, a reminder only rings while the app is open. The one that rang last
 // stays in `state.reminder` until it is dismissed, so it can be read after the ring ends.
-const reminderHandles = new Map();
+const reminderHandles = new Map();   // task id -> { h: the timeout, r: the task }
+const stoppedElsewhere = new Set();  // moments stopped on another device before this clock reached them
 const FAR = 6 * 3600 * 1000; // further off than this is armed by a later hand-over
 export function setReminders(list) {
-  reminderHandles.forEach((h) => clearTimeout(h));
+  reminderHandles.forEach(({ h }) => clearTimeout(h));
   reminderHandles.clear();
   (list || []).forEach((r) => {
     const wait = r.at * 1000 - Date.now();
-    if (wait <= 0 || wait > FAR) return;
-    reminderHandles.set(r.id, setTimeout(() => {
+    if (wait <= 0 || wait > FAR || stoppedElsewhere.has(r.at)) return;
+    reminderHandles.set(r.id, { r, h: setTimeout(() => {
       reminderHandles.delete(r.id);
       state.reminder = { id: r.id, name: r.name, at: r.at };
-      startRing(`Reminder: ${String(r.name).replace(/[. ]+$/, '')}.`);
+      startRing(`Reminder: ${String(r.name).replace(/[. ]+$/, '')}.`, state.reminder);
       save();
-    }, wait));
+    }, wait) });
   });
+}
+// Another device says the ring for the task at this moment was stopped there (KI-151, Matt,
+// 2026-12-08: "I stopped it on one phone, but it kept going off on the other"). Ringing
+// here: the ring stops and the notice stays to be read. Not yet rung here, this clock being
+// a little behind: it will not ring, and the notice is shown.
+export function reminderStoppedElsewhere(at) {
+  if (ringFor && ringFor.at === at) { stopRing(); return true; }
+  for (const [id, { h, r }] of reminderHandles) {
+    if (r.at !== at || Math.abs(r.at * 1000 - Date.now()) > 120000) continue;
+    clearTimeout(h); reminderHandles.delete(id); stoppedElsewhere.add(at);
+    state.reminder = { id: r.id, name: r.name, at: r.at };
+    save();
+    return true;
+  }
+  return false;
 }
 export function dismissReminder() {
   state.reminder = null;

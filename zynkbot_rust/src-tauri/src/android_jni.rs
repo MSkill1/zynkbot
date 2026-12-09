@@ -33,7 +33,6 @@ use std::sync::Arc;
 /// such threads see only the system class loader).
 static NOTIFY: once_cell::sync::OnceCell<(JavaVM, GlobalRef, GlobalRef)> = once_cell::sync::OnceCell::new();
 
-#[no_mangle]
 /// The settings file (API keys, the chosen model) is loaded into the process environment
 /// by the Tauri app's setup. The wake-word service starts on its own after a reboot or an
 /// app update, without the app's screen, and before 2026-11-03 a hands-free turn in that
@@ -51,6 +50,12 @@ fn ensure_env_loaded() {
     });
 }
 
+// `#[no_mangle]` belongs on this function. From 2026-11-03 to 2026-12-08 it sat on the
+// static above (the lines of `ensure_env_loaded` were put between the two), so the library
+// had no `Java_..._nativeInit`, Kotlin's call failed quietly, and the bridge was never set:
+// no to-do reminder was ever handed to a phone and every notice from Rust was dropped
+// (KI-147). `todo::tests::every_jni_entry_point_is_exported` holds the line.
+#[no_mangle]
 pub extern "C" fn Java_ai_containai_zynkbot_ZynkCore_nativeInit(mut env: JNIEnv, _class: JClass, context: JObject) {
     ensure_env_loaded();
     let Ok(vm) = env.get_java_vm() else { return };
@@ -84,6 +89,25 @@ pub fn sync_reminders(json: &str) -> bool {
     let r = env.call_static_method(class, "reminders", "(Landroid/content/Context;Ljava/lang/String;)V", &[JValue::Object(ctx.as_obj()), JValue::Object(&jjson)]);
     if let Err(e) = r { eprintln!("[Android] reminders not handed over: {}", e); let _ = env.exception_clear(); return false; }
     true
+}
+
+/// A reminder's ring was stopped on another device (todo::ring_stopped_elsewhere): the
+/// phone stops its own, or does not start it if its clock is a little behind.
+pub fn stop_reminder(id: i32) -> bool {
+    let Some((vm, class, ctx)) = NOTIFY.get() else { return false };
+    let Ok(mut env) = vm.attach_current_thread_as_daemon() else { return false };
+    let class: &JClass = class.as_obj().into();
+    let r = env.call_static_method(class, "reminderStopped", "(Landroid/content/Context;I)V", &[JValue::Object(ctx.as_obj()), JValue::Int(id)]);
+    if let Err(e) = r { eprintln!("[Android] ring not stopped: {}", e); let _ = env.exception_clear(); return false; }
+    true
+}
+
+/// Kotlin's word that a reminder's ring was stopped by hand on this phone (TimerRingService):
+/// the other devices are told. `at` is the task's moment in seconds, `name` its words.
+#[no_mangle]
+pub extern "system" fn Java_ai_containai_zynkbot_ZynkCore_nativeReminderStopped<'local>(mut env: JNIEnv<'local>, _class: JClass<'local>, at: jni::sys::jlong, name: JString<'local>) {
+    let name = jstring_to_string(&mut env, &name);
+    tauri::async_runtime::spawn(async move { crate::todo::tell_peers_ring_stopped(at, &name).await; });
 }
 
 /// Streams a reply back into a Kotlin `ZynkCore.Callback`. The sink may be invoked

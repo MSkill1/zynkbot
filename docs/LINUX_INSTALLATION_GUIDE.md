@@ -217,7 +217,7 @@ Get keys from:
 1. Click ⚙️ System Controls → **Knowledge Base**
 2. Click **"Manage Documents"**
 3. Add `.txt`, `.md`, `.json`, or code files (PDF support coming soon)
-4. Click the 📚 **KB button** in the chat input to search them during conversation
+4. Click the 📖 **KB button** (an open book and the letters KB, under the message box) to search them during conversation
 
 ### Next Steps
 

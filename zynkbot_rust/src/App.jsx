@@ -40,6 +40,7 @@ import ScanModal from "./components/ScanModal";
 import KitRow from "./components/KitRow";
 import { fixName } from "./brandName";
 import CartReminder from "./components/CartReminder";
+import DietEstimate from './components/DietEstimate';
 import ZynkClusterModal from "./components/ZynkClusterModal";
 import OnboardingModal from "./components/OnboardingModal";
 import SetupWizard from "./components/SetupWizard";
@@ -2393,7 +2394,7 @@ export default function App() {
           onClick={() => setControlsPage('experimental')}
         />}
         {controlsMore && <ControlsMenuButton
-          icon="📖"
+          icon="❓"
           title="Help and documentation"
           subtitle="The Zynkbot guides, on the web"
           onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
@@ -2554,7 +2555,7 @@ export default function App() {
                 // reload below fired with the dialog still up and it appeared twice (KI-047).
                 await messageDialog(
                   `✅ Einstein Demo Loaded!\n\n` +
-                  `📚 Memories: ${result.loaded_count}\n` +
+                  `🧠 Memories: ${result.loaded_count}\n` +
                   `🔗 Relationships: ${result.relationships_created || 0}\n\n` +
                   `Open the Memory Manager to read them, and the Map to see how they connect.`
                 );
@@ -3206,10 +3207,10 @@ export default function App() {
                     disabled={isLoading}
                     title={
                       kbLocked
-                        ? "KB locked on — click to turn off"
+                        ? "Knowledge Base locked on for every message. Click to turn off"
                         : searchKBEnabled
-                          ? "KB on for next message — click to lock on"
-                          : "Click to search Knowledge Base"
+                          ? "Knowledge Base on for your next message. Click again to lock it on"
+                          : "Knowledge Base: click to answer your next message from your documents"
                     }
                     style={{
                       height: '28px',
@@ -3243,8 +3244,10 @@ export default function App() {
                     onMouseOver={(e) => !isLoading && (e.currentTarget.style.transform = 'translateY(-1px)')}
                     onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                   >
-                    {/* The books alone; the word only when locked on (Matt, 2026-12-07: "it's important that it be clear that the locked word come up when it's locked"). */}
-                    <Icon name="kb" />{kbLocked ? ' Locked' : ''}
+                    {/* The open book with its letters (Matt, 2026-12-08: a book alone told a new person
+                        nothing, "put the KB back just on that one, but keep the new symbol"); each
+                        state says what it is (2026-12-07: "the locked word come up when it's locked"). */}
+                    <Icon name="kb" />{kbLocked ? ' KB Locked' : searchKBEnabled ? ' KB on' : ' KB'}
                   </button>
 
                   {/* Attach File Button (documents; on Android the photo picker is the next button) */}
@@ -3600,7 +3603,7 @@ export default function App() {
                       gridRow: 1,
                     }}
                   >
-                    <Icon name="memory" /> Memories
+                    Memories
                   </button>
                 )}
               </div>
@@ -3759,6 +3762,7 @@ export default function App() {
       />
 
       <CartReminder on={kitsOn.some((k) => k.id === 'grocery')} userId={userId} notify={notify} />
+      <DietEstimate on={kitsOn.some((k) => k.id === 'diet')} backend={modelType} notify={notify} />
       {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
       {todoKit && <TodoModal kit={todoKit} userId={userId} notify={notify} onClose={() => setTodoKit(null)} />}
       {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onClose={() => setKitchenKit(null)} />}

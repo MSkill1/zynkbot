@@ -27,6 +27,9 @@ export default function useTodoReminders(tick) {
     ['kit-items-changed', 'zynksync-memories-updated'].forEach((name) => {
       Promise.resolve().then(() => listen(name, go)).then((u) => { if (typeof u !== 'function') return; if (live) uns.push(u); else u(); }).catch(() => {});
     });
+    // A ring stopped by hand on another device stops here too (KI-151).
+    Promise.resolve().then(() => listen('todo-ring-stopped', (e) => { if (live && e?.payload) desktopTimer.reminderStoppedElsewhere(e.payload.at); }))
+      .then((u) => { if (typeof u !== 'function') return; if (live) uns.push(u); else u(); }).catch(() => {});
     return () => { live = false; clearInterval(every); uns.forEach((u) => u()); };
   }, []);
   useEffect(() => { if (!onPhone()) pull(); }, [tick]);

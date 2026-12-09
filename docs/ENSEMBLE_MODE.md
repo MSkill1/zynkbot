@@ -125,7 +125,7 @@ This is more useful than asking any single model — you get the actual dispute 
 
 1. Click the **"🤝 Ensemble"** button in the chat interface
 2. Select 2 or more models from your available list
-3. Optionally: toggle **📚 KB** to include your knowledge base, or **📎** to attach a file
+3. Optionally: toggle **📖 KB** (the open book) to include your knowledge base, or **📎** to attach a file
 4. Enter your question
 5. Wait for all models to respond (typically 1–3 minutes; local models may take longer)
 6. Review individual responses and the synthesized answer

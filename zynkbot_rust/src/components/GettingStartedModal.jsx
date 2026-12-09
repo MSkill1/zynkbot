@@ -74,7 +74,7 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
           </div>
           <p>Unlike ChatGPT's hidden memory, you can see and control everything Zynkbot knows:</p>
           <ol>
-            <li>Click <strong><Icon name="kb" /> Memory Manager</strong> in the Recent Memories section (on a phone, <strong><Icon name="kb" /> Memories</strong> beside the message box)</li>
+            <li>Click <strong><Icon name="memory" /> Memory Manager</strong> in the Recent Memories section (on a phone, <strong><Icon name="memory" /> Memories</strong> beside the message box)</li>
             <li>Browse through Einstein's memories and relationships</li>
             <li>Click <strong><Icon name="map" /> Map</strong> to see the people, places and things they share</li>
             <li>Try editing or deleting a memory, then ask a related question</li>
@@ -108,7 +108,7 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
           were retrieved for that question.</p>
           <div className="info-box">
             <strong>Ready to use Zynkbot for yourself?</strong> When you're done exploring, open
-            <strong> <Icon name="kb" /> Memory Manager</strong>, open <strong>Storage</strong> and click <strong>Clear All</strong> to clear the Einstein demo.
+            <strong> <Icon name="memory" /> Memory Manager</strong>, open <strong>Storage</strong> and click <strong>Clear All</strong> to clear the Einstein demo.
             Then go to <strong><Icon name="settings" /> System Controls → Getting Started → Start 5-Minute Onboarding</strong> to set up your
             own profile.
           </div>

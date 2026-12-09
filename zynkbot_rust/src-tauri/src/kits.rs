@@ -1000,6 +1000,9 @@ pub fn kitchen_have(message: &str) -> Option<(&'static str, Vec<String>)> {
         // The freezer (freezer.rs, 2026-12-08): its things carry counts, "six pounds of hamburger".
         Some("freezer") => crate::freezer::LIST,
         Some("spice rack") | Some("spices") => "spices",
+        // "The kitchen" names no shelf: each thing goes where it is kept (kitchen_place,
+        // KI-153, 2026-12-08: chicken thighs added "to the kitchen" went into the cupboard).
+        Some("kitchen") => KITCHEN,
         Some(_) => "cupboard",
         None => {
             // No place said: only things the Grocery kit knows as food, and things said as leftovers.
@@ -1011,6 +1014,31 @@ pub fn kitchen_have(message: &str) -> Option<(&'static str, Vec<String>)> {
     Some((list, things))
 }
 
+/// The list name for "the kitchen" with no shelf said: kitchen_add files each thing by kitchen_place.
+pub const KITCHEN: &str = "kitchen";
+
+/// Where a thing added "to the kitchen" is kept: the list of the Kitchen kit that already
+/// offers it by name (potatoes and onions are in its cupboard list), else by the Grocery
+/// kit's section for it: meat, fish, dairy and produce in the fridge, frozen things in the
+/// freezer; anything else in the cupboard.
+pub fn kitchen_place(thing: &str) -> &'static str {
+    let low = thing.trim().to_lowercase();
+    if low.starts_with("frozen ") { return crate::freezer::LIST; }
+    if low.ends_with(" seasoning") || low.ends_with(" spice") || low.ends_with(" spices") { return "spices"; }
+    if let Some(k) = get("kitchen") {
+        for (id, list) in [("spices", "spices"), ("fridge", "fridge"), ("cupboard", "cupboard")] {
+            if k.questions.iter().filter(|q| q.id == id).flat_map(|q| q.options.iter()).any(|o| o.eq_ignore_ascii_case(&low) || singular(&o.to_lowercase()) == singular(&low)) { return list; }
+        }
+    }
+    match get("grocery").and_then(|g| filed_section(g, &low)).as_deref() {
+        Some("meat and fish") | Some("dairy") | Some("produce") => "fridge",
+        Some("frozen") => crate::freezer::LIST,
+        _ => "cupboard",
+    }
+}
+
+fn shelf_said(list: &str) -> &'static str { match list { "fridge" => "fridge", "spices" => "spice rack", "freezer" => "freezer", _ => "cupboard" } }
+
 /// Puts things on one of the Kitchen kit's lists (the tick lists the window shows), as the
 /// window's own add box does; a thing already there is not doubled. Returns what was added.
 /// The freezer counts instead: "3 chilis" raises the chili count, and the entries touched
@@ -1019,6 +1047,29 @@ pub async fn kitchen_add(pool: &SqlitePool, list: &str, things: &[String]) -> Re
     if list == crate::freezer::LIST {
         let said: Vec<(String, u32)> = things.iter().map(|t| crate::freezer::said(t)).collect();
         return Ok(crate::freezer::add(pool, &said).await?.iter().map(|(n, c)| crate::freezer::entry(n, *c)).collect());
+    }
+    // "To the kitchen": each thing on the list where it is kept; what comes back says where,
+    // "chicken thighs in your fridge". A thing that sits on another shelf's list from before
+    // moves, so it is not in the kitchen twice.
+    if list == KITCHEN {
+        let mut out = Vec::new();
+        for shelf in ["fridge", crate::freezer::LIST, "spices", "cupboard"] {
+            let here: Vec<String> = things.iter().filter(|t| kitchen_place(t) == shelf).cloned().collect();
+            if here.is_empty() { continue; }
+            if shelf != crate::freezer::LIST {
+                let mut answers = answers(pool, "kitchen").await;
+                let mut moved = false;
+                for other in ["fridge", "spices", "cupboard"].into_iter().filter(|o| *o != shelf) {
+                    let was: Vec<String> = answers.get(other).and_then(|v| v.as_str()).unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                    let kept: Vec<String> = was.iter().filter(|h| !here.iter().any(|t| t.eq_ignore_ascii_case(h))).cloned().collect();
+                    if kept.len() != was.len() { answers.insert(other.to_string(), serde_json::Value::String(kept.join(", "))); moved = true; }
+                }
+                if moved { set_answers(pool, "kitchen", &answers).await?; }
+            }
+            let added = Box::pin(kitchen_add(pool, shelf, &here)).await?;
+            if !added.is_empty() { out.push(format!("{} in your {}", added.join(" and "), shelf_said(shelf))); }
+        }
+        return Ok(out);
     }
     let mut answers = answers(pool, "kitchen").await;
     let mut have: Vec<String> = answers.get(list).and_then(|v| v.as_str()).unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
@@ -1146,11 +1197,20 @@ pub fn reminder_note(set: &[(String, i64)]) -> Option<String> {
     }
 }
 
+/// "Added milk and eggs to your grocery list.", "Added call the dentist to your to-do list."
+pub fn added_to(what: &str, list: &str) -> String {
+    let what = what.trim().trim_end_matches('.');
+    // A task is said as it is done, not as a title: "Added call the dentist to ...".
+    let mut c = what.chars();
+    let said = match c.next() { Some(f) if list.starts_with("to-do") && !what.split_whitespace().next().map_or(false, |w| w.len() > 1 && w.chars().all(|ch| ch.is_uppercase())) => f.to_lowercase().collect::<String>() + c.as_str(), _ => what.to_string() };
+    format!("Added {} to your {}.", said, list)
+}
+
 pub fn describe(actions: &[KitAction]) -> String {
     // The food log's lines are said back by the app with their numbers (diet::logged_note).
-    let names = |verbs: &[&str]| -> Vec<String> {
-        actions.iter().filter(|a| a.kit != "diet" && verbs.contains(&a.verb.as_str())).filter_map(|a| a.fields.first().map(|s| (a, s.trim()))).map(|(a, s)| {
-            // A task's time is said by the reminder note, not here ("Added stretch.", then "I'll remind you at ...").
+    let names = |kits: &dyn Fn(&str) -> bool, verbs: &[&str]| -> Vec<String> {
+        actions.iter().filter(|a| a.kit != "diet" && kits(&a.kit) && verbs.contains(&a.verb.as_str())).filter_map(|a| a.fields.first().map(|s| (a, s.trim()))).map(|(a, s)| {
+            // A task's time is said by the reminder note, not here ("Added stretch to your to-do list.", then "I'll remind you at ...").
             if a.kit == "todo" { crate::todo::task_time(s, chrono::Local::now().naive_local()).map(|t| t.name).unwrap_or_else(|| s.to_string()) } else { s.to_string() }
         }).filter(|s| !s.is_empty()).collect()
     };
@@ -1158,8 +1218,14 @@ pub fn describe(actions: &[KitAction]) -> String {
         match v.len() { 0 => String::new(), 1 => v[0].clone(), n => format!("{} and {}", v[..n - 1].join(", "), v[n - 1]) }
     };
     let mut parts = Vec::new();
-    let a = join(names(&["add", "need", "needed"])); if !a.is_empty() { parts.push(format!("Added {}.", a)); }
-    let b = join(names(&["bought", "got", "done"])); if !b.is_empty() { parts.push(format!("Ticked off {}.", b)); }
+    // Which list a thing went on is said (Matt, 2026-12-08: "it said added or something like
+    // that. It should say added to the to-do list or added to your grocery list").
+    const ADD: &[&str] = &["add", "need", "needed"];
+    for (kit, list) in [("grocery", "grocery list"), ("todo", "to-do list")] {
+        let a = join(names(&|k| k == kit, ADD)); if !a.is_empty() { parts.push(added_to(&a, list)); }
+    }
+    let a = join(names(&|k| k != "grocery" && k != "todo", ADD)); if !a.is_empty() { parts.push(format!("Added {}.", a)); }
+    let b = join(names(&|_| true, &["bought", "got", "done"])); if !b.is_empty() { parts.push(format!("Ticked off {}.", b)); }
     let planned = actions.iter().filter(|a| a.kit == "kitchen" && a.verb == "plan").count();
     if planned == 1 { parts.push("Planned one dinner. It is in the Kitchen window.".into()); }
     else if planned > 1 { parts.push(format!("Planned {} dinners. They are in the Kitchen window.", planned)); }
@@ -1749,6 +1815,22 @@ mod tests {
         }
     }
 
+    // "Add chicken thighs to the kitchen" (KI-153): each thing lands on the list where it is
+    // kept, and one that sat on another shelf's list from before moves there.
+    #[tokio::test]
+    async fn things_added_to_the_kitchen_go_where_they_are_kept() {
+        let pool = pool().await;
+        let listed = |a: &serde_json::Map<String, serde_json::Value>, l: &str| a.get(l).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        assert_eq!(kitchen_add(&pool, "cupboard", &["chicken thighs".to_string(), "rice".to_string()]).await.unwrap().len(), 2);
+        let said = kitchen_add(&pool, KITCHEN, &["chicken thighs".to_string(), "eggs".to_string(), "marinara".to_string(), "cumin".to_string()]).await.unwrap();
+        assert_eq!(said, vec!["chicken thighs and eggs in your fridge", "cumin in your spice rack", "marinara in your cupboard"]);
+        let a = answers(&pool, "kitchen").await;
+        assert_eq!(listed(&a, "fridge"), "chicken thighs, eggs");
+        assert_eq!(listed(&a, "cupboard"), "rice, marinara", "the thighs left the cupboard");
+        assert_eq!(listed(&a, "spices"), "cumin");
+        assert!(kitchen_add(&pool, KITCHEN, &["Chicken Thighs".to_string()]).await.unwrap().is_empty(), "already there: nothing to say");
+    }
+
     async fn pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         for m in sqlx::migrate!("./migrations").iter() {
@@ -1858,7 +1940,7 @@ mod tests {
         assert_eq!(a.len(), 2);
         let mut none = vec![];
         assert_eq!(add_missed_out_of("we're out of chicken", &mut none), vec!["chicken"]);
-        assert_eq!(describe(&none), "Added chicken.");
+        assert_eq!(describe(&none), "Added chicken to your grocery list.");
         let mut k = vec![line("kitchen", "chicken")];
         assert!(add_missed_out_of("we're out of chicken", &mut k).is_empty());
     }
@@ -1975,8 +2057,9 @@ mod tests {
         let mut actions = vec![line("todo", "add", "take chicken out of freezer at 4"), line("todo", "add", "Take chicken out of freezer at 4")];
         mend_copied_reply("remind me to take the chicken out of the freezer at 4", true, &mut text, &mut actions);
         assert_eq!((actions.len(), text.as_str()), (1, ""));
-        assert_eq!(describe(&[line("todo", "add", "stretch in 2 minutes")]), "Added stretch.");
-        assert_eq!(describe(&[line("grocery", "add", "milk at 5")]), "Added milk at 5.");
+        assert_eq!(describe(&[line("todo", "add", "stretch in 2 minutes")]), "Added stretch to your to-do list.");
+        assert_eq!((added_to("Call the dentist.", "to-do list"), added_to("NASA form", "to-do list")), ("Added call the dentist to your to-do list.".to_string(), "Added NASA form to your to-do list.".to_string()));
+        assert_eq!(describe(&[line("grocery", "add", "milk at 5")]), "Added milk at 5 to your grocery list.");
         // The same line under a message that does ask for it stays.
         let mut text = "Added renew my passport.".to_string();
         let mut actions = vec![line("todo", "add", "renew my passport")];
@@ -2004,7 +2087,13 @@ mod tests {
         }
         for m in ["remind me to do that", "add milk and eggs", "I should call the plumber", "what do I have to do today", "remind me what Dana's bird is"] { assert_eq!(todo_asked(m), None, "{m}"); }
         // Things said to be in the kitchen go on its lists (KI-131).
-        assert_eq!(kitchen_have("add marinara to my kitchen"), Some(("cupboard", vec!["marinara".to_string()])));
+        assert_eq!(kitchen_have("add marinara to my kitchen"), Some((KITCHEN, vec!["marinara".to_string()])));
+        // "The kitchen" names no shelf: each thing goes where it is kept (KI-153).
+        assert_eq!(kitchen_have("Add chicken thighs to the kitchen."), Some((KITCHEN, vec!["chicken thighs".to_string()])));
+        for (thing, shelf) in [("chicken thighs", "fridge"), ("boneless chicken thighs", "fridge"), ("eggs", "fridge"), ("spinach", "fridge"), ("marinara", "cupboard"), ("rice", "cupboard"),
+            ("potatoes", "cupboard"), ("onions", "cupboard"), ("cumin", "spices"), ("taco seasoning", "spices"), ("frozen peas", "freezer"), ("ice cream", "freezer"), ("paper towels", "cupboard")] {
+            assert_eq!(kitchen_place(thing), shelf, "{}", thing);
+        }
         assert_eq!(kitchen_have("I have Rao's marinara in the fridge."), Some(("fridge", vec!["Rao's marinara".to_string()])));
         assert_eq!(kitchen_have("we have plenty of leftover brisket"), Some(("fridge", vec!["leftover brisket".to_string()])));
         assert_eq!(kitchen_have("I have eggs and milk"), Some(("fridge", vec!["eggs".to_string(), "milk".to_string()])));
@@ -2199,7 +2288,7 @@ mod tests {
         let mut reply = "[kit:grocery add | bread | bakery]\n[kit:grocery add | chicken thighs | meat and fish]\n[kit:grocery bought | milk]".to_string();
         let acts = take_actions(&mut reply);
         assert_eq!(reply, "");
-        assert_eq!(describe(&acts), "Added bread and chicken thighs. Ticked off milk.");
+        assert_eq!(describe(&acts), "Added bread and chicken thighs to your grocery list. Ticked off milk.");
     }
 
     #[test]

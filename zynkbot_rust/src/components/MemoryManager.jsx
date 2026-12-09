@@ -143,7 +143,7 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
                 opacity: isHipaaMode ? 0.6 : 1
               }}
             >
-              <Icon name="kb" /> Memory Manager
+              <Icon name="memory" /> Memory Manager
             </button>
           </div>
         </div>

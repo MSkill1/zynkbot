@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { invoke } from '@tauri-apps/api/core';
 import "../styles/KnowledgeBasePanel.css";
+import Icon from './Icon';
 
 export default function KnowledgeBasePanel({ userId }) {
   const [kbFolderPath, setKbFolderPath] = useState("");
@@ -52,6 +53,19 @@ export default function KnowledgeBasePanel({ userId }) {
   return (
     <div className="knowledge-base-panel">
       <div className="panel-content">
+        {/* What the button is, first (Matt, 2026-12-08: a book under the message box that says
+            "Locked" on the second tap told a new person nothing). Drawn as the button is. */}
+        <div className="kb-button-guide">
+          <span className="kb-button-picture"><Icon name="kb" size={30} /> KB</span>
+          <div>
+            <p><strong>This is the KB button.</strong> KB is short for Knowledge Base: your own documents. The button is under the message box.</p>
+            <ul>
+              <li><strong>Tap once</strong> and it turns green, "KB on": your next question is answered from your documents.</li>
+              <li><strong>Tap again</strong> and it turns orange, "KB Locked": every question is answered from your documents until you turn it off.</li>
+              <li><strong>Tap a third time</strong> to turn it off.</li>
+            </ul>
+          </div>
+        </div>
         {/* KB Folder Path (Read-only). Not on the phone: the folder is inside the app's
             storage and nothing else can open it, so the path told the user nothing
             (Matt, 2026-10-25). The desktop keeps it, since folders are chosen there. */}
@@ -86,7 +100,7 @@ export default function KnowledgeBasePanel({ userId }) {
             {window.AndroidFolderPicker
               ? 'Share a file to the Zynkbot drive, open it under ZynkLink → Browse shared files on this device, and tap "→ KB". Then index it below.'
               : 'Put documents in the folder above, then index them below.'}
-            To search them, turn on the 📚 KB button under the message box in chat and ask your question; Zynkbot answers from your documents.
+            {' '}To search them, tap the <Icon name="kb" /> KB button under the message box and ask your question; Zynkbot answers from your documents.
           </p>
           <p className="help-examples">
             <strong>Examples:</strong> Tourist guides, API documentation, research papers, course materials, technical specifications

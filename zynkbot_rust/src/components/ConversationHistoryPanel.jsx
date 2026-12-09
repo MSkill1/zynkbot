@@ -233,12 +233,25 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
     boxShadow: "-4px 0 20px rgba(0,0,0,0.5)",
   };
 
+  // The X that closes the window sits in the upper right corner, where every other window
+  // has it; "Clear All" is at the foot of the list, where it has to be looked for (Matt,
+  // 2026-12-08: the two were the other way round, the red button where the X belongs).
+  const closeX = (
+    <button
+      onClick={onClose}
+      title="Close"
+      aria-label="Close conversation history"
+      style={{ background: "none", border: "1px solid #44475a", color: "#f8f8f2", width: "38px", height: "38px", borderRadius: "50%", fontSize: "1.2rem", cursor: "pointer", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
+    ><Icon name="close" /></button>
+  );
+
   // HIPAA mode — show disabled state
   if (isHipaaMode) {
     return (
       <div className="conv-history-panel" style={panelStyle}>
         <div style={{ padding: "20px", paddingTop: "20px" /* status bar reserved natively (build27) */, borderBottom: "1px solid #44475a", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <h2 style={{ margin: 0, color: "#f8f8f2", fontSize: "1rem" }}><Icon name="history" /> Conversation History</h2>
+          {closeX}
         </div>
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "40px", textAlign: "center", color: "#6272a4" }}>
           <div>
@@ -247,19 +260,6 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
             <p style={{ fontSize: "0.85rem" }}>No conversation records are stored when HIPAA containment is active.</p>
           </div>
         </div>
-
-      {/* Floating close button - bottom right, like settings panel */}
-      <button
-        onClick={onClose}
-        style={{
-          position: 'fixed', bottom: '20px', right: '20px',
-          width: '56px', height: '56px', borderRadius: '50%',
-          background: '#44475a', color: '#f8f8f2', border: 'none',
-          fontSize: '1.5rem', cursor: 'pointer',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-          zIndex: 1010, display: 'flex', alignItems: 'center', justifyContent: 'center'
-        }}
-      ><Icon name="close" /></button>
       </div>
     );
   }
@@ -353,15 +353,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
               Resume
             </button>
           )}
-          {!selectedSession && sessions.length > 0 && (
-            <button
-              onClick={clearAllHistory}
-              style={{ background: "none", border: "1px solid #ff5555", color: "#ff5555", fontSize: "0.75rem", padding: "3px 8px", borderRadius: "4px", cursor: "pointer" }}
-              title="Delete all conversation history"
-            >
-              Clear All
-            </button>
-          )}
+          {closeX}
         </div>
       </div>
 
@@ -529,6 +521,19 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                 ))}
               </div>
             ))}
+            {/* "Clear All" at the foot of the list, not while a search or a date narrows it:
+                it deletes everything, not what is showing. */}
+            {!isLoading && sessions.length > 0 && !searchQuery.trim() && !dateFrom && !dateTo && (
+              <div style={{ padding: "28px 16px 20px", textAlign: "center" }}>
+                <button
+                  onClick={clearAllHistory}
+                  style={{ background: "none", border: "1px solid #ff5555", color: "#ff5555", fontSize: "0.75rem", padding: "5px 12px", borderRadius: "4px", cursor: "pointer" }}
+                  title="Delete all conversation history"
+                >
+                  Clear All
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -579,19 +584,6 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
           </div>
         )}
       </div>
-
-      {/* Floating close button - bottom right, like settings panel */}
-      <button
-        onClick={onClose}
-        style={{
-          position: 'fixed', bottom: '20px', right: '20px',
-          width: '56px', height: '56px', borderRadius: '50%',
-          background: '#44475a', color: '#f8f8f2', border: 'none',
-          fontSize: '1.5rem', cursor: 'pointer',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-          zIndex: 1010, display: 'flex', alignItems: 'center', justifyContent: 'center'
-        }}
-      ><Icon name="close" /></button>
     </div>
   );
 }

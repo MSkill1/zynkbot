@@ -139,10 +139,12 @@ fn overlap(q: &[String], n: usize) -> Vec<(f32, usize)> {
 /// Words that name a made dish. "Turkey sandwich" is not turkey and "chicken noodle soup" is
 /// not chicken (Matt, 2026-12-08: a turkey sandwich came out as 4 oz of roast turkey, 180
 /// kcal and no carbs): a food that says one of these is that dish or is not found.
-const DISH: &[&str] = &["sandwich", "sub", "soup", "stew", "chowder", "salad", "casserole", "wrap", "curry", "pie", "chili", "burger", "pizza", "omelet", "omelette", "stroganoff", "lasagna"];
+const DISH: &[&str] = &["sandwich", "sub", "soup", "stew", "chowder", "salad", "casserole", "wrap", "curry", "pie", "chili", "burger", "pizza", "omelet", "omelette", "stroganoff", "lasagna", "roll", "stuffed"];
 /// Dish words whose plain form says nothing of one with more words: a "chicken salad" or a
-/// "caesar salad" is not the side salad of lettuce that "salad" alone is.
-const DISH_NOT_GENERIC: &[&str] = &["salad", "pie", "wrap", "curry", "casserole", "omelet", "omelette"];
+/// "caesar salad" is not the side salad of lettuce that "salad" alone is. A "cabbage roll" is
+/// not the bread roll, and anything "stuffed" is not the thing it is stuffed into (Matt,
+/// 2026-12-08: two stuffed cabbage rolls came out as raw cabbage, 45 kcal).
+const DISH_NOT_GENERIC: &[&str] = &["salad", "pie", "wrap", "curry", "casserole", "omelet", "omelette", "roll", "stuffed"];
 
 /// A common name inside what was said: the longest run of words that is one, whether the
 /// words left over only say how it was made or how big it was, and where the run is.
@@ -725,7 +727,7 @@ pub async fn entries(pool: &SqlitePool, user_id: &str, from: &str, to: &str) -> 
         .filter(|e| e.day.as_str() >= from && e.day.as_str() <= to).collect()
 }
 
-async fn entry(pool: &SqlitePool, id: i32) -> Result<Entry, String> {
+pub async fn entry(pool: &SqlitePool, id: i32) -> Result<Entry, String> {
     let row: Option<(Option<String>, Option<String>)> = sqlx::query_as("SELECT title, tags FROM memories WHERE id = ? AND namespace = ?")
         .bind(id).bind(NAMESPACE).fetch_optional(pool).await.map_err(|e| e.to_string())?;
     let (title, tags) = row.ok_or("no such entry")?;
@@ -979,6 +981,7 @@ pub async fn update(pool: &SqlitePool, id: i32, ch: Change) -> Result<Entry, Str
     if let Some(m) = ch.meal { e.meal = resolve_meal(&m, 12).to_string(); }
     if let Some(d) = ch.day { e.day = resolve_day(&d, today()).format("%Y-%m-%d").to_string(); }
     let amount_changed = ch.amount.is_some();
+    let amount_was = e.amount.clone();
     if let Some(a) = ch.amount { e.amount = a.trim().to_string(); }
     // A food picked by hand is settled; a new amount on an unsure entry leaves it unsure.
     let picked = ch.fdc_id.is_some();
@@ -993,8 +996,16 @@ pub async fn update(pool: &SqlitePool, id: i32, ch: Change) -> Result<Entry, Str
         let own = match &user { Some(u) => own_foods(pool, u).await, None => vec![] };
         if let Some(o) = own.iter().find(|o| o.key == food_key(&e.food) && !o.label.is_empty()) { o.apply(&mut e, None); }
     } else if amount_changed {
-        // Numbers of the person's own: the weight is the new amount's when the table knows it.
-        e.grams = lookup(&e.food, &e.amount).map_or(0.0, |f| f.grams);
+        // Numbers of the person's own have no table row to work a new amount out from. They
+        // follow the count when the unit is the same ("2 slices" made "1 slice" is half: Matt,
+        // 2026-12-08, "it didn't divide it in half"), else the weight when the table knows
+        // both, and are left alone otherwise. Numbers typed in the same change win, below.
+        let grams_now = lookup(&e.food, &e.amount).map_or(0.0, |f| f.grams);
+        let (was, now) = (parse_amount(&amount_was), parse_amount(&e.amount));
+        let k = if was.unit == now.unit && was.qty > 0.0 && now.qty > 0.0 { now.qty * now.size / (was.qty * was.size) }
+            else if e.grams > 0.0 && grams_now > 0.0 { grams_now / e.grams } else { 1.0 };
+        e.numbers = e.numbers.times(k);
+        e.grams = if grams_now > 0.0 { grams_now } else { e.grams * k };
     }
     let typed = ch.kcal.is_some() || ch.protein.is_some() || ch.fat.is_some() || ch.carbs.is_some() || ch.fiber.is_some();
     if typed {
@@ -1581,6 +1592,62 @@ pub fn csv(entries: &[Entry], weights: &[Weight]) -> String {
     out
 }
 
+// ── An estimate from a cloud model, for a dish no table has (Matt, 2026-12-08) ──
+//
+// "Meat loaf", "my mother's goulash": a made dish with no row in USDA's table and no package
+// to look up is logged with no numbers. A cloud model can say roughly what a portion holds.
+// What it says is never counted by itself: the page shows it and the person takes it or
+// leaves it (DietEstimate.jsx). Taken, the numbers are theirs, kept like numbers they typed.
+
+/// What a cloud model made of one entry, shown for approval. Nothing here is saved.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Estimate {
+    pub id: i32,
+    pub food: String,
+    pub amount: String,
+    pub numbers: Numbers,
+    /// What the model assumed ("one thick slice, beef with a glaze"), in its words.
+    pub basis: String,
+    /// Who was asked, as a name to show: "Claude", "GPT", "Grok", "Mistral", "DeepSeek".
+    pub model: String,
+    /// What the entry is counted as now, when the table made a guess at it ("guess" entries):
+    /// the row's name and its calories, so the two can be seen side by side. Empty and 0 for
+    /// an entry with no numbers.
+    pub counted_as: String,
+    pub counted_kcal: f32,
+}
+
+/// The question put to the model: one food, one amount, one line of JSON back.
+pub fn estimate_prompt(food: &str, amount: &str) -> String {
+    let amount = if amount.trim().is_empty() { "one typical serving" } else { amount.trim() };
+    format!("Estimate the nutrition of this food as eaten.\nFood: \"{}\"\nAmount: \"{}\"\n\n\
+        Reply with one line of JSON and nothing else:\n\
+        {{\"kcal\": number, \"protein_g\": number, \"fat_g\": number, \"carbs_g\": number, \"fiber_g\": number, \"basis\": \"what you assumed about the dish and the size of the portion, under 12 words\"}}\n\
+        carbs_g is total carbohydrate, fiber included. Use a typical home recipe unless the name says otherwise. \
+        If this is not a food, or you cannot estimate it, reply {{\"unknown\": true}}.", food.trim(), amount)
+}
+
+/// The numbers in a model's reply, or None when it gave none, said it did not know, or gave
+/// numbers that cannot be right: calories out of range, calories with nothing they could
+/// come from, or fewer than its own protein, fat and carbohydrate add up to (more is
+/// allowed: alcohol has calories and is none of the three).
+pub fn read_estimate(reply: &str) -> Option<(Numbers, String)> {
+    let (a, b) = (reply.find('{')?, reply.rfind('}')?);
+    if b <= a { return None; }
+    let v: serde_json::Value = serde_json::from_str(&reply[a..=b]).ok()?;
+    if v.get("unknown").and_then(|u| u.as_bool()).unwrap_or(false) { return None; }
+    let num = |k: &str| v.get(k).and_then(|x| x.as_f64().or_else(|| x.as_str().and_then(|t| t.trim().parse().ok()))).map(|x| x as f32);
+    let n = Numbers { kcal: num("kcal")?, protein: num("protein_g").unwrap_or(0.0), fat: num("fat_g").unwrap_or(0.0),
+        carbs: num("carbs_g").unwrap_or(0.0), fiber: num("fiber_g").unwrap_or(0.0) };
+    if [n.kcal, n.protein, n.fat, n.carbs, n.fiber].iter().any(|x| !x.is_finite() || *x < 0.0) || n.kcal > 6000.0 { return None; }
+    if n.fiber > n.carbs + 0.5 { return None; }
+    let from_parts = 4.0 * n.protein + 4.0 * n.carbs + 9.0 * n.fat;
+    if from_parts > n.kcal * 1.3 + 40.0 { return None; }
+    if n.kcal > 60.0 && from_parts == 0.0 { return None; }
+    let basis: String = v.get("basis").and_then(|x| x.as_str()).unwrap_or("").trim().trim_end_matches('.').chars().take(120).collect();
+    Some((n.rounded(), basis))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1955,6 +2022,14 @@ mod tests {
         assert!((eggs.grams - 150.0).abs() < 1.0 && eggs.source == "table");
         let typed = update(&pool, todays[1].id, Change { kcal: Some(5.0), carbs: Some(1.0), ..Default::default() }).await.unwrap();
         assert_eq!((typed.source.as_str(), typed.matched.as_str(), typed.numbers.kcal), ("stated", "your numbers", 5.0));
+        // His own numbers follow a new amount: two slices made one slice is half.
+        let bread = log(&pool, "u", "keto bread", "2 slices", "lunch", "today", None).await.unwrap().remove(0);
+        update(&pool, bread.id, Change { kcal: Some(220.0), carbs: Some(2.0), fiber: Some(0.0), ..Default::default() }).await.unwrap();
+        let one = update(&pool, bread.id, Change { amount: Some("1 slice".into()), ..Default::default() }).await.unwrap();
+        assert_eq!((one.numbers.kcal, one.numbers.carbs, one.source.as_str(), one.amount.as_str()), (110.0, 1.0, "stated", "1 slice"));
+        assert_eq!(update(&pool, bread.id, Change { amount: Some("3 slices".into()), ..Default::default() }).await.unwrap().numbers.kcal, 330.0);
+        delete(&pool, bread.id).await.unwrap();
+        forget_own(&pool, "u", "keto bread").await.unwrap();
         delete(&pool, todays[2].id).await.unwrap();
         assert!(remove_by_name(&pool, "u", "ribeye", "yesterday").await.unwrap());
         assert!(!remove_by_name(&pool, "u", "ribeye", "yesterday").await.unwrap());
@@ -2082,6 +2157,9 @@ mod tests {
         assert_eq!((split_amount("a large bowl of chili"), split_amount("1 large egg")), (("a large bowl".into(), "chili".into()), ("1".into(), "large egg".into())));
         assert_eq!((parse_amount("1 large bowl").size, parse_amount("a small glass").size, parse_amount("2 cups").size), (1.5, 0.7, 1.0));
         assert_eq!(lookup("egg", "1 large").map(|f| f.grams), Some(50.0));
+        // Stuffed into a thing is not the thing, and a cabbage roll is not a bread roll.
+        assert!(lookup("stuffed cabbage rolls", "2").is_none() && lookup("cabbage rolls", "").is_none() && lookup("stuffed mushrooms", "2").is_none() && lookup("lobster roll", "").is_none());
+        assert!(lookup("dinner roll", "1").is_some() && lookup("egg roll", "1").is_some() && lookup("rolls", "2").is_some() && lookup("stuffed olives", "5").is_some());
         assert!((lookup("pizza", "1 large slice").unwrap().grams - 160.5).abs() < 1.0 && (lookup("rice", "1 large cup").unwrap().grams - 158.0).abs() < 1.0);
     }
 
@@ -2099,6 +2177,11 @@ mod tests {
         assert_eq!(missed_kcal_fixes(said, &log, &[line("log", "1 cup yogurt")]), vec![("chili, no beans".to_string(), 600.0)]);
         assert!(missed_kcal_fixes(said, &log, &[line("change", "chili"), line("log", "yogurt")]).is_empty(), "the reply has a line about the chili: that line is put right in kits.rs");
         assert!(missed_kcal_fixes("The chili was 600 calories.", &log, &[]).is_empty() && missed_kcal_fixes("I had a cup of yogurt and the butter was fine", &log, &[]).is_empty());
+        // The same shape with another dish, from an empty day.
+        let stew = "The beef stew is about 450 calories and I'm also having an apple.";
+        assert_eq!(clause_fix(stew, "beef stew").map(|f| f.kcal), Some(450.0));
+        assert!(clause_fix(stew, "apple").is_none() && says_more_eaten_of(stew, "apple") && !says_more_eaten_of(stew, "beef stew"));
+        assert_eq!(missed_kcal_fixes(stew, &["beef stew".to_string()], &[line("log", "1 apple")]), vec![("beef stew".to_string(), 450.0)]);
     }
 
     #[test]
@@ -2110,6 +2193,42 @@ mod tests {
         assert_eq!((g(100.0, "100 g", "keto bread", "2 slices"), g(0.0, "", "zzz loaf", "2 slices")), (58.0, 60.0));
         // By weight, by the serving and by the cup it is as it was.
         assert_eq!((g(247.0, "1 serving (247 g)", "chili", "2"), g(0.0, "", "chili", ""), g(170.0, "1 container", "yogurt", "a cup"), g(30.0, "", "x", "6 oz").round()), (494.0, 100.0, 170.0, 170.0));
+    }
+
+    #[test]
+    fn an_estimate_is_read_only_when_it_can_be_right() {
+        let (n, basis) = read_estimate("Here you go:\n```json\n{\"kcal\": 294, \"protein_g\": 19.2, \"fat_g\": 17, \"carbs_g\": \"13\", \"fiber_g\": 0.8, \"basis\": \"One thick slice, beef with a ketchup glaze.\"}\n```").unwrap();
+        assert_eq!((n.kcal, n.protein, n.fat, n.carbs, n.fiber), (294.0, 19.2, 17.0, 13.0, 0.8));
+        assert_eq!(basis, "One thick slice, beef with a ketchup glaze");
+        // A glass of wine: the calories are more than the three add up to, and that is right.
+        assert!(read_estimate("{\"kcal\": 125, \"protein_g\": 0.1, \"fat_g\": 0, \"carbs_g\": 4, \"fiber_g\": 0, \"basis\": \"5 oz red wine\"}").is_some());
+        for bad in [
+            "{\"unknown\": true}",
+            "I cannot estimate that.",
+            "{\"kcal\": 100, \"protein_g\": 30, \"fat_g\": 20, \"carbs_g\": 40, \"fiber_g\": 2}",   // 460 from the parts
+            "{\"kcal\": -5, \"protein_g\": 1, \"fat_g\": 1, \"carbs_g\": 1, \"fiber_g\": 0}",
+            "{\"kcal\": 90000, \"protein_g\": 1, \"fat_g\": 1, \"carbs_g\": 1, \"fiber_g\": 0}",
+            "{\"kcal\": 200, \"protein_g\": 5, \"fat_g\": 5, \"carbs_g\": 10, \"fiber_g\": 30}",
+            "{\"kcal\": 400, \"protein_g\": 0, \"fat_g\": 0, \"carbs_g\": 0, \"fiber_g\": 0}",
+            "{\"protein_g\": 5}",
+        ] { assert!(read_estimate(bad).is_none(), "{}", bad); }
+        let p = estimate_prompt("meat loaf", "");
+        assert!(p.contains("\"meat loaf\"") && p.contains("one typical serving"), "{}", p);
+    }
+
+    /// Not a test: DIET_ESTIMATE names a backend ("anthropic") and DIET_TRY a file of
+    /// "amount food" lines; each is put to that model and the reading printed.
+    #[tokio::test]
+    #[ignore]
+    async fn try_estimates() {
+        let (Ok(backend), Ok(file)) = (std::env::var("DIET_ESTIMATE"), std::env::var("DIET_TRY")) else { return };
+        for line in std::fs::read_to_string(file).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+            let (amount, food) = split_amount(line);
+            match crate::call_backend_with_prompt(&estimate_prompt(&food, &amount), &backend).await {
+                Ok(r) => println!("--- {:28} {:?}  raw: {}", line, read_estimate(&r), r.replace('\n', " ").chars().take(160).collect::<String>()),
+                Err(e) => println!("--- {:28} failed: {}", line, e),
+            }
+        }
     }
 
     /// A look at what lines come out as: DIET_TRY=/path/lines.txt (one "amount food" per line),

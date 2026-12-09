@@ -524,7 +524,7 @@ export default function EnsembleModal({
                         boxShadow: searchKBEnabled ? '0 0 8px rgba(139, 233, 253, 0.5)' : '0 2px 4px rgba(0,0,0,0.2)',
                       }}
                     >
-                      {searchKBEnabled ? '📚 KB ON' : '📚 KB'}
+                      <Icon name="kb" />{searchKBEnabled ? ' KB on' : ' KB'}
                     </button>
                     <button
                       onClick={handleAttachFile}

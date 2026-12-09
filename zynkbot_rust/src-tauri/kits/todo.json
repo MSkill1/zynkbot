@@ -27,7 +27,7 @@
       "[kit:todo done | call the dentist]",
       "[kit:todo remove | call the dentist]"
     ],
-    "worked_example": "User: add renew my passport to my to-do list\nReply:\nAdded renew my passport.\n[kit:todo add | renew my passport]"
+    "worked_example": "User: add renew my passport to my to-do list\nReply:\nAdded renew my passport to your to-do list.\n[kit:todo add | renew my passport]"
   },
   "questions": [],
   "prompts": [
