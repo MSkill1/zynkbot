@@ -930,17 +930,74 @@ pub fn drop_copied_examples(message: &str, actions: &mut Vec<KitAction>) -> Vec<
 /// person's words, or None for anything less plain (the model's to read).
 pub fn todo_asked(message: &str) -> Option<String> {
     if let Some(t) = alarm_task(message) { return Some(t); }
+    if let Some(t) = reminder_wanted(message) { return Some(t); }
+    plainly_asked(message)
+}
+
+/// How a message names the To-do list after the task: "add X to my to-do list".
+const LIST_ENDS: [&str; 12] = [" to my to-do list", " on my to-do list", " to the to-do list", " on the to-do list", " to my todo list", " on my todo list", " to my to do list", " on my to do list", " to my task list", " on my task list", " to my list of things to do", " on my list of things to do"];
+
+/// A reminder asked for with other words in front: "I want to be reminded every day at 8 am
+/// to take my vitamins", "I'd like you to remind me to call the vet at 4", "I need a
+/// recurring reminder to pay the cleaner every Friday at noon", "I'd like a weekly reminder
+/// to write the newsletter on Mondays at 2 pm" (KI-161, 2026-12-09: the phone's model
+/// answered these "Added ..." with no line, so nothing was added, or wrote its line, from
+/// one measurement to the next; the same day in the desktop test copy "I would like a weekly
+/// reminder to water the plants on Mondays at 2 pm" was answered "Added weekly reminder ..."
+/// and the list stayed empty). What follows is read as it is after "remind me". What
+/// "daily" or "weekly" says of the reminder goes into the task's own words when they do not
+/// say how often themselves; "a recurring reminder" for a task that does not say how often
+/// is left to the model, which can ask. One plain sentence only: anything with a second
+/// sentence or a question inside it is the model's to read.
+fn reminder_wanted(message: &str) -> Option<String> {
+    static RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(concat!(
+        r"(?i)^\s*(?:(?:hey\s+)?zynk(?:bot)?,?\s+)?(?:please\s+)?(?:",
+        // "I want to be reminded ...", "I'd like you to remind me ..."
+        r"(?:i(?:'d| would)\s+(?:like|love)|i\s+(?:want|need))\s+(?:(?:you\s+)?to\s+(?:please\s+)?remind\s+me|to\s+be\s+reminded)",
+        r"|",
+        // "I'd like a weekly reminder ...", "can I get a reminder ...", "set a daily reminder ...",
+        // "I'd like you to set a weekly reminder ..."
+        r"(?:(?:i(?:'d| would)\s+(?:like|love)|i\s+(?:want|need))(?:\s+you\s+to\s+(?:please\s+)?(?:set|make|create|add|schedule|give)(?:\s+me)?(?:\s+up)?)?",
+        r"|(?:can|could|may)\s+i\s+(?:please\s+)?(?:have|get)",
+        r"|(?:(?:can|could|will|would)\s+you\s+)?(?:please\s+)?(?:set|make|create|add|schedule|give)(?:\s+me)?(?:\s+up)?)",
+        r"\s+(?:an?|the)\s+(?:(?P<adj>daily|nightly|weekly|monthly|yearly|annual|hourly|recurring|repeating|regular|standing)\s+)?reminder",
+        r")\s+(?P<rest>.+?)[\s.!?]*$"
+    )).unwrap());
+    let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
+    let c = RE.captures(&m)?;
+    let adj = c.name("adj").map(|a| a.as_str().to_lowercase());
+    let mut rest = c.name("rest")?.as_str().trim().to_string();
+    let plain = rest.to_lowercase().replace("a.m.", "am").replace("p.m.", "pm");
+    if plain.contains(['?', '!']) || plain.contains(". ") { return None; }
+    // "... to my to-do list" after it is the list, not the task.
+    let low = rest.to_lowercase();
+    if let Some(e) = LIST_ENDS.iter().find(|e| low.ends_with(**e)) { rest.truncate(rest.len() - e.len()); }
+    // "A reminder for every Sunday at 6 pm to call my mom": what follows "for" says when.
+    let rest = if rest.to_lowercase().starts_with("for ") { rest[4..].to_string() } else { rest };
+    let task = plainly_asked(&format!("remind me {}", rest.trim()))?;
+    let Some(adj) = adj else { return Some(task) };
+    if crate::todo::says_often(&task) { return Some(task); }
+    let often = match adj.as_str() { "daily" => "every day", "nightly" => "every night", "weekly" => "every week", "monthly" => "every month", "yearly" | "annual" => "every year", "hourly" => "every hour", _ => return None };
+    Some(format!("{task} {often}"))
+}
+
+/// The plainest ways themselves: `todo_asked` without the two readings above it.
+fn plainly_asked(message: &str) -> Option<String> {
     let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
     let m = m.trim_end_matches(|c: char| c == '.' || c == '!' || c == '?' || c.is_whitespace());
     let low = m.to_lowercase();
     let mut at = 0;
     for lead in ["hey zynk, ", "hey zynk ", "please ", "can you ", "could you ", "will you "] { if low[at..].starts_with(lead) { at += lead.len(); } }
     let (low, m) = (&low[at..], &m[at..]);
+    // "Remind me every Friday at nine to write the blog post", "remind me at 3 pm to call the
+    // vet", "remind me every day to take my pills at 8": the time, or how often, said first.
+    // It is put last, the way the task's own words carry it, when what stands between
+    // "remind me" and "to" says when and nothing else (todo::only_a_time).
+    if low.starts_with("remind me ") && !low.starts_with("remind me to ") { return when_first(&m["remind me ".len()..]); }
     let task = if let Some(rest) = ["remind me to ", "don't let me forget to ", "do not let me forget to "].iter().find_map(|p| low.strip_prefix(p)) {
         &m[m.len() - rest.len()..]
     } else if let Some(lead) = ["add ", "put "].iter().find(|p| low.starts_with(**p)) {
-        let end = [" to my to-do list", " on my to-do list", " to the to-do list", " on the to-do list", " to my todo list", " on my todo list", " to my to do list", " on my to do list", " to my task list", " on my task list", " to my list of things to do", " on my list of things to do"]
-            .iter().find(|e| low.ends_with(**e))?;
+        let end = LIST_ENDS.iter().find(|e| low.ends_with(**e))?;
         &m[lead.len()..m.len() - end.len()]
     } else { return None };
     let task = task.trim().trim_end_matches(" please").trim();
@@ -949,25 +1006,71 @@ pub fn todo_asked(message: &str) -> Option<String> {
     Some(task.to_string())
 }
 
+/// "<when> to <task>", the time or how often said first ("every Friday at nine to write the
+/// blog post", "at 3 pm to call the vet", "every month on the 1st at 9 to pay the rent"): the
+/// task with its when put last, the way a task's own words carry it. None unless what stands
+/// before the "to" says when and nothing else (todo::only_a_time) and what follows names
+/// something to do.
+fn when_first(rest: &str) -> Option<String> {
+    let now = chrono::Local::now().naive_local();
+    let b = rest.as_bytes();
+    // Each " to ", the last first: "every Monday to Friday at 8 to take my pills" has two,
+    // and words that say when can run no further than the task.
+    for cut in (0..b.len().saturating_sub(3)).rev() {
+        if !(b[cut] == b' ' && b[cut + 1].eq_ignore_ascii_case(&b't') && b[cut + 2].eq_ignore_ascii_case(&b'o') && b[cut + 3] == b' ') { continue; }
+        let (when, task) = (rest[..cut].trim(), rest[cut + 4..].trim().trim_end_matches(" please").trim());
+        let names_a_task = task.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !task.starts_with(|c: char| c.is_ascii_digit())
+            && !matches!(task.to_lowercase().as_str(), "that" | "this" | "it" | "do that" | "do this" | "do it");
+        if names_a_task && crate::todo::only_a_time(when, now) { return Some(format!("{task} {}", when.trim_end_matches(','))); }
+    }
+    None
+}
+
 /// "Call my mechanic at 3 o'clock, can you set a timer or alarm?", "I need to call the vet
 /// at 4 pm, set me an alarm": a task with a time, asked for as an alarm (KI-127, Matt's test
 /// 2026-12-07: the phone's model answered the alarm question, "I cannot set a timer", or
 /// "I'll set an alarm", and left the task out). The alarm clause is taken away; what is left
 /// must carry a time and name something to do. The app adds it and sets the reminder.
+/// "Set up a reminder for every Sunday at 6 pm to call my mom" is the same asked the other way
+/// round (2026-12-09: the phone's model answered "I can't set up reminders or alarms" three
+/// runs of three, labs/reply_bench p06): what follows "for" is read as `when_first` reads it.
+/// A way of repeating the app does not do counts as a time here, so the task goes on the
+/// list with its words and the reply says what can be repeated (`no_repeat_note`).
+/// "I need to walk the dog every weekday at 7:30, can you remind me" is read the same way
+/// when what is left says how often (2026-12-09, labs/reply_bench p05: the phone's model
+/// answered "Added walk the dog every weekday at 7:30 to your to-do list." with no line, so
+/// nothing was added, or made up a line of its own, or said it cannot set reminders). One
+/// time asked for that way is left to the model, which wrote its line three runs of three.
 pub fn alarm_task(message: &str) -> Option<String> {
     static ALARM: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
-        r"(?i)(?:,?\s*(?:and\s+)?(?:can|could|will|would)\s+you\s+|,?\s*(?:and\s+)?please\s+|,?\s*(?:and\s+)?)set\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:alarm|timer|reminder)(?:\s+or\s+(?:an?\s+)?(?:alarm|timer|reminder))?(?:\s+for\s+(?:that|it|me|this))?(?:\s+please)?\s*\??"
+        r"(?i)(?:,?\s*(?:and\s+)?(?:can|could|will|would)\s+you\s+|,?\s*(?:and\s+)?please\s+|,?\s*(?:and\s+)?)set\s+(?:up\s+)?(?:me\s+)?(?:up\s+)?(?:an?\s+|the\s+)?(?:alarm|timer|reminder)(?:\s+or\s+(?:an?\s+)?(?:alarm|timer|reminder))?(?:\s+for\s+(?:that|it|me|this))?(?:\s+please)?\s*\??"
+    ).unwrap());
+    // "..., can you remind me?", ". Remind me.", " can you remind me" closing the message.
+    static REMIND: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
+        r"(?i)(?:\s*[,;.]\s*(?:(?:and|so)\s+)?(?:(?:can|could|will|would)\s+you\s+)?(?:please\s+)?|\s+(?:(?:and|so)\s+)?(?:can|could|will|would)\s+you\s+(?:please\s+)?)remind\s+me(?:\s+(?:of|about)\s+(?:that|it|this))?(?:\s+please)?[\s.!?]*$"
     ).unwrap());
     let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
-    let found = ALARM.find(&m)?;
-    let mut rest = format!("{} {}", &m[..found.start()], &m[found.end()..]);
+    let (found, often_only) = match ALARM.find(&m) { Some(f) => (f, false), None => (REMIND.find(&m)?, true) };
+    let mut rest = format!("{} {}", &m[..found.start()], &m[found.end()..]).split_whitespace().collect::<Vec<_>>().join(" ");
     rest = rest.trim().trim_matches(|c: char| c == ',' || c == '.' || c == '!' || c == '?' || c.is_whitespace()).to_string();
     let low = rest.to_lowercase();
     let mut at = 0;
-    for lead in ["hey zynk, ", "hey zynk ", "please ", "i need to ", "i have to ", "i've got to ", "i got to ", "i gotta ", "i should ", "i must ", "remind me to ", "to "] { if low[at..].starts_with(lead) { at += lead.len(); } }
+    for lead in ["hey zynk, ", "hey zynk ", "please ", "i'd like you to ", "i would like you to ", "i want you to ", "i need you to ", "i need to ", "i have to ", "i've got to ", "i got to ", "i gotta ", "i should ", "i must ", "remind me to ", "to "] { if low[at..].starts_with(lead) { at += lead.len(); } }
     let task = rest[at..].trim().trim_end_matches(" please").trim();
+    if let Some(first) = low[at..].starts_with("for ").then(|| when_first(&rest[at + 4..])).flatten() { return Some(first); }
     let now = chrono::Local::now().naive_local();
-    if task.chars().filter(|c| c.is_alphabetic()).count() < 3 || crate::todo::task_time(task, now).is_none() { return None; }
+    // "Every weekday at 7:30 I need to walk the dog": the when said first, then what is to
+    // be done. Turned round, the way a task's own words carry it.
+    let low_task = task.to_lowercase();
+    let turned = ["i need to ", "i have to ", "i've got to ", "i got to ", "i gotta ", "i should ", "i must "].iter().find_map(|lead| {
+        let i = low_task.find(&format!(" {lead}")).filter(|_| low_task.len() == task.len())?;
+        let (when, what) = (task[..i].trim().trim_end_matches(','), task[i + lead.len() + 1..].trim());
+        (what.chars().filter(|c| c.is_alphabetic()).count() >= 3 && crate::todo::only_a_time(when, now)).then(|| format!("{what} {when}"))
+    });
+    let task = turned.as_deref().unwrap_or(task);
+    let often = !matches!(crate::todo::task_repeat(task), crate::todo::Repeats::No);
+    let timed = often || (!often_only && crate::todo::task_time(task, now).is_some());
+    if task.chars().filter(|c| c.is_alphabetic()).count() < 3 || !timed { return None; }
     Some(task.to_string())
 }
 
@@ -1043,6 +1146,22 @@ fn shelf_said(list: &str) -> &'static str { match list { "fridge" => "fridge", "
 /// window's own add box does; a thing already there is not doubled. Returns what was added.
 /// The freezer counts instead: "3 chilis" raises the chili count, and the entries touched
 /// come back with their counts ("chili ×3").
+/// The things said that are already where they would go, in the words of the reply: "eggs"
+/// for a list that was named, "eggs in your fridge" for "to the kitchen". Read before the
+/// add, so the reply can say them: "add rice and eggs to the kitchen" answered "Noted: rice
+/// in your cupboard" and left the person wondering what became of the eggs (Matt,
+/// 2026-12-09, KI-154). The freezer is left out: it counts, so a second one is one more.
+pub async fn kitchen_already(pool: &SqlitePool, list: &str, things: &[String]) -> Vec<String> {
+    if list == crate::freezer::LIST { return Vec::new(); }
+    let answers = answers(pool, "kitchen").await;
+    let on = |shelf: &str, t: &str| answers.get(shelf).and_then(|v| v.as_str()).unwrap_or("").split(',').any(|h| h.trim().eq_ignore_ascii_case(t));
+    things.iter().filter_map(|t| {
+        let shelf = if list == KITCHEN { kitchen_place(t) } else { list };
+        if shelf == crate::freezer::LIST || !on(shelf, t) { return None; }
+        Some(if list == KITCHEN { format!("{} in your {}", t, shelf_said(shelf)) } else { t.clone() })
+    }).collect()
+}
+
 pub async fn kitchen_add(pool: &SqlitePool, list: &str, things: &[String]) -> Result<Vec<String>, String> {
     if list == crate::freezer::LIST {
         let said: Vec<(String, u32)> = things.iter().map(|t| crate::freezer::said(t)).collect();
@@ -1144,56 +1263,174 @@ pub fn mend_copied_reply(message: &str, todo_sent: bool, text: &mut String, acti
     log
 }
 
-/// A task as it is read out: its words, and its time when it has one ("Walk, at 1:00 PM today").
+/// A task as it is read out: its words, and its time when it has one ("Walk, at 1:00 PM
+/// today", "Write the blog post, every Friday at 9:00 AM").
 fn task_words_with_time(i: &KitItem) -> String {
+    if let Some(every) = &i.repeat { return format!("{}, {}", i.name, every); }
     match i.due.and_then(crate::todo::local) {
         Some(at) => format!("{}, at {}", i.name, crate::todo::when_words(at, chrono::Local::now().naive_local())),
         None => i.name.clone(),
     }
 }
 
-/// Add a to-do task, reading its time if it has one (todo.rs). The time is looked for in
-/// the task's own words first ("walk at 1 pm today" is the task "walk"), then in whatever
-/// else the line carried, then in `said`, the message that asked for it, when the caller
-/// knows the message is about this one task. Returns the row, the name kept, and the time.
-pub async fn add_task(pool: &SqlitePool, user_id: &str, kit: &Kit, text: &str, extra: &[String], said: Option<&str>) -> Result<(i32, String, Option<i64>), String> {
+/// A task as it was added: its row, the name kept, the time said for it when one was (for a
+/// task that repeats, its next ring), how often when it repeats, and whether its words asked
+/// for a way of repeating the app does not do (it then has no time at all).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddedTask { pub id: i32, pub name: String, pub due: Option<i64>, pub every: Option<crate::todo::Repeat>, pub not_repeated: bool }
+
+impl AddedTask {
+    /// What the app says it will do about it, when it will ring.
+    pub fn reminder(&self) -> Option<Reminder> {
+        self.due.map(|at| Reminder { name: self.name.clone(), at, every: self.every.map(|r| r.words()) })
+    }
+}
+
+/// A reminder that was set: the task, its next ring, and how often when it repeats
+/// ("every Friday at 9:00 AM").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reminder { pub name: String, pub at: i64, pub every: Option<String> }
+
+/// What was said about a task's time when it was added.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum When { Nothing, Once(i64), Every(crate::todo::Repeat) }
+
+/// A task as its line and the message give it, before anything is written: the name to
+/// keep, its time, and whether a repeat was asked for in a way the app does not do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskRead { pub name: String, pub when: When, pub not_repeated: bool }
+
+/// Read a to-do task's name and time (todo.rs). How often comes first ("write the blog post
+/// every Friday at nine" is the task "write the blog post", every Friday at 9), then one
+/// time ("walk at 1 pm today" is the task "walk"). Each is looked for in the task's own
+/// words, then in whatever else the line carried (`extra`), then in `said`, the message that
+/// asked for it, when the caller knows the message is about this one task.
+pub fn read_task(text: &str, extra: &[String], said: Option<&str>, now: chrono::NaiveDateTime) -> TaskRead {
+    use crate::todo::Repeats;
+    use chrono::Timelike;
+    let elsewhere = [extra.join(" "), said.unwrap_or("").to_string()];
+    let plain = |not_repeated: bool| TaskRead { name: text.to_string(), when: When::Nothing, not_repeated };
+    match crate::todo::task_repeat(text) {
+        Repeats::Every(name, rule) => {
+            // The phone's model sometimes adds "PM" to an hour the person said bare: "every
+            // weekday at 7:30" came back as "every weekday at 7:30 PM" in one run of three
+            // (labs/reply_bench p05, 2026-12-09). When the message itself says how often, on
+            // the same days at the same reading of the clock, its half of the day is the
+            // person's own and stands.
+            let rule = match said.and_then(crate::todo::repeat_in) {
+                Some(Ok(theirs)) if theirs.days == rule.days && theirs.minute == rule.minute && theirs.hour % 12 == rule.hour % 12 => theirs,
+                _ => rule,
+            };
+            TaskRead { name, when: When::Every(rule), not_repeated: false }
+        }
+        // A way of repeating the app does not do: the words stay, and no time is read from them.
+        Repeats::NotDone => plain(true),
+        Repeats::No => {
+            // The task's words may name one time ("call Bob at 3 pm") while the rest of the
+            // line or the message says how often. That is this task's when the clock times
+            // agree (the model wrote "at 9 AM on Friday" for "every Friday at nine") or the
+            // task names none; a different hour is about something else, and the task's own
+            // time stands. An hour with no morning or afternoon to it is read one way for one
+            // time (the 7:30 that comes next) and another for a repeat (7:30 in the morning),
+            // so "walk the dog at 7:30" under "every weekday at 7:30 I need to walk the dog"
+            // is the same clock (labs/reply_bench p05, a cloud model, one run of three). Two
+            // clocks that each say their half of the day must say the same one.
+            let own = crate::todo::task_time(text, now);
+            let own_half = crate::todo::half_of_day_said(text);
+            let agrees = |h: u32, m: u32, half: bool| own.as_ref().map_or(true, |t| t.at.minute() == m && (t.at.hour() == h || (t.at.hour() % 12 == h % 12 && !(own_half && half))));
+            let once = |at: Option<chrono::NaiveDateTime>| at.and_then(crate::todo::epoch).map_or(When::Nothing, When::Once);
+            match elsewhere.iter().find_map(|s| crate::todo::repeat_in(s).map(|r| (r, crate::todo::half_of_day_said(s)))) {
+                Some((Ok(rule), half)) if agrees(rule.hour, rule.minute, half) => TaskRead { name: crate::todo::name_without_time(text, now), when: When::Every(rule), not_repeated: false },
+                Some((Err((h, m)), half)) if agrees(h, m, half) => plain(true),
+                _ => match own {
+                    Some(t) => TaskRead { name: t.name, when: once(Some(t.at)), not_repeated: false },
+                    None => TaskRead { name: text.to_string(), when: once(elsewhere.iter().find_map(|s| crate::todo::time_in(s, now))), not_repeated: false },
+                },
+            }
+        }
+    }
+}
+
+/// Add a to-do task, reading its name and its time from its line and the message (`read_task`).
+pub async fn add_task(pool: &SqlitePool, user_id: &str, kit: &Kit, text: &str, extra: &[String], said: Option<&str>) -> Result<AddedTask, String> {
     add_task_at(pool, user_id, kit, text, extra, said, chrono::Local::now().naive_local()).await
 }
 
 /// The same, with `now` the moment to count "in 2 minutes" from.
-pub async fn add_task_at(pool: &SqlitePool, user_id: &str, kit: &Kit, text: &str, extra: &[String], said: Option<&str>, now: chrono::NaiveDateTime) -> Result<(i32, String, Option<i64>), String> {
-    let (name, at) = match crate::todo::task_time(text, now) {
-        Some(t) => (t.name, Some(t.at)),
-        None => (text.to_string(), crate::todo::time_in(&extra.join(" "), now).or_else(|| said.and_then(|m| crate::todo::time_in(m, now)))),
-    };
-    let due = at.and_then(crate::todo::epoch);
+pub async fn add_task_at(pool: &SqlitePool, user_id: &str, kit: &Kit, text: &str, extra: &[String], said: Option<&str>, now: chrono::NaiveDateTime) -> Result<AddedTask, String> {
+    let TaskRead { name, when, not_repeated } = read_task(text, extra, said, now);
     let id = add_item(pool, user_id, kit, &name, None, None, None).await?;
-    // A task put back with no time said does not keep a time that has already gone by.
-    set_due(pool, id, due, due.is_none()).await?;
-    Ok((id, clean_name(&name), due))
+    let (due, every) = set_when(pool, id, &when, crate::todo::epoch(now).unwrap_or_else(|| chrono::Utc::now().timestamp())).await?;
+    // A time that was only kept, not said, is not said back.
+    let due = if matches!(when, When::Nothing) && every.is_none() { None } else { due };
+    Ok(AddedTask { id, name: clean_name(&name), due, every, not_repeated })
+}
+
+/// Write a task's time after it was added or named again. A time said now takes the place
+/// of the old one and of a repeat; a repeat said now takes the place of both. With nothing
+/// said, a task that repeats keeps its rule and rings at the next time that comes round,
+/// and any other task keeps a time still ahead and loses one that has gone by. Returns the
+/// time the row now holds and its rule.
+async fn set_when(pool: &SqlitePool, memory_id: i32, when: &When, now: i64) -> Result<(Option<i64>, Option<crate::todo::Repeat>), String> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT tags FROM memories WHERE id = ?").bind(memory_id).fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    let Some(raw) = raw else { return Err("no such item".into()) };
+    let mut tags = parse_tags(&raw);
+    let had: Option<i64> = tag_value(&tags, "due:").and_then(|v| v.parse().ok());
+    let (due, every) = match when {
+        When::Every(rule) => (crate::todo::ring_after(rule, now), Some(*rule)),
+        When::Once(at) => (Some(*at), None),
+        When::Nothing => match crate::todo::repeat_of(&tags) {
+            Some(rule) => (crate::todo::ring_after(&rule, now), Some(rule)),
+            None => (had.filter(|h| *h > now), None),
+        },
+    };
+    let before = tags.clone();
+    replace_tag(&mut tags, "due:", due.map(|d| d.to_string()).as_deref());
+    replace_tag(&mut tags, "repeat:", every.map(|r| r.tag()).as_deref());
+    if tags != before { write_tags(pool, memory_id, &tags).await?; }
+    Ok((due, every))
 }
 
 /// Give a task a time, or take its time away (`at` None). `only_if_past`: with no new time,
-/// leave a time that is still ahead where it is.
+/// leave a time that is still ahead where it is. A time given or taken away by hand ends a
+/// repeat: "Stop repeating" in the list window leaves a plain task.
 pub async fn set_due(pool: &SqlitePool, memory_id: i32, at: Option<i64>, only_if_past: bool) -> Result<(), String> {
     let raw: Option<String> = sqlx::query_scalar("SELECT tags FROM memories WHERE id = ?").bind(memory_id).fetch_optional(pool).await.map_err(|e| e.to_string())?;
     let Some(raw) = raw else { return Err("no such item".into()) };
     let mut tags = parse_tags(&raw);
     let had: Option<i64> = tag_value(&tags, "due:").and_then(|v| v.parse().ok());
-    if at.is_none() && (had.is_none() || (only_if_past && had.map_or(false, |h| h > chrono::Utc::now().timestamp()))) { return Ok(()); }
-    if at == had { return Ok(()); }
+    let repeats = tags.iter().any(|t| t.starts_with("repeat:"));
+    if at.is_none() && !repeats && (had.is_none() || (only_if_past && had.map_or(false, |h| h > chrono::Utc::now().timestamp()))) { return Ok(()); }
+    if at == had && !repeats { return Ok(()); }
     replace_tag(&mut tags, "due:", at.map(|a| a.to_string()).as_deref());
+    replace_tag(&mut tags, "repeat:", None);
+    // Ticked and waiting to come back, it was on its way to the list: it is on it now.
+    if repeats && tags.iter().any(|t| t == "bought") { set_state_tags(&mut tags, "needed"); }
     write_tags(pool, memory_id, &tags).await
 }
 
-/// What the app says after a reply that set reminders: "I'll remind you at 1:00 PM today."
-pub fn reminder_note(set: &[(String, i64)]) -> Option<String> {
+/// What the app says after a reply that set reminders: "I'll remind you at 1:00 PM today.",
+/// "I'll remind you every Friday at 9:00 AM."
+pub fn reminder_note(set: &[Reminder]) -> Option<String> {
     let now = chrono::Local::now().naive_local();
-    let words = |at: i64| crate::todo::local(at).map(|l| crate::todo::when_words(l, now));
+    let words = |r: &Reminder| match &r.every {
+        Some(every) => Some(every.clone()),
+        None => crate::todo::local(r.at).map(|l| format!("at {}", crate::todo::when_words(l, now))),
+    };
     match set {
         [] => None,
-        [(_, at)] => words(*at).map(|w| format!("I'll remind you at {w}.")),
-        many => Some(format!("I'll remind you: {}.", many.iter().filter_map(|(n, at)| words(*at).map(|w| format!("{n} at {w}"))).collect::<Vec<_>>().join("; "))),
+        [one] => words(one).map(|w| format!("I'll remind you {w}.")),
+        many => Some(format!("I'll remind you: {}.", many.iter().filter_map(|r| words(r).map(|w| format!("{} {w}", r.name))).collect::<Vec<_>>().join("; "))),
+    }
+}
+
+/// What the app says when a task's words asked for a way of repeating it does not do
+/// ("every month on the 1st at 9"): the task is on the list with its words and no reminder.
+pub fn no_repeat_note(tasks: &[String]) -> Option<String> {
+    match tasks.len() {
+        0 => None,
+        1 => Some("I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.".to_string()),
+        _ => Some("I can repeat a reminder every day or on days of the week, at one time of day. These are on the list with no reminder.".to_string()),
     }
 }
 
@@ -1211,7 +1448,7 @@ pub fn describe(actions: &[KitAction]) -> String {
     let names = |kits: &dyn Fn(&str) -> bool, verbs: &[&str]| -> Vec<String> {
         actions.iter().filter(|a| a.kit != "diet" && kits(&a.kit) && verbs.contains(&a.verb.as_str())).filter_map(|a| a.fields.first().map(|s| (a, s.trim()))).map(|(a, s)| {
             // A task's time is said by the reminder note, not here ("Added stretch to your to-do list.", then "I'll remind you at ...").
-            if a.kit == "todo" { crate::todo::task_time(s, chrono::Local::now().naive_local()).map(|t| t.name).unwrap_or_else(|| s.to_string()) } else { s.to_string() }
+            if a.kit == "todo" { crate::todo::name_without_time(s, chrono::Local::now().naive_local()) } else { s.to_string() }
         }).filter(|s| !s.is_empty()).collect()
     };
     let join = |v: Vec<String>| -> String {
@@ -1257,8 +1494,10 @@ pub struct Applied { pub log: Vec<String>, pub removed: Vec<String>,
     pub not_in_log: Vec<String>,
     /// Food log lines the app refused (diet::said_they_ate).
     pub refused: usize,
-    /// To-do tasks added with a time: the task and its time (todo.rs).
-    pub reminders: Vec<(String, i64)> }
+    /// To-do tasks added with a time: the task, its time, and how often when it repeats (todo.rs).
+    pub reminders: Vec<Reminder>,
+    /// To-do tasks whose words asked for a way of repeating the app does not do.
+    pub not_repeated: Vec<String> }
 
 /// Apply the actions to the memory rows.
 /// `message`: what the user wrote this turn, when there is one; the food log checks its
@@ -1279,6 +1518,7 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
     let mut not_in_log = Vec::new();
     let mut refused = 0;
     let mut reminders = Vec::new();
+    let mut not_repeated = Vec::new();
     // The message's own time belongs to a task only when the reply added one task and no more.
     let lone_task = actions.iter().filter(|a| a.kit == "todo" && matches!(a.verb.as_str(), "add" | "need" | "needed")).count() == 1;
     for a in actions {
@@ -1400,9 +1640,10 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
                     None => Err("the Grocery kit is not shipped".to_string()),
                 }
             }
-            "add" | "need" | "needed" if kit.id == "todo" => add_task_at(pool, user_id, kit, item, &a.fields[1..], message.filter(|_| lone_task), now).await.map(|(_, name, due)| {
-                if let Some(at) = due { reminders.push((name.clone(), at)); }
-                format!("todo: added {}{}", name, if due.is_some() { " with a time" } else { "" })
+            "add" | "need" | "needed" if kit.id == "todo" => add_task_at(pool, user_id, kit, item, &a.fields[1..], message.filter(|_| lone_task), now).await.map(|t| {
+                if let Some(r) = t.reminder() { reminders.push(r); }
+                if t.not_repeated { not_repeated.push(t.name.clone()); }
+                format!("todo: added {}{}", t.name, if t.every.is_some() { ", repeating" } else if t.due.is_some() { " with a time" } else if t.not_repeated { ", a repeat that is not done: no time" } else { "" })
             }),
             "add" | "need" | "needed" => add_item(pool, user_id, kit, item, a.fields.get(1).map(|s| s.as_str()), a.fields.get(2).map(|s| s.as_str()), a.fields.get(3).map(|s| s.as_str())).await.map(|_| format!("{}: added {}", kit.id, item)),
             "bought" | "got" | "done" => set_state_by_name(pool, user_id, kit, item, "bought").await.map(|n| format!("{}: {} bought ({} row)", kit.id, item, n)),
@@ -1411,7 +1652,7 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
         };
         match r { Ok(s) => done.push(s), Err(e) => done.push(format!("{} failed: {}", a.verb, e)) }
     }
-    Applied { log: done, removed, logged, unlogged, changed, not_in_log, refused, reminders }
+    Applied { log: done, removed, logged, unlogged, changed, not_in_log, refused, reminders, not_repeated }
 }
 
 // ── items as memory rows ─────────────────────────────────────────────────────
@@ -1434,8 +1675,13 @@ pub struct KitItem {
     /// The day the item was ticked in the store and not yet confirmed by "Done shopping"
     /// (2026-12-06). Only a needed item can be in the cart: it is still out of the kitchen.
     pub cart_since: Option<String>,
-    /// A to-do task's time, in seconds since 1970 (the `due:` tag; todo.rs, 2026-12-07).
+    /// A to-do task's time, in seconds since 1970 (the `due:` tag; todo.rs, 2026-12-07). For
+    /// a task that repeats: its next ring.
     #[serde(default)] pub due: Option<i64>,
+    /// How often a to-do task comes back, as the list says it ("every Friday at 9:00 AM";
+    /// the `repeat:` tag, todo.rs, 2026-12-09). Such a task that was ticked has the state
+    /// `bought` while it waits and `needed` again from its next ring on, with nothing written.
+    #[serde(default)] pub repeat: Option<String>,
     pub created_at: String,
     pub updated_at: Option<String>,
 }
@@ -1450,6 +1696,13 @@ pub(crate) fn parse_tags(raw: &str) -> Vec<String> { serde_json::from_str(raw).u
 
 fn item_from_row(id: i32, title: Option<String>, tags: &[String], created_at: String, updated_at: Option<String>) -> KitItem {
     let state = if tags.iter().any(|t| t == "bought") { "bought" } else if tags.iter().any(|t| t == "removed") { "removed" } else { "needed" };
+    // A task that repeats (todo.rs): ticked, it is back on the list from the moment of its
+    // next ring, on every device, with no write; its time is the next ring.
+    let rule = crate::todo::repeat_of(tags);
+    let kept: Option<i64> = tag_value(tags, "due:").and_then(|v| v.parse().ok());
+    let now = chrono::Utc::now().timestamp();
+    let state = if state == "bought" && rule.is_some() && kept.map_or(true, |d| d <= now) { "needed" } else { state };
+    let due = match &rule { Some(r) if state != "removed" => crate::todo::next_ring(r, kept, now), _ => kept };
     KitItem {
         id,
         name: title.unwrap_or_default(),
@@ -1460,7 +1713,8 @@ fn item_from_row(id: i32, title: Option<String>, tags: &[String], created_at: St
         cart_since: if state == "needed" { tag_value(tags, "cart:").map(str::to_string) } else { None },
         last_bought: tag_value(tags, "last_bought:").map(str::to_string),
         bought_count: tag_value(tags, "bought_count:").and_then(|v| v.parse().ok()).unwrap_or(0),
-        due: tag_value(tags, "due:").and_then(|v| v.parse().ok()),
+        due,
+        repeat: rule.map(|r| r.words()),
         created_at,
         updated_at,
     }
@@ -1674,8 +1928,28 @@ pub async fn set_state(pool: &SqlitePool, memory_id: i32, state: &str) -> Result
     let Some(raw) = raw else { return Err("no such item".into()) };
     let mut tags = parse_tags(&raw);
     if !tags.iter().any(|t| t.starts_with("kit:")) { return Err("not a kit item".into()); }
+    let was = tags.clone();
     set_state_tags(&mut tags, state);
+    roll_repeat(&mut tags, state, &was);
     write_tags(pool, memory_id, &tags).await
+}
+
+/// A task that repeats (todo.rs), ticked or put back. Ticked, it waits as done for the ring
+/// after the one it was ticked for: the one still ahead when it is ticked early, the one
+/// gone by when it is ticked after it rang. Ticked again while it waits, nothing moves (the
+/// model writes "done" for a task said twice). Put back, it rings at the next time that
+/// comes round. `was`: the row's tags before the change.
+fn roll_repeat(tags: &mut Vec<String>, state: &str, was: &[String]) {
+    let Some(rule) = crate::todo::repeat_of(tags) else { return };
+    let now = chrono::Utc::now().timestamp();
+    let ahead: Option<i64> = tag_value(was, "due:").and_then(|v| v.parse().ok()).filter(|d| *d > now);
+    let next = match state {
+        "bought" if ahead.is_some() && was.iter().any(|t| t == "bought") => ahead,
+        "bought" => crate::todo::ring_after(&rule, ahead.unwrap_or(now)),
+        "needed" => crate::todo::ring_after(&rule, now),
+        _ => return,
+    };
+    if let Some(n) = next { replace_tag(tags, "due:", Some(&n.to_string())); }
 }
 
 /// The one item still on the list whose words hold the words given, or the other way
@@ -1829,6 +2103,12 @@ mod tests {
         assert_eq!(listed(&a, "cupboard"), "rice, marinara", "the thighs left the cupboard");
         assert_eq!(listed(&a, "spices"), "cumin");
         assert!(kitchen_add(&pool, KITCHEN, &["Chicken Thighs".to_string()]).await.unwrap().is_empty(), "already there: nothing to say");
+        // KI-154: what is already in its place can be said, so "add rice and eggs to the
+        // kitchen" with eggs in the fridge does not leave the eggs unmentioned.
+        let said = ["butter".to_string(), "Eggs".to_string(), "rice".to_string()];
+        assert_eq!(kitchen_already(&pool, KITCHEN, &said).await, vec!["Eggs in your fridge", "rice in your cupboard"]);
+        assert_eq!(kitchen_already(&pool, "cupboard", &said).await, vec!["rice"], "eggs are not in the cupboard, so they would be added there");
+        assert!(kitchen_already(&pool, crate::freezer::LIST, &said).await.is_empty(), "the freezer counts: a second one is one more");
     }
 
     async fn pool() -> SqlitePool {
@@ -1999,7 +2279,7 @@ mod tests {
         let kit = get("todo").unwrap();
         let soon = |secs: i64| { let now = chrono::Utc::now().timestamp(); move |at: i64| (at - now - secs).abs() <= 2 };
         // The time said in the task's own words.
-        let (walk, name, due) = add_task(&pool, "u", kit, "walk in 2 hours", &[], None).await.unwrap();
+        let AddedTask { id: walk, name, due, .. } = add_task(&pool, "u", kit, "walk in 2 hours", &[], None).await.unwrap();
         assert_eq!(name, "Walk");
         assert!(soon(7200)(due.unwrap()));
         let item = |id: i32, items: Vec<KitItem>| items.into_iter().find(|i| i.id == id).unwrap();
@@ -2008,14 +2288,14 @@ mod tests {
         let add = |item: &str| KitAction { kit: "todo".into(), verb: "add".into(), fields: vec![item.into()] };
         let one = apply_actions(&pool, "u", &[add("stretch")], Some("remind me to stretch in 3 hours")).await;
         assert_eq!(one.reminders.len(), 1);
-        assert_eq!(one.reminders[0].0, "Stretch");
-        assert!(soon(10800)(one.reminders[0].1));
+        assert_eq!(one.reminders[0].name, "Stretch");
+        assert!(soon(10800)(one.reminders[0].at) && one.reminders[0].every.is_none());
         assert!(reminder_note(&one.reminders).unwrap().starts_with("I'll remind you at "));
         let two = apply_actions(&pool, "u", &[add("call Ana"), add("call Bob")], Some("remind me to call Ana and Bob in 3 hours")).await;
         assert!(two.reminders.is_empty());
         // A time the model put in a field of its own.
         let own = apply_actions(&pool, "u", &[KitAction { kit: "todo".into(), verb: "add".into(), fields: vec!["feed the cat".into(), "in 4 hours".into()] }], None).await;
-        assert_eq!(own.reminders[0].0, "Feed the cat");
+        assert_eq!(own.reminders[0].name, "Feed the cat");
         // What this device should ring for: soonest first, tasks still to do only.
         let names = |d: Vec<crate::todo::DueTask>| d.into_iter().map(|t| t.name).collect::<Vec<_>>();
         assert_eq!(names(crate::todo::due_tasks(&pool).await), vec!["Walk", "Stretch", "Feed the cat"]);
@@ -2030,7 +2310,7 @@ mod tests {
         assert_eq!(names(crate::todo::due_tasks(&pool).await), vec!["Stretch", "Feed the cat"]);
         assert_eq!(item(walk, list_items(&pool, "u", "todo").await).state, "needed");
         // A task added again with no time keeps a time still ahead, and loses one that has gone by.
-        let (stretch, _, none) = add_task(&pool, "u", kit, "stretch", &[], None).await.unwrap();
+        let AddedTask { id: stretch, due: none, .. } = add_task(&pool, "u", kit, "stretch", &[], None).await.unwrap();
         assert!(none.is_none() && item(stretch, list_items(&pool, "u", "todo").await).due.is_some());
         set_due(&pool, stretch, Some(chrono::Utc::now().timestamp() - 3600), false).await.unwrap();
         add_task(&pool, "u", kit, "stretch", &[], None).await.unwrap();
@@ -2039,6 +2319,308 @@ mod tests {
         let g = get("grocery").unwrap();
         apply_actions(&pool, "u", &[KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec!["milk at 5 pm".into()] }], None).await;
         assert!(list_items(&pool, "u", g.id.as_str()).await.iter().all(|i| i.due.is_none()));
+    }
+
+    /// A task that comes back (todo.rs, 2026-12-09): made by words, ticked, put back, stopped.
+    #[tokio::test]
+    async fn a_task_that_repeats_comes_back_after_it_is_ticked() {
+        use chrono::Timelike;
+        let pool = pool().await;
+        let kit = get("todo").unwrap();
+        async fn raw(pool: &SqlitePool, id: i32) -> Vec<String> { parse_tags(&sqlx::query_scalar::<_, String>("SELECT tags FROM memories WHERE id = ?").bind(id).fetch_one(pool).await.unwrap()) }
+        let item = |id: i32, items: Vec<KitItem>| items.into_iter().find(|i| i.id == id).unwrap();
+        let due_of = |tags: &[String]| tag_value(tags, "due:").and_then(|v| v.parse::<i64>().ok());
+        let when = |s: &str| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+
+        // Said on Monday 7 December 2026 at half past nine: the first ring is that Friday's.
+        let blog = add_task_at(&pool, "u", kit, "write the blog post every Friday at nine", &[], None, when("2026-12-07 09:30")).await.unwrap();
+        let friday = crate::todo::epoch(when("2026-12-11 09:00"));
+        assert_eq!((blog.name.as_str(), blog.every.map(|r| r.tag()), blog.due, blog.not_repeated), ("Write the blog post", Some("fri@09:00".to_string()), friday, false));
+        let tags = raw(&pool, blog.id).await;
+        assert!(tags.contains(&"repeat:fri@09:00".to_string()) && tags.contains(&"needed".to_string()) && due_of(&tags) == friday, "{:?}", tags);
+        assert_eq!(reminder_note(&[blog.reminder().unwrap()]).unwrap(), "I'll remind you every Friday at 9:00 AM.");
+        let it = item(blog.id, list_items(&pool, "u", "todo").await);
+        assert_eq!((it.state.as_str(), it.repeat.as_deref()), ("needed", Some("every Friday at 9:00 AM")));
+        assert!(todo_reading(&list_items(&pool, "u", "todo").await).contains("Write the blog post, every Friday at 9:00 AM"));
+
+        // The rest runs on this machine's clock: a daily task whose next ring is three hours from now.
+        let ahead = chrono::Local::now().naive_local() + chrono::Duration::hours(3);
+        let rule = crate::todo::Repeat { days: 0b111_1111, hour: ahead.hour(), minute: ahead.minute() };
+        let now = chrono::Utc::now().timestamp();
+        let first = crate::todo::ring_after(&rule, now).unwrap();
+        let second = crate::todo::ring_after(&rule, first).unwrap();
+        let s = add_task(&pool, "u", kit, &format!("stretch every day at {}", ahead.format("%-I:%M %p")), &[], None).await.unwrap();
+        assert_eq!((s.name.as_str(), s.every, s.due), ("Stretch", Some(rule), Some(first)));
+        let it = item(s.id, list_items(&pool, "u", "todo").await);
+        assert_eq!((it.state.as_str(), it.due, it.repeat.clone()), ("needed", Some(first), Some(rule.words())));
+        let ring = |d: Vec<crate::todo::DueTask>| d.into_iter().find(|d| d.id == s.id);
+        let r = ring(crate::todo::due_tasks(&pool).await).unwrap();
+        assert_eq!((r.at, r.then.first().copied()), (first, Some(second)));
+
+        // Ticked before it rang: that ring is not wanted. It waits, done for now, and rings at the one after.
+        set_state(&pool, s.id, "bought").await.unwrap();
+        let it = item(s.id, list_items(&pool, "u", "todo").await);
+        assert_eq!((it.state.as_str(), it.due, it.repeat.is_some(), it.bought_count), ("bought", Some(second), true, 1));
+        assert_eq!(ring(crate::todo::due_tasks(&pool).await).map(|d| d.at), Some(second));
+        // Ticked again while it waits ("done" said twice): nothing moves.
+        set_state(&pool, s.id, "bought").await.unwrap();
+        assert_eq!(due_of(&raw(&pool, s.id).await), Some(second));
+        // Put back: on the list, ringing at the next time that comes round.
+        set_state(&pool, s.id, "needed").await.unwrap();
+        let it = item(s.id, list_items(&pool, "u", "todo").await);
+        assert_eq!((it.state.as_str(), it.due), ("needed", Some(first)));
+
+        // Its ring went by while it waited: it is on the list again, with nothing written.
+        let mut tags = raw(&pool, s.id).await;
+        set_state_tags(&mut tags, "bought");
+        replace_tag(&mut tags, "due:", Some(&(now - 60).to_string()));
+        write_tags(&pool, s.id, &tags).await.unwrap();
+        let it = item(s.id, list_items(&pool, "u", "todo").await);
+        assert_eq!((it.state.as_str(), it.due), ("needed", Some(first)));
+        assert_eq!(raw(&pool, s.id).await, tags, "showing it writes nothing");
+        // Ticked after it rang: it waits for the next ring, which is the coming one.
+        set_state(&pool, s.id, "bought").await.unwrap();
+        let it = item(s.id, list_items(&pool, "u", "todo").await);
+        assert_eq!((it.state.as_str(), it.due), ("bought", Some(first)));
+
+        // Nobody answered for two weeks: one task, one ring, the coming one.
+        let mut tags = raw(&pool, s.id).await;
+        set_state_tags(&mut tags, "needed");
+        replace_tag(&mut tags, "due:", Some(&(now - 14 * 86400).to_string()));
+        write_tags(&pool, s.id, &tags).await.unwrap();
+        let all = list_items(&pool, "u", "todo").await;
+        assert_eq!(all.iter().filter(|i| i.name == "Stretch").count(), 1);
+        assert_eq!(item(s.id, all).due, Some(first));
+        assert_eq!(crate::todo::due_tasks(&pool).await.iter().filter(|d| d.id == s.id).map(|d| d.at).collect::<Vec<_>>(), vec![first]);
+
+        // Taken off the list: no ring. Put back from there: it rings again.
+        remove_item(&pool, s.id).await.unwrap();
+        assert!(ring(crate::todo::due_tasks(&pool).await).is_none());
+        assert_eq!(item(s.id, list_items(&pool, "u", "todo").await).state, "removed");
+        set_state(&pool, s.id, "needed").await.unwrap();
+        assert_eq!(ring(crate::todo::due_tasks(&pool).await).map(|d| d.at), Some(first));
+
+        // Named again with no time: the same task, its repeat kept, and the app says when.
+        let again = add_task(&pool, "u", kit, "stretch", &[], None).await.unwrap();
+        assert_eq!((again.id, again.every, again.due), (s.id, Some(rule), Some(first)));
+        // Named again with one time: that time, and no repeat. With another repeat: that one.
+        let once = add_task(&pool, "u", kit, "stretch in 2 hours", &[], None).await.unwrap();
+        assert!(once.id == s.id && once.every.is_none() && once.due.is_some());
+        let it = item(s.id, list_items(&pool, "u", "todo").await);
+        assert_eq!((it.repeat, it.due), (None, once.due));
+        let weekly = add_task(&pool, "u", kit, "stretch every Monday at 7 am", &[], None).await.unwrap();
+        assert_eq!((weekly.id, weekly.every.map(|r| r.tag())), (s.id, Some("mon@07:00".to_string())));
+        assert!(raw(&pool, s.id).await.contains(&"repeat:mon@07:00".to_string()));
+
+        // "Stop repeating" in the window, on a task that was waiting to come back: a plain task on the list.
+        set_state(&pool, s.id, "bought").await.unwrap();
+        set_due(&pool, s.id, None, false).await.unwrap();
+        let it = item(s.id, list_items(&pool, "u", "todo").await);
+        assert_eq!((it.state.as_str(), it.due, it.repeat), ("needed", None, None));
+        assert!(ring(crate::todo::due_tasks(&pool).await).is_none());
+        // Other kits' items are never read for a repeat.
+        apply_actions(&pool, "u", &[KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec!["milk every Friday at 9".into()] }], None).await;
+        assert!(list_items(&pool, "u", "grocery").await.iter().all(|i| i.due.is_none() && i.repeat.is_none()));
+    }
+
+    /// The model's line may leave out how often, or say the time its own way: the message decides.
+    #[tokio::test]
+    async fn how_often_is_read_from_the_message_when_the_line_leaves_it_out() {
+        let pool = pool().await;
+        let add = |item: &str| KitAction { kit: "todo".into(), verb: "add".into(), fields: vec![item.into()] };
+        let when = |s: &str| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        let monday = when("2026-12-07 09:30");
+        let friday = crate::todo::epoch(when("2026-12-11 09:00")).unwrap();
+        // The line keeps only the task.
+        let a = apply_actions_at(&pool, "u", &[add("write the blog post")], Some("Remind me every Friday at nine to write the blog post."), monday).await;
+        assert_eq!(a.reminders, vec![Reminder { name: "Write the blog post".into(), at: friday, every: Some("every Friday at 9:00 AM".into()) }]);
+        assert_eq!(reminder_note(&a.reminders).unwrap(), "I'll remind you every Friday at 9:00 AM.");
+        assert!(a.log.iter().any(|l| l == "todo: added Write the blog post, repeating"), "{:?}", a.log);
+        // The line says the time its own way, without "every": the same clock time, so the message's repeat is this task's.
+        let b = apply_actions_at(&pool, "u", &[add("write the newsletter at 9 AM on Friday")], Some("remind me every Friday at nine to write the newsletter"), monday).await;
+        assert_eq!((b.reminders[0].name.as_str(), b.reminders[0].every.as_deref(), b.reminders[0].at), ("Write the newsletter", Some("every Friday at 9:00 AM"), friday));
+        // The line carries it whole, or in a field of its own.
+        let c = apply_actions_at(&pool, "u", &[add("take my pills every day at 8 am"), KitAction { kit: "todo".into(), verb: "add".into(), fields: vec!["take the bins out".into(), "every Thursday at 8 pm".into()] }], None, monday).await;
+        assert_eq!(c.reminders.iter().map(|r| (r.name.as_str(), r.every.as_deref())).collect::<Vec<_>>(), vec![("Take my pills", Some("every day at 8:00 AM")), ("Take the bins out", Some("every Thursday at 8:00 PM"))]);
+        assert_eq!(reminder_note(&c.reminders).unwrap(), "I'll remind you: Take my pills every day at 8:00 AM; Take the bins out every Thursday at 8:00 PM.");
+        // The line adds "PM" to an hour the message said bare, or drops the one it said: the message's half of the day stands.
+        let pm = apply_actions_at(&pool, "u", &[add("walk the dog every weekday at 7:30 PM")], Some("every weekday at 7:30 I need to walk the dog, can you remind me"), monday).await;
+        assert_eq!(pm.reminders[0].every.as_deref(), Some("every weekday at 7:30 AM"));
+        let am = apply_actions_at(&pool, "u", &[add("lock the shed every day at 8")], Some("remind me every day at 8 pm to lock the shed"), monday).await;
+        assert_eq!(am.reminders[0].every.as_deref(), Some("every day at 8:00 PM"));
+        // The line keeps the hour and drops "every weekday". Read for one time, a bare 7:30 is
+        // the one that comes next (7:30 this evening); for a repeat it is the morning's. The
+        // same clock, so the message's repeat is this task's.
+        let bare = apply_actions_at(&pool, "u", &[add("feed the cat at 7:30")], Some("every weekday at 7:30 I need to feed the cat, can you remind me"), monday).await;
+        assert_eq!((bare.reminders[0].name.as_str(), bare.reminders[0].every.as_deref()), ("Feed the cat", Some("every weekday at 7:30 AM")));
+        // Each says its half of the day and they differ: the repeat is about something else.
+        let halves = apply_actions_at(&pool, "u", &[add("call Eve at 9 pm")], Some("Every Friday at 9 am I have a meeting. Remind me to call Eve at 9 pm."), monday).await;
+        assert_eq!(halves.reminders, vec![Reminder { name: "Call Eve".into(), at: crate::todo::epoch(when("2026-12-07 21:00")).unwrap(), every: None }]);
+        // A repeat in the message on other days is about something else: the line's own stands.
+        let own = apply_actions_at(&pool, "u", &[add("call Dana every Monday at 3 pm")], Some("Every Friday at 3 I have a meeting. Remind me to call Dana every Monday at 3 pm."), monday).await;
+        assert_eq!(own.reminders[0].every.as_deref(), Some("every Monday at 3:00 PM"));
+        // How often said of something else, at another hour: the task's own time stands.
+        let d = apply_actions_at(&pool, "u", &[add("call Bob at 3 pm")], Some("Every Friday at nine I have a meeting. Remind me to call Bob at 3 pm."), monday).await;
+        assert_eq!(d.reminders, vec![Reminder { name: "Call Bob".into(), at: crate::todo::epoch(when("2026-12-07 15:00")).unwrap(), every: None }]);
+        // Two tasks in one reply: the message's repeat belongs to neither.
+        let e = apply_actions_at(&pool, "u", &[add("call Ana"), add("call Cy")], Some("remind me every Friday at nine to call Ana and Cy"), monday).await;
+        assert!(e.reminders.is_empty() && e.not_repeated.is_empty());
+
+        // A way of repeating that is not done: the task with its words, no time, and it is said.
+        let f = apply_actions_at(&pool, "u", &[add("pay the rent every month on the 1st at 9")], None, monday).await;
+        assert!(f.reminders.is_empty());
+        assert_eq!(f.not_repeated, vec!["Pay the rent every month on the 1st at 9"]);
+        assert_eq!(no_repeat_note(&f.not_repeated).unwrap(), "I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.");
+        // The same when only the message says it, and when the line turned it into one time.
+        let g = apply_actions_at(&pool, "u", &[add("back up the laptop")], Some("remind me every other Friday at 5 pm to back up the laptop"), monday).await;
+        assert!(g.reminders.is_empty() && g.not_repeated == vec!["Back up the laptop"], "{:?}", g.log);
+        let h = apply_actions_at(&pool, "u", &[add("file the taxes at 10 am")], Some("remind me every year on April 1 at 10 am to file the taxes"), monday).await;
+        assert!(h.reminders.is_empty() && h.not_repeated.len() == 1, "{:?}", h.log);
+        // How often with no clock time: a plain task with its words, like a day with no time.
+        let i = apply_actions_at(&pool, "u", &[add("call mom every Sunday")], None, monday).await;
+        assert!(i.reminders.is_empty() && i.not_repeated.is_empty());
+        let items = list_items(&pool, "u", "todo").await;
+        for name in ["Pay the rent every month on the 1st at 9", "Back up the laptop", "File the taxes at 10 am", "Call mom every Sunday", "Call Ana"] {
+            let it = items.iter().find(|i| i.name == name).unwrap_or_else(|| panic!("{name}: {:?}", items.iter().map(|i| &i.name).collect::<Vec<_>>()));
+            assert!(it.due.is_none() && it.repeat.is_none() && it.state == "needed", "{name}");
+        }
+        assert!(no_repeat_note(&[]).is_none() && no_repeat_note(&["a".into(), "b".into()]).unwrap().contains("These are on the list"));
+    }
+
+    /// A task put on a real list from outside the app's window, by the code the chat ends in
+    /// (`add_task`). The write is an ordinary one: the database's own triggers queue the row
+    /// for the paired devices, and a running app sends it at its next look at the queue.
+    /// Nothing is done unless both names are set, and a repeat the app does not do is refused:
+    ///   ZYNK_TASK_DB=~/.local/share/zynkbot/zynkbot.db ZYNK_TASK="write the blog post every Friday at nine" \
+    ///     LD_LIBRARY_PATH=lib/vosk cargo test --features cuda --lib add_a_task_from_outside -- --ignored --nocapture
+    /// ZYNK_TASK_USER names the list's owner; left out, it is the owner of the newest task there.
+    #[tokio::test]
+    #[ignore]
+    async fn add_a_task_from_outside_the_window() {
+        let (Ok(db), Ok(task)) = (std::env::var("ZYNK_TASK_DB"), std::env::var("ZYNK_TASK")) else { println!("ZYNK_TASK_DB and ZYNK_TASK are not both set: nothing done"); return };
+        let path = db.replace('~', &std::env::var("HOME").unwrap_or_default());
+        let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(false).foreign_keys(true).busy_timeout(std::time::Duration::from_secs(15));
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.expect("the database opens");
+        let user = match std::env::var("ZYNK_TASK_USER") {
+            Ok(u) => u,
+            Err(_) => sqlx::query_scalar::<_, String>("SELECT user_id FROM memories WHERE namespace = 'todo' AND user_id IS NOT NULL ORDER BY id DESC LIMIT 1")
+                .fetch_one(&pool).await.expect("a task on the list to take the owner from, or ZYNK_TASK_USER"),
+        };
+        let read = read_task(&task, &[], None, chrono::Local::now().naive_local());
+        assert!(!read.not_repeated, "a way of repeating the app does not do: nothing added");
+        let added = add_task(&pool, &user, get("todo").unwrap(), &task, &[], None).await.expect("the task is added");
+        let note = added.reminder().and_then(|r| reminder_note(&[r])).unwrap_or_else(|| "no reminder".into());
+        println!("added to the to-do list: {} (row {}). {}", added.name, added.id, note);
+        pool.close().await;
+    }
+
+    #[test]
+    fn a_reminder_asked_for_with_the_time_first_is_read_by_the_app() {
+        for (said, task) in [
+            ("remind me every Friday at nine to write the blog post", "write the blog post every Friday at nine"),
+            ("Hey Zynk, remind me every Friday at nine to write the blog post.", "write the blog post every Friday at nine"),
+            ("Remind me on Fridays at 9 am to write the newsletter", "write the newsletter on Fridays at 9 am"),
+            ("remind me every day to take my pills at 8 am", "take my pills at 8 am every day"),
+            ("remind me every Monday to Friday at 8 to take my pills", "take my pills every Monday to Friday at 8"),
+            ("remind me every Monday to Friday to take my pills at 8", "take my pills at 8 every Monday to Friday"),
+            ("remind me daily at 7 to stretch", "stretch daily at 7"),
+            ("remind me every Friday at 9, to write the blog post", "write the blog post every Friday at 9"),
+            // One time, said first.
+            ("remind me at 3 pm to call the vet", "call the vet at 3 pm"),
+            ("please remind me tomorrow at 9 to call the dentist", "call the dentist tomorrow at 9"),
+            ("remind me in 20 minutes to check the oven", "check the oven in 20 minutes"),
+            // A way of repeating that is not done keeps its words: add_task adds it with no time, and the reply says so.
+            ("remind me every other Friday at nine to write the blog post", "write the blog post every other Friday at nine"),
+            ("remind me every month on the 1st at 9 to pay the rent", "pay the rent every month on the 1st at 9"),
+            // As before.
+            ("remind me to write the blog post every Friday at nine", "write the blog post every Friday at nine"),
+            ("add write the blog post every Friday at nine to my to-do list", "write the blog post every Friday at nine"),
+        ] { assert_eq!(todo_asked(said).as_deref(), Some(task), "{said}"); }
+        for said in ["remind me about the meeting to discuss budgets", "remind me on Friday to call Bob", "remind me later to do that", "remind me every Friday at nine to do that",
+            "remind me every Friday at nine", "remind me every time to lock the door", "remind me every day at 9 that I need to call mom"] {
+            assert_eq!(todo_asked(said), None, "{said}");
+        }
+        // What the app then makes of each.
+        use crate::todo::{task_repeat, Repeats};
+        let rule = |said: &str| match task_repeat(&todo_asked(said).unwrap()) { Repeats::Every(name, r) => format!("{name} | {}", r.tag()), other => format!("{other:?}") };
+        assert_eq!(rule("remind me every Friday at nine to write the blog post"), "write the blog post | fri@09:00");
+        assert_eq!(rule("Remind me on Fridays at 9 am to write the newsletter"), "write the newsletter | fri@09:00");
+        assert_eq!(rule("remind me every day to take my pills at 8 am"), "take my pills | daily@08:00");
+        assert_eq!(rule("remind me every Monday to Friday at 8 to take my pills"), "take my pills | mon+tue+wed+thu+fri@08:00");
+        assert_eq!(rule("remind me every Monday to Friday to take my pills at 8"), "take my pills | mon+tue+wed+thu+fri@08:00");
+        assert_eq!(rule("remind me every other Friday at nine to write the blog post"), "NotDone");
+        assert_eq!(rule("remind me every month on the 1st at 9 to pay the rent"), "NotDone");
+        // An alarm asked for with a repeat is a task that repeats.
+        assert_eq!(todo_asked("I need to take my pills every day at 8 am, can you set an alarm?").as_deref(), Some("take my pills every day at 8 am"));
+        // A reminder asked for with other words in front (KI-161): read as "remind me" is.
+        for (said, made) in [
+            ("I'd like a weekly reminder to write the newsletter on Mondays at 2 pm", "write the newsletter | mon@14:00"),
+            ("I would like a weekly reminder to water the plants on Mondays at 2 pm", "water the plants | mon@14:00"),
+            ("I want to be reminded every day at 8 am to take my vitamins", "take my vitamins | daily@08:00"),
+            ("I need a recurring reminder to pay the cleaner every Friday at noon", "pay the cleaner | fri@12:00"),
+            ("Hey Zynk, I\u{2019}d like you to remind me to stretch every weekday at 7:30 am.", "stretch | mon+tue+wed+thu+fri@07:30"),
+            ("I'd like a daily reminder to take my pills at 8 am", "take my pills | daily@08:00"),
+            ("Can I get a daily reminder at 8 am to take my pills?", "take my pills | daily@08:00"),
+            ("set a nightly reminder to lock the doors at 10", "lock the doors | daily@22:00"),
+            ("I need a weekly reminder to call mom on Sunday at 5 pm", "call mom | sun@17:00"),
+            ("Could you set up a recurring reminder for every Tuesday at 7 pm to take out the recycling?", "take out the recycling | tue@19:00"),
+            ("I'd like you to set a weekly reminder to back up the laptop on Saturdays at 10 am", "back up the laptop | sat@10:00"),
+            ("please add a reminder to feed the cat every morning at 7 to my to-do list", "feed the cat | daily@07:00"),
+            ("I'd like a monthly reminder to pay the rent on the 1st at 9", "NotDone"),
+            ("I need a weekly reminder to call mom at 5 pm", "NotDone"),
+        ] { assert_eq!(rule(said), made, "{said}"); }
+        // One time, and no time: the task as "remind me to" gives it.
+        for (said, task) in [
+            ("I'd like a reminder to call the vet at 4 pm", "call the vet at 4 pm"),
+            ("I want to be reminded at 3 pm to call the vet", "call the vet at 3 pm"),
+            ("I need you to remind me to call the plumber", "call the plumber"),
+            ("Can you give me a reminder to book the flights tomorrow at noon?", "book the flights tomorrow at noon"),
+            ("I'd like you to set a reminder to call mom at 5", "call mom at 5"),
+        ] { assert_eq!(todo_asked(said).as_deref(), Some(task), "{said}"); }
+        // Not a task: nothing named, something else asked, a second sentence, or "recurring" with no how often.
+        for said in ["I'd like a reminder", "I want to be reminded", "I need a reminder about the meeting", "I'd like to be reminded of that", "I want to be reminded to do that",
+            "Did you set a reminder for Friday?", "do I have a reminder to call mom?", "cancel my reminder to call mom", "I set a weekly reminder to call mom on Sundays at 5",
+            "I need a recurring reminder to pay the cleaner at noon", "I'd like a weekly reminder to write the newsletter on Mondays at 2 pm. Also, what is the weather?",
+            "I'd like a reminder for 4 pm", "set a daily reminder"] {
+            assert_eq!(todo_asked(said), None, "{said}");
+        }
+        // A reminder "set up", with the time or how often after "for".
+        for (said, task) in [
+            ("Can you set up a reminder for every Sunday at 6 pm to call my mom?", "call my mom every Sunday at 6 pm"),
+            ("Hey Zynk, set a reminder for every weekday at 7:30 am to walk the dog", "walk the dog every weekday at 7:30 am"),
+            ("Can you set up a reminder for tomorrow at 6 pm to call my mom?", "call my mom tomorrow at 6 pm"),
+            ("set me up a reminder for 6 pm to call my mom", "call my mom 6 pm"),
+            ("Set up a reminder to call my mom every Sunday at 6 pm", "call my mom every Sunday at 6 pm"),
+            // A way of repeating that is not done: the words are kept, and the reply says what can be repeated.
+            ("set a reminder for every month on the 1st at 9 to pay the rent", "pay the rent every month on the 1st at 9"),
+            ("I need to pay the rent every month on the 1st at 9, can you set a reminder?", "pay the rent every month on the 1st at 9"),
+        ] { assert_eq!(todo_asked(said).as_deref(), Some(task), "{said}"); }
+        assert_eq!(rule("Can you set up a reminder for every Sunday at 6 pm to call my mom?"), "call my mom | sun@18:00");
+        assert_eq!(rule("set a reminder for every month on the 1st at 9 to pay the rent"), "NotDone");
+        // "..., can you remind me" closing a message that says how often.
+        for (said, task) in [
+            ("every weekday at 7:30 I need to walk the dog, can you remind me", "walk the dog every weekday at 7:30"),
+            ("Every weekday at 7:30, I need to walk the dog. Can you remind me?", "walk the dog Every weekday at 7:30"),
+            ("I need to walk the dog every weekday at 7:30, can you remind me?", "walk the dog every weekday at 7:30"),
+            ("Hey Zynk, I have to take my pills every day at 8 am. Remind me.", "take my pills every day at 8 am"),
+            ("Take the bins out every Thursday at 8 pm, please remind me", "Take the bins out every Thursday at 8 pm"),
+            ("I should back up the laptop every other Saturday at 10 am can you remind me", "back up the laptop every other Saturday at 10 am"),
+            // The when said first under an alarm asked for: the task is what follows "I need to".
+            ("At 4 pm I need to call the vet, can you set an alarm?", "call the vet At 4 pm"),
+        ] { assert_eq!(todo_asked(said).as_deref(), Some(task), "{said}"); }
+        assert_eq!(rule("every weekday at 7:30 I need to walk the dog, can you remind me"), "walk the dog | mon+tue+wed+thu+fri@07:30");
+        assert_eq!(rule("Every weekday at 7:30, I need to walk the dog. Can you remind me?"), "walk the dog | mon+tue+wed+thu+fri@07:30");
+        assert_eq!(rule("I should back up the laptop every other Saturday at 10 am can you remind me"), "NotDone");
+        // One time asked for that way is the model's, which reads it; so is how often with no
+        // clock time, and a "remind me" that does not close the message as an ask.
+        for said in ["I need to call the vet at 4 pm, can you remind me", "at 4 pm I need to call the vet, can you remind me", "I need to call mom every Sunday, can you remind me",
+            "I walk the dog every weekday at 7:30. Can you remind me to buy treats?", "every weekday at 7:30 I walk the dog, don't remind me", "every weekday at 7:30 I walk the dog, what did I ask you to remind me"] {
+            assert_eq!(todo_asked(said), None, "{said}");
+        }
+        // An alarm or a timer by itself is the clock's, not a task.
+        for said in ["set an alarm for 7 am", "set up an alarm for 7 am", "set up a timer for 5 minutes", "can you set up a reminder?", "set a reminder for every Friday at nine", "set up a reminder for every time I leave to lock the door"] {
+            assert_eq!(todo_asked(said), None, "{said}");
+        }
     }
 
     #[test]

@@ -1,0 +1,47 @@
+{
+  // The service behind Zynk Backup. See README.md.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zynk-backup",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // Error lines only reach these logs through console.error, and the code never
+  // logs an email address, a token, a code or a file's contents.
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "zynk-backup",
+      // Filled in once, after `wrangler d1 create zynk-backup`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "zynk-backup-files" }],
+  // Once a day: clear out expired codes and unfinished uploads.
+  "triggers": { "crons": ["17 4 * * *"] },
+  "vars": {
+    // Stripe price ids, filled in after the two prices exist in Stripe.
+    "PRICE_MONTHLY": "",
+    "PRICE_YEARLY": "",
+    "CHECKOUT_SUCCESS_URL": "https://containai.ai/zynkbot/backup/thanks/",
+    "CHECKOUT_CANCEL_URL": "https://containai.ai/zynkbot/backup/",
+    "PORTAL_RETURN_URL": "https://containai.ai/zynkbot/backup/",
+    // The website's own page may sign a person in and start a payment from a browser.
+    "SITE_ORIGIN": "https://containai.ai",
+    "EMAIL_FROM": "Zynk Backup <backup@containai.ai>",
+    "EMAIL_PROVIDER": "resend",
+    "TRIAL_DAYS": "0",
+    // After a subscription ends: restoring still works for this many days.
+    "GRACE_DAYS": "30",
+    // Deleting an ended account's files is off until the policy is decided.
+    "DELETE_ENABLED": "0",
+    "DELETE_AFTER_GRACE_DAYS": "30",
+    "MAX_BACKUP_BYTES": "2147483648",
+    "PART_BYTES": "16777216",
+    "KEEP_BACKUPS": "3",
+    "MAX_UPLOADS_PER_DAY": "24",
+    // A stop on sign-in emails for the whole service in one day.
+    "MAX_CODES_PER_DAY": "3000"
+  }
+}

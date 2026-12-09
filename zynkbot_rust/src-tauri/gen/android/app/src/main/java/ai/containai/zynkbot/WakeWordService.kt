@@ -191,6 +191,7 @@ class WakeWordService : Service() {
             File(context.filesDir, "zynkbot/wake_triggers").listFiles()?.forEach { if (it.isFile && it.delete()) n++ }
             val models = File(context.filesDir, "zynkbot/wake-word-models")
             File(models, "hey_zynk_verifier.json").delete(); File(models, "verifier_training.json").delete()
+            WakeVerifier.beforeFile(context).delete()   // the profile kept for comparison (KI-158) was of the voice as taught before
             models.mkdirs(); enrollMarker(context).writeText("active\n")
             WakeVerifierTrainer.resetPreview()
             instance?.verifier = null   // back to the built-in profile until the trainer writes one
@@ -437,6 +438,16 @@ class WakeWordService : Service() {
         if (stamp != verifierStamp) { verifier = WakeVerifier.load(this); verifierStamp = stamp }
         return verifier
     }
+    private var oldVerifier: WakeVerifier? = null
+    private var oldVerifierStamp = -2L
+    /** The profile the rules before 2026-12-09 left in use, if the trainer kept one
+     *  (WakeVerifier.beforeFile): scored beside the profile in use, for the log only. */
+    private fun oldProfile(): WakeVerifier? {
+        val f = WakeVerifier.beforeFile(this)
+        val stamp = if (f.isFile) f.lastModified() else -1L
+        if (stamp != oldVerifierStamp) { oldVerifier = if (stamp < 0L) null else WakeVerifier.loadBefore(this); oldVerifierStamp = stamp }
+        return oldVerifier
+    }
     private val recentMisses = ArrayDeque<Long>()      // wall-clock ms of empty / NO_QUERY sessions
     @Volatile private var strictUntil = 0L             // while now < strictUntil: 4 hits, score ≥ 0.9
 
@@ -466,11 +477,20 @@ class WakeWordService : Service() {
                 WakeLog.i(TAG, "Clip not used for training: answered, but owner score %.3f < %.2f".format(lastVerifierScore, TRAIN_REAL_MIN_SCORE))
                 return
             }
+            if (!real && lastVerifierScore >= 0f && !WakeVerifierTrainer.emptyTurnFilesFalse(lastVerifierScore)) {
+                // The turn came to nothing, but the profile was sure this was the owner: the
+                // clip is not filed "not the owner" (KI-158). In a loud car the question is
+                // not understood and every such wake was teaching the phone to reject its
+                // owner there. A label the same turn already earned stays: a tap on the Z
+                // to stop a spoken answer no longer turns an answered wake into a negative.
+                WakeLog.i(TAG, "Clip not filed as not the owner: the turn came to nothing, but owner score %.3f >= %.2f".format(Locale.US, lastVerifierScore, TRAIN_REAL_MIN_SCORE))
+                return
+            }
             // A trigger reports its outcome more than once as it moves through the session
             // (fruitless first, then answered), so the last report has to win. Without this
             // 27 of 87 clips carried both labels and were useless for training (KI-076).
             File(dir, "$stem.${if (real) "false" else "real"}").delete()
-            File(dir, "$stem.${if (real) "real" else "false"}").writeText(if (real) "real\n" else "false\n")
+            File(dir, "$stem.${if (real) "real" else "false"}").writeText(if (real) "real\n" else "false empty\n")
         } catch (e: Exception) { WakeLog.w(TAG, "Could not label clip: ${e.message}") }
     }
 
@@ -540,14 +560,16 @@ class WakeWordService : Service() {
         lastRejectedSure = false
         val stem = lastRejectedStem ?: return
         lastRejectedStem = null
-        labelFalse(stem, "the owner tapped No")
+        labelFalse(stem, "the owner tapped No", said = true)
     }
 
-    private fun labelFalse(stem: String, why: String) {
+    /** `said`: the owner answered No. Only that label is taken at its word by the trainer;
+     *  every other "not the owner" is the app's guess and gets its second look (KI-158). */
+    private fun labelFalse(stem: String, why: String, said: Boolean = false) {
         try {
             val dir = File(filesDir, "zynkbot/wake_triggers")
             if (File(dir, "$stem.real").exists()) return
-            File(dir, "$stem.false").writeText("false\n")
+            File(dir, "$stem.false").writeText(if (said) "${WakeVerifierTrainer.FALSE_SAID}\n" else "false auto\n")
             WakeLog.i(TAG, "Rejected wake labelled false: $why ($stem)")
             trainVerifierInBackground(delayMs = 5_000)   // retrains only once enough new negatives have arrived
         } catch (e: Exception) { WakeLog.w(TAG, "Could not label the rejected clip: ${e.message}") }
@@ -1130,7 +1152,7 @@ class WakeWordService : Service() {
                     val voice = if (vadSession != null) vadRecentMax() else -1f
                     if (vadSession != null && voice < VAD_SPEECH) {
                         WakeLog.i(TAG, "Detection ignored: no voice in the last 2 s (vad=%.2f, score=%.3f)".format(voice, score))
-                        saveTriggerClip(score, pooled, label = false)
+                        saveTriggerClip(score, pooled, label = false, falseWhy = "silence")
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2
                         embBuffer.clear()
@@ -1180,8 +1202,12 @@ class WakeWordService : Service() {
                         return
                     }
                     val wouldReject = v != null && vScore >= 0f && vScore <= v.threshold
-                    WakeLog.i(TAG, "Wake word detected! score=$score threshold=$threshold level=%.1f dBFS vad=%.2f verifier=%.3f%s%s".format(
-                        level, voice, vScore, if (strict) " (strict mode)" else "", if (playing) " (playback active)" else ""))
+                    // The profile the older rules left in use, if one was kept: what it would
+                    // have said about this same sound, and its own line (KI-158).
+                    val old = oldProfile()
+                    val oldNote = if (old == null) "" else " old=%.3f/%.2f".format(Locale.US, old.score(flatEmb, EMB_WINDOW, EMB_SIZE), old.threshold)
+                    WakeLog.i(TAG, "Wake word detected! score=$score threshold=$threshold level=%.1f dBFS vad=%.2f verifier=%.3f%s%s%s".format(
+                        level, voice, vScore, oldNote, if (strict) " (strict mode)" else "", if (playing) " (playback active)" else ""))
                     if (wouldReject) {
                         WakeLog.i(TAG, "Detection ignored: verifier says not the owner (%.3f <= %.2f)".format(vScore, v!!.threshold))
                         // "Surely not the owner" is the score's word only for a profile that has
@@ -1350,7 +1376,7 @@ class WakeWordService : Service() {
      *  rejected it) the label is written here, in the same thread as the clip, so the
      *  later "how did the turn end" report cannot race it. */
     private fun saveTriggerClip(score: Float, pooled: FloatArray? = null, label: Boolean? = null, rejected: Boolean = false,
-                                ask: Boolean = false, sure: Boolean = false) {
+                                ask: Boolean = false, sure: Boolean = false, falseWhy: String = "auto") {
         val snapshot = recentChunks.toList()
         val scoreSnap = recentScores.toList()
         if (snapshot.isEmpty()) return
@@ -1366,7 +1392,9 @@ class WakeWordService : Service() {
                 // `ask` and `sure` come with `rejected`. A sure clip the owner could not be
                 // asked about after all is labelled as it would have been.
                 if (ask && !askWasThatYou() && sure) { lastRejectedSure = false; lastRejectedStem = null; labelFalse(stem, "the question could not be shown") }
-                if (label != null) File(dir, "$stem.${if (label) "real" else "false"}").writeText(if (label) "real\n" else "false\n")
+                // "false auto": the profile was sure; "false silence": no voice in the audio.
+                // Both are the app's own guess (WakeVerifierTrainer.FALSE_SAID is the other kind).
+                if (label != null) File(dir, "$stem.${if (label) "real" else "false"}").writeText(if (label) "real\n" else "false $falseWhy\n")
                 val dataBytes = snapshot.sumOf { it.size } * 2
                 FileOutputStream(file).use { out ->
                     out.write(wavHeader(dataBytes, 16000))

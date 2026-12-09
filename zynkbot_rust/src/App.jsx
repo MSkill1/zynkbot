@@ -34,6 +34,7 @@ import GroceryListModal from "./components/GroceryListModal";
 import TodoModal from "./components/TodoModal";
 import KitchenModal from "./components/KitchenModal";
 import { picturesToCarry } from './utils/picturesToCarry';
+import { makeClosedWatch, askAboutShownThread, CLOSED_ELSEWHERE_NOTICE } from './utils/closedElsewhere';
 import Icon from './components/Icon';
 import DietModal from "./components/DietModal";
 import ScanModal from "./components/ScanModal";
@@ -964,11 +965,7 @@ export default function App() {
       unlisten = await listen('zynksync-threads-changed', (event) => {
         const deleted = event?.payload?.deleted || [];
         if (deleted.includes(sessionIdRef.current)) {
-          const fresh = uuidv4();
-          setSessionId(fresh);
-          try { sessionStorage.setItem('zynkbot_session_id', fresh); } catch (_) {}
-          setMessages([]);
-          notify('This conversation was deleted on another device, so it was closed here.', 6000);
+          clearToEmpty('This conversation was deleted on another device, so it was closed here.', 6000);
         }
       });
     })();
@@ -1261,9 +1258,16 @@ export default function App() {
     try { sessionStorage.setItem('zynkbot_session_id', fresh); } catch (_) {}
     setMessages([]);
     myAnchorRef.current = Date.now(); // a deliberate new conversation
+    closedWatch.changed();
   };
 
   const handleResumeSession = ({ sessionId: resumedId, messages: pastMessages, scrollToEnd = true }) => {
+    // Put on screen by hand (History, a memory's conversation): whether it is open is not
+    // known yet, so a thread opened closed, to read, is not cleared (closedElsewhere.js).
+    // It is asked about once it is on screen: found open, a New pressed elsewhere from
+    // then on clears it here like any other.
+    closedWatch.changed();
+    setTimeout(() => { if (!adoptingRef.current) checkClosedElsewhere('opened here'); }, 1000);
     setSessionId(resumedId);
     try { sessionStorage.setItem('zynkbot_session_id', resumedId); } catch (_) {}
     // Rows straight from the database carry their saved sources as text; the page wants the list.
@@ -1325,15 +1329,55 @@ export default function App() {
   // which goes away as soon as a message is sent there instead; the thread on screen is
   // refreshed when it is continued on another device. Old threads stay in History.
   const liveRef = useRef({});
-  liveRef.current = { sessionId, isLoading, hasDraft: input.trim().length > 0 || attachedFiles.length > 0, editing: editingMessageId !== null, count: messages.length, userId };
+  liveRef.current = {
+    sessionId, isLoading, hasDraft: input.trim().length > 0 || attachedFiles.length > 0, editing: editingMessageId !== null, count: messages.length, userId,
+    // A reply being read aloud, dictation, or a "Hey Zynk" turn: the device is in use.
+    voice: voice.isTtsSpeaking || voice.isNativeSpeaking || voice.isDictating || voice.wakeState === 'turn' || voice.wakeState === 'dictating',
+  };
   const myAnchorRef = useRef(0);      // when this device last wrote, or asked for a new conversation
   const lastTouchRef = useRef(Date.now());
   const adoptingRef = useRef(false);
+
+  // The conversation on screen is gone from this device's point of view (deleted on another
+  // device, or closed there with New): an empty one takes its place and one line says why.
+  const clearToEmpty = (line, ms) => {
+    const fresh = uuidv4();
+    setSessionId(fresh);
+    try { sessionStorage.setItem('zynkbot_session_id', fresh); } catch (_) {}
+    setMessages([]);
+    closedWatch.changed();
+    notify(line, ms);
+  };
+
+  // NEW ON ONE DEVICE CLEARS THE OTHERS (KI-137, tester Mike, 2026-12-09). New closes the
+  // thread in the table and the mark syncs, but a device already showing that thread kept
+  // it: nothing here ever looked at the thread on screen, only at the latest open one. Now
+  // the thread on screen is asked about whenever adoptLatestThread runs and a few seconds
+  // after this device's own reply. An idle device that had seen it open and finds it closed
+  // moves to an empty conversation. The rule, and what it must not clear, is in
+  // utils/closedElsewhere.js. The device that pressed New is not touched by this: its
+  // conversation is already empty.
+  const [closedWatch] = useState(makeClosedWatch);
+  const checkClosedElsewhere = async (why) => {
+    const cleared = await askAboutShownThread(
+      closedWatch,
+      () => liveRef.current,
+      (sessionId, userId) => invoke('is_thread_closed', { sessionId, userId }),
+      () => clearToEmpty(CLOSED_ELSEWHERE_NOTICE, 8000),
+    );
+    if (cleared) console.log('[Session] this thread was closed on another device; cleared here (' + why + ')');
+    return cleared;
+  };
+
   const adoptLatestThread = async (why, allowSwitch = true) => {
     const st = liveRef.current;
     if (!st.userId || adoptingRef.current || st.isLoading || st.hasDraft || st.editing) return;
     adoptingRef.current = true;
     try {
+      // The thread on screen first: closed on another device, this one clears and stops
+      // here. Whatever is open elsewhere is opened by the next check, as for any empty
+      // conversation.
+      if (await checkClosedElsewhere(why)) return;
       const latest = await invoke('get_latest_thread', { userId: st.userId });
       if (!latest) return;
       const theirs = new Date(latest.last_active).getTime();
@@ -1359,6 +1403,7 @@ export default function App() {
       // thread was offered on a "Continue" line instead and New only cleared that line here.
       if (liveRef.current.count > 0 || !allowSwitch) return;
       handleResumeSession({ sessionId: latest.session_id, messages: rows.map(rowToMessage) });
+      closedWatch.adopted(latest.session_id); // open by definition: get_latest_thread offers no closed thread
       myAnchorRef.current = Math.max(myAnchorRef.current, theirs);
       console.log('[Session] opened the thread last written to (' + why + ')');
     } catch (e) {
@@ -1368,10 +1413,20 @@ export default function App() {
     }
   };
   // When this device's own reply finishes, its write lands a moment later: that write is ours.
+  // While it is under way this device is the one writing in the thread, so what it knew of
+  // the thread being open no longer counts; three seconds after, with the write in, the
+  // thread is asked about once, so that a New pressed elsewhere from then on is noticed.
   const wasLoadingRef = useRef(false);
   useEffect(() => {
-    if (wasLoadingRef.current && !isLoading) myAnchorRef.current = Math.max(myAnchorRef.current, Date.now() + 5000);
+    let ask = null;
+    if (isLoading) closedWatch.wrote();
+    if (wasLoadingRef.current && !isLoading) {
+      myAnchorRef.current = Math.max(myAnchorRef.current, Date.now() + 5000);
+      ask = setTimeout(() => { if (!adoptingRef.current) checkClosedElsewhere('own reply finished'); }, 3000);
+    }
     wasLoadingRef.current = isLoading;
+    return () => { if (ask) clearTimeout(ask); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoading]);
   useEffect(() => {
     // News that arrived while this device was busy is checked again once it has been
@@ -3767,7 +3822,7 @@ export default function App() {
       {todoKit && <TodoModal kit={todoKit} userId={userId} notify={notify} onClose={() => setTodoKit(null)} />}
       {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onClose={() => setKitchenKit(null)} />}
       {scanOpen && <ScanModal userId={userId} notify={notify} groceryOn={kitsOn.some((k) => k.id === 'grocery')} dietOn={kitsOn.some((k) => k.id === 'diet')} onClose={() => setScanOpen(false)} />}
-      {dietKit && <DietModal kit={kitsOn.find((k) => k.id === dietKit.id) || dietKit} userId={userId} notify={notify} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} onChanged={loadKits} onClose={() => setDietKit(null)} />}
+      {dietKit && <DietModal kit={kitsOn.find((k) => k.id === dietKit.id) || dietKit} userId={userId} notify={notify} backend={modelType} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} onChanged={loadKits} onClose={() => setDietKit(null)} />}
 
       {/* Einstein demo loading screen: the shared page shell (ui-redo, 2026-11-18); no ✕
           and no tap-outside, it closes itself when the seed data is in. */}

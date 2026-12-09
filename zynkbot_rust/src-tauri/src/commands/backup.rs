@@ -19,6 +19,42 @@ fn key_acknowledged_path() -> std::path::PathBuf {
     crate::db::get_app_data_dir().join("backup_key_acknowledged")
 }
 
+fn key_kind_path() -> std::path::PathBuf {
+    crate::db::get_app_data_dir().join("backup.key.kind")
+}
+
+/// How this device's key was made, as the note beside it says: the hint a backup at Zynk
+/// Backup carries for whoever restores it. Not a secret.
+pub(crate) fn key_kind() -> String {
+    key_kind_of(&std::fs::read_to_string(key_kind_path()).unwrap_or_default())
+}
+
+/// "argon2id-v1": a passphrase and the one fixed salt. "argon2id-v2": a passphrase and a
+/// Zynk Backup account's own salt. "raw" for everything else: a random key, a saved one,
+/// one that came from a paired device, or a key from before the note was kept.
+fn key_kind_of(note: &str) -> String {
+    match note.trim() { k @ ("argon2id-v1" | "argon2id-v2") => k.to_string(), _ => "raw".to_string() }
+}
+
+/// This device's key if it has one. Never makes one.
+pub(crate) fn current_key() -> Option<[u8; 32]> {
+    let bytes = hex::decode(std::fs::read_to_string(key_path()).ok()?.trim()).ok()?;
+    <[u8; 32]>::try_from(bytes.as_slice()).ok()
+}
+
+/// Make `key` this device's key, marked as kept, with the note of how it was made. The key
+/// it replaces is kept beside it (`keep_previous_key`).
+pub(crate) fn set_device_key(key: &[u8; 32], kind: &str) -> Result<(), String> {
+    let hex_key = hex::encode(key);
+    keep_previous_key(&hex_key);
+    std::fs::write(key_path(), &hex_key)
+        .map_err(|e| format!("Failed to save derived key: {}", e))?;
+    std::fs::write(key_acknowledged_path(), b"1")
+        .map_err(|e| format!("Failed to write acknowledged flag: {}", e))?;
+    let _ = std::fs::write(key_kind_path(), kind);
+    Ok(())
+}
+
 fn load_or_create_key() -> Result<[u8; 32], String> {
     let path = key_path();
     if path.exists() {
@@ -65,11 +101,47 @@ pub fn install_pushed_backup_key(key_hex: &str) -> Result<(), String> {
     if bytes.len() != 32 {
         return Err(format!("Backup key must be 32 bytes, got {}", bytes.len()));
     }
+    // The same key coming back from a paired device changes nothing, the note of how it
+    // was made included; a different one was made somewhere this device cannot see.
+    let same = std::fs::read_to_string(key_path()).map_or(false, |old| old.trim().eq_ignore_ascii_case(trimmed));
     std::fs::write(key_path(), trimmed.to_ascii_lowercase())
         .map_err(|e| format!("Failed to write backup key: {}", e))?;
     std::fs::write(key_acknowledged_path(), b"1")
         .map_err(|e| format!("Failed to write acknowledged flag: {}", e))?;
+    if !same { let _ = std::fs::remove_file(key_kind_path()); }
     Ok(())
+}
+
+/// The key about to be replaced is kept beside the new one, once, as `backup.key.previous`:
+/// a passphrase or a saved key set by mistake on a device that had backups must not destroy
+/// the only copy of the key those backups are locked with (2026-12-09).
+fn keep_previous_key(new_hex: &str) {
+    if let Ok(old) = std::fs::read_to_string(key_path()) {
+        if !old.trim().is_empty() && !old.trim().eq_ignore_ascii_case(new_hex.trim()) {
+            let _ = std::fs::write(crate::db::get_app_data_dir().join("backup.key.previous"), old.trim());
+        }
+    }
+}
+
+/// What was typed or pasted, as a key: spaces, line breaks and dashes dropped, lower case.
+/// None unless it is 64 hex characters.
+pub fn read_saved_key(typed: &str) -> Option<String> {
+    let k: String = typed.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_ascii_lowercase();
+    (k.len() == 64 && k.chars().all(|c| c.is_ascii_hexdigit())).then_some(k)
+}
+
+/// "I have a saved key" (KI-157, Matt's go 2026-12-09): the long key a person stored from an
+/// earlier device, given to a new one. Until now a key reached a device only by sync from a
+/// paired device or from a passphrase, so a stored key could not be used when every device
+/// was gone. It becomes this device's key and is marked as kept.
+#[tauri::command]
+pub async fn use_saved_backup_key(key: String) -> Result<String, String> {
+    let Some(k) = read_saved_key(&key) else {
+        return Err("That is not a backup key. A key is 64 characters: the digits 0 to 9 and the letters a to f.".to_string());
+    };
+    keep_previous_key(&k);
+    install_pushed_backup_key(&k)?;
+    Ok(k)
 }
 
 /// Records that the user has saved their backup key.
@@ -79,16 +151,11 @@ pub async fn acknowledge_backup_key() -> Result<(), String> {
         .map_err(|e| format!("Failed to write acknowledged flag: {}", e))
 }
 
-/// Derives a 32-byte AES-256 key from a passphrase using Argon2id and saves it as
-/// the backup key. Uses a fixed domain-separator salt so the same passphrase always
-/// produces the same key on any device — enabling passphrase-based recovery.
-#[tauri::command]
-pub async fn derive_key_from_passphrase(passphrase: String) -> Result<String, String> {
+/// The key a passphrase gives with the one fixed salt, so the same passphrase makes the
+/// same key on any device: the way for a person's own storage. The sentence is used
+/// exactly as it was typed.
+pub(crate) fn passphrase_key_v1(passphrase: &str) -> Result<[u8; 32], String> {
     use argon2::{Argon2, Algorithm, Version, Params};
-
-    if passphrase.trim().is_empty() {
-        return Err("Passphrase cannot be empty".to_string());
-    }
 
     // Fixed salt — intentionally deterministic for cross-device recovery
     const SALT: &[u8] = b"zynkbot-backup-v1-key-derivation";
@@ -100,18 +167,31 @@ pub async fn derive_key_from_passphrase(passphrase: String) -> Result<String, St
     let mut key = [0u8; 32];
     argon2.hash_password_into(passphrase.as_bytes(), SALT, &mut key)
         .map_err(|e| format!("Key derivation failed: {:?}", e))?;
+    Ok(key)
+}
 
-    std::fs::write(key_path(), hex::encode(&key))
-        .map_err(|e| format!("Failed to save derived key: {}", e))?;
-    std::fs::write(key_acknowledged_path(), b"1")
-        .map_err(|e| format!("Failed to write acknowledged flag: {}", e))?;
-
+/// Derives a 32-byte AES-256 key from a passphrase using Argon2id and saves it as the
+/// backup key, so a passphrase typed again on a new device opens the backup. On a device
+/// signed in to Zynk Backup the key is made with the account's own salt, and on a device
+/// that is restoring it has to open the stored backup (`zynk_backup::key_for_passphrase`).
+#[tauri::command]
+pub async fn derive_key_from_passphrase(passphrase: String) -> Result<String, String> {
+    if passphrase.trim().is_empty() {
+        return Err("Passphrase cannot be empty".to_string());
+    }
+    if let Some(svc) = crate::commands::zynk_backup::Service::here().filter(|s| s.signed_in()) {
+        let (key, kind) = crate::commands::zynk_backup::key_for_passphrase(&svc, &passphrase, current_key()).await?;
+        set_device_key(&key, kind)?;
+        return Ok(hex::encode(key));
+    }
+    let key = passphrase_key_v1(&passphrase)?;
+    set_device_key(&key, "argon2id-v1")?;
     Ok(hex::encode(&key))
 }
 
 // --- Encryption ---
 
-fn encrypt_bytes(key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn encrypt_bytes(key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, String> {
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
     let mut nonce_bytes = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut nonce_bytes);
@@ -121,6 +201,23 @@ fn encrypt_bytes(key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, String> {
     let mut result = nonce_bytes.to_vec();
     result.extend_from_slice(&ciphertext);
     Ok(result)
+}
+
+/// What Restore says when this device's key does not open the backup (Matt, 2026-12-09, on
+/// the passphrase: a sentence typed a little differently from the first time answered
+/// "Decryption failed — wrong key or corrupted data"). One answer for the three ways it
+/// happens: a passphrase typed differently, a saved key copied wrongly, and a new device
+/// that was never given the key (Restore then made a key of its own).
+pub(crate) const WRONG_KEY: &str = "The key on this device does not open your backup. Nothing was restored, and nothing on this device was changed. If you use a passphrase: tap Storage, then Key, then \"Use passphrase instead\", and type your sentence exactly as you first did, with the same capitals, spaces and punctuation. If you saved the long key instead: tap Storage, then Key, then \"I have a saved key\". Then press Restore again.";
+
+/// Open a backup with this device's key; a key that does not fit is said in plain words.
+fn open_backup(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
+    decrypt_bytes(key, data).map_err(|e| if e.starts_with("Decryption failed") { WRONG_KEY.to_string() } else { e })
+}
+
+/// Whether `key` opens `data`.
+pub(crate) fn opens(key: &[u8; 32], data: &[u8]) -> bool {
+    decrypt_bytes(key, data).is_ok()
 }
 
 fn decrypt_bytes(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, String> {
@@ -151,6 +248,23 @@ struct R2Config {
     bucket: String,
     access_key: String,
     secret_key: String,
+}
+
+/// Where this device's backup goes: storage of the person's own, or Zynk Backup.
+enum Destination {
+    Own(R2Config),
+    Zynk(crate::commands::zynk_backup::Service),
+}
+
+/// A device signed in to Zynk Backup backs up there, and restores from there: signing in
+/// is the choice, and signing out goes back to the person's own storage, whose settings
+/// are kept all along. `Service::here` gives nothing while Zynk Backup has no address, so
+/// until then this is the person's own storage and nothing else.
+fn destination() -> Result<Destination, String> {
+    match crate::commands::zynk_backup::Service::here().filter(|s| s.signed_in()) {
+        Some(svc) => Ok(Destination::Zynk(svc)),
+        None => load_r2_config().map(Destination::Own),
+    }
 }
 
 fn load_r2_config() -> Result<R2Config, String> {
@@ -352,16 +466,18 @@ async fn r2_get(cfg: &R2Config, object_key: &str) -> Result<Vec<u8>, String> {
 
 #[tauri::command]
 pub async fn get_r2_config_status() -> Result<serde_json::Value, String> {
-    let configured = std::env::var("R2_ENDPOINT").is_ok()
+    let own = std::env::var("R2_ENDPOINT").is_ok()
         && std::env::var("R2_ACCESS_KEY_ID").is_ok()
         && std::env::var("R2_SECRET_ACCESS_KEY").is_ok();
-    Ok(serde_json::json!({ "configured": configured }))
+    // Signed in to Zynk Backup counts as set up: Backup and Restore have somewhere to go.
+    let zynk = crate::commands::zynk_backup::Service::here().map_or(false, |s| s.signed_in());
+    Ok(serde_json::json!({ "configured": own || zynk, "zynk": zynk }))
 }
 
 #[tauri::command]
 pub async fn backup_memories_to_r2(user_id: String) -> Result<serde_json::Value, String> {
     let key = load_or_create_key()?;
-    let cfg = load_r2_config()?;
+    let dest = destination()?;
 
     let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await
         .map_err(|e| format!("DB connect failed: {}", e))?;
@@ -519,7 +635,12 @@ pub async fn backup_memories_to_r2(user_id: String) -> Result<serde_json::Value,
         .map_err(|e| format!("Serialization failed: {}", e))?;
     let encrypted = encrypt_bytes(&key, &payload)?;
 
-    r2_put(&cfg, "backup.enc", encrypted).await?;
+    match &dest {
+        Destination::Own(cfg) => r2_put(cfg, "backup.enc", encrypted).await?,
+        // Locked like any other backup before it leaves; the service gets the locked bytes
+        // and the note of how the key was made, never the key.
+        Destination::Zynk(svc) => { svc.store(&encrypted, &key_kind()).await.map_err(|r| r.message)?; }
+    }
     println!("[Backup] Backed up {} memories, {} links, {} sessions, {} messages, {} keys for user {}",
         count, link_count, session_count, message_count, key_count, user_id);
     // This device's own record of the backup, for the reminder when the bucket cannot be
@@ -549,7 +670,7 @@ pub async fn backup_memories_to_r2(user_id: String) -> Result<serde_json::Value,
 #[tauri::command]
 pub async fn get_backup_reminder(user_id: String) -> Result<serde_json::Value, String> {
     let not_due = |why: &str| serde_json::json!({ "due": false, "why": why });
-    let cfg = match load_r2_config() { Ok(c) => c, Err(_) => return Ok(not_due("not set up")) };
+    let dest = match destination() { Ok(d) => d, Err(_) => return Ok(not_due("not set up")) };
     let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await
         .map_err(|e| format!("DB connect failed: {}", e))?;
     let now = Utc::now();
@@ -558,10 +679,14 @@ pub async fn get_backup_reminder(user_id: String) -> Result<serde_json::Value, S
     if let Some(until) = snoozed.and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok()) {
         if until.with_timezone(&Utc) > now { pool.close().await; return Ok(not_due("later")); }
     }
-    let last: Option<chrono::DateTime<Utc>> = match r2_last_modified(&cfg, "backup.enc").await {
+    let asked = match &dest {
+        Destination::Own(cfg) => r2_last_modified(cfg, "backup.enc").await,
+        Destination::Zynk(svc) => svc.account().await.map(|a| crate::commands::zynk_backup::latest_at(&a)).map_err(|r| r.message),
+    };
+    let last: Option<chrono::DateTime<Utc>> = match asked {
         Ok(t) => t,
         Err(e) => {
-            println!("[Backup] reminder: the bucket could not be asked ({}); using this device's record", e);
+            println!("[Backup] reminder: the storage could not be asked ({}); using this device's record", e);
             let own: Option<String> = sqlx::query_scalar("SELECT value FROM app_settings WHERE key = 'last_backup_at'")
                 .fetch_optional(&pool).await.unwrap_or(None);
             match own.and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok()) {
@@ -606,10 +731,11 @@ pub async fn snooze_backup_reminder() -> Result<(), String> {
 #[tauri::command]
 pub async fn restore_memories_from_r2(user_id: String) -> Result<serde_json::Value, String> {
     let key = load_or_create_key()?;
-    let cfg = load_r2_config()?;
-
-    let encrypted = r2_get(&cfg, "backup.enc").await?;
-    let plaintext = decrypt_bytes(&key, &encrypted)?;
+    let encrypted = match destination()? {
+        Destination::Own(cfg) => r2_get(&cfg, "backup.enc").await?,
+        Destination::Zynk(svc) => svc.fetch("latest").await.map_err(|r| r.message)?.locked,
+    };
+    let plaintext = open_backup(&key, &encrypted)?;
     let parsed: serde_json::Value = serde_json::from_slice(&plaintext)
         .map_err(|e| format!("Failed to parse backup data: {}", e))?;
 
@@ -819,9 +945,10 @@ pub async fn restore_memories_from_r2(user_id: String) -> Result<serde_json::Val
 }
 
 /// The settings a backup carries: the provider keys, model choices and web-search
-/// settings that travel between paired devices, minus the storage settings.
+/// settings that travel between paired devices, minus the storage settings and the
+/// Zynk Backup sign-in: those are what reaches the backup in the first place.
 fn backup_key_names() -> Vec<&'static str> {
-    crate::commands::models::PROPAGATABLE_KEYS.iter().copied().filter(|k| !k.starts_with("R2_")).collect()
+    crate::commands::models::PROPAGATABLE_KEYS.iter().copied().filter(|k| !k.starts_with("R2_") && !k.starts_with("ZYNK_BACKUP_")).collect()
 }
 
 /// What restoring the memories of a backup did.
@@ -1066,6 +1193,40 @@ mod restore_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A backup opened with the wrong key (a passphrase typed differently, most often) is
+    /// answered with what to do, in the window's own names for the controls.
+    #[test]
+    fn a_key_that_does_not_fit_is_said_in_plain_words() {
+        let (right, wrong) = ([7u8; 32], [8u8; 32]);
+        let locked = encrypt_bytes(&right, b"{\"version\":2}").unwrap();
+        assert_eq!(open_backup(&right, &locked).unwrap(), b"{\"version\":2}".to_vec());
+        let said = open_backup(&wrong, &locked).unwrap_err();
+        assert_eq!(said, WRONG_KEY);
+        assert!(said.contains("Nothing was restored") && said.contains("exactly as you first did"));
+        assert!(!said.contains("Decryption") && !said.contains("corrupted"), "{said}");
+        // The controls it names are in the window under those names.
+        let window = include_str!("../../../src/components/MemoryManagerModal.jsx");
+        let storage = include_str!("../../../src/components/CloudBackupSettings.jsx");
+        for name in ["Use passphrase instead", "I have a saved key"] { assert!(said.contains(name) && window.contains(name), "{name}"); }
+        assert!(storage.contains("<Icon name=\"key\" /> Key") && window.contains("Storage {showStorage"), "the Key button in the Storage panel");
+        // A file too short to be a backup is still said as that.
+        assert_eq!(open_backup(&right, b"short").unwrap_err(), "Encrypted data too short");
+    }
+
+    #[test]
+    fn a_saved_key_is_read_however_it_was_pasted() {
+        let key = "0123456789abcdef".repeat(4);
+        assert_eq!(read_saved_key(&key).as_deref(), Some(key.as_str()));
+        // Capitals, spaces, line breaks and dashes from a note or a password manager.
+        let pasted = format!("  {}\n{} - {} ", &key[..20].to_uppercase(), &key[20..40], &key[40..]);
+        assert_eq!(read_saved_key(&pasted).as_deref(), Some(key.as_str()));
+        // Not a key: too short, a letter outside a to f, a passphrase.
+        for no in [&key[..63], "g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "my dog is called rex", ""] {
+            assert!(read_saved_key(no).is_none(), "{no}");
+        }
+    }
     use super::r2_refusal;
 
     #[test]

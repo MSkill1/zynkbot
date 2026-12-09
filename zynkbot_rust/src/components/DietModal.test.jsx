@@ -120,7 +120,7 @@ test('a typed line is logged for the day shown, and the Kitchen line goes when K
   fireEvent.change(screen.getByLabelText('What did you eat?'), { target: { value: '2 eggs' } });
   fireEvent.change(screen.getByLabelText('Meal'), { target: { value: 'dinner' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_log', { userId: 'u', text: '2 eggs', meal: 'dinner', day: localDay() }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_log', { userId: 'u', text: '2 eggs', meal: 'dinner', day: localDay(), backend: null }));
   expect(mockInvoke).toHaveBeenCalledWith('diet_view', { userId: 'u', day: localDay(), weekEnd: localDay() });
   await screen.findByText('2 eggs');
   expect(screen.getByText('196 kcal · 0.8 g carbs')).toBeInTheDocument();
@@ -360,4 +360,35 @@ test('a food is kept as a favorite, stays when its entry goes, and logs again wi
   // Forgetting takes the row, and with none left the list, away.
   fireEvent.click(screen.getByRole('button', { name: 'Take eggs out of your favorites' }));
   await waitFor(() => expect(screen.queryByText(/Favorites \(/)).not.toBeInTheDocument());
+});
+
+// KI-156 (Matt, 2026-12-09): what the table is not sure of is estimated by the cloud model
+// that is chosen, so the window says which one that is, and an estimated entry says what it is.
+test('the box tells the app which model is chosen, and an estimate is shown as one', async () => {
+  store.entries = [entry({ id: 7, food: "Applebee's fish and chips", amount: '1', meal: 'dinner', grams: 0, numbers: numbers(1180, 101, 44, 66, 8), matched: 'estimate by Claude: battered cod and fries, a restaurant portion', fdc_id: null, source: 'stated' })];
+  render(<DietModal kit={kit} userId="u" kitchenOn={false} backend="anthropic" onClose={() => {}} />);
+  expect(await screen.findByText('An estimate by Claude: battered cod and fries, a restaurant portion. Tap to change it or keep it.')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('What did you eat?'), { target: { value: 'pad thai' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_log', { userId: 'u', text: 'pad thai', meal: null, day: localDay(), backend: 'anthropic' }));
+});
+
+// Matt, 2026-12-09: "if the user goes in and looks at it, they should be able to save it if
+// it's correct. Just the same way that if they alter it and hit save, it would save it."
+test('an estimate that looks right is kept as the numbers for that food, with one tap', async () => {
+  store.entries = [
+    entry({ id: 7, food: "Applebee's fish and chips", amount: '1', meal: 'dinner', grams: 0, numbers: numbers(1180, 101, 44, 66, 8), matched: 'estimate by Claude: battered cod and fries, a restaurant portion', fdc_id: null, source: 'stated' }),
+    entry(),
+  ];
+  const notify = jest.fn();
+  render(<DietModal kit={kit} userId="u" kitchenOn={false} backend="anthropic" onClose={() => {}} notify={notify} />);
+  // An entry from the food table has nothing to keep.
+  fireEvent.click(await screen.findByText('2 eggs'));
+  expect(screen.queryByRole('button', { name: 'Keep these numbers' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("1 Applebee's fish and chips"));
+  expect(screen.getByText(/An estimate is used for this entry only/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Keep these numbers' }));
+  // The entry's own numbers, fiber included, exactly as they stand.
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_update', { memoryId: 7, change: { kcal: 1180, carbs: 101, protein: 44, fat: 66, fiber: 8 } }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith("Kept. These numbers are used each time you log Applebee's fish and chips."));
 });

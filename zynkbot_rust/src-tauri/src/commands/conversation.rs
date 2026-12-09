@@ -30,6 +30,10 @@ pub(crate) fn is_hidden_thread(session_id: &str) -> bool {
 /// The Ensemble window's standing thread is `ensemble-<user id>`.
 pub(crate) const ENSEMBLE_PREFIX: &str = "ensemble-";
 
+/// A thread is closed while its close is at or after its last message, to the second (see
+/// get_latest_thread). One wording for both places that ask.
+const CLOSED_SQL: &str = "(closed_at IS NOT NULL AND strftime('%s', closed_at) >= strftime('%s', last_active))";
+
 /// The thread any of the user's devices wrote to most recently (2026-10-28, single shared
 /// context): the one every device lands in when it is brought back to the front. Threads
 /// with no messages (a started-and-abandoned "New") are not counted, and neither are the
@@ -46,13 +50,13 @@ pub async fn get_latest_thread(user_id: String) -> Result<Option<serde_json::Val
     // message written in the same second as the close used to leave the thread closed
     // (code review, 2026-11-26). A device whose clock runs behind can still write a
     // last_active before the close; that is the clock, not this test.
-    let row: Option<(String, String, i64, Option<String>, i64)> = sqlx::query_as(
-        "SELECT session_id, last_active, message_count, title,
-                (closed_at IS NOT NULL AND strftime('%s', closed_at) >= strftime('%s', last_active)) AS closed
+    let sql = format!(
+        "SELECT session_id, last_active, message_count, title, {CLOSED_SQL} AS closed
          FROM conversation_sessions
          WHERE user_id = ? AND message_count > 0
            AND session_id NOT LIKE 'quick-questions-%' AND session_id NOT LIKE 'ensemble-%'
-         ORDER BY last_active DESC LIMIT 1")
+         ORDER BY last_active DESC LIMIT 1");
+    let row: Option<(String, String, i64, Option<String>, i64)> = sqlx::query_as(&sql)
         .bind(&user_id).fetch_optional(&pool).await.map_err(|e| e.to_string())?;
     pool.close().await;
     Ok(row.filter(|r| r.4 == 0).map(|(session_id, last_active, message_count, title, _)| serde_json::json!({
@@ -67,6 +71,29 @@ pub async fn close_thread(session_id: String, user_id: String) -> Result<bool, S
     let r = conversation_history::set_session_closed(&pool, &session_id, &user_id).await.map_err(|e| e.to_string());
     pool.close().await;
     if r.as_ref().map_or(false, |v| *v) { println!("[Session] thread {} closed with New", session_id); }
+    r
+}
+
+/// Whether this thread is closed now: New was pressed on it, here or on another device,
+/// and nothing has been written in it since. The same test as get_latest_thread. A thread
+/// this device does not have is not closed.
+pub(crate) async fn thread_is_closed(pool: &sqlx::SqlitePool, session_id: &str, user_id: &str) -> Result<bool, sqlx::Error> {
+    let sql = format!("SELECT {CLOSED_SQL} FROM conversation_sessions WHERE session_id = ? AND user_id = ?");
+    let closed: Option<Option<i64>> = sqlx::query_scalar(&sql)
+        .bind(session_id).bind(user_id).fetch_optional(pool).await?;
+    Ok(closed.flatten() == Some(1))
+}
+
+/// Asked by a device about the thread it is showing (KI-137, tester Mike, 2026-12-09):
+/// New on one device closed the thread in the table everywhere, but a device already
+/// showing it never looked, and kept it on screen. The page asks this when it comes back
+/// to the front, when a sync brings news and after its own reply, and clears to an empty
+/// conversation when a thread it had seen open is now closed (App.jsx, closedElsewhere.js).
+#[tauri::command]
+pub async fn is_thread_closed(session_id: String, user_id: String) -> Result<bool, String> {
+    let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await.map_err(|e: sqlx::Error| e.to_string())?;
+    let r = thread_is_closed(&pool, &session_id, &user_id).await.map_err(|e| e.to_string());
+    pool.close().await;
     r
 }
 
@@ -385,4 +412,59 @@ pub async fn add_ensemble_to_thread(
     ).await;
     pool.close().await;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn test_pool() -> sqlx::SqlitePool {
+        let pool = SqlitePoolOptions::new().connect("sqlite::memory:").await.expect("in-memory DB failed");
+        sqlx::migrate!("./migrations").run(&pool).await.expect("migration failed");
+        pool
+    }
+
+    /// The thread's last message, moved by hand: the real clock gives whole seconds, and a
+    /// test cannot wait for the next one.
+    async fn last_written(pool: &sqlx::SqlitePool, sid: &str, seconds_from_now: i64) {
+        sqlx::query("UPDATE conversation_sessions SET last_active = strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', ?) WHERE session_id = ?")
+            .bind(format!("{:+} seconds", seconds_from_now)).bind(sid).execute(pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_thread_is_closed_from_new_until_it_is_written_in_again() {
+        let pool = test_pool().await;
+        conversation_history::open_session(&pool, "s1", "u1", "what oil does the car take", "anthropic", "guardian").await.unwrap();
+        conversation_history::log_exchange(&pool, "s1", "u1", "what oil does the car take", "0W-20.", "anthropic", "guardian", true, "typed").await.unwrap();
+        last_written(&pool, "s1", -60).await;
+
+        // Open: never closed.
+        assert!(!thread_is_closed(&pool, "s1", "u1").await.unwrap());
+
+        // New was pressed on it (on any device: the mark is the same row once synced).
+        assert!(conversation_history::set_session_closed(&pool, "s1", "u1").await.unwrap());
+        assert!(thread_is_closed(&pool, "s1", "u1").await.unwrap());
+
+        // Written in again afterwards: open again.
+        last_written(&pool, "s1", 5).await;
+        assert!(!thread_is_closed(&pool, "s1", "u1").await.unwrap());
+
+        // A close in the same second as the last message counts as closed: closed_at
+        // carries milliseconds and last_active does not, so the two are compared to the
+        // second, as get_latest_thread does.
+        sqlx::query("UPDATE conversation_sessions SET closed_at = '2026-12-09T12:00:00.800Z', last_active = '2026-12-09T12:00:00+00:00' WHERE session_id = 's1'")
+            .execute(&pool).await.unwrap();
+        assert!(thread_is_closed(&pool, "s1", "u1").await.unwrap());
+        sqlx::query("UPDATE conversation_sessions SET last_active = '2026-12-09T12:00:01+00:00' WHERE session_id = 's1'")
+            .execute(&pool).await.unwrap();
+        assert!(!thread_is_closed(&pool, "s1", "u1").await.unwrap());
+
+        // A thread this device does not have is not closed, and neither is another user's.
+        assert!(!thread_is_closed(&pool, "no-such-thread", "u1").await.unwrap());
+        assert!(conversation_history::set_session_closed(&pool, "s1", "u1").await.unwrap());
+        last_written(&pool, "s1", -60).await;
+        assert!(thread_is_closed(&pool, "s1", "u1").await.unwrap());
+        assert!(!thread_is_closed(&pool, "s1", "someone-else").await.unwrap());
+    }
 }

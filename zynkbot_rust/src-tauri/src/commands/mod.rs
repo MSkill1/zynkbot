@@ -18,5 +18,6 @@ pub mod user_identity;
 pub mod utils;
 pub mod web_search;
 pub mod zchat;
+pub mod zynk_backup;
 pub mod zynklink;
 pub mod zynksync;

@@ -577,3 +577,45 @@ fn c06_an_update_replaces_the_older_memory_and_keeps_it_as_history() {
         assert!(back.is_none(), "the restored memory should be current again");
     });
 }
+
+// ---------------------------------------------------------------------------
+// c13. "Remind me every Friday at nine to write the blog post" (Matt, 2026-12-09). The app
+//      adds the task itself with its repeat and says so, and the model is not asked. Asked
+//      for again, it is still one task. A way of repeating the app does not do goes on the
+//      list with its words and no reminder, and the reply says that.
+// ---------------------------------------------------------------------------
+#[test]
+fn c13_a_reminder_that_repeats_is_added_by_the_app_and_said_back() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        let tasks = || async {
+            sqlx::query("SELECT title, tags FROM memories WHERE namespace = 'todo' AND user_id = ? ORDER BY id")
+                .bind(&bench.user_id).fetch_all(&bench.pool).await.unwrap()
+                .into_iter().map(|r| (r.get::<String, _>("title"), r.get::<String, _>("tags"))).collect::<Vec<_>>()
+        };
+
+        let said = bench.ask(Arc::new(RecordingSink::default()), "custom", "Remind me every Friday at nine to write the blog post", false).await;
+        assert_eq!(reply_text(&said), "Added write the blog post to your to-do list. I'll remind you every Friday at 9:00 AM.");
+        let rows = tasks().await;
+        assert_eq!(rows.len(), 1, "{:?}", rows);
+        assert_eq!(rows[0].0, "Write the blog post");
+        assert!(rows[0].1.contains("repeat:fri@09:00") && rows[0].1.contains("due:") && rows[0].1.contains("needed"), "{}", rows[0].1);
+
+        // The same asked the other way round: one task still, with the same rule.
+        let again = bench.ask(Arc::new(RecordingSink::default()), "custom", "remind me to write the blog post every Friday at nine", false).await;
+        assert_eq!(reply_text(&again), "Added write the blog post to your to-do list. I'll remind you every Friday at 9:00 AM.");
+        assert_eq!(tasks().await.len(), 1);
+
+        // Every month is not done: the words are kept, nothing rings, and the reply says so.
+        let monthly = bench.ask(Arc::new(RecordingSink::default()), "custom", "remind me every month on the 1st at 9 to pay the rent", false).await;
+        assert_eq!(reply_text(&monthly), "Added pay the rent every month on the 1st at 9 to your to-do list. I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.");
+        let rows = tasks().await;
+        assert_eq!(rows.len(), 2, "{:?}", rows);
+        assert_eq!(rows[1].0, "Pay the rent every month on the 1st at 9");
+        assert!(!rows[1].1.contains("due:") && !rows[1].1.contains("repeat:"), "{}", rows[1].1);
+
+        assert!(model.chat_requests().is_empty(), "the model was asked: {:?}", model.chat_requests());
+    });
+}

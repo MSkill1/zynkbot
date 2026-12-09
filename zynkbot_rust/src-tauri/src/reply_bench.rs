@@ -26,7 +26,8 @@
 //! REPLY_BENCH_SWAPS names a JSON file of trial wordings, {"name": ["text in the current
 //! prompt", "text to try in its place"]}; a name listed in REPLY_BENCH_VARIANTS then runs the
 //! current prompt with that one replacement, so several wordings are measured in one run
-//! without a rebuild (2026-11-10, the "I've noted that" wording).
+//! without a rebuild (2026-11-10, the "I've noted that" wording). A trial of a kit's own text
+//! leaves a case alone when that kit is not sent for its message (2026-12-09).
 //!
 //! Kits (2026-11-28, labs/reply_bench/cases_grocery.json): a case naming `kit` gets that
 //! kit's block before the question label, built by kits::kit_block with no answers and the
@@ -54,6 +55,11 @@ struct Case {
     #[serde(default)] kit: Option<String>,
     /// `kit_line`: the action lines expected, as "<verb[|verb]> <item>".
     #[serde(default)] actions: Vec<String>,
+    /// `kit_line`, To-do: what the app must read from the reply's one add line and the message
+    /// about repeating (kits::read_task, 2026-12-09): a rule's tag ("fri@09:00"), "once" for
+    /// one time and no repeat, "none" for no time at all, or "not done" for a way of repeating
+    /// the app does not do. Not checked when absent.
+    #[serde(default)] repeat: Option<String>,
     /// Items on the kit's list (needed, section "other") while the case runs; empty by default.
     #[serde(default)] list: Vec<String>,
     /// Items bought today (the Kitchen kit's pantry, 2026-12-03); empty by default.
@@ -196,7 +202,7 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) { crate::kits::drop_todo_lines_on_a_question(&c.message, &mut found); }
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) && crate::kits::asks_about_todo(&c.message) {
                 let items: Vec<crate::kits::KitItem> = c.list.iter().enumerate().map(|(i, n)| crate::kits::KitItem { id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None,
-                    state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, due: None, created_at: String::new(), updated_at: None }).collect();
+                    state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect();
                 text = crate::kits::todo_reading(&items);
                 low = text.to_lowercase();
             }
@@ -259,6 +265,18 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
                     if !used[i] { reasons.push(format!("extra line: {} {}", a.verb, a.fields.join(" | "))); }
                 }
                 if found.is_empty() && reply.contains("[kit") { reasons.push("a kit line the app cannot parse".into()); }
+                // A task that comes back: what the app reads from the line and the message, as
+                // kits::apply_actions does (the message counts when the reply adds one task).
+                if let Some(want) = c.repeat.as_deref() {
+                    let adds: Vec<&crate::kits::KitAction> = found.iter().filter(|a| a.kit == "todo" && matches!(a.verb.as_str(), "add" | "need" | "needed")).collect();
+                    let lone = found.iter().filter(|a| matches!(a.verb.as_str(), "add" | "need" | "needed")).count() == 1;
+                    for a in &adds {
+                        let Some(task) = a.fields.first() else { continue };
+                        let read = crate::kits::read_task(task, &a.fields[1..], Some(c.message.as_str()).filter(|_| lone), chrono::Local::now().naive_local());
+                        let got = match read.when { _ if read.not_repeated => "not done".to_string(), crate::kits::When::Every(r) => r.tag(), crate::kits::When::Once(_) => "once".to_string(), crate::kits::When::Nothing => "none".to_string() };
+                        if got != want { reasons.push(format!("the task \"{}\" is read as {got}, not {want}", read.name)); }
+                    }
+                }
             }
         }
         "recall" => must_not.extend(["web_search_needed", "don't have that", "don't have a record", "don't have any record", "no record"].iter().map(|s| s.to_string())),
@@ -340,7 +358,7 @@ async fn reply_bench() {
                     let items: Vec<crate::kits::KitItem> = c.list.iter().map(|n| (n, "needed", None)).chain(c.pantry.iter().map(|n| (n, "bought", Some(today.clone()))))
                         .enumerate().map(|(i, (n, state, last_bought))| crate::kits::KitItem {
                         id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: state.into(),
-                        last_bought, bought_count: 0, cart_since: None, due: None, created_at: String::new(), updated_at: None }).collect();
+                        last_bought, bought_count: 0, cart_since: None, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect();
                     if kit_id == "diet" {
                         // The Diet block has no list: the case's `list` is what was eaten today (2026-12-06).
                         let now = chrono::Local::now().naive_local();
@@ -375,7 +393,10 @@ async fn reply_bench() {
                 if !blocks.is_empty() { after = crate::kits::place_block(&after, &blocks.join("\n\n")); }
                 let prompt = if variant == "before" { as_before(&after, &cases.subject) }
                     else if let Some((old, new)) = swaps.get(variant.as_str()) {
-                        assert!(after.contains(old.as_str()), "the text the trial '{variant}' replaces is not in the prompt");
+                        // A trial that rewords a kit's text has nothing to replace in a case whose
+                        // message that kit is not sent for (route_kits): the prompt runs as it is.
+                        let kit_left_out = c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).any(|id| !sent.iter().any(|s| s == id));
+                        assert!(after.contains(old.as_str()) || kit_left_out, "the text the trial '{variant}' replaces is not in the prompt of case {}", c.id);
                         after.replace(old.as_str(), new)
                     } else { after };
                 let mut run_results = Vec::new();
@@ -451,8 +472,37 @@ async fn reply_bench() {
 mod scoring_tests {
     use super::*;
     fn case(kind: &str, must: &[&str]) -> Case {
-        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], list: vec![], pantry: vec![], meals: vec![], plan: vec![], freezer: vec![] }
+        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], repeat: None, list: vec![], pantry: vec![], meals: vec![], plan: vec![], freezer: vec![] }
     }
+    /// A task that comes back (2026-12-09): a case's `repeat` is checked against what the app
+    /// reads from the reply's line and the message, as kits::apply_actions does.
+    #[test]
+    fn a_repeat_is_scored_by_what_the_app_reads() {
+        let mut c = case("kit_line", &[]);
+        c.kit = Some("todo".into());
+        c.message = "I have to write the blog post every Friday at nine, put that on my list".into();
+        c.actions = vec!["add blog post".into()];
+        c.repeat = Some("fri@09:00".into());
+        // The line keeps the words, leaves them to the message, or says the same hour its own way.
+        for reply in ["On it.\n[kit:todo add | write the blog post every Friday at nine]", "On it.\n[kit:todo add | write the blog post]", "On it.\n[kit:todo add | write the blog post at 9 AM on Friday]"] {
+            let (ok, why) = score(&c, reply);
+            assert!(ok, "{reply}: {:?}", why);
+        }
+        // Another hour in the line is one time, at that hour: not what was asked.
+        let (ok, why) = score(&c, "On it.\n[kit:todo add | write the blog post at 10 am]");
+        assert!(!ok && why.iter().any(|r| r.contains("is read as once, not fri@09:00")), "{:?}", why);
+        // A way of repeating that is not done, and no repeat at all.
+        c.message = "I need to back up the laptop every other Saturday at 10 am, put that on my to-do list".into();
+        c.actions = vec!["add laptop".into()];
+        c.repeat = Some("not done".into());
+        assert!(score(&c, "Added.\n[kit:todo add | back up the laptop]").0);
+        assert!(score(&c, "Added.\n[kit:todo add | back up the laptop every other Saturday at 10 am]").0);
+        c.message = "I should call my mom every Sunday, put that on my to-do list".into();
+        c.actions = vec!["add mom".into()];
+        c.repeat = Some("none".into());
+        assert!(score(&c, "Added.\n[kit:todo add | call my mom every Sunday]").0);
+    }
+
     #[test]
     fn a_statement_fails_when_the_reply_is_a_memory_line() {
         // KI-113: the OnePlus answered a statement with the shape of a recalled line.

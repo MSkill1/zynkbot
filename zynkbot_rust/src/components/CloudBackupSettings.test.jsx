@@ -12,6 +12,7 @@ jest.mock('@tauri-apps/plugin-opener', () => ({ openUrl: jest.fn() }));
 jest.mock('../utils/confirmDialog', () => ({ confirmDialog: (...a) => mockConfirm(...a) }));
 
 beforeEach(() => {
+  localStorage.clear();
   mockInvoke.mockReset(); mockConfirm.mockClear();
   check = async () => {};
   mockInvoke.mockImplementation(async (cmd) => {
@@ -29,9 +30,39 @@ const save = async () => {
 };
 const called = (cmd) => mockInvoke.mock.calls.some((c) => c[0] === cmd);
 
-test('the steps name the permission Cloudflare offers', () => {
+test('the steps open from the panel and name the permission Cloudflare offers', async () => {
   render(<CloudBackupSettings />);
+  await screen.findByDisplayValue('my-backups');
+  fireEvent.click(screen.getByText(/Setup steps/));
+  for (let i = 0; i < 3; i += 1) fireEvent.click(screen.getByText('Next'));
   expect(screen.getByText('Object Read & Write')).toBeInTheDocument();
+  // The fifth step holds the panel's own boxes and Save.
+  fireEvent.click(screen.getByText('Next'));
+  expect(screen.getAllByDisplayValue('https://x.r2.cloudflarestorage.com').length).toBe(2);
+  expect(screen.getAllByText('Save').length).toBe(1);
+});
+
+// Matt, 2026-12-08: the introduction plays by itself once, where nothing is set up yet.
+test('the introduction plays by itself the first time, where no storage is set up, and not again', async () => {
+  mockInvoke.mockImplementation(async (cmd) => (cmd === 'get_api_keys' ? {} : {}));
+  const view = render(<CloudBackupSettings />);
+  await screen.findByText('This is your cloud backup.');
+  fireEvent.click(screen.getByLabelText('Close the introduction'));
+  expect(screen.queryByText('This is your cloud backup.')).toBeNull();
+  view.unmount();
+  render(<CloudBackupSettings />);
+  await waitFor(() => expect(called('get_api_keys')).toBe(true));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByText('This is your cloud backup.')).toBeNull();
+  fireEvent.click(screen.getByText(/Play the introduction/));
+  expect(screen.getByText('This is your cloud backup.')).toBeInTheDocument();
+});
+
+test('with storage set up, the introduction does not play by itself', async () => {
+  render(<CloudBackupSettings />);
+  await screen.findByDisplayValue('my-backups');
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByText('This is your cloud backup.')).toBeNull();
 });
 
 // KI-148: a token made read-only was saved, sent to every device, and stopped their backups.

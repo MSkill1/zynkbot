@@ -3,6 +3,8 @@ import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
+import { KitVoiceButton } from './VoiceCommands';
+import KitMic, { withSaid } from './KitMic';
 import { localDay } from './GroceryListModal';
 
 const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -284,6 +286,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
       subtitle={(count ? `${count} things in it` : 'Nothing in it yet') + (outCount ? `, ${outCount} on the Grocery list` : '')}
       introKey="kitchen_window"
       intro={<>This is everything Zynkbot believes is in your kitchen when you ask what you can make. <b>Check a box when you run out of something.</b> It goes on your Grocery list and counts as out. <b>Uncheck it</b> if you have it after all, and it comes off the Grocery list. When you buy it and tap "Done shopping" on the Grocery list, the box unchecks by itself. The ✕ removes an item from your kitchen for good. Something new you add to the Grocery list, by voice or by typing, shows here under "From the Grocery list", checked until it is bought. Things bought there stay in your kitchen for two weeks.</>}>
+      <KitVoiceButton section="Kitchen kit" />
       {asking && (
         <div role="group" aria-label={`About the ${asking.name}`} style={{ background: '#282a36', border: '1px solid #50fa7b', borderRadius: '10px', padding: '12px', marginBottom: '14px' }}>
           {rated !== asking.id ? (
@@ -338,6 +341,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
             <input type="text" value={mealName} onChange={(e) => setMealName(e.target.value)} placeholder="What did you make?" aria-label="What did you make?"
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addMeal(); } }} style={field} />
+            <KitMic onText={(t) => setMealName((x) => withSaid(x, t))} />
             <button type="button" onClick={addMeal} disabled={!mealName.trim()}
               style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer', opacity: mealName.trim() ? 1 : 0.5 }}>Add</button>
           </div>
@@ -431,6 +435,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
               <input type="text" value={adding[q.id] || ''} onChange={(e) => setAdding({ ...adding, [q.id]: e.target.value })} placeholder={counted(q) ? 'Add something, "3 1-pound hamburger packs"…' : 'Add something…'} aria-label={`Add to ${q.label || q.text}`}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(q); } }}
                 style={{ flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem' }} />
+              <KitMic onText={(t) => setAdding((a) => ({ ...a, [q.id]: withSaid(a[q.id], t) }))} />
               <button type="button" onClick={() => add(q)} disabled={!(adding[q.id] || '').trim()}
                 style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer', opacity: (adding[q.id] || '').trim() ? 1 : 0.5 }}>Add</button>
               {rest.length > 0 && (

@@ -1,0 +1,23 @@
+{
+  "name": "zynk-backup",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The service behind Zynk Backup: checks a subscription and stores backups that were locked on the person's own device.",
+  "type": "module",
+  "scripts": {
+    "types": "wrangler types --strict-vars=false",
+    "check": "wrangler types --strict-vars=false && tsc --noEmit",
+    "test": "wrangler types --strict-vars=false && vitest run",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.11.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.172.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

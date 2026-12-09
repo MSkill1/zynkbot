@@ -348,6 +348,9 @@ pub struct Found {
     pub sure: bool,
 }
 
+/// True when the food says a made dish ("stuffed cabbage rolls", "turkey sandwich").
+pub fn names_dish(food: &str) -> bool { toks(food).iter().any(|t| DISH.contains(&t.as_str())) }
+
 /// Look a food up. None when nothing in the table shares a word with it.
 pub fn lookup(food: &str, amount: &str) -> Option<Found> {
     let q = toks(food);
@@ -970,6 +973,29 @@ async fn save(pool: &SqlitePool, e: &Entry) -> Result<(), String> {
     crate::kits::write_tags(pool, e.id, &entry_tags(e)).await
 }
 
+/// What an entry with a cloud model's estimate is counted as: "estimate by Claude: battered
+/// cod and fries, a restaurant portion".
+pub const ESTIMATE_LABEL: &str = "estimate by ";
+pub fn is_estimate(e: &Entry) -> bool { e.source == "stated" && e.matched.starts_with(ESTIMATE_LABEL) }
+/// "Claude", from an estimated entry.
+pub fn estimate_by(e: &Entry) -> &str { e.matched.trim_start_matches(ESTIMATE_LABEL).split(':').next().unwrap_or("").trim() }
+
+/// A cloud model's estimate becomes the entry's numbers (KI-156, Matt, 2026-12-09: "First the
+/// table and then a call for anything that it doesn't immediately have information for").
+/// Kept the way numbers of the person's own are, so they follow a new amount and no table row
+/// stands behind them, but named for what they are, and not kept for the next time the food
+/// is logged: nobody has looked at them yet.
+pub async fn apply_estimate(pool: &SqlitePool, id: i32, numbers: &Numbers, basis: &str, model: &str) -> Result<Entry, String> {
+    let mut e = entry(pool, id).await?;
+    e.numbers = numbers.rounded();
+    e.source = "stated".into();
+    e.matched = if basis.trim().is_empty() { format!("{}{}", ESTIMATE_LABEL, model) } else { format!("{}{}: {}", ESTIMATE_LABEL, model, basis.trim()) };
+    e.fdc_id = None;
+    e.choices = 0;
+    save(pool, &e).await?;
+    Ok(e)
+}
+
 /// A change made in the log window: the amount (the numbers follow from the table), the
 /// meal, the day, the row the food is, or the numbers themselves (then they are "your numbers").
 #[derive(Debug, Default, serde::Deserialize)]
@@ -1406,15 +1432,21 @@ pub fn logged_note(logged: &[Entry], day_total: &Numbers, goals: &Goals, today: 
     };
     let mut s = format!("Logged: {}.", logged.iter().map(one).collect::<Vec<_>>().join("; "));
     let unsure: Vec<&str> = logged.iter().filter(|e| e.source == "guess" && e.choices == 0).map(|e| e.food.as_str()).collect();
-    let none: Vec<&str> = logged.iter().filter(|e| e.source == "none" && e.choices == 0).map(|e| e.food.as_str()).collect();
-    for e in logged.iter().filter(|e| e.choices > 0 && matches!(e.source.as_str(), "none" | "guess")) {
+    // A made dish is nobody's packaged product: its numbers are "not known", whatever products
+    // online share its words (Matt, 2026-12-09, stuffed cabbage rolls).
+    let unknown = |e: &Entry| e.source == "none" && (e.choices == 0 || names_dish(&e.food));
+    let none: Vec<&str> = logged.iter().filter(|e| unknown(e)).map(|e| e.food.as_str()).collect();
+    for e in logged.iter().filter(|e| e.choices > 0 && matches!(e.source.as_str(), "none" | "guess") && !unknown(e)) {
         s.push_str(&format!(" {} for \"{}\": tap it in the food log to choose.", if e.choices == 1 { "One product online matches".to_string() } else { "Several products online match".to_string() }, e.food));
     }
     if !unsure.is_empty() { s.push_str(&format!(" I was not sure which food \"{}\" is in the table; check it in the food log.", unsure.join("\", \""))); }
     for e in logged.iter().filter(|e| e.source == "online") {
         s.push_str(&format!(" \"{}\" was looked up online and counted as {}. If that is not what you ate, pick another in the food log.", e.food, e.matched.trim_start_matches(crate::diet_online::SOURCE).trim_start_matches(':').trim()));
     }
-    if !none.is_empty() { s.push_str(&format!(" Add the numbers for \"{}\" in the food log.", none.join("\", \""))); }
+    let est: Vec<&Entry> = logged.iter().filter(|e| is_estimate(e)).collect();
+    for e in &est { s.push_str(&format!(" \"{}\" is an {}.", e.food, e.matched)); }
+    match est.len() { 0 => {}, 1 => s.push_str(" Change it in the food log if it is off."), _ => s.push_str(" Change them in the food log if they are off.") }
+    if !none.is_empty() { s.push_str(&format!(" I do not know the numbers for \"{}\". Enter them in the food log, or ask a cloud model for an estimate there.", none.join("\", \""))); }
     let day = &logged[0].day;
     if logged.iter().all(|e| &e.day == day) {
         let label = if day == today { "Today so far".to_string() } else { format!("{} so far", day) };
@@ -1500,12 +1532,20 @@ pub fn logged_spoken(logged: &[Entry], day_total: &Numbers, goals: &Goals, today
     let mut s = format!("Logged {}, {} calories.", listed(&what), whole(counted.kcal));
     for e in logged {
         match (e.source.as_str(), e.choices) {
+            _ if is_estimate(e) => {}   // said together, below
             ("online", _) => s.push_str(&format!(" {} was looked up online as {}.", e.food, e.matched.trim_start_matches(crate::diet_online::SOURCE).trim_start_matches(':').trim())),
-            ("none", c) | ("guess", c) if c > 0 => s.push_str(&format!(" I did not pick a product for {}. Choose one in the food log.", e.food)),
-            ("none", _) => s.push_str(&format!(" I have no numbers for {}.", e.food)),
+            // A made dish is nobody's packaged product: say the numbers are not known and where
+            // they go, not "I did not pick a product" (Matt, 2026-12-09, stuffed cabbage rolls).
+            ("none", c) if c == 0 || names_dish(&e.food) => s.push_str(&format!(" I do not know the numbers for {}. Enter them in the food log, or ask for an estimate there.", e.food)),
+            ("none", _) | ("guess", 1..) => s.push_str(&format!(" I did not pick a product for {}. Choose one in the food log.", e.food)),
             ("guess", _) => s.push_str(&format!(" I was not sure about {}.", e.food)),
             _ => {}
         }
+    }
+    let est: Vec<&Entry> = logged.iter().filter(|e| is_estimate(e)).collect();
+    if let Some(first) = est.first() {
+        let names: Vec<String> = est.iter().map(|e| e.food.clone()).collect();
+        s.push_str(&format!(" {} {} by {}.", listed(&names), if est.len() == 1 { "is an estimate" } else { "are estimates" }, estimate_by(first)));
     }
     let day = &logged[0].day;
     if day == today && logged.iter().all(|e| &e.day == day) { s.push_str(&format!(" Today so far: {}.", spoken_day(day_total, goals))); }
@@ -1577,7 +1617,7 @@ pub fn csv(entries: &[Entry], weights: &[Weight]) -> String {
     let mut sorted: Vec<&Entry> = entries.iter().collect();
     sorted.sort_by(|a, b| a.day.cmp(&b.day).then(a.id.cmp(&b.id)));
     for e in sorted {
-        let from = match e.source.as_str() { "table" => "USDA food table".to_string(), "guess" => format!("USDA food table, unsure: {}", e.matched), "stated" => "typed by hand".to_string(),
+        let from = match e.source.as_str() { "table" => "USDA food table".to_string(), "guess" => format!("USDA food table, unsure: {}", e.matched), "stated" if is_estimate(e) => e.matched.clone(), "stated" => "typed by hand".to_string(),
             "online" => e.matched.clone(), _ => "no numbers".to_string() };
         let n = &e.numbers;
         let cells = [e.day.clone(), e.meal.clone(), e.food.clone(), e.amount.clone(), if e.grams > 0.0 { round1(e.grams) } else { String::new() },
@@ -1826,7 +1866,7 @@ mod tests {
         let t = total(&[eggs.clone(), odd.clone()]);
         let note = logged_note(&[eggs.clone(), odd], &t, &g, "2026-12-06").unwrap();
         assert!(note.starts_with("Logged: 2 eggs ("), "{}", note);
-        assert!(note.contains("xyzzy (not in the food table)") && note.contains("Add the numbers for \"xyzzy\""), "{}", note);
+        assert!(note.contains("xyzzy (not in the food table)") && note.contains("I do not know the numbers for \"xyzzy\". Enter them in the food log, or ask a cloud model for an estimate there."), "{}", note);
         assert!(note.contains("Today so far: ") && note.contains(" of 2,500 kcal") && note.contains(" of 25 g net carbs ("), "{}", note);
         // A cup of cooked broccoli: 11.2 g carbs of which 5.1 g is fiber, so 6.1 net (Matt expected "maybe 3").
         let broccoli = build_entry("steamed broccoli", "1 cup", "dinner", "today", None, now);
@@ -1852,6 +1892,103 @@ mod tests {
             sqlx::raw_sql(&m.sql).execute(&pool).await.unwrap_or_else(|e| panic!("migration {} failed: {}", m.version, e));
         }
         pool
+    }
+
+    /// Matt, 2026-12-09: "if the user goes in and looks at it, they should be able to save
+    /// it if it's correct." The window's "Keep these numbers" sends the estimate's own
+    /// numbers back the way typed numbers go: the entry becomes the person's own, and the
+    /// next time the food is logged those numbers are used and nobody is asked.
+    #[tokio::test]
+    async fn an_estimate_the_person_keeps_is_used_the_next_time() {
+        let pool = pool().await;
+        let first = log(&pool, "u", "Applebee's fish and chips", "1", "dinner", "today", None).await.unwrap().remove(0);
+        let est = Numbers { kcal: 1180.0, protein: 44.0, fat: 66.0, carbs: 101.0, fiber: 8.0 };
+        let e = apply_estimate(&pool, first.id, &est, "battered cod and fries, a restaurant portion", "Claude").await.unwrap();
+        // Not kept yet: logged again, the estimate is not used.
+        let again = log(&pool, "u", "Applebee's fish and chips", "1", "dinner", "today", None).await.unwrap().remove(0);
+        assert!(again.numbers.kcal < 200.0 && !is_estimate(&again), "{:?}", again);
+        delete(&pool, again.id).await.unwrap();
+        // Kept: the same numbers, now the person's own.
+        let n = e.numbers.clone();
+        let kept = update(&pool, e.id, Change { kcal: Some(n.kcal), protein: Some(n.protein), fat: Some(n.fat), carbs: Some(n.carbs), fiber: Some(n.fiber), ..Default::default() }).await.unwrap();
+        assert!(!is_estimate(&kept) && kept.matched == "your numbers" && kept.source == "stated", "{:?}", kept);
+        assert_eq!((kept.numbers.kcal, kept.numbers.carbs, kept.numbers.protein, kept.numbers.fat, kept.numbers.fiber), (1180.0, 101.0, 44.0, 66.0, 8.0));
+        let next = log(&pool, "u", "Applebee's fish and chips", "1", "lunch", "today", None).await.unwrap().remove(0);
+        assert_eq!((next.numbers.kcal, next.numbers.carbs, next.numbers.fiber), (1180.0, 101.0, 8.0), "{:?}", next);
+        assert!(next.matched.starts_with("your numbers") && !is_estimate(&next), "{:?}", next);
+    }
+
+    #[tokio::test]
+    async fn a_cloud_estimate_becomes_the_entrys_numbers_and_is_said_as_one() {
+        // KI-156 (Matt, 2026-12-09): an Applebee's fish and chips was counted as an ounce of
+        // potato chips. The table's guess is still that; the estimate replaces it.
+        let pool = pool().await;
+        let g = Goals { kcal: Some(2500.0), carbs: Some(35.0), protein: None, fat: None, way: "keto".into(), net: true, online: false };
+        let day = today().format("%Y-%m-%d").to_string();
+        let first = log(&pool, "u", "Applebee's fish and chips", "1", "dinner", "today", None).await.unwrap().remove(0);
+        assert!(first.source == "guess" && first.matched.contains("potato chips") && first.numbers.kcal < 200.0, "{:?}", first);
+        let est = Numbers { kcal: 1180.0, protein: 44.0, fat: 66.0, carbs: 101.0, fiber: 8.0 };
+        let e = apply_estimate(&pool, first.id, &est, "battered cod and fries, a restaurant portion", "Claude").await.unwrap();
+        assert!(is_estimate(&e) && estimate_by(&e) == "Claude" && e.fdc_id.is_none() && e.numbers.kcal == 1180.0, "{:?}", e);
+        assert_eq!(e.matched, "estimate by Claude: battered cod and fries, a restaurant portion");
+        // It is what the log holds, and what the day adds up.
+        let kept = entry(&pool, first.id).await.unwrap();
+        assert!(is_estimate(&kept) && kept.numbers.kcal == 1180.0 && kept.numbers.carbs == 101.0, "{:?}", kept);
+        let t = total(&entries(&pool, "u", &day, &day).await);
+        assert_eq!(t.kcal, 1180.0);
+        // Written and said as an estimate, with who made it.
+        let note = logged_note(&[e.clone()], &t, &g, &day).unwrap();
+        assert!(note.contains("\"Applebee's fish and chips\" is an estimate by Claude: battered cod and fries, a restaurant portion. Change it in the food log if it is off.") && !note.contains("not sure"), "{}", note);
+        let said = logged_spoken(&[e.clone()], &t, &g, &day).unwrap();
+        assert!(said.starts_with("Logged 1 Applebee's fish and chips, 1,180 calories. Applebee's fish and chips is an estimate by Claude.") && !said.contains("not sure"), "{}", said);
+        // Two of them are said in one sentence.
+        let other = log(&pool, "u", "chicken alfredo", "1 plate", "dinner", "today", None).await.unwrap().remove(0);
+        let other = apply_estimate(&pool, other.id, &Numbers { kcal: 850.0, protein: 45.0, fat: 40.0, carbs: 62.0, fiber: 3.0 }, "", "Claude").await.unwrap();
+        assert_eq!(other.matched, "estimate by Claude");
+        let both = [e.clone(), other.clone()];
+        let said = logged_spoken(&both, &t, &g, &day).unwrap();
+        assert!(said.contains(" Applebee's fish and chips and chicken alfredo are estimates by Claude."), "{}", said);
+        let note = logged_note(&both, &t, &g, &day).unwrap();
+        assert!(note.contains("\"chicken alfredo\" is an estimate by Claude. Change them in the food log if they are off."), "{}", note);
+        delete(&pool, other.id).await.unwrap();
+        // The numbers follow a new amount, as numbers of the person's own do.
+        let two = update(&pool, first.id, Change { amount: Some("2".into()), ..Default::default() }).await.unwrap();
+        assert!(is_estimate(&two) && two.numbers.kcal == 2360.0, "{:?}", two);
+        // Nobody confirmed it, so it is not kept for the food: the next one starts at the table again.
+        let again = log(&pool, "u", "Applebee's fish and chips", "1", "dinner", "today", None).await.unwrap().remove(0);
+        assert!(again.source == "guess" && !is_estimate(&again), "{:?}", again);
+    }
+
+    #[tokio::test]
+    async fn with_a_local_model_nothing_is_asked_and_the_entry_stays_as_the_table_left_it() {
+        let pool = pool().await;
+        let mut logged = log(&pool, "u", "Applebee's fish and chips", "1", "dinner", "today", None).await.unwrap();
+        // A local model's name is its file path, and a path can hold a provider's name (2026-11-10).
+        for local in ["local", "/home/u/models/anthropic/sophro.gguf"] {
+            assert_eq!(crate::commands::kits::estimate_unsure(&pool, local, &mut logged).await, 0, "{local}");
+        }
+        assert!(logged[0].source == "guess" && !is_estimate(&logged[0]), "{:?}", logged[0]);
+    }
+
+    /// The real thing, once: `set -a; . ~/.local/share/zynkbot/.env; set +a` first.
+    #[tokio::test]
+    #[ignore]
+    async fn live_estimate_of_what_the_table_is_unsure_of() {
+        let pool = pool().await;
+        let mut logged = Vec::new();
+        for (food, amount) in [("Applebee's fish and chips", "1"), ("chicken alfredo", "1 plate"), ("eggs", "2")] {
+            logged.extend(log(&pool, "u", food, amount, "dinner", "today", None).await.unwrap());
+        }
+        for e in &logged { println!("LIVE before: {} | {} | {} kcal | {}", e.food, e.source, e.numbers.kcal, e.matched); }
+        let t = std::time::Instant::now();
+        let n = crate::commands::kits::estimate_unsure(&pool, &std::env::var("LIVE_BACKEND").unwrap_or("anthropic".into()), &mut logged).await;
+        println!("LIVE estimated {} in {:.1} s", n, t.elapsed().as_secs_f32());
+        for e in &logged { println!("LIVE after: {} | {} | {} kcal | {}", e.food, e.source, e.numbers.kcal, e.matched); }
+        let g = Goals { kcal: Some(2500.0), carbs: Some(35.0), protein: None, fat: None, way: "keto".into(), net: true, online: false };
+        let day = today().format("%Y-%m-%d").to_string();
+        let tot = total(&entries(&pool, "u", &day, &day).await);
+        println!("LIVE note: {}", logged_note(&logged, &tot, &g, &day).unwrap_or_default());
+        println!("LIVE said: {}", logged_spoken(&logged, &tot, &g, &day).unwrap_or_default());
     }
 
     #[tokio::test]
@@ -1943,6 +2080,15 @@ mod tests {
         let note = logged_note(&[broth.clone()], &t, &g, "2026-12-06").unwrap();
         assert!(note.contains("Several products online match for \"bone broth\": tap it in the food log to choose.") && !note.contains("Add the numbers"), "{}", note);
         assert!(entry_tags(&broth).contains(&"pick:7".to_string()) && entry_from_row(1, Some("bone broth".into()), &entry_tags(&broth)).choices == 7);
+        // A made dish is not a product to pick: its numbers are not known, said so, with the
+        // two ways to get them (Matt, 2026-12-09: "I did not pick a product for the cabbage rolls").
+        let mut rolls = build_entry("stuffed cabbage rolls", "2", "dinner", "", None, now);
+        rolls.source = "none".into(); rolls.numbers = Numbers::zero(); rolls.choices = 5;
+        let said = logged_spoken(&[rolls.clone()], &t, &g, "2026-12-06").unwrap();
+        assert!(said.contains("I do not know the numbers for stuffed cabbage rolls. Enter them in the food log, or ask for an estimate there.") && !said.contains("pick"), "{}", said);
+        let note = logged_note(&[rolls.clone()], &t, &g, "2026-12-06").unwrap();
+        assert!(note.contains("I do not know the numbers for \"stuffed cabbage rolls\". Enter them in the food log, or ask a cloud model for an estimate there.") && !note.contains("products online"), "{}", note);
+        assert!(names_dish("Stuffed cabbage rolls") && names_dish("turkey sandwich") && !names_dish("bone broth") && !names_dish("eggs"));
         assert_eq!(changed_spoken(&[eggs.clone()]).unwrap(), format!("eggs is now 2, {} calories.", whole(eggs.numbers.kcal)));
 
         assert!(someone_elses_food("my son ate three hot dogs") && someone_elses_food("She had a salad for lunch."));
@@ -2242,6 +2388,48 @@ mod tests {
             match lookup(&food, &amount) {
                 Some(f) => println!("{:34} {:6.0} g {:5.0} kcal {:5.1} c {:5.1} p {:5.1} f  {} {}", line, f.grams, f.numbers.kcal, f.numbers.carbs, f.numbers.protein, f.numbers.fat, if f.sure { "  " } else { "??" }, f.matched),
                 None => println!("{:34} NOT FOUND", line),
+            }
+        }
+    }
+}
+
+/// A measurement, not a test (Matt, 2026-12-09: "run a test of what the model guesses things
+/// are against a menu"). For each food in a file it prints what the table makes of it and
+/// what each cloud model estimates with the app's own question, so both can be set beside
+/// the numbers a restaurant publishes. Costs a few cents of API use; never runs by itself.
+///   BENCH_TSV=menu_truth.tsv BENCH_BACKENDS=anthropic,deepseek BENCH_RUNS=3 \
+///     cargo test --features cuda --lib menu_bench -- --ignored --nocapture | grep ^BENCH
+/// The file is tab-separated with a heading line: chain, category, item, then anything; a
+/// ninth column, when there, is the amount (else "1"). Keys come from the environment.
+#[cfg(test)]
+mod menu_bench {
+    use super::*;
+    #[tokio::test]
+    #[ignore]
+    async fn menu_bench() {
+        let Ok(path) = std::env::var("BENCH_TSV") else { eprintln!("set BENCH_TSV"); return };
+        let backends: Vec<String> = std::env::var("BENCH_BACKENDS").unwrap_or_default().split(',').map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).collect();
+        let runs: usize = std::env::var("BENCH_RUNS").ok().and_then(|r| r.parse().ok()).unwrap_or(3);
+        for line in std::fs::read_to_string(path).unwrap().lines().skip(1) {
+            let c: Vec<&str> = line.split('\t').collect();
+            if c.len() < 3 { continue; }
+            let (chain, item) = (c[0].trim(), c[2].trim());
+            let amount = c.get(8).map(|a| a.trim()).filter(|a| !a.is_empty()).unwrap_or("1");
+            let food = if chain.is_empty() { item.to_string() } else { format!("{} {}", chain, item) };
+            match lookup(&food, amount) {
+                Some(x) => println!("BENCH\t{}\ttable\t0\t{:.0}\t{:.1}\t{:.1}\t{:.1}\t{}", food, x.numbers.kcal, x.numbers.fat, x.numbers.carbs, x.numbers.protein, x.matched),
+                None => println!("BENCH\t{}\ttable\t0\t\t\t\t\tnone", food),
+            }
+            let prompt = estimate_prompt(&food, amount);
+            for b in &backends {
+                let mut set = tokio::task::JoinSet::new();
+                for run in 0..runs { let (p, b) = (prompt.clone(), b.clone()); set.spawn(async move { (run, tokio::time::timeout(std::time::Duration::from_secs(60), crate::call_backend_with_prompt(&p, &b)).await) }); }
+                while let Some(Ok((run, reply))) = set.join_next().await {
+                    match reply.ok().and_then(|r| r.ok()).and_then(|t| read_estimate(&t)) {
+                        Some((n, basis)) => println!("BENCH\t{}\t{}\t{}\t{:.0}\t{:.1}\t{:.1}\t{:.1}\t{}", food, b, run + 1, n.kcal, n.fat, n.carbs, n.protein, basis),
+                        None => println!("BENCH\t{}\t{}\t{}\t\t\t\t\tnone", food, b, run + 1),
+                    }
+                }
             }
         }
     }

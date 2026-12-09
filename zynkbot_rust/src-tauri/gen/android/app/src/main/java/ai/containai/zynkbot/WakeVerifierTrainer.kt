@@ -43,13 +43,33 @@ import kotlin.math.sqrt
  * training scores, clamped to [0.05, 0.5], so at least 95% of the clips it was
  * trained on pass.
  *
- * Promotion (2026-10-20): a candidate replaces the profile in use only if it is at least
- * as good, measured on clips it did not train on (five folds): its held-out pass rate on
- * the owner's wakes and stop rate on negatives may each be at most one point below the
- * current profile's, and their sum may not drop. Otherwise the current profile stays and
- * the log says so. The training set itself only grows: the service keeps every labelled
- * clip's features and label even after pruning its audio. So the profile gets better or
- * stays the same; it cannot drift.
+ * Promotion (2026-12-09, KI-158): a newly taught profile takes the place of the one in
+ * use when it is a working profile on clips it did not train on (five folds): it keeps
+ * AUTO_ENFORCE_KEEP of the owner's wakes and stops AUTO_ENFORCE_STOP of the negatives.
+ * From 2026-10-20 it had instead to match the numbers recorded on the day the profile in
+ * use was promoted. Those came from an older, easier clip set and were never measured
+ * again, so on the OnePlus 26 candidates in a row were turned down (97% and 97% against
+ * a recorded 98% and 97%), and on the Pixel one that kept 90% of the owner's wakes lost
+ * to a recorded 85% because it stopped 93% where 95% was on record. Every "Yes, that was
+ * me" was kept and taught nothing. The profile those rules left in use is kept once as
+ * hey_zynk_verifier.before.json, and the service logs its score beside the new one on
+ * every detection, so the two can be compared on the same wakes.
+ *
+ * Second look (2026-12-09, KI-158): a clip the app itself filed "not the owner" (a sure
+ * rejection, a turn that came to nothing, a card nobody answered) is the profile's own
+ * word, and a profile taught from its own mistakes grows surer of them. So before every
+ * training a second profile is fitted from the owner's clips against the built-in
+ * negatives and the clips the owner said No to, never the automatic ones; an automatic
+ * clip that one takes for the owner loses its label and is left out (secondLook). Measured
+ * on the OnePlus's clips (labs/wake_verifier/replay.py): of ten of the owner's wakes
+ * planted among the negatives it took nine back out, and the owner's held-out wakes kept
+ * went from 92% to 95%. The price is the room's sounds most like the owner, which stay
+ * unlearned: 3 or 4 in 100 of the room's clips, and about one more false trigger in 100
+ * gets through.
+ *
+ * The negatives are capped at MAX_FALSE_CLIPS, as the owner's clips are, and only the
+ * newest FALSE_CLIPS_WITH_COPIES keep their noisy copies: the OnePlus held 3,648 against
+ * 62 of its owner's and fitted some 18,000 rows six times at every training.
  *
  * Enforcement is automatic (2026-10-22): a written profile names "*" as its owner, so
  * WakeVerifier enforces it wherever the file is (2026-11-03: it travels to the owner's
@@ -77,7 +97,21 @@ object WakeVerifierTrainer {
     private const val TAG = "WakeVerifierTrainer"
     const val MIN_REAL_CLIPS = 20          // fewer positives than this: no profile yet
     const val RETRAIN_EVERY_NEW_REAL = 5   // retrain once this many new real clips have arrived
-    const val RETRAIN_EVERY_NEW_FALSE = 10  // ... or this many new false ones (the room's TV, 2026-11-27)
+    const val RETRAIN_EVERY_NEW_FALSE = 25  // ... or this many new false ones (the room's TV, 2026-11-27; ten until 2026-12-09: replayed on the OnePlus's clips it stopped no more and trained twice as often)
+    /** The most "not the owner" clips kept, and how many of the newest keep their four noisy
+     *  copies (2026-12-09, KI-158). There was no limit on either: the OnePlus held 3,648 and
+     *  fitted some 18,000 rows six times at every training. Replayed on its clips, 2,000 with
+     *  copies for the newest 300 let through no more false triggers than keeping everything
+     *  (49 and 45 of 1,345) at a fifth of the rows; the newest 600 alone let 59 through: what
+     *  the television said last week still teaches, its noisy copies do not. */
+    const val MAX_FALSE_CLIPS = 2000
+    const val FALSE_CLIPS_WITH_COPIES = 300
+    /** The first words of the label of a clip the owner answered No to on "Was that you?". Every
+     *  other "not the owner" label is the app's own guess and goes through [secondLook]:
+     *  "false auto" (a sure rejection, a card nobody answered), "false empty" (a turn that came
+     *  to nothing), "false silence" (no voice in the audio), and the bare "false" of clips
+     *  filed before 2026-12-09, whose reason is not on record. */
+    const val FALSE_SAID = "false said"
     /** The most of the owner's clips kept (Matt, 2026-12-06). There was no limit: every accepted
      *  wake stayed for good, about 75 KB each with its audio, so a year of daily use was some
      *  200 MB and a voice from a year ago weighed as much as last week's. 200 is about 15 MB
@@ -107,6 +141,41 @@ object WakeVerifierTrainer {
      *    answered: a television keeps firing, a person at the phone answers. */
     fun askAboutRejection(score: Float, young: Boolean, now: Long, quietUntil: Long): Boolean =
         score >= CONFIRM_DOUBT_MIN_SCORE || (young && now >= quietUntil)
+
+    /** Whether a newly taught profile takes the place of the one in use: when it is a working
+     *  profile by its own held-out test. It is not measured against what the profile in use
+     *  scored on the day it was promoted, which was another and easier clip set (KI-158; the
+     *  Pixel's 90% and 93% was turned down against a recorded 85% and 95%). */
+    fun replacesProfileInUse(keep: Float, stop: Float): Boolean = keep >= AUTO_ENFORCE_KEEP && stop >= AUTO_ENFORCE_STOP
+
+    /** What a turn that came to nothing says about the wake that started it. Nothing, when the
+     *  profile was as sure of the owner as it must be to file a clip as the owner's: in a loud
+     *  car the question is not understood, and the wake was real all the same (a tester on
+     *  beta 2, KI-158). Below that the clip is filed "not the owner", as the television's
+     *  are (KI-112), and the second look decides whether it stays. */
+    fun emptyTurnFilesFalse(ownerScore: Float): Boolean = ownerScore < WakeWordService.TRAIN_REAL_MIN_SCORE
+
+    /** The second look (see the class note): which of the `auto` clips, the ones the app filed
+     *  "not the owner" on its own, a profile taught without them takes for the owner. `trusted`
+     *  is what that profile is taught against: the built-in negatives and the clips the owner
+     *  said No to. True means "sounds like the owner: leave it out". */
+    fun secondLook(pos: List<Clip>, trusted: List<Clip>, auto: List<Clip>): BooleanArray {
+        if (pos.isEmpty() || trusted.isEmpty() || auto.isEmpty()) return BooleanArray(auto.size)
+        val posRows = pos.flatMap { it.rows }
+        val model = fit(posRows, trusted.flatMap { it.rows })
+        val own = posRows.map { model.score(it) }.sorted()
+        val threshold = own[((own.size - 1) * 0.05).toInt()].coerceIn(0.05f, 0.5f)
+        return BooleanArray(auto.size) { model.score(auto[it].clean) >= threshold }
+    }
+
+    /** Which "not the owner" clips go past the cap: the oldest of the app's own guesses, and
+     *  a clip the owner said No to only once the guesses are gone. `clips`: stem (a timestamp,
+     *  so it sorts by age) and whether the owner said No. */
+    fun falseClipsToDrop(clips: List<Pair<String, Boolean>>, cap: Int): List<String> {
+        val extra = clips.size - cap
+        if (extra <= 0) return emptyList()
+        return (clips.filter { !it.second }.map { it.first }.sorted() + clips.filter { it.second }.map { it.first }.sorted()).take(extra)
+    }
 
     @JvmName("clipsToDropByAge")
     fun clipsToDrop(clips: List<Pair<String, Boolean>>, cap: Int): List<String> =
@@ -155,9 +224,11 @@ object WakeVerifierTrainer {
     // profile (three of twenty wakes missed), so the bar is 17 of 20 (0.845, so that 17/20 as a float
     // is not rejected by rounding). BAR_VERSION makes every phone teach itself again once with the
     // new bar from the clips it holds, so a profile that was log-only under the old bar enforces.
+    // BAR_VERSION 2 (2026-12-09, KI-158): the rules for which profile is in use and which clips
+    // teach it changed, so every phone teaches itself again once from the clips it holds.
     const val AUTO_ENFORCE_KEEP = 0.845f
     const val AUTO_ENFORCE_STOP = 0.9f
-    const val BAR_VERSION = 1
+    const val BAR_VERSION = 2
     const val PREVIEW_FROM = 10            // clips in before the teaching page shows a running score
     private const val DIM = 96
     private const val WINDOW = 16
@@ -170,6 +241,8 @@ object WakeVerifierTrainer {
     private fun clipDir(context: Context) = File(context.filesDir, "zynkbot/wake_triggers")
     private fun profileFile(context: Context) = File(context.filesDir, "zynkbot/wake-word-models/hey_zynk_verifier.json")
     private fun stateFile(context: Context) = File(context.filesDir, "zynkbot/wake-word-models/verifier_training.json")
+    /** One of the phone's "not the owner" clips: its stem, its rows, and whether the owner said so. */
+    private class NegClip(val stem: String, val clip: Clip, val said: Boolean)
 
     /** How many of the owner's clips the profile in use was built from (0 when unknown). */
     fun trainedOnRealClips(context: Context): Int =
@@ -196,14 +269,14 @@ object WakeVerifierTrainer {
             if (!dir.isDirectory) return false
             if (modelDir != null) { backfillFeatures(dir, File(modelDir)); augmentFeatures(dir, File(modelDir)) }
             val pos = ArrayList<Clip>(); val neg = ArrayList<Clip>()
-            val posStems = ArrayList<String>()
+            val posStems = ArrayList<String>(); val negStems = ArrayList<String>()
             for (f in dir.listFiles { x -> x.name.endsWith(".feat") && !x.name.endsWith(".aug.feat") } ?: emptyArray()) {
                 val stem = f.name.removeSuffix(".feat")
                 val real = File(dir, "$stem.real").exists(); val falseL = File(dir, "$stem.false").exists()
                 if (real == falseL) continue    // unlabelled, or both (KI-076): not training material
                 val row = readFeat(f) ?: continue
                 val clip = Clip(row, readAug(File(dir, "$stem.aug.feat")))
-                if (real) { pos.add(clip); posStems.add(stem) } else neg.add(clip)
+                if (real) { pos.add(clip); posStems.add(stem) } else { neg.add(clip); negStems.add(stem) }
             }
             if (pos.size < MIN_REAL_CLIPS) {
                 WakeLog.i(TAG, "Not training: ${pos.size} real clips with features, need $MIN_REAL_CLIPS")
@@ -229,9 +302,37 @@ object WakeVerifierTrainer {
             }
 
             val generic = loadGenericNegatives(context).map { Clip(it, emptyList()) }
+            val t0 = System.currentTimeMillis()
+            // The second look (see the class note): the app's own "not the owner" guesses that
+            // a profile taught without them takes for the owner lose their label. With its
+            // audio still here such a clip leaves by age like any unlabelled one; without,
+            // its features go now, since nothing else would ever remove them.
+            val negs = neg.indices.map { i -> NegClip(negStems[i], neg[i], try { File(dir, "${negStems[i]}.false").readText().startsWith(FALSE_SAID) } catch (_: Exception) { false }) }
+            val guesses = negs.filter { !it.said }
+            val likeOwner = secondLook(pos, generic + negs.filter { it.said }.map { it.clip }, guesses.map { it.clip })
+            val gone = HashSet<String>()
+            for ((j, g) in guesses.withIndex()) if (likeOwner[j]) {
+                gone.add(g.stem)
+                File(dir, "${g.stem}.false").delete(); File(dir, "${g.stem}.aug.feat").delete()
+                if (!File(dir, "${g.stem}.wav").exists()) File(dir, "${g.stem}.feat").delete()
+            }
+            val leftOut = gone.size
+            if (leftOut > 0) WakeLog.i(TAG, "Second look: $leftOut of ${guesses.size} clips the app had filed as not the owner sound like the owner to a profile taught without them; their label is removed and they teach nothing")
+            // Past the cap the oldest go, all of each, as with the owner's clips above.
+            val capped = falseClipsToDrop(negs.filter { it.stem !in gone }.map { it.stem to it.said }, MAX_FALSE_CLIPS)
+            for (stem in capped) { gone.add(stem); for (ext in listOf("wav", "scores.txt", "feat", "aug.feat", "false")) File(dir, "$stem.$ext").delete() }
+            if (capped.isNotEmpty()) WakeLog.i(TAG, "Dropped the ${capped.size} oldest not-the-owner clips; ${negs.size - gone.size} kept (the cap is $MAX_FALSE_CLIPS)")
+            // Oldest first from here on. Only the newest FALSE_CLIPS_WITH_COPIES keep their
+            // noisy copies; an older clip teaches by its own row alone and its copies go.
+            val keptNeg = negs.filter { it.stem !in gone }.sortedBy { it.stem }
+            neg.clear()
+            for ((i, n) in keptNeg.withIndex()) {
+                if (i < keptNeg.size - FALSE_CLIPS_WITH_COPIES && n.clip.aug.isNotEmpty()) { File(dir, "${n.stem}.aug.feat").delete(); neg.add(Clip(n.clip.clean, emptyList())) }
+                else neg.add(n.clip)
+            }
+            val saidNo = negs.count { it.said && it.stem !in gone }
             val negAll = ArrayList<Clip>(neg.size + generic.size).apply { addAll(neg); addAll(generic) }
             if (negAll.isEmpty()) { WakeLog.w(TAG, "Not training: no negatives"); return false }
-            val t0 = System.currentTimeMillis()
             val posRows = pos.flatMap { it.rows }; val negRows = negAll.flatMap { it.rows }
             val augRows = (posRows.size - pos.size) + (negRows.size - negAll.size)
             val model = fit(posRows, negRows)
@@ -241,8 +342,8 @@ object WakeVerifierTrainer {
             val stopped = negRows.count { model.score(it) < threshold }
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
 
-            // Promote only on improvement: held-out numbers for the candidate against the
-            // held-out numbers recorded when the current profile was promoted.
+            // Promotion (KI-158, see the class note): a working profile by its own held-out
+            // test takes the place of the one in use.
             val (keepNew, stopNew) = heldOut(pos, negAll)
             // The profile in use: the phone's own (with its numbers in the state file) or,
             // failing that, the one built into the APK, whose numbers count only if it
@@ -251,31 +352,31 @@ object WakeVerifierTrainer {
             // Enforcing here means: owners allow it AND it was taught on this phone model
             // (2026-11-26); a profile from another phone neither enforces nor sets the bar.
             val inUseEnforces = WakeVerifier.load(context, quiet = true)?.enforcesOn(context) == true
-            // The numbers of the profile in use: from this phone's training state if it
-            // trained it, else from inside the file (one received from another device).
-            val keepOld: Float; val stopOld: Float
-            if (inUse != null && state.has("heldout_keep")) { keepOld = state.optDouble("heldout_keep", -1.0).toFloat(); stopOld = state.optDouble("heldout_stop", -1.0).toFloat() }
-            else if (inUse != null && inUseEnforces) { keepOld = inUse.optDouble("heldout_keep", -1.0).toFloat(); stopOld = inUse.optDouble("heldout_stop", -1.0).toFloat() }
-            else { keepOld = -1f; stopOld = -1f }
+            // What the profile in use had on record, for the log line only.
+            val keepOld = inUse?.optDouble("heldout_keep", -1.0)?.toFloat() ?: -1f
+            val stopOld = inUse?.optDouble("heldout_stop", -1.0)?.toFloat() ?: -1f
             val heldOutLine = "held out: keeps %.0f%% of own wakes, stops %.0f%% of negatives".format(Locale.US, keepNew * 100, stopNew * 100)
-            if (keepOld >= 0f) {
-                val worse = keepNew < keepOld - PROMOTE_TOLERANCE || stopNew < stopOld - PROMOTE_TOLERANCE ||
-                    keepNew + stopNew < keepOld + stopOld
-                if (worse) {
-                    // Not promoted. Remember the clip count so the next attempt waits for
-                    // RETRAIN_EVERY_NEW_REAL more real clips instead of retrying every call.
-                    stateFile(context).writeText(state.put("real_clips", pos.size).put("false_clips", neg.size).put("aug", AUG_VERSION).put("bar", BAR_VERSION).put("last_rejected", stamp).toString())
-                    WakeLog.i(TAG, "Candidate profile from ${pos.size} real clips not promoted ($heldOutLine; " +
-                        "profile in use had %.0f%% and %.0f%%".format(Locale.US, keepOld * 100, stopOld * 100) + ") — keeping the profile in use")
-                    return false
-                }
+            val works = replacesProfileInUse(keepNew, stopNew)
+            if (inUse != null && inUseEnforces && !works) {
+                // Below the bar: the profile in use stays (enforcement is never switched off
+                // by a retrain). Remember the clip counts so the next attempt waits for new
+                // clips instead of retrying every call.
+                stateFile(context).writeText(state.put("real_clips", pos.size).put("false_clips", neg.size).put("aug", AUG_VERSION).put("bar", BAR_VERSION).put("last_rejected", stamp).toString())
+                WakeLog.i(TAG, "Candidate profile from ${pos.size} real clips not promoted ($heldOutLine; below the ${(AUTO_ENFORCE_KEEP * 100).toInt()}%/${(AUTO_ENFORCE_STOP * 100).toInt()}% bar) — keeping the profile in use")
+                return false
             }
-            val enforce = inUseEnforces || (keepNew >= AUTO_ENFORCE_KEEP && stopNew >= AUTO_ENFORCE_STOP)
+            val enforce = works
+            // The profile the older rules left in use is kept once, so the log can show its
+            // score beside the new one on the same wakes (WakeWordService, "old=").
+            if (inUse != null && inUse.optInt("rules", 1) < BAR_VERSION) {
+                try { WakeVerifier.beforeFile(context).writeText(inUse.toString()); WakeLog.i(TAG, "The profile in use until now (${inUse.optString("trained", "?")}) is kept as the old profile, for comparison in this log") } catch (_: Exception) {}
+            }
             val owners = JSONArray().apply { if (enforce) put("*") }
             val json = JSONObject()
                 .put("version", 3)
                 .put("trained", "on ${Build.MODEL} $stamp from ${pos.size} real clips vs ${neg.size} own false + ${generic.size} generic negatives" +
                     (if (augRows > 0) " + $augRows noisy copies" else ""))
+                .put("rules", BAR_VERSION)    // which set of rules taught it (2: KI-158)
                 .put("device", Build.MODEL)   // each phone keeps its own profile (2026-11-26)
                 .put("threshold", threshold.toDouble())
                 .put("mean", JSONArray(model.mean.map { it.toDouble() }))
@@ -289,10 +390,10 @@ object WakeVerifierTrainer {
             profileFile(context).writeText(json.toString())
             stateFile(context).writeText(JSONObject().put("real_clips", pos.size).put("false_clips", neg.size).put("aug", AUG_VERSION).put("bar", BAR_VERSION).put("trained", stamp)
                 .put("heldout_keep", keepNew.toDouble()).put("heldout_stop", stopNew.toDouble()).toString())
-            WakeLog.i(TAG, "Profile trained in ${System.currentTimeMillis() - t0} ms: ${pos.size} real vs ${negAll.size} negatives + $augRows noisy copies; " +
+            WakeLog.i(TAG, "Profile trained in ${System.currentTimeMillis() - t0} ms: ${pos.size} real vs ${negAll.size} negatives (${neg.size} of this phone's, $saidNo of them by the owner's No, $leftOut left out by the second look, ${capped.size} dropped past the cap) + $augRows noisy copies; " +
                 "threshold %.3f keeps %d/%d own rows, stops %d/%d negative rows (training set); ".format(
                     Locale.US, threshold, ownScores.count { it >= threshold }, ownScores.size, stopped, negRows.size) + heldOutLine +
-                (if (keepOld >= 0f) " — promoted over %.0f%% and %.0f%%".format(Locale.US, keepOld * 100, stopOld * 100) else " — first profile") +
+                (if (inUse == null) " — first profile" else if (keepOld >= 0f) " — in place of the profile that had %.0f%% and %.0f%% on record".format(Locale.US, keepOld * 100, stopOld * 100) else " — in place of the profile in use") +
                 (if (enforce) "; enforcing" else "; log-only (below the ${(AUTO_ENFORCE_KEEP * 100).toInt()}%/${(AUTO_ENFORCE_STOP * 100).toInt()}% bar)"))
             return true
         } catch (e: Exception) {
@@ -586,7 +687,6 @@ object WakeVerifierTrainer {
 
     // ── held-out evaluation ──────────────────────────────────────────────────
 
-    const val PROMOTE_TOLERANCE = 0.01f   // one point of sampling noise per rate
     private const val FOLDS = 5
 
     /** Five-fold estimate of (own-wake pass rate, negative stop rate) for a profile taught

@@ -76,11 +76,25 @@ pub async fn kit_add_item(kit_id: String, user_id: String, name: String, section
     let kit = crate::kits::get(&kit_id).ok_or("unknown kit")?;
     let pool = pool().await?;
     // A task typed with a time ("walk at 1 pm") keeps the time apart from its words (todo.rs).
-    let r = if kit.id == "todo" { crate::kits::add_task(&pool, &user_id, kit, &name, &[], None).await.map(|(id, _, _)| id) }
+    let r = if kit.id == "todo" { crate::kits::add_task(&pool, &user_id, kit, &name, &[], None).await.map(|t| t.id) }
         else { crate::kits::add_item(&pool, &user_id, kit, &name, section.as_deref(), quantity.as_deref(), None).await };
     crate::todo::push_reminders(&pool).await;
     pool.close().await;
     r
+}
+
+/// What the To-do window says after a task was typed with a way of repeating the app does
+/// not do ("pay the rent every month on the 1st at 9"): the sentence the chat says. None
+/// for every other task. Until 2026-12-09 the window added such a task with its words and
+/// no reminder, and said nothing.
+#[tauri::command]
+pub async fn todo_not_repeated_note(name: String) -> Result<Option<String>, String> {
+    Ok(not_repeated_note(&name, chrono::Local::now().naive_local()))
+}
+
+fn not_repeated_note(name: &str, now: chrono::NaiveDateTime) -> Option<String> {
+    let read = crate::kits::read_task(name, &[], None, now);
+    if read.not_repeated { crate::kits::no_repeat_note(&[read.name]) } else { None }
 }
 
 /// A reminder's ring was stopped by hand on this computer: the other devices stop theirs.
@@ -98,7 +112,7 @@ pub async fn todo_due() -> Result<Vec<crate::todo::DueTask>, String> {
     Ok(r)
 }
 
-/// Take a task's time away; the task stays.
+/// Take a task's time away, and its repeat when it has one; the task stays.
 #[tauri::command]
 pub async fn todo_clear_time(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;
@@ -305,7 +319,7 @@ pub async fn diet_view(user_id: String, day: Option<String>, week_end: Option<St
 
 /// A line typed into the food log: "2 eggs", "6 oz ribeye", "protein bar 200 kcal 20 g protein".
 #[tauri::command]
-pub async fn diet_log(app: tauri::AppHandle, user_id: String, text: String, meal: Option<String>, day: Option<String>) -> Result<Vec<crate::diet::Entry>, String> {
+pub async fn diet_log(app: tauri::AppHandle, user_id: String, text: String, meal: Option<String>, day: Option<String>, backend: Option<String>) -> Result<Vec<crate::diet::Entry>, String> {
     use tauri::Emitter;
     let pool = pool().await?;
     // The number under a barcode is not a food: the window looks it up before it comes here
@@ -325,13 +339,15 @@ pub async fn diet_log(app: tauri::AppHandle, user_id: String, text: String, meal
                 Err(e) => { pool.close().await; return Err(e); }
             }
         }
+        estimate_unsure(&pool, backend.as_deref().unwrap_or("local"), &mut out).await;
         pool.close().await;
         let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] }));
         for e in out.iter().filter(|e| e.source == "none") { let _ = app.emit("diet-estimate-wanted", serde_json::json!({ "id": e.id, "food": e.food, "amount": e.amount })); }
         return Ok(out);
     }
     let (amount, food) = crate::diet::split_amount(&food_part);
-    let r = crate::diet::log(&pool, &user_id, &food, &amount, meal.as_deref().unwrap_or(""), day.as_deref().unwrap_or(""), stated).await;
+    let mut r = crate::diet::log(&pool, &user_id, &food, &amount, meal.as_deref().unwrap_or(""), day.as_deref().unwrap_or(""), stated).await;
+    if let Ok(es) = &mut r { estimate_unsure(&pool, backend.as_deref().unwrap_or("local"), es).await; }
     pool.close().await;
     if let Ok(es) = &r {
         let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] }));
@@ -358,6 +374,37 @@ fn estimate_backend(chosen: &str, any: bool) -> Option<(&'static str, &'static s
         }
     }
     CLOUD.iter().find(|(_, _, key)| has(key)).map(|(b, name, _)| (*b, *name))
+}
+
+/// What the food table is not sure of goes to the cloud model that is being talked to, and
+/// its estimate is entered as one (KI-156, Matt, 2026-12-09, after an Applebee's fish and
+/// chips was counted as an ounce of potato chips: "First the table and then a call for
+/// anything that it doesn't immediately have information for"). Measured the same day on 55
+/// restaurant menu items: the table within 20% of the published calories on 5 of 48, the
+/// cloud models on 30 to 42 of 55. Only the chosen model is asked, and only when it is a
+/// cloud one: the food was said to it anyway, and with a local model nothing leaves the
+/// device. A packaged food with products found online is left to be picked. All are asked
+/// at once; one that fails or takes too long stays as the table left it. Returns how many entries were given an estimate.
+pub async fn estimate_unsure(pool: &sqlx::SqlitePool, chosen: &str, logged: &mut [crate::diet::Entry]) -> usize {
+    if crate::commands::chat::is_local_backend(chosen) { return 0; }
+    let Some((backend, name)) = estimate_backend(chosen, false).filter(|(b, _)| chosen.to_lowercase().contains(b)) else { return 0 };
+    // A packaged food with products to pick from online is left for the person to pick: a
+    // label's numbers are better than an estimate.
+    let wanted: Vec<usize> = logged.iter().enumerate().filter(|(_, e)| matches!(e.source.as_str(), "none" | "guess") && e.choices == 0).map(|(i, _)| i).collect();
+    if wanted.is_empty() { return 0; }
+    let asks = wanted.iter().map(|&i| {
+        let prompt = crate::diet::estimate_prompt(&logged[i].food, &logged[i].amount);
+        async move { (i, tokio::time::timeout(std::time::Duration::from_secs(20), crate::call_backend_with_prompt(&prompt, backend)).await) }
+    }).collect::<Vec<_>>();
+    let mut done = 0;
+    for (i, reply) in futures::future::join_all(asks).await {
+        let Some((numbers, basis)) = reply.ok().and_then(|r| r.ok()).and_then(|t| crate::diet::read_estimate(&t)) else { continue };
+        match crate::diet::apply_estimate(pool, logged[i].id, &numbers, &basis, name).await {
+            Ok(e) => { println!("[Diet] entry {} estimated by {}: {} kcal", e.id, name, e.numbers.kcal); logged[i] = e; done += 1; }
+            Err(e) => eprintln!("[Diet] could not keep an estimate ({})", e),
+        }
+    }
+    done
 }
 
 /// A cloud model's estimate for an entry that has no numbers (Matt, 2026-12-08). Nothing is
@@ -615,3 +662,19 @@ pub async fn diet_favorite_log(app: tauri::AppHandle, user_id: String, memory_id
 /// Other foods in the table an entry could be: (id, USDA's name).
 #[tauri::command]
 pub fn diet_alternatives(food: String) -> Vec<(u32, String)> { crate::diet::alternatives(&food, 6) }
+
+#[cfg(test)]
+mod tests {
+    use super::not_repeated_note;
+
+    /// The To-do window's add box: a repeat the app does not do is said, and nothing else is.
+    #[test]
+    fn the_window_is_told_when_a_typed_repeat_is_not_done() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap().and_hms_opt(9, 30, 0).unwrap();
+        let note = not_repeated_note("pay the rent every month on the 1st at 9", now).expect("a note");
+        assert!(note.contains("on the list with no reminder"), "{note}");
+        for plain in ["renew my passport", "walk at 1 pm", "write the blog post every Friday at nine", "call mom every Sunday"] {
+            assert_eq!(not_repeated_note(plain, now), None, "{plain}");
+        }
+    }
+}

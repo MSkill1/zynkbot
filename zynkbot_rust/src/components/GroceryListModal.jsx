@@ -3,6 +3,8 @@ import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
+import { KitVoiceButton } from './VoiceCommands';
+import KitMic, { withSaid } from './KitMic';
 
 /** The local day as YYYY-MM-DD, the form the kit's dates are kept in (kits.rs uses local time). */
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -107,10 +109,12 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
     <ControlsPage icon={kit.icon || '🛒'} title={`${kit.name} list`} subtitle={(needed.length ? `${needed.length} to get` : 'Nothing to get') + (inCart.length ? `, ${inCart.length} in the cart` : '')} accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
       introKey="grocery_list"
       intro={<>This is your shopping list. Add an item in the box, or say it: "Hey Zynk, we're out of milk." <b>In the store, tick an item when it is in your cart.</b> It moves to "In the cart"; untick it there to put it back. When you have paid, tap <b>Done shopping</b>: everything in the cart is marked as bought and moves to "Bought before", where the + puts an item back on the list. "Taken off the list" keeps what was removed in the last week in case it was a mistake: "Put back" restores it and ✕ forgets it. <b>The Kitchen kit shares this list.</b> If you use it, a box you check in the Kitchen window puts that item here, and what you buy here counts as in your kitchen once you tap Done shopping.</>}>
+      <KitVoiceButton section="Grocery kit" />
       <div style={{ display: 'flex', gap: '8px', marginBottom: '6px' }}>
         <input type="text" value={newItem} onChange={(e) => setNewItem(e.target.value)} placeholder="Add something… (2 Powerade for two)"
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
-          style={{ flex: 1, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', fontSize: '0.95rem' }} />
+          style={{ flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', fontSize: '0.95rem' }} />
+        <KitMic onText={(t) => setNewItem((x) => withSaid(x, t))} />
         <button type="button" onClick={add} disabled={busy || !newItem.trim()}
           style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '10px 14px', fontWeight: 'bold', cursor: 'pointer', opacity: newItem.trim() ? 1 : 0.5 }}>Add</button>
       </div>

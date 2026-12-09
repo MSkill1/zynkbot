@@ -3,6 +3,8 @@ import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
+import { KitVoiceButton } from './VoiceCommands';
+import KitMic, { withSaid } from './KitMic';
 import { localDay } from './GroceryListModal';
 import { dueWords } from '../utils/zynkTimer';
 
@@ -21,6 +23,13 @@ import { dueWords } from '../utils/zynkTimer';
  * the screen, the computer rings while the app is open. The time is read by Rust (todo.rs)
  * and comes back as `due`, seconds since 1970. "Clear time" keeps the task and drops the
  * reminder; ticking the task or taking it off drops it too.
+ *
+ * A task that comes back (2026-12-09; "write the blog post every Friday at nine", made by
+ * words only, no button) carries `repeat`, the rule as the list says it ("every Friday at
+ * 9:00 AM"). It rings at each of those times. Ticked, it leaves the list for "Comes back"
+ * (state `bought` with `repeat`) and is on the list again from its next ring, with nothing
+ * written: the window asks for the list again at that moment. It is kept out of "Done", so
+ * "Clear done" cannot throw a weekly job away. "Stop repeating" leaves a plain task.
  *
  * Props: kit (from list_kits), userId, onClose, notify.
  */
@@ -61,14 +70,32 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
     const name = text.trim();
     if (!name || busy) return;
     setBusy(true);
-    try { await invoke('kit_add_item', { kitId: kit.id, userId, name, section: null, quantity: null }); setText(''); await load(); }
+    try {
+      await invoke('kit_add_item', { kitId: kit.id, userId, name, section: null, quantity: null });
+      setText('');
+      await load();
+      // A way of repeating the app does not do ("every month on the 1st"): the task is on
+      // the list with its words and no reminder, and the window says so, as the chat does.
+      const note = await invoke('todo_not_repeated_note', { name }).catch(() => null);
+      if (note) notify?.(note);
+    }
     catch (e) { notify?.(`Could not add "${name}": ${e}`); }
     finally { setBusy(false); }
   };
 
+  // A ticked task that repeats is on the list again from its next ring: look again then.
+  useEffect(() => {
+    const next = (items || []).filter((i) => i.state === 'bought' && i.repeat && i.due).map((i) => i.due * 1000).sort((a, b) => a - b)[0];
+    const wait = next ? Math.max(1000, next - Date.now() + 1000) : 0;
+    if (!wait || wait > 2147483647) return undefined;
+    const h = setTimeout(load, wait);
+    return () => clearTimeout(h);
+  }, [items, load]);
+
   const today = localDay();
   const todo = (items || []).filter((i) => i.state === 'needed');
-  const done = (items || []).filter((i) => i.state === 'bought').sort((a, b) => (b.last_bought || '').localeCompare(a.last_bought || '') || b.id - a.id);
+  const waiting = (items || []).filter((i) => i.state === 'bought' && i.repeat).sort((a, b) => (a.due || 0) - (b.due || 0) || a.id - b.id);
+  const done = (items || []).filter((i) => i.state === 'bought' && !i.repeat).sort((a, b) => (b.last_bought || '').localeCompare(a.last_bought || '') || b.id - a.id);
   const weekAgo = Date.now() - 7 * 86400000;
   const removed = (items || []).filter((i) => i.state === 'removed' && Date.parse((i.updated_at || i.created_at || '').replace(' ', 'T') + 'Z') > weekAgo);
   const when = (d) => {
@@ -87,25 +114,33 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
   return (
     <ControlsPage icon={kit.icon || '✅'} title="To-do list" subtitle={todo.length === 0 ? 'Nothing to do' : todo.length === 1 ? '1 thing to do' : `${todo.length} things to do`} onClose={onClose}
       introKey="todo_list"
-      intro={<>This is your to-do list. Add a task in the box, or say it: "Hey Zynk, add call the dentist to my to-do list." <b>Tick a task when it is done.</b> It moves to "Done", where "Put back" returns it to the list. The ✕ takes a task off; "Taken off the list" keeps it for a week in case that was a mistake. Things to buy belong on the Grocery list. <b>Give a task a time and Zynkbot reminds you:</b> "walk at 1 pm today".</>}>
+      intro={<>This is your to-do list. Add a task in the box, or say it: "Hey Zynk, add call the dentist to my to-do list." <b>Tick a task when it is done.</b> It moves to "Done", where "Put back" returns it to the list. The ✕ takes a task off; "Taken off the list" keeps it for a week in case that was a mistake. Things to buy belong on the Grocery list. <b>Give a task a time and Zynkbot reminds you:</b> "walk at 1 pm today". Say how often and it comes back: "write the blog post every Friday at nine".</>}>
+      <KitVoiceButton section="Your to-do list" />
       <div style={{ display: 'flex', gap: '8px', marginBottom: '6px' }}>
         <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Something to do… (add a time to be reminded)" aria-label="Something to do"
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
           style={{ flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', fontSize: '0.95rem' }} />
+        <KitMic onText={(t) => setText((x) => withSaid(x, t))} />
         <button type="button" onClick={add} disabled={busy || !text.trim()}
           style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '10px 14px', fontWeight: 'bold', cursor: 'pointer', opacity: text.trim() ? 1 : 0.5 }}>Add</button>
       </div>
       <div style={small}>Or say it: "Hey Zynk, remind me to walk at 1 pm."</div>
 
       {items === null && <div style={{ ...small, marginTop: '12px' }}>Loading…</div>}
-      {items !== null && todo.length === 0 && <div style={{ ...small, marginTop: '16px' }}>{done.length ? 'Everything is done.' : 'The list is empty. Add something above, or tell Zynkbot what you have to do.'}</div>}
+      {items !== null && todo.length === 0 && <div style={{ ...small, marginTop: '16px' }}>{done.length || waiting.length ? 'Everything is done.' : 'The list is empty. Add something above, or tell Zynkbot what you have to do.'}</div>}
 
       {todo.map((i) => (
         <label key={i.id} style={{ ...line, cursor: 'pointer' }}>
           <input type="checkbox" checked={false} onChange={() => setState(i, 'bought')} aria-label={`Done: ${i.name}`} style={box} />
           <span style={{ overflowWrap: 'anywhere' }}>
             {i.name}
-            {i.due && (
+            {i.repeat && (
+              <span style={{ display: 'block', ...small }}>
+                <Icon name="alarm" /> {i.repeat}
+                <button type="button" style={{ ...link, marginLeft: '10px' }} aria-label={`Stop repeating "${i.name}"`} onClick={(e) => { e.preventDefault(); clearTime(i); }}>Stop repeating</button>
+              </span>
+            )}
+            {!i.repeat && i.due && (
               <span style={{ display: 'block', ...small, color: i.due * 1000 < Date.now() ? '#ffb86c' : '#9aa5c4' }}>
                 <Icon name="alarm" /> {i.due * 1000 < Date.now() ? 'was ' : ''}{dueWords(i.due)}
                 <button type="button" style={{ ...link, marginLeft: '10px' }} aria-label={`Clear the time of "${i.name}"`} onClick={(e) => { e.preventDefault(); clearTime(i); }}>Clear time</button>
@@ -115,6 +150,20 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
           <button type="button" style={x} title="Take it off the list" aria-label={`Take "${i.name}" off the list`} onClick={(e) => { e.preventDefault(); remove(i); }}><Icon name="close" /></button>
         </label>
       ))}
+
+      {waiting.length > 0 && (
+        <div>
+          <div style={{ ...sec, color: '#8be9fd' }}>Comes back</div>
+          {waiting.map((i) => (
+            <div key={i.id} style={{ ...line, fontSize: '0.88rem' }}>
+              <button type="button" title="Put it back on the list now" aria-label={`Put "${i.name}" back on the list`} onClick={() => setState(i, 'needed')}
+                style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '0 10px', height: '26px', cursor: 'pointer', flexShrink: 0 }}>Put back</button>
+              <span style={{ overflowWrap: 'anywhere' }}>{i.name} <span style={small}>· {i.repeat}</span></span>
+              <button type="button" style={x} title="Take it off the list" aria-label={`Take "${i.name}" off the list`} onClick={() => remove(i)}><Icon name="close" /></button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {done.length > 0 && (
         <div>

@@ -89,6 +89,23 @@ class WakeVerifier private constructor(
         } catch (e: Exception) { WakeLog.w(TAG, "No verifier: ${e.message}"); null }
         }
 
+        /** The profile the rules before 2026-12-09 left in use on this phone, kept once by the
+         *  trainer when a profile taught under the new rules took its place (KI-158). It
+         *  blocks nothing: the service scores every detection with it too and logs that
+         *  beside the new score ("old="), so the two can be compared on the same wakes.
+         *  Teaching the voice again removes it. */
+        fun beforeFile(context: Context) = java.io.File(context.filesDir, "zynkbot/wake-word-models/hey_zynk_verifier.before.json")
+        fun loadBefore(context: Context): WakeVerifier? {
+            val f = beforeFile(context)
+            if (!f.isFile) return null
+            return try {
+                val j = JSONObject(f.readText())
+                fun arr(k: String): FloatArray { val a = j.getJSONArray(k); return FloatArray(a.length()) { a.getDouble(it).toFloat() } }
+                WakeVerifier(arr("mean"), arr("scale"), arr("coef"), j.getDouble("intercept").toFloat(),
+                    j.optDouble("threshold", 0.3).toFloat(), j.optString("trained", "?"), emptySet(), j.optString("device", ""))
+            } catch (e: Exception) { WakeLog.w(TAG, "The old profile could not be read: ${e.message}"); null }
+        }
+
         /** The shift-invariant part of the features: per-dimension mean and max over the
          *  window (2 × dim numbers). This is what the on-phone trainer stores per clip
          *  and what a v3 profile scores. */

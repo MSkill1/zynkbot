@@ -13,6 +13,8 @@ import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.util.Calendar
 
+typealias ReminderEntry = ReminderPlan.Entry
+
 /**
  * Zynkbot's own timer, alarm and stopwatch (branch `timer`, 2026-10-25).
  *
@@ -71,7 +73,8 @@ object ZynkTimer {
 
     data class TimerEntry(val id: Int, val endMs: Long, val totalSeconds: Int)
     data class AlarmEntry(val id: Int, val atMs: Long)
-    data class ReminderEntry(val id: Int, val atMs: Long, val label: String)
+    // A reminder: the task's row, its ring, its words, and for a task that repeats the rings
+    // after that one (ReminderPlan.kt, 2026-12-09).
 
     private fun nextId(ctx: Context): Int {
         val p = prefs(ctx); val n = p.getInt("next_id", 1); p.edit().putInt("next_id", n + 1).apply(); return n
@@ -165,41 +168,48 @@ object ZynkTimer {
 
     // ── Reminders: to-do tasks with a time ──────────────────────────────────────
 
+    /** The numbers of a JSON list, each times [scale]; empty when the list is not there. */
+    private fun longs(o: JSONObject, key: String, scale: Long): List<Long> {
+        val a = o.optJSONArray(key) ?: return emptyList()
+        return (0 until a.length()).map { a.getLong(it) * scale }
+    }
     fun reminders(ctx: Context): List<ReminderEntry> = try {
         val arr = org.json.JSONArray(prefs(ctx).getString("reminders", "[]"))
-        (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at"), it.optString("label")) }
+        (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at"), it.optString("label"), longs(it, "then", 1L)) }
     } catch (_: Exception) { emptyList() }
     private fun saveReminders(ctx: Context, list: List<ReminderEntry>) {
-        val arr = org.json.JSONArray(); list.forEach { arr.put(JSONObject().put("id", it.id).put("at", it.atMs).put("label", it.label)) }
+        val arr = org.json.JSONArray()
+        list.forEach { r ->
+            val o = JSONObject().put("id", r.id).put("at", r.atMs).put("label", r.label)
+            if (r.then.isNotEmpty()) o.put("then", org.json.JSONArray().also { a -> r.then.forEach { a.put(it) } })
+            arr.put(o)
+        }
         prefs(ctx).edit().putString("reminders", arr.toString()).apply()
     }
 
     /** Make the reminders match the list Rust hands over: `[{"id":12,"name":"Walk","at":1796666400}]`,
-     *  `at` in seconds. Returns how many are set. Without the "Alarms & reminders" permission
-     *  the reminder is still set, as an alarm the system may deliver a few minutes late. */
+     *  `at` in seconds; a task that repeats also has `then`, the rings after that one. Returns
+     *  how many are set. Without the "Alarms & reminders" permission the reminder is still
+     *  set, as an alarm the system may deliver a few minutes late. */
     @Synchronized
     fun syncReminders(ctx: Context, json: String): Int {
         val now = System.currentTimeMillis()
         val want = try {
             val arr = org.json.JSONArray(json)
-            (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at") * 1000L, it.optString("name")) }.filter { it.atMs > now && it !in stoppedElsewhere }
+            val listed = (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at") * 1000L, it.optString("name"), longs(it, "then", 1000L)) }
+            ReminderPlan.wanted(listed, synchronized(stoppedElsewhere) { stoppedElsewhere.toList() }, now)
         } catch (e: Exception) { Log.w(TAG, "reminders: unreadable list: ${e.message}"); return reminders(ctx).size }
-        // A reminder whose time has just come is no longer in Rust's list (it lists times still
-        // ahead), but its alarm may not have been delivered yet: it stays, uncancelled, until
-        // it rings (onFired looks it up here to say what it is for). Two minutes covers a late
-        // delivery; after that it is dropped like any other that is gone from the list.
-        val ringing = reminders(ctx).filter { h -> h.atMs <= now && h.atMs > now - 120_000L && want.none { it.id == h.id } }
-        val have = reminders(ctx).filter { h -> ringing.none { it == h } }
-        have.filter { h -> want.none { it == h } }.forEach { alarmManager(ctx).cancel(firePending(ctx, "reminder", it.id)) }
-        // The saved list says what was asked for, not what the system still holds: an update of
-        // the app or a force stop takes every alarm away and leaves the saved list as it was
-        // (KI-135, 2026-12-08: a 9:30 reminder never rang after a build was installed at 9:10).
-        // So the first hand-over of each run of the app sets every reminder again; setting one
-        // that is still there only replaces it.
+        // What stays, what goes and what is set is worked out in ReminderPlan.plan: a reminder
+        // whose time has just come keeps its undelivered alarm for two minutes, and the first
+        // hand-over of each run of the app sets every reminder again (KI-135, 2026-12-08: a
+        // 9:30 reminder never rang after a build was installed at 9:10; the saved list says
+        // what was asked for, not what the system still holds).
         val again = !armedThisRun
-        want.filter { w -> again || have.none { it == w } }.forEach { scheduleReminder(ctx, it) }
+        val p = ReminderPlan.plan(reminders(ctx), want, now, again)
+        p.cancel.forEach { alarmManager(ctx).cancel(firePending(ctx, "reminder", it.id)) }
+        p.schedule.forEach { scheduleReminder(ctx, it) }
         if (again) { armedThisRun = true; if (want.isNotEmpty()) Log.i(TAG, "reminders: ${want.size} set again at the start of this run") }
-        if (want != have) { saveReminders(ctx, want + ringing); Log.i(TAG, "reminders: ${want.size} set (were ${have.size})"); changed() }
+        if (p.changed) { saveReminders(ctx, p.save); Log.i(TAG, "reminders: ${want.size} set"); changed() }
         return want.size
     }
     @Volatile private var armedThisRun = false
@@ -242,7 +252,10 @@ object ZynkTimer {
         Log.i(TAG, "reminder $id: stopped on another device before it rang here")
         stoppedElsewhere.add(p)
         alarmManager(ctx).cancel(firePending(ctx, "reminder", id))
-        saveReminders(ctx, reminders(ctx).filter { it.id != id })
+        // A task that repeats still rings the next time.
+        val next = ReminderPlan.following(p, now)
+        saveReminders(ctx, reminders(ctx).filter { it.id != id } + listOfNotNull(next))
+        if (next != null) scheduleReminder(ctx, next)
         showReminderNotice(ctx, p)
         changed()
     }
@@ -305,9 +318,13 @@ object ZynkTimer {
             }
             "reminder" -> {
                 val r = reminders(ctx).firstOrNull { it.id == id }
-                saveReminders(ctx, reminders(ctx).filter { it.id != id })
+                // A task that repeats: its next ring is set here and now, so it rings again even
+                // if the app's core does not run before then (ReminderPlan.kt).
+                val next = r?.let { ReminderPlan.following(it, System.currentTimeMillis()) }
+                saveReminders(ctx, reminders(ctx).filter { it.id != id } + listOfNotNull(next))
+                if (next != null) { scheduleReminder(ctx, next); Log.i(TAG, "reminder $id repeats: the next ring is set") }
                 if (r == null) { Log.i(TAG, "reminder $id fired but is no longer on the list"); return }
-                if (r in stoppedElsewhere) { Log.i(TAG, "reminder $id fired after it was stopped on another device: no ring"); return }
+                if (synchronized(stoppedElsewhere) { stoppedElsewhere.any { ReminderPlan.sameRing(it, r) } }) { Log.i(TAG, "reminder $id fired after it was stopped on another device: no ring"); return }
                 showReminderNotice(ctx, r)
                 rung = r
                 "Reminder: ${r.label.trimEnd('.', ' ')}."
@@ -338,7 +355,7 @@ object ZynkTimer {
         saveTimers(ctx, keepT); keepT.forEach { schedule(ctx, it.endMs, "timer", it.id); showCountdown(ctx, it) }
         val keepA = alarms(ctx).filter { it.atMs > now }
         saveAlarms(ctx, keepA); keepA.forEach { schedule(ctx, it.atMs, "alarm", it.id); showAlarmNotification(ctx, it) }
-        val keepR = reminders(ctx).filter { it.atMs > now }
+        val keepR = ReminderPlan.afterRestart(reminders(ctx), now)
         saveReminders(ctx, keepR); keepR.forEach { scheduleReminder(ctx, it) }
     }
 

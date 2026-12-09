@@ -4,6 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { ASK_EVENT } from './DietEstimate';
 import ControlsPage from './ControlsPage';
+import { KitVoiceButton } from './VoiceCommands';
+import KitMic, { withSaid } from './KitMic';
 import DietProgress from './DietProgress';
 import { localDay } from './GroceryListModal';
 
@@ -61,7 +63,7 @@ const ROWS = [
  *
  * Props: kit (from list_kits), userId, kitchenOn, onClose, onChanged, notify.
  */
-export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, notify }) {
+export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, notify, backend }) {
   const [day, setDay] = useState(localDay());
   const [view, setView] = useState(null);
   const [text, setText] = useState('');
@@ -118,7 +120,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       setText(''); lookUpCode(code); return;
     }
     setText('');
-    try { await invoke('diet_log', { userId, text: t, meal: meal || null, day }); await load(); }
+    try { await invoke('diet_log', { userId, text: t, meal: meal || null, day, backend: backend || null }); await load(); }
     catch (e) { notify?.(`Could not log ${t}: ${e}`); setText(t); }
   };
   const scan = async () => {
@@ -241,6 +243,20 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
 
   /** An entry whose numbers are missing or a guess: the ones a lookup would help. */
   const unsure = (e) => e.source === 'none' || e.source === 'guess';
+  /** An entry whose numbers a cloud model estimated (KI-156): used for that entry only. */
+  const isEstimate = (e) => String(e.matched || '').startsWith('estimate by ');
+  // An estimate the person has looked at and finds right is kept the way numbers typed by
+  // hand are, for the next time the food is logged (Matt, 2026-12-09: "if the user goes in
+  // and looks at it, they should be able to save it if it's correct"). The entry's own
+  // numbers go back as they are, fiber included, so nothing is rounded or lost on the way.
+  const keepEstimate = async (e) => {
+    const n = e.numbers;
+    try {
+      await invoke('diet_update', { memoryId: e.id, change: { kcal: n.kcal, carbs: n.carbs, protein: n.protein, fat: n.fat, fiber: n.fiber } });
+      notify?.(`Kept. These numbers are used each time you log ${e.food}.`);
+      setOpen(null); await load();
+    } catch (err) { notify?.(`Could not keep the numbers for ${e.food}: ${err}`); }
+  };
 
   const bar = (r) => {
     const goal = goals[r.id];
@@ -279,6 +295,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
           </span>
         </button>
         {e.source === 'guess' && <div style={{ ...small, color: '#ffb86c' }}>Check this: counted as "{e.matched}"</div>}
+        {isEstimate(e) && <div style={{ ...small, color: '#ffb86c' }}>An {e.matched}. Tap to change it or keep it.</div>}
         {unsure(e) && goals.online && e.choices > 0 && open !== e.id && (
           <div style={{ ...small, color: '#ffb86c' }}>{e.choices === 1 ? 'One product online matches.' : 'Several products online match.'} Tap to choose.</div>
         )}
@@ -339,6 +356,8 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
                 ? <>This product is kept for {e.food}: the next time you log it, nobody is asked. <button type="button" style={linkBtn} onClick={() => forgetOwn(e)}>Forget it for this food</button></>
                 : String(e.matched || '').startsWith('your numbers')
                 ? <>These are your numbers for {e.food}, used each time you log it. <button type="button" style={linkBtn} onClick={() => forgetOwn(e)}>Forget my numbers for this food</button></>
+                : isEstimate(e)
+                ? <>An estimate is used for this entry only. If it looks right: <button type="button" style={linkBtn} onClick={() => keepEstimate(e)}>Keep these numbers</button> and they are used each time you log {e.food}. Numbers you type here are kept the same way.</>
                 : <>Numbers you type here, or another food you pick, are kept for the next time you log {e.food}.</>}
             </div>
             {look && (
@@ -382,6 +401,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       subtitle={view ? `${dayName(day)}: ${whole(total.kcal)}${goals.kcal ? ` of ${whole(goals.kcal)}` : ''} kcal` : 'Loading…'}
       introKey="diet_window"
       intro={<>This is what you have eaten, added up. <b>Say or type what you ate, and how much</b>: "Hey Zynk, I had two eggs, three slices of bacon and a cup of hash browns for breakfast", or use the box below. Without an amount, one usual serving is counted. The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI. <b>Tap an entry</b> to change the amount, pick a different food, type the numbers from a package, or remove it. <b>Set your goals</b> at the bottom, for example 25 grams of carbs on keto, and the bars show how much of the day is left.</>}>
+      <KitVoiceButton section="Diet snap-in" />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
         <button type="button" style={arrow} aria-label="The day before" onClick={() => setDay(shift(day, -1))}>‹</button>
         <div style={{ fontWeight: 'bold' }}>{dayName(day)}</div>
@@ -400,7 +420,8 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
 
       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '14px' }}>
         <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you eat? 2 eggs, 6 oz steak…" aria-label="What did you eat?"
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} style={{ ...field, flex: 1 }} />
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} style={{ ...field, flex: 1, minWidth: 0 }} />
+        <KitMic onText={(t) => setText((x) => withSaid(x, t))} />
         <select value={meal} onChange={(e) => setMeal(e.target.value)} aria-label="Meal"
           style={{ ...field, padding: '8px 10px', appearance: 'none', WebkitAppearance: 'none', colorScheme: 'dark', cursor: 'pointer' }}>
           <option value="" style={opt}>Meal ▾</option>

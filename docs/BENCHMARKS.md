@@ -26,6 +26,10 @@ benches write, never from memory.
   right memory is in the top 10 for 36 of 40 and in the top 4 for 32 of 40. (2026-10-27)
 - **The fine-tuned phone model** beats the base model it was trained from on every column
   of the memory bench, at the same speed, on cases it never saw. (2026-10-28)
+- **Estimating a restaurant meal** (calories and macros for a dish the food table does not
+  have): against the numbers eleven chains publish for 55 dishes, Claude's median error in
+  calories is 15%, a 12-billion-parameter desktop model's 28%, and the phone model's 40%,
+  nearly always too low. The phone model is not used for this. (2026-12-09)
 
 What these numbers do not claim: the memory and linking cases are synthetic (written to
 cover the kinds of thing people say, not drawn from anyone's life); the recall bench is one
@@ -558,11 +562,59 @@ Some of what a kit does is done by the app with no model call: "remind me to X" 
 | Grocery (47) | 40 | 37 |
 | Kitchen (14) | 14 | 12 |
 
+The To-do set has 57 cases since 2026-12-09 (repeating reminders, p01 to p23). Measured that day with the kit's reworded clause, three runs each: 55 of 57 with the app deciding and 48 with the model alone on the phone's model, and 57 and 54 on a cloud model. Later that day the app began to read a reminder asked for with other words in front ("I'd like a weekly reminder to ...", "I want to be reminded ...", KI-161): 57 of 57 with the app deciding on the phone's model, 171 of 171 runs; the model alone is unchanged.
+
 The Kitchen set has 18 cases since 2026-12-08 (the freezer: k16 the model reading the counts, k17 and k18 the app's own paths); 18 of 18 with the app deciding, three runs each.
 | Diet (43) | 38 | 29 |
 | All four (138) | 126 | 107 |
 
 Where the model alone loses: a task asked for as an alarm ("I'll set an alarm", no task), a shopping task kept on the To-do list, a reply that copies the kit's example into the list, a week plan asked for once in three without its lines, and the food log: a food named but not eaten logged, a food taken back not removed. The app's rules answer in no time where the model takes two to ten seconds on a phone. The same 12 cases fail either way; they are the model's own limits (section 5a).
+
+## 5c. Estimating a meal: a cloud model against the models on the device (2026-12-09)
+
+The Diet snap-in looks a food up in its own table first. For a dish the table does not have,
+a restaurant meal above all, a model can be asked for an estimate with the app's own
+question (`diet::estimate_prompt`). `menu_bench` in `diet.rs` (an ignored test; the data and
+the raw answers are kept outside the repository) asks each model about 55 menu items, five
+drawn at random from each of eleven restaurant chains, each with the calories, protein, fat
+and carbohydrate the chain publishes, and about 20 plain foods with an amount (2 eggs, 6 oz
+chicken thigh, 1 cup rice), where the table (USDA) is the reference. Three runs per food.
+Claude is `claude-sonnet-5` through the app's cloud call; the other two are GGUF files run
+through the app's local call.
+
+**Restaurant dishes, against the published numbers:**
+
+| Who | Median error in calories | Within 20% | Within 40% | Off by half or more | Its median answer runs | Median error in protein, fat, carbs |
+|---|---|---|---|---|---|---|
+| The food table's nearest row | 71% | 5 of 48 | 11 of 48 | 35 of 48 | 66% low | 13 g, 23 g, 36 g |
+| Claude (cloud) | 15% | 31 of 55 | 44 of 55 | 6 of 55 | 3% high | 3 g, 8 g, 13 g |
+| Gemma-4-12B (desktop download) | 28% | 21 of 55 | 43 of 55 | 9 of 55 | 17% low | 7 g, 9 g, 19 g |
+| Sophro-4B (the phone's model) | 40% | 17 of 55 | 28 of 55 | 20 of 55 | 40% low | 15 g, 18 g, 19 g |
+
+The table has a row of some kind for 48 of the 55, and it is the wrong food nearly every
+time: "Olive Garden Shrimp Alfredo" matched olives, 5 kcal, against 1,150 published. The
+phone's model gives a typical-meal number whatever the dish: 46 of its 55 answers were
+between 300 and 600 kcal, and for the twelve dishes published at 1,000 kcal or more its
+median answer was 400, where Claude's was 1,140 and Gemma's 840. It was more than 10% low on
+44 of 55. The two local models gave the same number on all three runs for every dish;
+Claude's three runs agreed on 29 of 55.
+
+**Plain foods, against the table:** the median difference was 0% for Claude (18 of 20 within
+20%), 1% for Gemma (16 of 20) and 19% for the phone's model (10 of 20, four off by half or
+more). The table answers these itself, at no cost and the same every time, so no model is
+asked.
+
+**What it decided.** With a cloud model on, a dish the table is not sure of is estimated by
+that model and entered as an estimate that names the model (KI-156 in
+`docs/KNOWN_ISSUES.md`, which also has a run of the same morning with three cloud models:
+median error 18% for Claude, 5% for GPT, 14% for DeepSeek). The phone's own model is not
+asked to estimate. What the app should do for such a dish when only that model is on is
+still open there.
+
+**Cautions.** These are famous chains, and a model that gives a chain's number to the calorie
+is recalling it, not estimating, so a local restaurant would do worse than this table shows.
+The published numbers are the copies a nutrition site keeps, some dated 2021. One question
+wording, one scorer.
 
 ## 6. Limits, stated plainly
 

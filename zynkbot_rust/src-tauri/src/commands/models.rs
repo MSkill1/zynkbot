@@ -486,6 +486,9 @@ pub const PROPAGATABLE_KEYS: &[&str] = &[
     "R2_ENDPOINT",       "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
     // Web search for local models (2026-10-27): a Brave key, or a SearXNG server address.
     "BRAVE_SEARCH_API_KEY", "SEARXNG_URL",
+    // The Zynk Backup sign-in (zynk_backup.rs): signing in on one device signs in the
+    // person's paired devices. Kept out of the backup itself (backup::backup_key_names).
+    "ZYNK_BACKUP_EMAIL", "ZYNK_BACKUP_PASS",
 ];
 
 /// Write one key into this device's .env and the process environment. Used by the

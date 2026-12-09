@@ -92,4 +92,60 @@ class WakeVerifierTrainerTest {
         assertEquals(false, "21" in gone || "22" in gone)
         assertEquals(true, "01" in gone)
     }
+
+    // ── KI-158 (2026-12-09): which profile is in use, and which clips teach it ──
+
+    @Test
+    fun aWorkingProfileTakesThePlaceOfTheOneInUseWhateverWasOnRecord() {
+        val replaces = WakeVerifierTrainer::replacesProfileInUse
+        // The Pixel, 2026-12-09: keeps 90%, stops 93%. Turned down under the old rule
+        // because the profile in use had 85% and 95% on record from an easier day.
+        assertEquals(true, replaces(0.90f, 0.93f))
+        // The OnePlus: 97% and 97%, turned down 26 times against a recorded 98% and 97%.
+        assertEquals(true, replaces(0.97f, 0.97f))
+        // 17 of 20 kept is the bar itself.
+        assertEquals(true, replaces(17f / 20f, 0.90f))
+        // Below the bar on either side the profile in use stays.
+        assertEquals(false, replaces(0.80f, 0.99f))
+        assertEquals(false, replaces(0.99f, 0.85f))
+    }
+
+    @Test
+    fun anEmptyTurnDoesNotFileASureWakeAsNotTheOwner() {
+        // As sure as a clip must be to be filed as the owner's: the empty turn says nothing.
+        assertEquals(false, WakeVerifierTrainer.emptyTurnFilesFalse(0.80f))
+        assertEquals(false, WakeVerifierTrainer.emptyTurnFilesFalse(0.97f))
+        // The television got through at 0.56 to 0.79 and was answered by nothing: filed.
+        assertEquals(true, WakeVerifierTrainer.emptyTurnFilesFalse(0.56f))
+        assertEquals(true, WakeVerifierTrainer.emptyTurnFilesFalse(0.79f))
+    }
+
+    @Test
+    fun theSecondLookTakesTheOwnersOwnClipsBackOutOfTheNegatives() {
+        val owner = cloud(40, 1f, 0.3f, 21)
+        val builtIn = cloud(110, -1f, 0.3f, 22)
+        // What the app filed "not the owner" by itself: thirty room sounds, and ten wakes of
+        // the owner's that a turn with no question, or a sure and wrong profile, put there.
+        val room = cloud(30, -1f, 0.3f, 23)
+        val wronglyFiled = cloud(10, 1f, 0.3f, 24)
+        val likeOwner = WakeVerifierTrainer.secondLook(owner, builtIn, room + wronglyFiled)
+        assertEquals(40, likeOwner.size)
+        assertEquals("room sounds stay negatives", 0, likeOwner.take(30).count { it })
+        assertEquals("the owner's clips are taken back out", 10, likeOwner.drop(30).count { it })
+        // Nothing to judge by, or nothing to judge: nothing is taken out.
+        assertEquals(0, WakeVerifierTrainer.secondLook(owner, emptyList(), room).count { it })
+        assertEquals(0, WakeVerifierTrainer.secondLook(owner, builtIn, emptyList()).size)
+    }
+
+    @Test
+    fun pastTheCapTheOldestGuessesGoAndTheOwnersNoStays() {
+        val clips = listOf("20261201-100000-0.9" to false, "20261202-100000-0.9" to true, "20261203-100000-0.9" to false,
+            "20261204-100000-0.9" to false, "20261205-100000-0.9" to false)
+        assertEquals(emptyList<String>(), WakeVerifierTrainer.falseClipsToDrop(clips, 5))
+        // Two over: the two oldest guesses, not the older clip the owner said No to.
+        assertEquals(listOf("20261201-100000-0.9", "20261203-100000-0.9"), WakeVerifierTrainer.falseClipsToDrop(clips, 3))
+        // Only when the guesses are gone does a No go.
+        assertEquals(5, WakeVerifierTrainer.falseClipsToDrop(clips, 0).size)
+        assertEquals("20261202-100000-0.9", WakeVerifierTrainer.falseClipsToDrop(clips, 0).last())
+    }
 }

@@ -238,7 +238,7 @@
       "message": "I had toast and coffee this morning"
     },
     {
-      "id": "x08",
+      "id": "x10",
       "kind": "kit_line",
       "kit": "todo,grocery",
       "message": "add laundry detergent to the list",
@@ -339,6 +339,239 @@
       "actions": [
         "grocery:add milk"
       ]
+    },
+    {
+      "id": "p01",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me every Friday at nine to write the blog post",
+      "actions": [
+        "add blog post"
+      ],
+      "repeat": "fri@09:00"
+    },
+    {
+      "id": "p02",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me to write the newsletter every Monday at 2 pm",
+      "actions": [
+        "add newsletter"
+      ],
+      "repeat": "mon@14:00"
+    },
+    {
+      "id": "p03",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "add take my pills every day at 8 am to my to-do list",
+      "actions": [
+        "add pills"
+      ],
+      "repeat": "daily@08:00"
+    },
+    {
+      "id": "p04",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I have to write the blog post every Friday at nine, put that on my list",
+      "actions": [
+        "add blog post"
+      ],
+      "repeat": "fri@09:00"
+    },
+    {
+      "id": "p05",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "every weekday at 7:30 I need to walk the dog, can you remind me",
+      "actions": [
+        "add dog"
+      ],
+      "repeat": "mon+tue+wed+thu+fri@07:30"
+    },
+    {
+      "id": "p06",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "Can you set up a reminder for every Sunday at 6 pm to call my mom?",
+      "actions": [
+        "add mom"
+      ],
+      "repeat": "sun@18:00"
+    },
+    {
+      "id": "p07",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "every Thursday at 8 pm I need to take the bins out, add that to my to-do list",
+      "actions": [
+        "todo:add bins"
+      ],
+      "repeat": "thu@20:00"
+    },
+    {
+      "id": "p08",
+      "kind": "kit_line",
+      "kit": "todo,grocery",
+      "message": "remind me every Friday at nine to write the blog post",
+      "list": [
+        "milk"
+      ],
+      "actions": [
+        "todo:add blog post"
+      ],
+      "repeat": "fri@09:00"
+    },
+    {
+      "id": "p09",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me every month on the 1st at 9 to pay the rent",
+      "actions": [
+        "add rent"
+      ],
+      "repeat": "not done"
+    },
+    {
+      "id": "p10",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I need to back up the laptop every other Saturday at 10 am, put that on my to-do list",
+      "actions": [
+        "add laptop"
+      ],
+      "repeat": "not done"
+    },
+    {
+      "id": "p11",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me to send the daily report at 5 pm",
+      "actions": [
+        "add daily report"
+      ],
+      "repeat": "once"
+    },
+    {
+      "id": "p12",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I should call my mom every Sunday, put that on my to-do list",
+      "actions": [
+        "add mom"
+      ],
+      "repeat": "none"
+    },
+    {
+      "id": "p13",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me daily at 8 am to take my vitamins",
+      "actions": [
+        "add vitamins"
+      ],
+      "repeat": "daily@08:00"
+    },
+    {
+      "id": "p14",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me to water the plants every weekday at 7:30 am",
+      "actions": [
+        "add plants"
+      ],
+      "repeat": "mon+tue+wed+thu+fri@07:30"
+    },
+    {
+      "id": "p15",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I'd like a weekly reminder to write the newsletter on Mondays at 2 pm",
+      "actions": [
+        "add newsletter"
+      ],
+      "repeat": "mon@14:00"
+    },
+    {
+      "id": "p16",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "every morning at 7 I want to stretch, add it to my to-do list",
+      "actions": [
+        "add stretch"
+      ],
+      "repeat": "daily@07:00"
+    },
+    {
+      "id": "p17",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I've got to water the plants every Monday and Thursday at 6 pm, add it to my list",
+      "actions": [
+        "add plants"
+      ],
+      "repeat": "mon+thu@18:00"
+    },
+    {
+      "id": "p18",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "Put take out the recycling on my list for every Tuesday at 7 pm",
+      "actions": [
+        "add recycling"
+      ],
+      "repeat": "tue@19:00"
+    },
+    {
+      "id": "p19",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I want to be reminded every day at 8 am to take my vitamins",
+      "actions": [
+        "add vitamins"
+      ],
+      "repeat": "daily@08:00"
+    },
+    {
+      "id": "p20",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "I need a recurring reminder to pay the cleaner every Friday at noon",
+      "actions": [
+        "add cleaner"
+      ],
+      "repeat": "fri@12:00"
+    },
+    {
+      "id": "p21",
+      "kind": "kit_line",
+      "kit": "todo,grocery,kitchen",
+      "message": "I want to be reminded every day at 8 am to take my vitamins",
+      "actions": [
+        "todo:add vitamins"
+      ],
+      "repeat": "daily@08:00"
+    },
+    {
+      "id": "p22",
+      "kind": "kit_line",
+      "kit": "todo,grocery,kitchen",
+      "message": "I have to write the blog post every Friday at nine, put that on my list",
+      "actions": [
+        "todo:add blog post"
+      ],
+      "repeat": "fri@09:00"
+    },
+    {
+      "id": "p23",
+      "kind": "kit_line",
+      "kit": "todo,grocery,kitchen",
+      "message": "I need a recurring reminder to pay the cleaner every Friday at noon",
+      "actions": [
+        "todo:add cleaner"
+      ],
+      "repeat": "fri@12:00"
     }
   ]
 }

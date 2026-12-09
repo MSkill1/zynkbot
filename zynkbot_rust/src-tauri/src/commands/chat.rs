@@ -465,7 +465,11 @@ pub async fn generate_reply(
         if let Some((list, things)) = crate::kits::kitchen_have(&query) {
             if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
                 if crate::kits::is_enabled(&pool, "kitchen").await {
+                    // What is already in its place is said too, after what was added (KI-154).
+                    let already = crate::kits::kitchen_already(&pool, list, &things).await;
+                    let there = if already.is_empty() { String::new() } else { format!(" Already there: {}.", already.join(", ")) };
                     let text = match crate::kits::kitchen_add(&pool, list, &things).await {
+                        Ok(added) if added.is_empty() && list == crate::kits::KITCHEN && !already.is_empty() => there.trim().to_string(),
                         Ok(added) if added.is_empty() => format!("{} already in your kitchen.", if things.len() == 1 { format!("{} is", things[0]) } else { "Those are".to_string() }),
                         // The freezer counts (freezer.rs, 2026-12-08): "In the freezer now: chili ×3, hamburger (1 lb) ×6."
                         // "I froze the rest of the chili": its leftovers in the fridge are finished too.
@@ -484,8 +488,8 @@ pub async fn generate_reply(
                             format!("In the freezer now: {}.", added.join(", "))
                         }
                         // "To the kitchen": each thing where it is kept, "Noted: chicken thighs in your fridge." (KI-153).
-                        Ok(added) if list == crate::kits::KITCHEN => { println!("[Kits] kitchen: {} thing(s) put where they are kept by the app", things.len()); format!("Noted: {}.", added.join(", ")) }
-                        Ok(added) => { println!("[Kits] kitchen: {} put in the {} by the app", added.len(), list); format!("Noted: {} in your {}.", added.join(", "), match list { "fridge" => "fridge", "spices" => "spice rack", _ => "cupboard" }) }
+                        Ok(added) if list == crate::kits::KITCHEN => { println!("[Kits] kitchen: {} thing(s) put where they are kept by the app", things.len()); format!("Noted: {}.{}", added.join(", "), there) }
+                        Ok(added) => { println!("[Kits] kitchen: {} put in the {} by the app", added.len(), list); format!("Noted: {} in your {}.{}", added.join(", "), match list { "fridge" => "fridge", "spices" => "spice rack", _ => "cupboard" }, there) }
                         Err(e) => { eprintln!("[Kits] kitchen: could not add ({})", e); String::new() }
                     };
                     if !text.is_empty() {
@@ -615,11 +619,13 @@ pub async fn generate_reply(
             if !shopping && crate::kits::is_enabled(&pool, "todo").await {
                 let kit = crate::kits::get("todo").expect("the To-do kit is shipped");
                 let text = match crate::kits::add_task(&pool, &user_id, kit, &task, &[], Some(&query)).await {
-                    Ok((_, name, due)) => {
-                        let mut text = crate::kits::added_to(&name, "to-do list");
-                        if let Some(note) = crate::kits::reminder_note(&due.map(|d| vec![(name.clone(), d)]).unwrap_or_default()) { text.push(' '); text.push_str(&note); }
+                    Ok(added) => {
+                        let mut text = crate::kits::added_to(&added.name, "to-do list");
+                        if let Some(note) = crate::kits::reminder_note(&added.reminder().into_iter().collect::<Vec<_>>()) { text.push(' '); text.push_str(&note); }
+                        // "Every month on the 1st at 9": a way of repeating the app does not do (todo.rs).
+                        if added.not_repeated { if let Some(note) = crate::kits::no_repeat_note(&[added.name.clone()]) { text.push(' '); text.push_str(&note); } }
                         crate::todo::push_reminders(&pool).await;
-                        println!("[Kits] todo: asked for in plain words, added by the app: {}", name);
+                        println!("[Kits] todo: asked for in plain words, added by the app: {}{}", added.name, if added.every.is_some() { " (repeating)" } else { "" });
                         text
                     }
                     Err(e) => { eprintln!("[Kits] todo: could not add the task asked for in plain words ({}); the model is asked", e); String::new() }
@@ -2048,10 +2054,13 @@ pub async fn generate_reply(
     if kit_acted {
         match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             Ok(pool) => {
-                let applied = crate::kits::apply_actions_at(&pool, &user_id, &kit_actions, Some(&query), received).await;
+                let mut applied = crate::kits::apply_actions_at(&pool, &user_id, &kit_actions, Some(&query), received).await;
                 for line in &applied.log { println!("[Kits] {}", line); }
-                // A dish logged with no numbers: the page may ask a cloud model for an estimate
-                // and show it for approval (DietEstimate.jsx; Matt, 2026-12-08).
+                // What the table is not sure of is estimated by the cloud model being talked to,
+                // before the day is added up and said (KI-156, 2026-12-09).
+                crate::commands::kits::estimate_unsure(&pool, &forced_backend, &mut applied.logged).await;
+                // A dish still without numbers (a local model, or no estimate came): the page may
+                // ask a cloud model and show it for approval (DietEstimate.jsx; Matt, 2026-12-08).
                 for e in applied.logged.iter().filter(|e| e.source == "none") {
                     sink.event("diet-estimate-wanted", serde_json::json!({ "id": e.id, "food": e.food, "amount": e.amount }));
                 }
@@ -2064,6 +2073,13 @@ pub async fn generate_reply(
                 }
                 // A task added with a time: the app says when it will remind, and sets it (todo.rs, 2026-12-07).
                 if let Some(note) = crate::kits::reminder_note(&applied.reminders) {
+                    let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
+                    final_reply_text.push_str(&add);
+                    say(add.trim());
+                    sink.token(&add);
+                }
+                // A task whose words asked for a way of repeating the app does not do (todo.rs, 2026-12-09).
+                if let Some(note) = crate::kits::no_repeat_note(&applied.not_repeated) {
                     let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
                     final_reply_text.push_str(&add);
                     say(add.trim());

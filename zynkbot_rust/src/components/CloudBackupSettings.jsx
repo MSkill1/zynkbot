@@ -4,9 +4,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { confirmDialog } from '../utils/confirmDialog';
+import { BackupIntro, BackupSteps } from './BackupTutorial';
+import ZynkBackupPanel from './ZynkBackupPanel';
 
 const inputStyle = { padding: '8px', borderRadius: '4px', border: '1px solid #44475a', background: '#282a36', color: '#f8f8f2', fontSize: '0.85rem', width: '100%', boxSizing: 'border-box' };
 const labelStyle = { fontSize: '0.8rem', color: '#8be9fd' };
+const tutorialButton = { background: '#44475a', border: 'none', color: '#f8f8f2', fontSize: '0.82rem', padding: '8px 12px', borderRadius: '4px', cursor: 'pointer', minHeight: '38px', display: 'inline-flex', alignItems: 'center', gap: '6px' };
 
 /**
  * Where the cloud backup goes: the Cloudflare R2 storage details. Lived at the bottom
@@ -21,6 +24,16 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
   const [bucket, setBucket] = useState("zynkbot-backups");
   const [status, setStatus] = useState({ type: "idle", message: "" });
   const [nameCopied, setNameCopied] = useState(false);
+  // The introduction (words on a screen that turn by themselves) and the written steps
+  // (Matt, 2026-12-08). Both open from two buttons here, any time, since the storage is
+  // set up once and the way is forgotten by the time it is needed again.
+  const [showIntro, setShowIntro] = useState(false);
+  const [showSteps, setShowSteps] = useState(false);
+  // True once Cloudflare has taken the key: at Save, or already so when the panel opened.
+  const [works, setWorks] = useState(false);
+  // True while this device is signed in to Zynk Backup: its backups go there, and the
+  // storage of the person's own below is kept and not used (ZynkBackupPanel).
+  const [zynk, setZynk] = useState(false);
 
   // Cloudflare's own rule for a bucket name (developers.cloudflare.com/r2/buckets/create-buckets):
   // lower-case letters, numbers and hyphens, 3 to 63 characters, not starting or ending with a
@@ -35,10 +48,21 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
       if (keys.R2_ACCESS_KEY_ID) setAccessKey(keys.R2_ACCESS_KEY_ID);
       if (keys.R2_SECRET_ACCESS_KEY) setSecretKey(keys.R2_SECRET_ACCESS_KEY);
       if (keys.R2_BUCKET) setBucket(keys.R2_BUCKET);
-    } catch (e) { console.debug('[Cloud backup] load:', e); }
+      return Boolean(keys.R2_ENDPOINT && keys.R2_ACCESS_KEY_ID && keys.R2_SECRET_ACCESS_KEY);
+    } catch (e) { console.debug('[Cloud backup] load:', e); return null; }
   };
   useEffect(() => {
-    load();
+    // The introduction plays by itself once: the first time Storage is opened on a device
+    // with no backup storage set up. After that it is the button's.
+    load().then((setUp) => {
+      if (setUp) setWorks(true);
+      try {
+        if (setUp === false && !localStorage.getItem('zynk_backup_intro_seen')) {
+          localStorage.setItem('zynk_backup_intro_seen', '1');
+          setShowIntro(true);
+        }
+      } catch (_) { /* no storage: the buttons are still there */ }
+    });
     let unlisten;
     listen('api-keys-updated', () => { load(); }).then(fn => { unlisten = fn; }).catch(() => {});
     return () => { if (typeof unlisten === 'function') unlisten(); };
@@ -69,8 +93,9 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
       // read-only went to every device and stopped all their backups (KI-148, 2026-12-08).
       setStatus({ type: 'saving', message: 'Trying the key with Cloudflare…' });
       try { await invoke('check_r2_key'); }
-      catch (err) { setStatus({ type: 'error', message: `Saved, but the key does not work yet. ${err}` }); return; }
+      catch (err) { setWorks(false); setStatus({ type: 'error', message: `Saved, but the key does not work yet. ${err}` }); return; }
       setStatus({ type: 'ok', message: 'Saved!' });
+      setWorks(true);
       setTimeout(() => setStatus({ type: 'idle', message: '' }), 3000);
       // Offer to push to paired devices
       try {
@@ -97,39 +122,9 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
 
   const configured = Boolean(endpoint && accessKey && secretKey);
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: '#282a36', border: '1px solid #44475a', borderRadius: '8px', padding: '12px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <strong style={{ color: '#f8f8f2', fontSize: '0.95rem' }}><Icon name="cloud" /> Backup storage</strong>
-        <span style={{ fontSize: '0.75rem', padding: '2px 7px', borderRadius: '10px', background: configured ? '#1a3a1a' : '#3a2a1a', color: configured ? '#50fa7b' : '#ffb86c' }}>
-          {configured ? 'Set up' : 'Not set up'}
-        </span>
-        <span style={{ fontSize: '0.72rem', background: '#1a3a1a', color: '#50fa7b', border: '1px solid #50fa7b44', padding: '2px 7px', borderRadius: '10px' }}>Free Beta</span>
-      </div>
-      <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
-        <b style={{ color: '#f8f8f2' }}>Backup</b> copies every memory on this device to the cloud. <b style={{ color: '#f8f8f2' }}>Restore</b> brings a backup back onto this device, or onto a new one; memories already here are kept. You can also clear everything on the device and restore from the backup later.
-      </div>
-      <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
-        Backups are encrypted before they leave this device, with a key that stays on your own devices.
-        They are stored in a Cloudflare R2 bucket of your own. Setting it up takes three steps:
-        <ol style={{ margin: '6px 0 0', paddingLeft: '20px' }}>
-          <li>
-            <button onClick={() => openUrl('https://dash.cloudflare.com/sign-up')}
-              style={{ background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', padding: 0, font: 'inherit', textDecoration: 'underline' }}>
-              Create a free Cloudflare account
-            </button>.
-          </li>
-          <li>In Cloudflare, open <b style={{ color: '#f8f8f2' }}>R2</b> and create a bucket named exactly as the bucket name below. Cloudflare takes only lower-case letters, numbers and hyphens in the name; capitals and spaces are refused.</li>
-          <li>Under <b style={{ color: '#f8f8f2' }}>R2 API tokens</b>,{' '}
-            <button onClick={() => openUrl('https://dash.cloudflare.com/?to=/:account/r2/api-tokens')}
-              style={{ background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', padding: 0, font: 'inherit', textDecoration: 'underline' }}>
-              create a token
-            </button>{' '}
-            with the permission <b style={{ color: '#f8f8f2' }}>Object Read &amp; Write</b> (a token that can only read cannot back up),
-            and copy its endpoint URL, Access Key ID and Secret Access Key into the boxes here. Save then tries the key, and says so if Cloudflare refuses it.
-          </li>
-        </ol>
-      </div>
+  // The three boxes for what Cloudflare shows: in the panel, and on the steps' fifth page.
+  const keyBoxes = (
+    <>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         <label style={labelStyle}>Endpoint URL</label>
         <input type="text" value={endpoint} onChange={e => setEndpoint(e.target.value)} placeholder="https://<account-id>.r2.cloudflarestorage.com" style={inputStyle} />
@@ -144,6 +139,49 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
           <input type="password" value={secretKey} onChange={e => setSecretKey(e.target.value)} placeholder="Secret Access Key" style={inputStyle} />
         </div>
       </div>
+    </>
+  );
+  const saveButton = (
+    <button onClick={save}
+      style={{ padding: '8px 20px', borderRadius: '4px', border: 'none', background: status.type === 'ok' ? '#50fa7b' : '#6272a4', color: status.type === 'ok' ? '#282a36' : '#fff', cursor: 'pointer', fontWeight: 'bold', whiteSpace: 'nowrap', minHeight: '36px' }}>
+      {status.type === 'saving' ? 'Saving…' : status.type === 'ok' ? '✓ Saved' : 'Save'}
+    </button>
+  );
+  const statusLine = status.message && status.type !== 'ok' && (
+    <div style={{ fontSize: '0.8rem', color: status.type === 'error' ? '#ff5555' : '#6272a4' }}>{status.message}</div>
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: '#282a36', border: '1px solid #44475a', borderRadius: '8px', padding: '12px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        <strong style={{ color: '#f8f8f2', fontSize: '0.95rem' }}><Icon name="cloud" /> Backup storage</strong>
+        <span style={{ fontSize: '0.75rem', padding: '2px 7px', borderRadius: '10px', background: (configured || zynk) ? '#1a3a1a' : '#3a2a1a', color: (configured || zynk) ? '#50fa7b' : '#ffb86c' }}>
+          {(configured || zynk) ? 'Set up' : 'Not set up'}
+        </span>
+        <span style={{ fontSize: '0.72rem', background: '#1a3a1a', color: '#50fa7b', border: '1px solid #50fa7b44', padding: '2px 7px', borderRadius: '10px' }}>Free Beta</span>
+      </div>
+      <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
+        <b style={{ color: '#f8f8f2' }}>Backup</b> copies every memory on this device to the cloud. <b style={{ color: '#f8f8f2' }}>Restore</b> brings a backup back onto this device, or onto a new one; memories already here are kept. You can also clear everything on the device and restore from the backup later.
+      </div>
+      <ZynkBackupPanel onChange={setZynk} />
+      {zynk && (
+        <div style={{ fontSize: '0.82rem', color: '#ffb86c', lineHeight: 1.5 }}>
+          While this device is signed in to Zynk Backup, the storage of your own below is kept and not used.
+        </div>
+      )}
+      <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
+        Backups are encrypted before they leave this device, with a key that stays on your own devices.
+        They are stored in a Cloudflare R2 bucket of your own: a free account, set up once, in about ten minutes.
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+          <button onClick={() => setShowIntro(true)} title="A short introduction: what the backup is and why to have one" style={tutorialButton}>
+            <Icon name="play" /> Play the introduction
+          </button>
+          <button onClick={() => setShowSteps(true)} title="The written steps for setting it up in Cloudflare, one at a time" style={tutorialButton}>
+            <Icon name="notes" /> Setup steps
+          </button>
+        </div>
+      </div>
+      {keyBoxes}
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '10px' }}>
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
           <label style={labelStyle}>Bucket Name</label>
@@ -156,10 +194,7 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
             </button>
           </div>
         </div>
-        <button onClick={save}
-          style={{ padding: '8px 20px', borderRadius: '4px', border: 'none', background: status.type === 'ok' ? '#50fa7b' : '#6272a4', color: status.type === 'ok' ? '#282a36' : '#fff', cursor: 'pointer', fontWeight: 'bold', whiteSpace: 'nowrap', minHeight: '36px' }}>
-          {status.type === 'saving' ? 'Saving…' : status.type === 'ok' ? '✓ Saved' : 'Save'}
-        </button>
+        {!showSteps && saveButton}
       </div>
       <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', borderTop: '1px solid #44475a', paddingTop: '10px' }}>
         <div style={{ flex: 1, fontSize: '0.8rem', color: '#9aa5c4', lineHeight: 1.5 }}>
@@ -183,8 +218,17 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
           </button>
         </div>
       )}
-      {status.message && status.type !== 'ok' && (
-        <div style={{ fontSize: '0.8rem', color: status.type === 'error' ? '#ff5555' : '#6272a4' }}>{status.message}</div>
+      {!showSteps && statusLine}
+      {showIntro && <BackupIntro onClose={() => setShowIntro(false)} onSteps={() => { setShowIntro(false); setShowSteps(true); }} />}
+      {showSteps && (
+        <BackupSteps
+          bucketName={bucket.trim() || 'zynkbot-backups'}
+          onOpen={(url) => openUrl(url)}
+          saved={works}
+          onShowKey={onShowKey}
+          onClose={() => setShowSteps(false)}
+          fields={<div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>{keyBoxes}<div style={{ display: 'flex', justifyContent: 'flex-end' }}>{saveButton}</div>{statusLine}</div>}
+        />
       )}
     </div>
   );

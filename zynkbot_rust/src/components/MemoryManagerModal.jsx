@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -82,6 +82,15 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   const [openSaid, setOpenSaid] = useState(() => new Set()); // message groups whose full text is shown (tap the quote)
   const toggleSaid = (key) => setOpenSaid(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   const [backupMsg, setBackupMsg] = useState('');
+  // One timer for the line under the buttons, so a newer message is never wiped by an older
+  // message's timer. A result stays twenty seconds; a refusal stays two minutes, long enough
+  // to read and act on (2026-12-09: the wrong-key message at Restore says where to tap).
+  const msgTimer = useRef(null);
+  const clearMsgAfter = (ms) => {
+    if (msgTimer.current) clearTimeout(msgTimer.current);
+    msgTimer.current = setTimeout(() => { msgTimer.current = null; setBackupStatus(null); setBackupMsg(''); }, ms);
+  };
+  useEffect(() => () => { if (msgTimer.current) clearTimeout(msgTimer.current); }, []);
   const [keyStatus, setKeyStatus] = useState(null); // null | { key: string, acknowledged: boolean }
   const [showKeySaveModal, setShowKeySaveModal] = useState(false);
   const [keyCopied, setKeyCopied] = useState(false);
@@ -89,6 +98,10 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   const [passphraseInput, setPassphraseInput] = useState('');
   const [passphraseConfirm, setPassphraseConfirm] = useState('');
   const [passphraseStatus, setPassphraseStatus] = useState('');
+  // "I have a saved key" (KI-157): the long key, kept somewhere safe, typed back into a new device.
+  const [savedMode, setSavedMode] = useState(false);
+  const [savedInput, setSavedInput] = useState('');
+  const [savedStatus, setSavedStatus] = useState('');
   const [pendingBackup, setPendingBackup] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [reportSection, setReportSection] = useState(''); // section to open when About me is reopened from the tag banner (2026-09-09: no way back after tapping a tag)
@@ -114,11 +127,15 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   }, [isOpen]);
   const [onlyRequested, setOnlyRequested] = useState(false); // "Remembered on request": only memories stored with "Remember: ..."
 
+  // True while this device is signed in to Zynk Backup (ZynkBackupPanel): a passphrase is
+  // then made with the account's own salt and is at least four words (zynk_backup.rs).
+  const [zynkOn, setZynkOn] = useState(false);
   const loadKeyStatus = async () => {
     try {
       const status = await invoke('get_backup_key_status');
       setKeyStatus(status);
     } catch (_) {}
+    try { setZynkOn(Boolean((await invoke('get_r2_config_status'))?.zynk)); } catch (_) {}
   };
 
   const handleCopyKeyFromModal = async () => {
@@ -149,6 +166,19 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     }
   };
 
+  const handleUseSavedKey = async () => {
+    setSavedStatus('');
+    try {
+      const key = await invoke('use_saved_backup_key', { key: savedInput });
+      setKeyStatus({ key, acknowledged: true });
+      setKeyCopied(true); // counts as confirmed
+      setSavedInput('');
+      setSavedStatus('ok');
+    } catch (err) {
+      setSavedStatus(String(err));
+    }
+  };
+
   const handleConfirmKeySaved = async () => {
     try {
       await invoke('acknowledge_backup_key');
@@ -158,7 +188,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     setKeyCopied(false);
     setPassphraseMode(false);
     setPassphraseInput('');
-    setPassphraseConfirm('');
+    setPassphraseConfirm(''); setSavedMode(false); setSavedInput(''); setSavedStatus('');
     if (pendingBackup) {
       setPendingBackup(false);
       doBackup();
@@ -167,13 +197,14 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
 
   const doBackup = async () => {
     setBackupStatus('busy'); setBackupMsg('Backing up…');
+    let refused = false;
     try {
       const res = await invoke('backup_memories_to_r2', { userId });
       setBackupStatus('ok'); setBackupMsg(res.message);
-    } catch (err) { setBackupStatus('error'); setBackupMsg(String(err)); }
+    } catch (err) { refused = true; setBackupStatus('error'); setBackupMsg(String(err)); }
     // The line with the counts stays long enough to be read (it was gone in four seconds;
     // tester Mike, beta 2, did not see the links in it: KI-139).
-    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 20000);
+    clearMsgAfter(refused ? 120000 : 20000);
   };
 
   const handleBackup = async () => {
@@ -201,15 +232,20 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       if (!r2?.configured) {
         setBackupStatus('error');
         setBackupMsg('Cloud backup is not set up on this device. Tap Storage above and add the storage details, or pair this device with one that has your memories.');
-        setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 8000);
+        clearMsgAfter(20000);
         return;
       }
       if (!await confirmDialog('Restore memories from your most recent cloud backup? Memories already on this device are skipped, and anything deleted since the backup stays deleted.')) { setBackupStatus(null); setBackupMsg(''); return; }
       setBackupMsg('Restoring…');
       const res = await doRestoreData();
       setBackupStatus('ok'); setBackupMsg(res.message);
-    } catch (err) { setBackupStatus('error'); setBackupMsg(String(err)); }
-    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 20000);
+      clearMsgAfter(20000);
+    } catch (err) {
+      // A key that does not open the backup is answered with where to tap (backup.rs,
+      // WRONG_KEY): it stays while the person goes to Storage and the key window.
+      setBackupStatus('error'); setBackupMsg(String(err));
+      clearMsgAfter(120000);
+    }
   };
 
   const handleCopyKey = async () => {
@@ -219,10 +255,11 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       setKeyCopied(false);
       setPassphraseMode(false);
       setPassphraseInput('');
-      setPassphraseConfirm('');
+      setPassphraseConfirm(''); setSavedMode(false); setSavedInput(''); setSavedStatus('');
       setShowKeySaveModal(true);
-    } catch (err) { setBackupStatus('error'); setBackupMsg('Could not load key: ' + String(err)); }
-    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 5000);
+    } catch (err) { setBackupStatus('error'); setBackupMsg('Could not load key: ' + String(err)); clearMsgAfter(20000); }
+    // (Until 2026-12-09 a timer ran here whether or not anything failed, and wiped whatever
+    // message stood under the buttons five seconds after the key window was opened.)
   };
   const [editFormData, setEditFormData] = useState({
     title: '',
@@ -694,7 +731,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   // ── Key Save window ────────────────────────────────────────────────────────
   // Cancel and the shell's ✕ do the same thing; a tap outside does nothing, the user
   // must answer. It sits over the Memory Manager (2000) and the map (2500).
-  const closeKeySave = () => { setShowKeySaveModal(false); setPendingBackup(false); setKeyCopied(false); setPassphraseMode(false); setPassphraseInput(''); setPassphraseConfirm(''); };
+  const closeKeySave = () => { setShowKeySaveModal(false); setPendingBackup(false); setKeyCopied(false); setPassphraseMode(false); setPassphraseInput(''); setPassphraseConfirm(''); setSavedMode(false); setSavedInput(''); setSavedStatus(''); };
   const KeySaveModal = showKeySaveModal ? (
     /* The shared page shell (ui-redo, 2026-11-18). */
     <ControlsPage icon="⚠️" title="Save your backup key" accent="#ffb86c" onClose={closeKeySave}
@@ -704,7 +741,42 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
           If you lose this device without saving the key, your backup cannot be recovered.
         </p>
 
-        {!passphraseMode ? (
+        {savedMode ? (
+          <>
+            <div data-testid="saved-key-how" style={{ color: '#9aa5c4', fontSize: '0.83rem', margin: '0 0 12px', lineHeight: 1.5 }}>
+              <p style={{ margin: '0 0 8px' }}>This is for a new device, when no other device of yours is left to pair with. Paste or type the long key you saved from an earlier device: 64 characters, the digits 0 to 9 and the letters a to f.</p>
+              <p style={{ margin: 0 }}>It becomes this device's key, in place of the one shown before, and your paired devices receive it. Then press Restore.</p>
+            </div>
+            <textarea
+              aria-label="Your saved backup key"
+              placeholder="Paste your saved key here"
+              value={savedInput}
+              onChange={e => { setSavedInput(e.target.value); setSavedStatus(''); }}
+              rows={3} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              style={{ width: '100%', boxSizing: 'border-box', padding: '8px', background: '#1e1f29', border: '1px solid #44475a', borderRadius: '4px', color: '#f1fa8c', fontFamily: 'monospace', fontSize: '0.82rem', marginBottom: '8px', resize: 'vertical' }}
+            />
+            {savedStatus && (
+              <div style={{ fontSize: '0.8rem', color: savedStatus === 'ok' ? '#50fa7b' : '#ff5555', marginBottom: '8px' }}>
+                {savedStatus === 'ok' ? 'This device now uses your saved key. Close this, then press Restore to bring your memories back.' : savedStatus}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+              <button
+                onClick={handleUseSavedKey}
+                disabled={!savedInput.trim()}
+                style={{ padding: '8px 16px', borderRadius: '4px', border: 'none', cursor: savedInput.trim() ? 'pointer' : 'not-allowed', background: '#8be9fd', color: '#282a36', fontWeight: 'bold', fontSize: '0.85rem', opacity: savedInput.trim() ? 1 : 0.5 }}
+              >
+                Use this key
+              </button>
+              <button
+                onClick={() => { setSavedMode(false); setSavedInput(''); setSavedStatus(''); }}
+                style={{ padding: '8px 16px', borderRadius: '4px', border: '1px solid #44475a', cursor: 'pointer', background: 'none', color: '#9aa5c4', fontSize: '0.85rem' }}
+              >
+                ← Back
+              </button>
+            </div>
+          </>
+        ) : !passphraseMode ? (
           <>
             <div style={{ background: '#1e1f29', border: '1px solid #44475a', borderRadius: '6px', padding: '12px', marginBottom: '12px' }}>
               <div style={{ fontSize: '0.75rem', color: '#6272a4', marginBottom: '4px' }}>Your encryption key (64-char hex):</div>
@@ -728,19 +800,29 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               >
                 <Icon name="keyhole" /> Use passphrase instead
               </button>
+              <button
+                onClick={() => { setSavedMode(true); setSavedStatus(''); }}
+                style={{ padding: '8px 16px', borderRadius: '4px', border: '1px solid #6272a4', cursor: 'pointer', background: 'none', color: '#8be9fd', fontSize: '0.85rem' }}
+              >
+                <Icon name="key" /> I have a saved key
+              </button>
             </div>
             <p style={{ fontSize: '0.78rem', color: '#6272a4', margin: '0 0 16px' }}>
-              Store this key in a password manager or secure note. A passphrase lets you retype it on a new device instead.
+              A passphrase is the easier way: a sentence you choose, which you can type again on a new device. Press "Use passphrase instead" to see how. Or store this key in a password manager or on paper: on a new device, "I have a saved key" takes it back.
             </p>
           </>
         ) : (
           <>
-            <p style={{ color: '#9aa5c4', fontSize: '0.83rem', margin: '0 0 12px', lineHeight: 1.5 }}>
-              A passphrase always produces the same encryption key — type it on any device to access your backup.
-            </p>
+            <div data-testid="passphrase-how" style={{ color: '#9aa5c4', fontSize: '0.83rem', margin: '0 0 12px', lineHeight: 1.5 }}>
+              <p style={{ margin: '0 0 8px' }}>A passphrase is a sentence of your own that stands in for the long key. Zynkbot makes the key from it, the same way every time, so the same sentence opens your backup on any device.</p>
+              <p style={{ margin: '0 0 8px' }}><b style={{ color: '#f8f8f2' }}>To use one:</b> type it twice below and press Set Passphrase. Your paired devices receive the new key by themselves. Then press Backup, because a backup made before this is still locked with the old key.</p>
+              <p style={{ margin: '0 0 8px' }}><b style={{ color: '#f8f8f2' }}>If you lose every device:</b> install Zynkbot, {zynkOn ? 'sign in to Zynk Backup under Storage' : 'set up Storage again'}, open this window, choose "Use passphrase instead", type the same sentence, and press Restore.</p>
+              {zynkOn && <p style={{ margin: '0 0 8px' }}><b style={{ color: '#f8f8f2' }}>With Zynk Backup</b> a passphrase is at least four words. On a device that cannot open your stored backup yet, the sentence you type has to open it, so a slip is caught here and nothing is changed.</p>}
+              <p style={{ margin: 0 }}>Make it long, and one you will not forget. Nobody can recover it for you, not even us.</p>
+            </div>
             <input
               type="password"
-              placeholder="Passphrase (min 8 characters)"
+              placeholder={zynkOn ? 'Passphrase (at least four words)' : 'Passphrase (min 8 characters)'}
               value={passphraseInput}
               onChange={e => { setPassphraseInput(e.target.value); setPassphraseStatus(''); }}
               style={{ width: '100%', boxSizing: 'border-box', padding: '8px', background: '#1e1f29', border: '1px solid #44475a', borderRadius: '4px', color: '#f8f8f2', fontSize: '0.85rem', marginBottom: '8px' }}
@@ -787,7 +869,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               cursor: keyCopied ? 'pointer' : 'not-allowed'
             }}
           >
-            {keyCopied ? "✓ I've saved my key — continue" : "Copy or set a passphrase to continue"}
+            {keyCopied ? "✓ I've saved my key — continue" : "Copy the key, set a passphrase, or enter a saved key to continue"}
           </button>
           <button
             onClick={closeKeySave}

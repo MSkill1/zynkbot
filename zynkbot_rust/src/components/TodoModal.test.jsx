@@ -13,7 +13,8 @@ const bridge = async (cmd, args) => {
   if (cmd === 'kit_add_item') { store.items = [{ id: 10 + store.items.length, name: args.name, state: 'needed', section: 'other', bought_count: 0, created_at: '2026-12-06 10:00:00' }, ...store.items]; return 1; }
   if (cmd === 'kit_set_item_state') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, state: args.state, last_bought: args.state === 'bought' ? localDay() : i.last_bought } : i)); return null; }
   if (cmd === 'kit_remove_item') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, state: 'removed', updated_at: new Date().toISOString().slice(0, 19).replace('T', ' ') } : i)); return null; }
-  if (cmd === 'todo_clear_time') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, due: null } : i)); return null; }
+  if (cmd === 'todo_clear_time') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, due: null, repeat: null } : i)); return null; }
+  if (cmd === 'todo_not_repeated_note') return /every month/.test(args.name) ? 'I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.' : null;
   if (cmd === 'kit_forget_item') { store.items = store.items.filter((i) => i.id !== args.memoryId); return null; }
   throw new Error('unexpected ' + cmd);
 };
@@ -69,4 +70,83 @@ test('a task with a time shows it, and the time can be cleared without losing th
   await waitFor(() => expect(screen.queryByText(/(today|tomorrow)/)).not.toBeInTheDocument());
   expect(store.calls.find(([c]) => c === 'todo_clear_time')[1]).toEqual({ memoryId: 3 });
   expect(screen.getByText('Walk')).toBeInTheDocument();
+});
+
+// A task that comes back (2026-12-09): made by words ("write the blog post every Friday at
+// nine"), so the window only shows it. Rust says how often in `repeat`; ticked, it is
+// `bought` with `repeat` until its next ring.
+test('a task that repeats says how often, and ticking it moves it to "Comes back", not to "Done"', async () => {
+  const friday = Math.floor(Date.now() / 1000) + 3 * 86400;
+  store.items = [task({ id: 5, name: 'Write the blog post', due: friday, repeat: 'every Friday at 9:00 AM' }), task({ id: 6, name: 'Walk', due: friday })];
+  // The bridge's tick is Rust's: the row stays, done for now, with its next time.
+  render(<TodoModal kit={kit} userId="u" onClose={() => {}} />);
+  await screen.findByText('Write the blog post');
+  expect(screen.getByText(/every Friday at 9:00 AM/)).toBeInTheDocument();
+  // One way to end it, and no "Clear time" beside a repeat.
+  expect(screen.getByLabelText('Stop repeating "Write the blog post"')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Clear the time of "Write the blog post"')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Clear the time of "Walk"')).toBeInTheDocument();
+  expect(screen.queryByText('Comes back')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('Done: Write the blog post'));
+  await screen.findByText('Comes back');
+  expect(store.calls.find(([c]) => c === 'kit_set_item_state')[1]).toEqual({ memoryId: 5, state: 'bought' });
+  expect(screen.queryByText('Done')).not.toBeInTheDocument();
+  expect(screen.getByText(/every Friday at 9:00 AM/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('Done: Write the blog post')).not.toBeInTheDocument();
+  expect(screen.getByTestId('subtitle')).toHaveTextContent('1 thing to do');
+});
+
+test('"Clear done" leaves a task that is waiting to come back, and it can be put back or taken off', async () => {
+  const friday = Math.floor(Date.now() / 1000) + 3 * 86400;
+  store.items = [
+    task({ id: 5, name: 'Write the blog post', state: 'bought', last_bought: localDay(), due: friday, repeat: 'every Friday at 9:00 AM' }),
+    task({ id: 7, name: 'Pay the water bill', state: 'bought', last_bought: localDay() }),
+  ];
+  render(<TodoModal kit={kit} userId="u" onClose={() => {}} />);
+  await screen.findByText('Comes back');
+  expect(screen.getByText('Everything is done.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear done' }));
+  await waitFor(() => expect(store.items.map((i) => i.id)).toEqual([5]));
+  expect(screen.getByText('Write the blog post')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Put "Write the blog post" back on the list' }));
+  await waitFor(() => expect(store.items[0].state).toBe('needed'));
+  await screen.findByLabelText('Done: Write the blog post');
+  fireEvent.click(screen.getByLabelText('Stop repeating "Write the blog post"'));
+  await waitFor(() => expect(screen.queryByText(/every Friday/)).not.toBeInTheDocument());
+  expect(store.calls.find(([c]) => c === 'todo_clear_time')[1]).toEqual({ memoryId: 5 });
+  expect(screen.getByText('Write the blog post')).toBeInTheDocument();
+});
+
+test('a ticked task that repeats is looked for again at its next ring', async () => {
+  jest.useFakeTimers();
+  try {
+    const soon = Math.floor(Date.now() / 1000) + 60;
+    store.items = [task({ id: 5, name: 'Stretch', state: 'bought', last_bought: localDay(), due: soon, repeat: 'every day at 9:00 AM' })];
+    render(<TodoModal kit={kit} userId="u" onClose={() => {}} />);
+    await screen.findByText('Comes back');
+    const asked = () => store.calls.filter(([c]) => c === 'kit_items').length;
+    const before = asked();
+    // Rust shows it on the list again from that moment, with nothing written.
+    store.items = [task({ id: 5, name: 'Stretch', state: 'needed', due: soon + 86400, repeat: 'every day at 9:00 AM' })];
+    await React.act(async () => { jest.advanceTimersByTime(62000); });
+    await waitFor(() => expect(asked()).toBeGreaterThan(before));
+    await screen.findByLabelText('Done: Stretch');
+    expect(screen.queryByText('Comes back')).not.toBeInTheDocument();
+  } finally { jest.useRealTimers(); }
+});
+
+test('a task typed with a repeat the app does not do is added, and the window says there is no reminder', async () => {
+  const said = [];
+  render(<TodoModal kit={kit} userId="u" onClose={() => {}} notify={(m) => said.push(m)} />);
+  await screen.findByText(/The list is empty/);
+  fireEvent.change(screen.getByLabelText('Something to do'), { target: { value: 'Pay the rent every month on the 1st at 9' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await screen.findByText('Pay the rent every month on the 1st at 9');
+  await waitFor(() => expect(said).toEqual(['I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.']));
+  // An ordinary task says nothing.
+  fireEvent.change(screen.getByLabelText('Something to do'), { target: { value: 'Renew my passport' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await screen.findByText('Renew my passport');
+  await waitFor(() => expect(store.calls.filter(([c]) => c === 'todo_not_repeated_note').length).toBe(2));
+  expect(said.length).toBe(1);
 });

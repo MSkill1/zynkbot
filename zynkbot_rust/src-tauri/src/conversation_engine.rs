@@ -334,6 +334,10 @@ impl ConversationEngine {
         // the week wrong when given only a date, and a bare date leaves "what time is
         // it" unanswerable. Accurate as of prompt construction, which is what matters.
         let today = Local::now().format("%A, %B %-d, %Y at %-I:%M %p %Z").to_string();
+        // The clock as the model gets it goes to the log with every prompt (KI-160,
+        // 2026-12-09: the Pixel said 1:34 three times at 1:35, and nothing recorded whether
+        // the phone handed over a stale clock or the model ignored a right one).
+        println!("[Engine] Clock in this prompt: {today}");
         let subject_label = user_name.unwrap_or("User");
 
         // The phone's instruction is the single block below (2026-11-09); until then an
