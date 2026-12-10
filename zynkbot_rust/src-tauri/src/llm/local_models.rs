@@ -987,6 +987,7 @@ impl LocalModelSession {
             usage: Some(Usage {
                 input_tokens: held.len() as u32,
                 output_tokens: token_count as u32,
+                ..Default::default()
             }),
         }, held))
     }

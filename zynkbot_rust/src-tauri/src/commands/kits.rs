@@ -266,6 +266,56 @@ pub async fn kitchen_meal_forget(memory_id: i32) -> Result<(), String> {
     r
 }
 
+/// The Kitchen window's recipes, by name (recipes.rs, 2026-12-09).
+#[tauri::command]
+pub async fn kitchen_recipes(user_id: String) -> Result<Vec<crate::recipes::Recipe>, String> {
+    let pool = pool().await?;
+    let r = crate::recipes::list(&pool, &user_id).await;
+    pool.close().await;
+    Ok(r)
+}
+
+/// What "Add a recipe" kept, and a sentence for the window when it was not simply added:
+/// the same text was there already, or the name was taken and this one got a number.
+#[derive(Debug, Serialize)]
+pub struct RecipeAdded {
+    pub recipe: crate::recipes::Recipe,
+    pub note: Option<String>,
+}
+
+/// A recipe pasted or typed in the Kitchen window.
+#[tauri::command]
+pub async fn kitchen_recipe_add(user_id: String, name: String, text: String) -> Result<RecipeAdded, String> {
+    let pool = pool().await?;
+    let r = crate::recipes::add(&pool, &user_id, &name, &text).await;
+    pool.close().await;
+    r.map(|(recipe, how)| {
+        let note = match how {
+            crate::recipes::How::New => None,
+            crate::recipes::How::Already => Some(format!("That recipe is already saved, as {}.", recipe.name)),
+            crate::recipes::How::NameTaken(wanted) => Some(format!("You already had a recipe called {}, so this one is {}.", wanted, recipe.name)),
+        };
+        RecipeAdded { recipe, note }
+    })
+}
+
+/// A recipe's name and text as changed in the window. A value left out stays as it is.
+#[tauri::command]
+pub async fn kitchen_recipe_set(memory_id: i32, name: Option<String>, text: Option<String>) -> Result<crate::recipes::Recipe, String> {
+    let pool = pool().await?;
+    let r = crate::recipes::set(&pool, memory_id, name.as_deref(), text.as_deref()).await;
+    pool.close().await;
+    r
+}
+
+#[tauri::command]
+pub async fn kitchen_recipe_forget(memory_id: i32) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::recipes::forget(&pool, memory_id).await;
+    pool.close().await;
+    r
+}
+
 /// "Forget everything from this kit": returns how many memories went.
 #[tauri::command]
 pub async fn forget_kit(kit_id: String, user_id: String) -> Result<usize, String> {

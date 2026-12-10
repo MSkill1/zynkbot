@@ -716,14 +716,45 @@ answered. Shorter notes were tried on it, three runs each:
 | No verdict asked for | 20 of 21 | 0 of 17 |
 
 No wording gives both. A model of this size does not judge from a note whether words were
-meant for it, so the answer for the phone's model is not in the wording (KI-166: proposed,
-not built, that the app decides and the model only answers).
+meant for it, so the answer for the phone's model is not in the wording.
+
+**The app decides for the phone's model (KI-166, built 2026-12-09, late).** Matt chose
+questions over conversation: with a model on the device a question, a request or a sentence
+a kit acts on is sent to the model, and everything else is kept from it, a remark that
+follows a reply included. The set grew to 81 spoken cases: 50 that a cloud model answers
+(22 questions, requests and kit sentences; 28 remarks that follow a reply) and 31 broadcast
+and room lines, five of them shaped like questions. On the phone's model file, three runs:
+
+| | Answered, of 50 | Left alone, of 31 |
+|---|---|---|
+| Before: the whole note goes to the model | 4 (3 in an earlier run) | 31 (30 in the earlier run) |
+| After: the app decides, the words go alone | 22 of the 22 sent; 28 silent by the decision | 31 |
+
+The 22 are checked for more than not being silent: each has words its answer must hold and
+words it must not ("remember colon", "hands-free voice", an item the list does not have).
+That check is what showed that a note still confuses this model once the verdict is gone.
+Three wordings for what is sent, on those 22, three runs each:
+
+| What the model is sent with the words | Answered within the checks |
+|---|---|
+| A shorter note, no verdict asked for | 16 of 22 |
+| One short line | 20 of 22 |
+| Nothing: the words alone, as if typed | 22 of 22 |
+
+With the shorter note it read the note back, answered "I saved that" to a request for a
+word, and once made up a memory. So the words go alone, and the prompt is the typed one.
+The app's decision is a rule on the words (`voice_prefs::reads_as_asked`) and a test holds
+it to the set: every broadcast and room line is kept from the model with every kit on, and
+every question, request and kit sentence is sent
+(`reply_bench::the_app_decides_every_spoken_case_as_the_set_says`). The rule lets through a
+television question shaped like one for Zynkbot; three such lines are written down in its
+tests.
 
 **Cautions.** Made-up messages, one scorer; the afternoon's cloud table is one run a case,
 the evening's three. The words Matt actually said at 2:33 and 2:34 PM are not kept, so that
-the new cases are of their kind is a judgement. The finding about the phone's model has not
-been seen on a phone. Whether a real voice across a room reads like these
-lines is not measured.
+the new cases are of their kind is a judgement. Neither the finding about the phone's model
+nor its fix has been seen on a phone. Whether a real voice across a room reads like these
+lines is not measured, and the speech engine's own mistakes are not in the set.
 
 ## 5e. Running low: how the kitchen is told (2026-12-09)
 
@@ -740,6 +771,89 @@ with Grocery, Kitchen and Diet on), three runs each on the phone's model.
 
 The whole kitchen set with the second wording: 20 of 22. The two that fail one run of three
 (k01, k16) have no low item, so their prompts did not change, and k16 failed before as well.
+
+## 5f. The grocery list, asked of the phone's model (2026-12-09)
+
+Found by reading the replies of 5d, not by a score: asked "what's on my grocery list" with
+milk and coffee on it, the phone's model said "dairy: milk (1 gallon), produce: bananas".
+Milk with a gallon and bananas are the two sample items the Grocery kit shows the model.
+Typed, on the phone's model file run on the desktop, three runs a case (KI-171):
+
+| | Before | After |
+|---|---|---|
+| Four ways of asking for the whole list, 12 replies | 5 right in one measurement, 0 in a second | 12 |
+| Six other questions about the list, 18 replies | 6 right; 5 answered "Added ..." to a question | 11 right or the list itself; none changes the list |
+| The 47 older Grocery cases | 41 | 40, then 38 |
+
+**What changed.** Nothing in the prompt. With a model on the device the app reads the whole
+list itself and the model is not asked (`kits::asks_about_grocery`), as it has for the
+To-do list since 2026-12-06; and a question about the list changes nothing: the reply's
+grocery lines are dropped, and a reply that was only lines becomes the list read out
+(`kits::drop_grocery_lines_on_a_question`). The four ways of asking are in the standard set
+as `w01` to `w04`, and two questions about one item as `w05` and `w06`.
+
+**What is still wrong.** In 7 of the 18 replies to the other six questions the model said in
+its own words that bananas were on the list: "what's on my grocery list besides milk" in
+three runs of three. No guard reaches a sentence. It is the Grocery kit's two sample items
+that leak, not lists in general: five typed questions about what a made-up kitchen holds,
+with the Kitchen kit on, were right in 4 cases of 5, and the fifth, "what am I out of",
+again said "bananas" and left out the coffee.
+
+**Cautions.** The before and after of the six other questions are two measurements minutes
+apart, and this model's replies change with the minute in the prompt: the 47 older cases,
+whose prompts and scoring the change cannot reach (a test checks it), went 41, 40, 38 with
+different cases failing. So the 6 and the 11 are not a clean pair; what is certain is the
+part the app does, which is the same every time. Six made-up questions, one scorer, read by
+hand.
+
+**A cloud model reads the list right, and is still asked.** The same twelve questions (the
+four for the whole list, the two about one item, the six others), made-up lists, three runs
+each: Claude 12 of 12 cases and GPT 12 of 12, and none of the 72 replies named anything that
+was not on the list.
+
+## 5g. What a picture shows, kept when asked (2026-12-10)
+
+Matt sent a screenshot of his business details and asked for them to be saved; the reply
+said it was saving them and nothing was stored (KI-172). The call that lists a message's
+facts for memory never saw a picture. Measured with eight made-up pictures drawn by
+`labs/memory_bench/make_pictures.py` (a registry page, an appointment card, a menu, a
+business card, a market sign, an insurance card, a library card, a bank letter) and the
+cases of `labs/memory_bench/cases_pictures.json`, subject "Sam". Four cases ask to keep
+what the picture shows, 23 details that only a picture holds; five only ask about the
+picture, three of them with a typed fact of their own, which makes 26 details to keep in
+all; two more have a keep word that is aimed at the typed words or sits
+in a question that is not about memory.
+
+| Three runs | Claude | GPT |
+|---|---|---|
+| Details kept, of 26, as the app was | 3, 3, 2 | 3, 3, 3 |
+| Details kept, of 26, fixed | 26, 26, 26 | 26, 26, 26 |
+| Details kept from a picture only asked about | 0 | 0 |
+| Details kept from a picture beside a keep word meant for the typed words | 0 | 0 |
+
+Grok, one run: 26 of 26 and nothing unasked. Mistral's large model, three runs, once the
+fault of KI-173 was fixed: 25, 18 and 25 of 26, nothing unasked; before that fix the app
+read 7 of 26 from the same answers. Its misses are calls in which it spent its whole
+allowance thinking and wrote no answer, 4 of 27.
+
+**What was tried on the way.** Handing the picture to the call and leaving the judgement to
+its wording kept all 26 details at once, and also kept what nobody asked for: a registry
+page's numbers when the words only asked whether it was the right form (both models, 2 of
+3 runs with a looser wording), and a bank letter's account number when the words only asked
+what the letter meant (Claude, 2 of 3 runs with the strictest wording). What holds is a
+rule in the app: a picture is read for memory only when the message has a word that asks to
+keep something (`memory_prompts::asks_to_keep`), and then the strict wording is the second
+check.
+
+**Through the whole chat path** (`chat_harness_tests.rs`, c18, live, run by hand): four
+messages a run, three runs each on Claude and GPT. The two that ask had every detail stored
+and a reply that says it is being saved; the question about a menu and "Should I keep this
+card design or change it?" had nothing stored and nothing claimed. The first live run,
+before the reply was told what the app does, failed in two ways the bench could not show:
+Claude said it could not keep a document and asked for the facts to be typed, and GPT
+offered to leave the tax number out while the app kept it.
+
+Not measured: a real photograph, handwriting, a page too dense for three facts.
 
 ## 6. Limits, stated plainly
 

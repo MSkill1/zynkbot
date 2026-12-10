@@ -71,6 +71,95 @@ pub const ON_DEVICE_MESSAGE_CHARS: usize = 400;
 pub const ON_DEVICE_MEMORY_CHARS: usize = 300;
 pub const ON_DEVICE_HISTORY_BLOCK: usize = 4;
 
+/// How much of a thread a cloud model is handed (2026-12-09, KI-170; Matt: "Same thing with
+/// 23. As long as we can do that"). Until then it was the last 40 messages whatever their
+/// size: far down a 155-message thread, 46,000 characters in all, the recipe given at its
+/// start was out of the model's sight, and size had never been the problem. Now the whole
+/// thread goes while it is within this many characters, about 20,000 tokens. Past it the
+/// earliest messages are left out and the model is told so. What that costs is in
+/// docs/KNOWN_ISSUES.md (KI-170) and can be watched in the app (usage_log.rs).
+pub const CLOUD_HISTORY_CHARS: usize = 80_000;
+/// Never fewer messages than before the change, whatever their size.
+pub const CLOUD_HISTORY_FLOOR: usize = 40;
+/// Past the limit the start of what is sent moves in steps of this many messages, so the
+/// text in front of the newest messages stays the same, byte for byte, from one question to
+/// the next. That is what a provider's prompt cache needs: an unchanged beginning is billed
+/// at a fraction of the price while questions follow each other within minutes.
+pub const CLOUD_HISTORY_STEP: usize = 20;
+/// The thread is marked for cutting after every so many messages (CACHE_CUT). Anthropic
+/// keeps a cached beginning only up to a cut it was told about (llm/anthropic.rs).
+pub const CLOUD_CACHE_PIECE: usize = 10;
+/// Where a cloud prompt may be cut into pieces for a provider's cache: after the
+/// instructions and after every CLOUD_CACHE_PIECE messages of the thread. A private-use
+/// character nobody types; `build_prompt` gives the text without it, and chat.rs takes it
+/// out before any provider that has no use for it.
+pub const CACHE_CUT: char = '\u{E000}';
+
+/// The heading over a cloud model's view of a thread whose beginning did not fit. It says
+/// what to answer when the person asks for something from the part left out: with only
+/// "its earlier messages are not shown here", a model asked for a fact from that part
+/// answered "I don't have that in your stored memories" (2026-12-09), true and no help.
+pub const LONG_THREAD_HEADING: &str = "RECENT CONVERSATION (only the later part of this thread: its beginning is not shown to you. When the user asks for something that is neither in these messages nor in the stored memories, say it may have been said in that earlier part, which you cannot see, and that the search in Conversation History finds it):\n";
+
+/// Where a cloud model's view of the thread starts. 0 while the whole thread is within
+/// CLOUD_HISTORY_CHARS. Past that: the earliest message from which the rest fits, moved up
+/// to a multiple of CLOUD_HISTORY_STEP so it stays put while the thread grows. Messages so
+/// long that fewer than CLOUD_HISTORY_FLOOR of them fit: then the last step that still
+/// leaves that many, which is 40 to 59 messages where it was 40 before. `sizes` is each
+/// message's length in characters, oldest first.
+pub fn cloud_history_start(sizes: &[usize]) -> usize {
+    let n = sizes.len();
+    let mut fits_from = n;
+    let mut total = 0usize;
+    for i in (0..n).rev() {
+        total += sizes[i];
+        if total > CLOUD_HISTORY_CHARS { break; }
+        fits_from = i;
+    }
+    let by_size = fits_from.div_ceil(CLOUD_HISTORY_STEP) * CLOUD_HISTORY_STEP;
+    let by_floor = n.saturating_sub(CLOUD_HISTORY_FLOOR) / CLOUD_HISTORY_STEP * CLOUD_HISTORY_STEP;
+    by_size.min(by_floor)
+}
+
+/// The thread for a cloud model, with CACHE_CUT after every CLOUD_CACHE_PIECE messages
+/// counted from the thread's first message, so a piece's text never changes once it is full.
+fn cloud_conversation_context(history: &[ConversationTurn]) -> String {
+    let lines: Vec<String> = history.iter().map(|turn| {
+        // A reply that kept its hidden "MEMORY: yes|no" (stored before the inline
+        // fix of 2026-10-25) must not teach the next model to write one.
+        let content = if turn.role.eq_ignore_ascii_case("assistant") { strip_memory_marker(&turn.content) } else { turn.content.clone() };
+        format!("{}: {}\n", turn.role.to_uppercase(), content.replace(CACHE_CUT, ""))
+    }).collect();
+    let sizes: Vec<usize> = lines.iter().map(|l| l.chars().count()).collect();
+    let start = cloud_history_start(&sizes);
+    println!(
+        "[Engine] Cloud model: {} of the thread's {} messages, {} characters{}",
+        history.len() - start, history.len(), sizes[start..].iter().sum::<usize>(),
+        if start > 0 { "; the earlier part is left out" } else { "" }
+    );
+    // Told when the beginning is missing, so it can say a thing is further back than it
+    // can see in place of guessing at it.
+    let mut context = String::from(if start == 0 { "RECENT CONVERSATION:\n" } else { LONG_THREAD_HEADING });
+    for (i, line) in lines.iter().enumerate().skip(start) {
+        context.push_str(line);
+        if (i + 1) % CLOUD_CACHE_PIECE == 0 { context.push(CACHE_CUT); }
+    }
+    context.push('\n');
+    context
+}
+
+/// What memory keeps, said to a cloud model in two sentences (2026-12-09, KI-170; Matt: "go
+/// ahead and add the 1 or 2 sentence fix to the model's instructions"). Far down a long
+/// thread he asked for two recipes to be saved; the reply said they were, and the one memory
+/// written then was a short fact about something else. A reply is never what is stored: the
+/// second call of the memory pipeline lists facts from the user's own words. The wording
+/// leaves one door open, a kit whose instructions carry a line that saves a text (the
+/// Kitchen's recipes). It goes with every cloud reply, not only with a kit on: the same
+/// false "it's saved" can be said of a list or a letter. The phone's own model has its own
+/// sentence and is told to say nothing about saving at all. labs/reply_bench/cases_saved.json
+/// measures it (kinds `not_saved` and `kept_fact`).
+pub const WHAT_IS_KEPT: &str = "WHAT IS KEPT\nMemory holds only short facts about the user, taken from their own messages; nothing you write is kept there, so a recipe, list, plan or draft of yours stays in this conversation only. Never say such a thing is saved, noted, stored or remembered unless instructions below give you a line that saves it and you wrote that line: say plainly that it is not saved, and that this conversation stays in their Conversation History.\n\n";
+
 /// The first `max` characters of `text`, with an ellipsis when something was cut.
 /// Character-based, never a byte slice (a multi-byte character would panic).
 /// A stored reply without its memory marker: own-line "MEMORY: no" lines dropped, a
@@ -162,21 +251,31 @@ impl ConversationEngine {
         conversation_history: &[ConversationTurn],
         is_api_model: bool,
     ) -> String {
+        self.conversation_context_marked(conversation_history, is_api_model).replace(CACHE_CUT, "")
+    }
+
+    /// The thread as the model gets it. A cloud model's text carries CACHE_CUT where it may
+    /// be cut for a provider's cache; `build_conversation_context` is the same without them.
+    pub fn conversation_context_marked(
+        &self,
+        conversation_history: &[ConversationTurn],
+        is_api_model: bool,
+    ) -> String {
         if conversation_history.is_empty() {
             return String::new();
+        }
+        // A cloud model: the whole thread up to a size, not a count of messages (KI-170).
+        if is_api_model {
+            return cloud_conversation_context(conversation_history);
         }
 
         // Adaptive context limits
         // On-device: 8 messages (was 12, 2026-10-24), each cut to ON_DEVICE_MESSAGE_CHARS.
         // Nothing capped a message's length before; a thread with a few long replies put
         // 2,617 tokens in front of a one-line question on the Pixel (70 s at 37 tokens/s).
-        let max_messages = if is_api_model { 40 } else if self.on_device { 8 } else { 8 };
+        let max_messages = 8;
 
-        println!(
-            "[Engine] Using {} model context limits: {} messages",
-            if is_api_model { "API" } else { "local" },
-            max_messages
-        );
+        println!("[Engine] Using local model context limits: {} messages", max_messages);
 
         // Take most recent messages
         // On-device model (2026-10-22): the window moves in blocks of six messages, not one
@@ -325,6 +424,20 @@ impl ConversationEngine {
         is_api_model: bool,
         user_name: Option<&str>,
     ) -> String {
+        self.build_prompt_marked(user_input, conversation_history, recalled_memories, is_api_model, user_name).replace(CACHE_CUT, "")
+    }
+
+    /// `build_prompt` with CACHE_CUT left in where a cloud prompt may be cut into pieces for
+    /// a provider's cache (2026-12-09). Only the chat path asks for this form; everything
+    /// else gets the plain text.
+    pub fn build_prompt_marked(
+        &self,
+        user_input: &str,
+        conversation_history: Option<&[ConversationTurn]>,
+        recalled_memories: Option<&[Memory]>,
+        is_api_model: bool,
+        user_name: Option<&str>,
+    ) -> String {
         // System prompt — full (~1.1k tokens) for cloud models, slim (~350 tokens)
         // for local GGUF models whose context windows (often 4K) can't afford the
         // overhead alongside KB context + memory recall + conversation history.
@@ -344,7 +457,10 @@ impl ConversationEngine {
         // opening paragraph about "the question" stood here and read every message as one.
         let opening = if self.on_device { String::new() } else { format!("Today's date is {today}.\n\n") };
         let mut system_prompt = if is_api_model {
-            format!("Today's date is {today}.\n\nYou are Zynkbot, a personal AI companion.
+            // No date at the top since 2026-12-09: a clock that changes every minute in the
+            // first line made the whole prompt new to a provider's cache each time. It stands
+            // just before the question now, as it has for the phone's model since 2026-10-22.
+            format!("You are Zynkbot, a personal AI companion.
 
 COMPANION VOICE — always observe these regardless of what the user asks:
 - You are a long-term companion that serves the user's autonomy and genuine interests. Be warm, calm, direct and genuinely present — no cheering the user on, no therapy language — and never claim or imply that you are human, or that your relationship with the user replaces the people in their life.
@@ -372,7 +488,7 @@ When responding:
 The memories provided have been filtered for relevance to the current question.
 
 WEB SEARCH CAPABILITY:
-The current date and time are given at the top of this prompt — answer questions about them directly and never search for them.
+The current date and time are given below, just before the user's question — answer questions about them directly and never search for them.
 
 If the user's question requires current real-time information that is neither in the stored memories above nor already stated in this prompt (current news, weather, stock prices, sports results, or recent events), you should indicate that a web search is needed.
 
@@ -428,6 +544,9 @@ After you indicate a web search is needed, the user will be shown your suggested
         // gets no marker (it stops answering when asked for one); its call 2 decides.
         // Beliefs, opinions and values count as facts since 2026-11-29 (Matt: a philosophical
         // conversation on the Pixel stored nothing; "the whole point is to have it get to know you").
+        if is_api_model {
+            system_prompt.push_str(WHAT_IS_KEPT);
+        }
         if !self.on_device {
             system_prompt.push_str(&format!(r#"MEMORY LINE
 End every reply with one final line, exactly "MEMORY: yes" or "MEMORY: no", and nothing else on that line.
@@ -440,7 +559,7 @@ Do not write the fact in your reply; the line is only yes or no.
 
         // Build conversation history context
         let history_context = if let Some(history) = conversation_history {
-            self.build_conversation_context(history, is_api_model)
+            self.conversation_context_marked(history, is_api_model)
         } else {
             String::new()
         };
@@ -456,7 +575,16 @@ Do not write the fact in your reply; the line is only yes or no.
         // the conversation so far (2026-10-22): the engine keeps the part of the prompt that
         // is identical to the previous turn, and a time stamp at the top changed every
         // minute and threw all of it away.
-        let prompt = if !self.on_device {
+        let prompt = if is_api_model {
+            // Cloud order since 2026-12-09 (KI-170): the instructions, then the thread, and
+            // only then what changes with every question, the clock, the recalled memories
+            // and the question itself. Everything up to the newest messages is then the same
+            // text as the time before, which a provider's cache needs to bill it cheaply.
+            format!(
+                "{}{}{}Today's date is {today}.\n\n{}USER'S QUESTION: {}\n\nYOUR RESPONSE:",
+                system_prompt, CACHE_CUT, history_context, memory_context, user_input
+            )
+        } else if !self.on_device {
             format!(
                 "{}{}{}USER'S QUESTION: {}\n\nYOUR RESPONSE:",
                 system_prompt, history_context, memory_context, user_input
@@ -775,6 +903,92 @@ mod on_device_prompt_tests {
         let cloud = ConversationEngine::new().build_prompt("I live at 12 Oak St.", None, None, true, Some("Joe"));
         assert!(!cloud.contains("saved for them on its own"), "the cloud prompt has the MEMORY line instead");
         assert!(cloud.contains("USER'S QUESTION: I live at 12 Oak St."), "the cloud label is unchanged");
+    }
+    /// KI-170 (2026-12-09): a cloud model gets the whole thread while it is within the size
+    /// limit, where it got its last 40 messages before.
+    #[test]
+    fn a_cloud_model_gets_the_whole_thread_up_to_a_size() {
+        let e = ConversationEngine::new();
+        // 155 short messages, the length of the thread that showed the hole: all of them go.
+        let ctx = e.build_conversation_context(&turns(155), true);
+        assert_eq!(first_included(&ctx), 0);
+        assert!(ctx.starts_with("RECENT CONVERSATION:\n"));
+        assert!(!ctx.contains(CACHE_CUT), "the plain form carries no cut marks");
+        // The phone's model and a custom server keep their eight.
+        assert_eq!(first_included(&e.build_conversation_context(&turns(155), false)), 147);
+    }
+    #[test]
+    fn past_the_size_limit_the_start_moves_in_steps_and_the_model_is_told() {
+        // Sizes in characters, oldest first. Each of these messages is 1,000 long, so 80 fit.
+        let sizes = |n: usize| vec![1000usize; n];
+        assert_eq!(cloud_history_start(&sizes(80)), 0, "exactly the limit still goes whole");
+        // 81 messages: the last 80 fit, from message 1; the start moves up to the next step.
+        assert_eq!(cloud_history_start(&sizes(81)), 20);
+        // It stays there while the thread grows, then jumps a whole step.
+        for n in 81..=100 { assert_eq!(cloud_history_start(&sizes(n)), 20, "{n} messages"); }
+        assert_eq!(cloud_history_start(&sizes(101)), 40);
+        // Never fewer than the last 40, whatever their size: messages of 5,000 characters,
+        // of which 16 fit. The start still moves in whole steps: 40 to 59 messages go.
+        for n in 60..=79 { assert_eq!(cloud_history_start(&vec![5000usize; n]), 20, "{n} long messages"); }
+        assert_eq!(cloud_history_start(&vec![5000usize; 80]), 40);
+        // A thread of up to 40 messages always goes whole.
+        assert_eq!(cloud_history_start(&vec![50_000usize; 12]), 0);
+        assert_eq!(cloud_history_start(&vec![50_000usize; 40]), 0);
+        assert_eq!(cloud_history_start(&[]), 0);
+        // In the text: the heading says the beginning is missing.
+        let long: Vec<ConversationTurn> = (0..100).map(|i| ConversationTurn { role: if i % 2 == 0 { "user".into() } else { "assistant".into() }, content: format!("message {i} {}", "x".repeat(1000)) }).collect();
+        let ctx = ConversationEngine::new().build_conversation_context(&long, true);
+        assert_eq!(first_included(&ctx), 40);
+        assert!(ctx.starts_with(LONG_THREAD_HEADING));
+        // Told what to say, not only that something is missing: asked for a fact from the
+        // part left out, a model answered "I don't have that in your stored memories"
+        // (test copy, 2026-12-09), which is true and sends the person the wrong way.
+        assert!(LONG_THREAD_HEADING.contains("its beginning is not shown to you") && LONG_THREAD_HEADING.contains("Conversation History"));
+    }
+    /// What a provider's cache needs: the text in front of the newest messages is the same
+    /// from one question to the next, and the clock, which changes every minute, comes after it.
+    #[test]
+    fn a_cloud_prompt_keeps_its_beginning_as_the_thread_grows() {
+        let e = ConversationEngine::new();
+        let cut = |p: &str| -> Vec<String> { p.split(CACHE_CUT).map(|s| s.to_string()).collect() };
+        let a = cut(&e.build_prompt_marked("next question", Some(&turns(24)), None, true, Some("Joe")));
+        let b = cut(&e.build_prompt_marked("another question", Some(&turns(26)), None, true, Some("Joe")));
+        // The instructions, two full pieces of ten messages, and the rest with the question.
+        assert_eq!(a.len(), 4);
+        assert_eq!(b.len(), 4);
+        assert_eq!(a[..3], b[..3], "the instructions and the full pieces did not change");
+        assert!(a[0].starts_with("You are Zynkbot") && !a[0].contains("Today's date"), "no clock in the part that is kept");
+        assert!(a[1].starts_with("RECENT CONVERSATION:\nUSER: message 0\n") && a[1].ends_with("ASSISTANT: message 9\n"));
+        assert!(a[2].starts_with("USER: message 10\n") && a[2].ends_with("ASSISTANT: message 19\n"));
+        assert!(a[3].starts_with("USER: message 20\n"));
+        let tail = &a[3];
+        let (date, question) = (tail.find("Today's date is").unwrap(), tail.find("USER'S QUESTION: next question").unwrap());
+        assert!(tail.find("message 23").unwrap() < date && date < question, "the clock stands between the thread and the question");
+        // The plain form is the same text without the marks.
+        let plain = e.build_prompt("next question", Some(&turns(24)), None, true, Some("Joe"));
+        assert!(!plain.contains(CACHE_CUT));
+        assert_eq!(plain.len(), a.iter().map(|s| s.len()).sum::<usize>());
+        assert!(plain.contains("The current date and time are given below, just before the user's question"));
+        // A mark of the engine's own in a message is taken out, not kept as a cut.
+        let odd = vec![ConversationTurn { role: "user".into(), content: format!("a{}b", CACHE_CUT) }];
+        assert_eq!(cut(&e.build_prompt_marked("q", Some(&odd), None, true, None)).len(), 2);
+        // The phone's model and a custom server get no marks at all.
+        assert!(!ConversationEngine::new().with_on_device(true).build_prompt_marked("q", Some(&turns(24)), None, false, None).contains(CACHE_CUT));
+        assert!(!e.build_prompt_marked("q", Some(&turns(24)), None, false, None).contains(CACHE_CUT));
+    }
+    /// KI-170 (2026-12-09): a cloud model is told what memory keeps and never to say a text
+    /// of its own is saved; the phone's model and a custom server keep their own wording.
+    #[test]
+    fn a_cloud_model_is_told_what_memory_keeps() {
+        let cloud = ConversationEngine::new().build_prompt("Save that recipe.", None, None, true, Some("Joe"));
+        assert!(cloud.contains(WHAT_IS_KEPT));
+        assert!(cloud.find("WHAT IS KEPT").unwrap() < cloud.find("MEMORY LINE").unwrap(), "it stands before the MEMORY line");
+        assert!(WHAT_IS_KEPT.contains("unless instructions below give you a line that saves it"), "a kit's own saving line stays possible");
+        assert_eq!(WHAT_IS_KEPT.matches(". ").count() + WHAT_IS_KEPT.matches(".\n").count(), 2, "two sentences, as Matt agreed to");
+        let on = ConversationEngine::new().with_on_device(true).build_prompt("Save that recipe.", None, None, false, Some("Joe"));
+        assert!(!on.contains("WHAT IS KEPT"), "the phone's model has its own sentence");
+        let custom = ConversationEngine::new().build_prompt("Save that recipe.", None, None, false, Some("Joe"));
+        assert!(!custom.contains("WHAT IS KEPT"), "a custom server's slim prompt is unchanged");
     }
     #[test]
     fn on_device_recalls_four_memories() {

@@ -34,7 +34,16 @@ struct OpenAIRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     stream: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<String>,
+}
+
+/// Asks for the token counts at the end of a stream (2026-12-09, usage_log.rs). OpenAI and
+/// xAI send none without it; all three providers take the field (tried that day). Nothing
+/// is sent to a local or custom server, which may refuse a field it does not know.
+fn stream_options_for(api_url: &str) -> Option<serde_json::Value> {
+    crate::usage_log::provider_of(api_url).map(|_| serde_json::json!({ "include_usage": true }))
 }
 
 /// How hard a reasoning model thinks before it answers (2026-11-17): "low" for gpt-5.x
@@ -69,6 +78,20 @@ fn starved_of_text(text: &str, finish_reason: Option<&str>) -> Result<(), LLMErr
     Ok(())
 }
 
+/// The counts of a finished stream. What the provider reported, counted for the cost page
+/// when the address is one of the providers' own; with no report (a custom server, or a
+/// stream stopped early), the old guess at the output from the words written.
+fn counted(api_url: &str, model: &str, reported: Option<&serde_json::Value>, guessed_output: u32) -> Usage {
+    match reported.and_then(crate::usage_log::from_openai_style) {
+        Some((usage, reported_usd)) => {
+            println!("[Rust OpenAI] counts: {} in at full price, {} read from the cache, {} out", usage.input_tokens, usage.cache_read_tokens, usage.output_tokens);
+            crate::usage_log::note_at(api_url, model, crate::usage_log::Call { usage: usage.clone(), searches: 0, reported_usd });
+            usage
+        }
+        None => Usage { input_tokens: 0, output_tokens: guessed_output, ..Default::default() },
+    }
+}
+
 // --- Streaming SSE types (OpenAI-compatible, also used by xAI) ---
 
 /// An OpenAI-compatible stream can carry `{"error": {...}}` in place of a chunk.
@@ -86,7 +109,12 @@ pub(crate) fn stream_error_message(data: &str) -> Option<String> {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct OpenAIStreamChunk {
+    #[serde(default)]
     pub choices: Vec<OpenAIStreamChoice>,
+    /// The token counts, in the stream's last chunk when they were asked for
+    /// (`stream_options_for`); Mistral sends them with its last choice.
+    #[serde(default)]
+    pub usage: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,8 +125,29 @@ pub(crate) struct OpenAIStreamChoice {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct OpenAIStreamDelta {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_of_delta")]
     pub content: Option<String>,
+}
+
+/// The words of one streamed piece. Every provider sends a plain string, but Mistral's
+/// large model, which thinks before it answers, sends a list of parts while it thinks, and
+/// the first words of the answer come in the same list as the last of the thinking
+/// (2026-12-10: `[{"type":"thinking",...},{"type":"text","text":"{\"facts\":"}]`). Such a
+/// piece failed to parse and was skipped whole, so every answer of that model lost its
+/// first words, and a memory call's JSON lost its opening and gave no fact. The "text"
+/// parts are the answer; the thinking is not shown and not kept.
+fn text_of_delta<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(d)? {
+        Some(serde_json::Value::String(s)) => Some(s),
+        Some(serde_json::Value::Array(parts)) => {
+            let text: String = parts.iter()
+                .filter(|p| p.get("type").and_then(|t| t.as_str()) == Some("text"))
+                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                .collect();
+            if text.is_empty() { None } else { Some(text) }
+        }
+        _ => None,
+    })
 }
 
 /// OpenAI API response structure
@@ -108,7 +157,8 @@ struct OpenAIResponse {
     id: String,
     model: String,
     choices: Vec<Choice>,
-    usage: UsageInfo,
+    #[serde(default)]
+    usage: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,14 +173,6 @@ struct Choice {
 struct MessageContent {
     role: String,
     content: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct UsageInfo {
-    prompt_tokens: u32,
-    completion_tokens: u32,
-    total_tokens: u32,
 }
 
 /// Send a message to GPT via OpenAI API
@@ -152,6 +194,7 @@ pub async fn send_message(
         max_completion_tokens: max_tokens,
         temperature,
         stream: None,
+        stream_options: None,
         reasoning_effort: reasoning_effort_for(&model, OPENAI_API_URL),
     };
 
@@ -192,13 +235,13 @@ pub async fn send_message(
 
     println!("[Rust OpenAI] ✅ Received response from GPT");
 
+    let (usage, reported_usd) = crate::usage_log::from_openai_style(&openai_response.usage).unwrap_or_default();
+    crate::usage_log::note("openai", &model, crate::usage_log::Call { usage: usage.clone(), searches: 0, reported_usd });
+
     Ok(LLMResponse {
         content,
         model: openai_response.model,
-        usage: Some(Usage {
-            input_tokens: openai_response.usage.prompt_tokens,
-            output_tokens: openai_response.usage.completion_tokens,
-        }),
+        usage: Some(usage),
     })
 }
 
@@ -238,6 +281,7 @@ where
         max_completion_tokens: max_tokens,
         temperature,
         stream: Some(true),
+        stream_options: stream_options_for(api_url),
         reasoning_effort: reasoning_effort_for(&model, api_url),
     };
 
@@ -268,6 +312,7 @@ where
     let mut line_buffer = String::new();
     let mut full_text = String::new();
     let mut output_tokens: u32 = 0;
+    let mut reported: Option<serde_json::Value> = None;
     let mut finish_reason: Option<String> = None;
 
     'outer: while let Some(chunk_result) = byte_stream.next().await {
@@ -305,6 +350,7 @@ where
                 }
             };
 
+            if chunk.usage.as_ref().map_or(false, |u| u.is_object()) { reported = chunk.usage; }
             for choice in chunk.choices {
                 if let Some(token) = choice.delta.content {
                     full_text.push_str(&token);
@@ -319,15 +365,13 @@ where
     }
 
     println!("[Rust OpenAI] ✅ Streaming complete");
+    let usage = counted(api_url, &model, reported.as_ref(), output_tokens);
     starved_of_text(&full_text, finish_reason.as_deref())?;
 
     Ok(LLMResponse {
         content: full_text,
         model: model.to_string(),
-        usage: Some(Usage {
-            input_tokens: 0, // OpenAI doesn't provide input tokens in stream chunks
-            output_tokens,
-        }),
+        usage: Some(usage),
     })
 }
 
@@ -361,6 +405,9 @@ where
     if let Some(level) = reasoning_effort_for(model, api_url) {
         body["reasoning_effort"] = serde_json::json!(level);
     }
+    if let Some(options) = stream_options_for(api_url) {
+        body["stream_options"] = options;
+    }
 
     println!("[Rust OpenAI] Starting vision streaming request to: {}", model);
 
@@ -383,6 +430,7 @@ where
     let mut line_buffer = String::new();
     let mut full_text = String::new();
     let mut output_tokens: u32 = 0;
+    let mut reported: Option<serde_json::Value> = None;
     let mut finish_reason: Option<String> = None;
 
     'outer: while let Some(chunk_result) = byte_stream.next().await {
@@ -415,6 +463,7 @@ where
                 }
             };
 
+            if chunk.usage.as_ref().map_or(false, |u| u.is_object()) { reported = chunk.usage; }
             for choice in chunk.choices {
                 if let Some(token) = choice.delta.content {
                     full_text.push_str(&token);
@@ -429,12 +478,13 @@ where
     }
 
     println!("[Rust OpenAI] ✅ Vision streaming complete");
+    let usage = counted(api_url, model, reported.as_ref(), output_tokens);
     starved_of_text(&full_text, finish_reason.as_deref())?;
 
     Ok(LLMResponse {
         content: full_text,
         model: model.to_string(),
-        usage: Some(Usage { input_tokens: 0, output_tokens }),
+        usage: Some(usage),
     })
 }
 
@@ -486,6 +536,7 @@ mod tests {
             reasoning_effort: None,
             temperature: None,
             stream: None,
+            stream_options: None,
         };
 
         let json = serde_json::to_string(&request).unwrap();
@@ -532,6 +583,11 @@ pub async fn stream_responses(url: &str, api_key: &str, body: &serde_json::Value
     let mut finished: Option<serde_json::Value> = None;
     super::read_sse(response, |ev| fold_responses_event(&mut finished, ev, on_token)).await?;
     let finished = finished.ok_or_else(|| LLMError::InvalidResponse("the stream ended without a finished response".to_string()))?;
+    // Counted before the answer is read: a search that came back with nothing was paid for.
+    if let Some((usage, reported_usd)) = crate::usage_log::from_openai_style(&finished["usage"]) {
+        let searches = finished["output"].as_array().map_or(0, |items| items.iter().filter(|i| i["type"].as_str() == Some("web_search_call")).count()) as u32;
+        crate::usage_log::note_at(url, body["model"].as_str().unwrap_or(""), crate::usage_log::Call { usage, searches, reported_usd });
+    }
     let answer = parse_web_answer(&finished)?;
     println!("[Rust Responses] ✅ Web answer: {} chars, {} sources", answer.answer.len(), answer.sources.len());
     Ok(answer)
@@ -658,5 +714,76 @@ mod web_stream_tests {
         let mut finished = None;
         let ev = serde_json::json!({"type": "response.failed", "response": {"error": {"message": "rate limited"}}});
         assert!(fold_responses_event(&mut finished, &ev, &|_| {}).unwrap_err().to_string().contains("rate limited"));
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    /// 2026-12-09: the counts are asked for from the three providers and from nobody else.
+    #[test]
+    fn the_counts_are_asked_for_from_the_providers_only() {
+        for url in ["https://api.openai.com/v1/chat/completions", "https://api.x.ai/v1/chat/completions", "https://api.mistral.ai/v1/chat/completions"] {
+            assert_eq!(stream_options_for(url), Some(serde_json::json!({ "include_usage": true })), "{url}");
+        }
+        assert_eq!(stream_options_for("http://127.0.0.1:11434/v1/chat/completions"), None);
+        assert_eq!(stream_options_for("https://10.42.0.201:57963/v1/chat/completions"), None);
+
+        let body = |url: &str| serde_json::to_value(OpenAIRequest {
+            model: "m".into(), messages: vec![], max_completion_tokens: None, temperature: None,
+            stream: Some(true), stream_options: stream_options_for(url), reasoning_effort: None,
+        }).unwrap();
+        assert_eq!(body("https://api.openai.com/v1/chat/completions")["stream_options"]["include_usage"], true);
+        assert!(body("http://127.0.0.1:11434/v1/chat/completions").get("stream_options").is_none(), "a custom server is sent no field it may not know");
+    }
+
+    /// The last chunk of a stream that was asked for its counts has no choices at all
+    /// (OpenAI, xAI); Mistral's comes with its last choice. Both were seen on 2026-12-09.
+    #[test]
+    fn a_piece_sent_as_a_list_of_parts_gives_its_text_and_not_its_thinking() {
+        // Mistral's large model, 2026-12-10: thinking alone, then thinking with the first
+        // words of the answer, then plain strings.
+        let words = |data: &str| -> Option<String> {
+            let c: OpenAIStreamChunk = serde_json::from_str(data).expect("the piece parses");
+            c.choices.into_iter().next().and_then(|c| c.delta.content)
+        };
+        assert_eq!(words(r#"{"choices":[{"index":0,"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"The user wants"}],"closed":true}]},"finish_reason":null}]}"#), None);
+        assert_eq!(words(r#"{"choices":[{"index":0,"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":" the raw JSON."}],"closed":true},{"type":"text","text":"{\"facts\":"}]},"finish_reason":null}]}"#).as_deref(), Some("{\"facts\":"));
+        assert_eq!(words(r#"{"choices":[{"index":0,"delta":{"content":" [\"tea\"]}"},"finish_reason":"stop"}]}"#).as_deref(), Some(" [\"tea\"]}"));
+        assert_eq!(words(r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":null}]}"#), None);
+        assert_eq!(words(r#"{"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#), None);
+    }
+
+    #[test]
+    fn a_chunk_that_holds_only_the_counts_is_read() {
+        let last: OpenAIStreamChunk = serde_json::from_str(
+            r#"{"id":"c1","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":25,"total_tokens":37,"prompt_tokens_details":{"cached_tokens":0}}}"#,
+        ).unwrap();
+        assert!(last.choices.is_empty());
+        let (usage, usd) = crate::usage_log::from_openai_style(last.usage.as_ref().unwrap()).unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens, usd), (12, 25, None));
+
+        let with_choice: OpenAIStreamChunk = serde_json::from_str(
+            r#"{"id":"c2","choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":21,"total_tokens":217,"completion_tokens":196}}"#,
+        ).unwrap();
+        assert_eq!(with_choice.choices.len(), 1);
+        assert!(with_choice.usage.is_some());
+
+        // An ordinary chunk, and one whose usage is null (OpenAI sends that on every chunk but the last).
+        let plain: OpenAIStreamChunk = serde_json::from_str(r#"{"choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}]}"#).unwrap();
+        assert!(plain.usage.is_none());
+        let null: OpenAIStreamChunk = serde_json::from_str(r#"{"choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}],"usage":null}"#).unwrap();
+        assert!(null.usage.is_none());
+    }
+
+    /// With no report the old guess stands, and nothing is counted for the cost page.
+    #[test]
+    fn without_a_report_the_output_is_the_old_guess() {
+        let u = counted("http://127.0.0.1:11434/v1/chat/completions", "local", None, 42);
+        assert_eq!((u.input_tokens, u.output_tokens), (0, 42));
+        let reported = serde_json::json!({"prompt_tokens": 1221, "completion_tokens": 4, "total_tokens": 1297, "prompt_tokens_details": {"cached_tokens": 1152}});
+        let u = counted("https://api.x.ai/v1/chat/completions", "grok-4.5", Some(&reported), 3);
+        assert_eq!((u.input_tokens, u.cache_read_tokens, u.output_tokens), (69, 1152, 76));
     }
 }

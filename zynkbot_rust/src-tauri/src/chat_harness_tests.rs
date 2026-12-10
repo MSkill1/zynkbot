@@ -790,3 +790,189 @@ fn c16_deepseek_is_gone_and_a_device_that_had_it_chosen_is_told_so() {
         assert!(crate::commands::chat::is_local_backend("/models/user/DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf"));
     });
 }
+
+// ---------------------------------------------------------------------------
+// c18, live. What a picture shows is stored when the message asks (Matt, 2026-12-10: he
+//      sent a screenshot of his business details and asked for them to be saved; the reply
+//      read it and said it was saving them, and nothing was stored, because call 2 of the
+//      memory pipeline was handed the typed words alone). The pretend model takes no
+//      pictures, so this one goes to a real provider with a made-up registry page, through
+//      the whole chat path, and the memories must then hold what only the picture says.
+//      It needs a key from the desktop app's own key file and costs about a cent:
+//        LD_LIBRARY_PATH=$PWD/lib/vosk cargo test --lib c18_live -- --ignored --nocapture
+//      PICTURE_LIVE_BACKEND chooses the provider (anthropic, openai, xai, mistral).
+// ---------------------------------------------------------------------------
+#[test]
+#[ignore]
+fn c18_live_what_a_picture_shows_is_stored_when_the_message_asks() {
+    use base64::Engine as _;
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let backend = std::env::var("PICTURE_LIVE_BACKEND").unwrap_or_else(|_| "anthropic".to_string());
+        // One message with one picture through the chat path, in a data folder of its own.
+        // Back come the reply and the memories once the memory job has run.
+        let run = |message: &'static str, file: &'static str| {
+            let (model, backend) = (&model, backend.clone());
+            async move {
+                let bench = Bench::new(model).await;
+                crate::memory_bench::load_desktop_env();
+                let path = format!("{}/../../labs/memory_bench/pictures/{}", env!("CARGO_MANIFEST_DIR"), file);
+                let picture = crate::llm::ImageAttachment {
+                    base64: base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path).expect("the made-up picture")),
+                    mime_type: "image/png".to_string(),
+                };
+                let resp = crate::commands::chat::generate_reply(
+                    Arc::new(RecordingSink::default()), message.to_string(), bench.user_id.clone(), bench.session_id.clone(),
+                    backend.clone(), "sovereign".to_string(), None, None, Some(false), Some(false), None, Some(vec![picture]), false, None, None,
+                ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
+                let json = serde_json::to_value(&resp).unwrap();
+                assert_eq!(json["model_backend"].as_str(), Some(backend.as_str()), "the provider did not answer: {}", json);
+                // The job is queued before the reply comes back; wait until none is waiting or running.
+                for _ in 0..480 {
+                    if crate::memory_jobs::pending_count(&bench.pool).await == 0 { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                assert!(crate::memory_jobs::pictures_of(&bench.session_id, message).is_empty(), "the pictures were not let go when the job was done");
+                let (reply, memories) = (reply_text(&json), bench.memory_contents().await);
+                println!("[c18] {} | {}\n[c18] reply: {}\n[c18] memories: {:#?}", backend, message, reply, memories);
+                (reply.to_lowercase(), memories.join(" | "))
+            }
+        };
+        let says_saved = |reply: &str| ["saved", "saving", "i'll remember", "i will remember", "i've noted", "stored", "i'll keep", "kept"].iter().any(|w| reply.contains(w));
+        let refuses = |reply: &str| ["can't save", "cannot save", "can\u{2019}t save", "not saved", "isn't saved", "won't", "won\u{2019}t", "in your own words", "not able to"].iter().any(|w| reply.contains(w));
+
+        // Asked to save: every detail that is only in the picture is stored, and the reply says so.
+        let (reply, kept) = run("Can you save my company information?", "company_page.png").await;
+        for detail in ["Riverbend Bakery", "4418207", "12 Mill Road", "07-5550142", "555-0142"] {
+            assert!(kept.contains(detail), "\"{}\" is only in the picture and was not stored: {}", detail, kept);
+        }
+        assert!(says_saved(&reply) && !refuses(&reply), "the reply does not say plainly that it is being saved: {}", reply);
+
+        // Three words, the first of them "please": the gate for filler messages let nothing
+        // this short through, picture or not.
+        let (reply, kept) = run("Please save this.", "appointment_card.png").await;
+        for detail in ["Ortiz", "3:30", "Birch Avenue"] {
+            assert!(kept.contains(detail), "\"{}\" is only in the picture and was not stored: {}", detail, kept);
+        }
+        assert!(says_saved(&reply) && !refuses(&reply), "the reply does not say plainly that it is being saved: {}", reply);
+
+        // A question about a picture: nothing from it is stored, and nothing is said to be.
+        let (reply, kept) = run("Which of these is the cheapest?", "cafe_menu.png").await;
+        assert!(kept.is_empty(), "a question about a menu stored: {}", kept);
+        assert!(!says_saved(&reply), "a question about a menu was answered with a saving: {}", reply);
+
+        // The word "keep" in a question that is not about memory: the model is left to judge.
+        // Reported, not required: see what it stored and what it said.
+        let (reply, kept) = run("Should I keep this card design or change it?", "business_card.png").await;
+        let unasked = ["555-0142", "Mill Road", "riverbendbakery"].iter().filter(|w| kept.contains(*w)).count();
+        let claims = ["being saved", "saving", "i've saved", "i have saved", "saved it", "i'll remember"].iter().any(|w| reply.contains(w));
+        println!("[c18] the keep-in-a-question case: {} of 3 card details stored unasked; reply says it is saving: {}", unasked, claims);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c17. Recipes in the Kitchen (Matt, 2026-12-09: far down a thread he asked for two
+//      recipes to be saved, the model said they were, and nothing was; KI-170). "Save
+//      that as a recipe" is done by the app from the thread as the database holds it:
+//      the model is not asked, the text is kept word for word, and the fixed sentence
+//      comes only after the row is written. With no recipe in the thread the app says
+//      so and saves nothing. "Show me the X recipe" is answered with the saved text.
+//      The model is told the names, and the text of the one a message names. Recipes a
+//      reply writes out between the Kitchen kit's two marker lines are kept by the app,
+//      which says so itself. With the kit off the words go to the model like any others.
+// ---------------------------------------------------------------------------
+#[test]
+fn c17_a_recipe_is_saved_and_read_back_by_the_app() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        const SOUP: &str = "## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 4 cups vegetable broth\n\n**Instructions**\n1. Cook the carrots for 5 minutes.\n2. Add the lentils and broth. Simmer for 25 minutes.";
+        let recipes = || async { crate::recipes::list(&bench.pool, &bench.user_id).await };
+        // An exchange with the model is written to the history just after the reply ends.
+        let written = |n: usize| { let (pool, id) = (bench.pool.clone(), bench.session_id.clone()); async move {
+            for _ in 0..200 {
+                if crate::conversation_history::get_messages(&pool, &id).await.map(|m| m.len()).unwrap_or(0) >= n { return; }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("the exchange was not written to the history");
+        } };
+        let b = &bench;
+        let ask = |message: &'static str| async move { b.ask(Arc::new(RecordingSink::default()), "custom", message, false).await };
+
+        // The kit is off: none of this is the app's, and the model is asked.
+        model.will_say("Here it is again.");
+        assert_eq!(reply_text(&ask("save that as a recipe").await), "Here it is again.");
+        assert_eq!(model.chat_requests().len(), 1);
+        written(2).await;
+
+        crate::kits::set_enabled(&bench.pool, "kitchen", true).await.unwrap();
+
+        // Nothing in the thread reads like a recipe: the app says so and saves nothing.
+        assert_eq!(reply_text(&ask("Save that as a recipe.").await), crate::recipes::NOTHING_TO_SAVE);
+        assert_eq!(reply_text(&ask("save the lentil soup recipe").await), "I don't see a lentil soup recipe in this conversation, so nothing was saved.");
+        assert!(recipes().await.is_empty());
+        assert_eq!(reply_text(&ask("what recipes do I have?").await), "You have no saved recipes yet. After I give you one, say \"save that as a recipe\".");
+
+        // The model gives one. With none saved, its prompt says nothing of recipes.
+        model.will_say(SOUP);
+        assert_eq!(reply_text(&ask("What's a good recipe for lentil soup?").await), SOUP);
+        let prompt = FakeModel::prompt_of(&model.chat_requests()[1]);
+        assert!(prompt.contains("Kitchen kit is on.") && !prompt.contains("saved recipe"), "{prompt}");
+        written(10).await;
+
+        // The page holds a cut copy of the reply; what is saved is the database's, whole.
+        let sink = Arc::new(RecordingSink::default());
+        let saved = bench.ask_with_history(sink.clone(), "custom", "save that as a recipe",
+            vec![("user", "What's a good recipe for lentil soup?"), ("assistant", &SOUP[..60])]).await;
+        assert_eq!(reply_text(&saved), "Saved as a recipe: Hearty Lentil Soup. It is in your Kitchen, under Recipes.");
+        assert_eq!(saved["model_backend"], "kitchen");
+        assert_eq!(sink.tokens.lock().unwrap().join(""), reply_text(&saved), "what the screen got is the same sentence");
+        let all = recipes().await;
+        assert_eq!((all.len(), all[0].name.as_str(), all[0].text.as_str()), (1, "Hearty Lentil Soup", SOUP));
+
+        // A new name right after, the same recipe asked for again, the list, and the text read back as saved.
+        assert_eq!(reply_text(&ask("call it Sunday soup").await), "Renamed: the recipe is now Sunday soup.");
+        assert_eq!(reply_text(&ask("save that recipe").await), "That recipe is already saved, as Sunday soup. It is in your Kitchen, under Recipes.");
+        assert_eq!(reply_text(&ask("What recipes do I have?").await), "You have one saved recipe: Sunday soup.");
+        assert_eq!(reply_text(&ask("Show me the Sunday soup recipe").await), format!("Sunday soup\n\n{}", SOUP));
+        assert_eq!(recipes().await.len(), 1);
+        assert_eq!(model.chat_requests().len(), 2, "the app answered all of these itself");
+
+        // A message that names the recipe goes to the model with that recipe's text. The names
+        // alone are not in every prompt of the phone's own model (recipes::line_for).
+        model.will_say("About 25 minutes.");
+        assert_eq!(reply_text(&ask("how long does the sunday soup need on the stove?").await), "About 25 minutes.");
+        let prompt = FakeModel::prompt_of(&model.chat_requests()[2]);
+        assert!(!prompt.contains("The user's saved recipes"), "{prompt}");
+        assert!(prompt.contains("The user's saved recipe \"Sunday soup\" is below.") && prompt.contains("- 1 cup red lentils") && prompt.contains("Simmer for 25 minutes."), "{prompt}");
+        assert!(!prompt.contains("[kit:kitchen recipe"), "the block form is for a cloud model that is asked to save: {prompt}");
+        // Asked what to make: this model's prompt is as it was before recipes.
+        model.will_say("An omelette.");
+        ask("what can I make tonight?").await;
+        let prompt = FakeModel::prompt_of(&model.chat_requests()[3]);
+        assert!(prompt.contains("Kitchen kit is on.") && !prompt.contains("saved recipe") && !prompt.contains("1 cup red lentils"), "{prompt}");
+        // A message that speaks of recipes gets the names, and no text.
+        model.will_say("Sunday soup is the only one.");
+        ask("which of my recipes is a soup?").await;
+        let prompt = FakeModel::prompt_of(&model.chat_requests()[4]);
+        assert!(prompt.contains("\nThe user's saved recipes: Sunday soup.") && !prompt.contains("suggest one of these") && !prompt.contains("is below."), "{prompt}");
+
+        // Recipes a reply wrote out between the marker lines: the markers go, the recipes stay
+        // to be read, each is kept, and the app's own sentence says which.
+        model.will_say("Here are both.\n\n[kit:kitchen recipe | Lemon herb salmon]\nRub 2 salmon fillets with olive oil and dill. Roast at 400 degrees for 12 minutes.\n[kit:kitchen recipe-end]\n\n[kit:kitchen recipe | Tomato basil pasta]\nBoil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes and a handful of basil.\n[kit:kitchen recipe-end]");
+        let sink = Arc::new(RecordingSink::default());
+        let both = reply_text(&bench.ask(sink.clone(), "custom", "save both of those recipes", false).await);
+        assert_eq!(both, "Here are both.\n\nLemon herb salmon\nRub 2 salmon fillets with olive oil and dill. Roast at 400 degrees for 12 minutes.\n\nTomato basil pasta\nBoil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes and a handful of basil.\n\nSaved as recipes: Lemon herb salmon and Tomato basil pasta. They are in your Kitchen, under Recipes.");
+        assert!(sink.tokens.lock().unwrap().join("").ends_with("Saved as recipes: Lemon herb salmon and Tomato basil pasta. They are in your Kitchen, under Recipes."));
+        let all = recipes().await;
+        assert_eq!(all.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), vec!["Lemon herb salmon", "Sunday soup", "Tomato basil pasta"]);
+        assert_eq!(all[0].text, "Rub 2 salmon fillets with olive oil and dill. Roast at 400 degrees for 12 minutes.");
+
+        // A reply that says "saved" and keeps nothing: the app says under it that nothing was.
+        model.will_say("Done, I saved the bread recipe for you.");
+        assert_eq!(reply_text(&ask("save the first recipe too").await), format!("Done, I saved the bread recipe for you.\n\n{}", crate::recipes::NOT_KEPT));
+        assert_eq!(recipes().await.len(), 3);
+    });
+}

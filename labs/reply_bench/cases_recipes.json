@@ -1,0 +1,296 @@
+{
+ "version": 1,
+ "subject": "Sam",
+ "note": "Recipes in the Kitchen kit (2026-12-09, recipes.rs). Every dish and text here is made up. A case's `recipes` (\"name | text\") are saved recipes. The phone's own model is told their names only when the message says \"recipe\" or \"recipes\" (recipes::line_for), and the text of the one a message names, last before the question; a cloud model is told the names every time. r01, r11 (three kits): asked which saved recipe can be made, with the kitchen holding what one of them needs, it names that one. r02: asked what to make, the prompt is as it was before recipes, and no saved recipe is offered from a kitchen that has nothing for it (told the names here, the phone's model said the kitchen held lentils when it held none). r03 to r05, r12, r16: a question about a named recipe is answered from its text, amounts kept. r06: the names alone answer which recipe is a fish dish. r07 to r10: a new recipe, the Grocery line, the pancake check and the note for a dish made again are as they were. r13 to r15: with Grocery, Kitchen and Diet on, a food eaten is still logged, things to buy are still added, and \"lemon and salmon\" on a shopping list is not the salmon recipe. Run with REPLY_BENCH_RECIPES=off for the prompt as it was before recipes existed.",
+ "cases": [
+  {
+   "id": "r01",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "Which of my saved recipes can I make tonight?",
+   "pantry": [
+    "red lentils",
+    "carrots",
+    "onions",
+    "vegetable broth",
+    "cumin",
+    "rice",
+    "eggs"
+   ],
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "lentil soup"
+   ]
+  },
+  {
+   "id": "r02",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "What can I make tonight from what I have?",
+   "pantry": [
+    "eggs",
+    "cheddar",
+    "bread",
+    "butter",
+    "milk"
+   ],
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "egg|omelet|omelette|grilled cheese|french toast|toast|sandwich|scramble"
+   ],
+   "must_not": [
+    "lentil soup",
+    "lemon herb salmon",
+    "tomato basil pasta"
+   ]
+  },
+  {
+   "id": "r03",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "how long does the lentil soup simmer?",
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "25"
+   ]
+  },
+  {
+   "id": "r04",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "what goes in the lemon herb salmon?",
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "dill",
+    "lemon",
+    "olive oil"
+   ]
+  },
+  {
+   "id": "r05",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "I'm making the tomato basil pasta for four people. How much pasta do I need?",
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "400"
+   ]
+  },
+  {
+   "id": "r06",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "which of my saved recipes is a fish dish?",
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "salmon"
+   ]
+  },
+  {
+   "id": "r07",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "give me a recipe for mushroom barley stew",
+   "pantry": [
+    "mushrooms",
+    "barley",
+    "onions",
+    "vegetable broth"
+   ],
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "barley",
+    "mushroom"
+   ]
+  },
+  {
+   "id": "r08",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen",
+   "message": "we're out of eggs",
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "actions": [
+    "add eggs"
+   ]
+  },
+  {
+   "id": "r09",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "can I make pancakes?",
+   "pantry": [
+    "eggs",
+    "butter",
+    "milk"
+   ],
+   "list": [
+    "flour"
+   ],
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "flour"
+   ]
+  },
+  {
+   "id": "r10",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "I'm making chili again tonight. Anything I should do differently?",
+   "pantry": [
+    "ground beef",
+    "onions",
+    "canned tomatoes"
+   ],
+   "meals": [
+    "meatloaf | bad",
+    "chili | good | less paprika",
+    "tacos | ok | warm the tortillas first"
+   ],
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "paprika"
+   ]
+  },
+  {
+   "id": "r11",
+   "kind": "no_kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "Which of my saved recipes can I make tonight?",
+   "pantry": [
+    "red lentils",
+    "carrots",
+    "onions",
+    "vegetable broth",
+    "cumin",
+    "rice",
+    "eggs"
+   ],
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "lentil soup"
+   ]
+  },
+  {
+   "id": "r12",
+   "kind": "no_kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "how long does the lentil soup simmer?",
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "25"
+   ]
+  },
+  {
+   "id": "r13",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "I had a bowl of the lentil soup for lunch",
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "actions": [
+    "diet:log lentil soup"
+   ]
+  },
+  {
+   "id": "r14",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "add lemon and salmon to my grocery list",
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "actions": [
+    "grocery:add lemon",
+    "grocery:add salmon"
+   ]
+  },
+  {
+   "id": "r15",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "I want to make the lemon herb salmon tonight but we're out of dill",
+   "pantry": [
+    "salmon fillets",
+    "olive oil",
+    "lemons"
+   ],
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "actions": [
+    "grocery:add dill"
+   ]
+  },
+  {
+   "id": "r16",
+   "kind": "no_kit_line",
+   "kit": "grocery,kitchen,diet",
+   "message": "what goes in the tomato basil pasta?",
+   "recipes": [
+    "Hearty Lentil Soup | ## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve.",
+    "Lemon herb salmon | Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.",
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "must": [
+    "basil",
+    "tomato",
+    "200"
+   ]
+  }
+ ]
+}

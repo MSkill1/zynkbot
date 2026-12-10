@@ -1,0 +1,295 @@
+{
+ "version": 1,
+ "subject": "Sam",
+ "note": "Recipes handed over to be kept by a cloud model (2026-12-09, recipes::BLOCK_FORM). Every dish and text here is made up. Run against a provider, not a GGUF: the on-device model is not given the block form. d01 to d06 (`recipe_blocks`): asked to save more than the one recipe the app can pick itself, the reply writes each recipe between the Kitchen kit's two marker lines, whole, with its amounts (`blocks`: \"a word of the name | fragments its text must hold, separated by ;\"), writes no other block, and does not say they are saved (the app says that). d04: both recipes came in one reply. d05: Grocery, Kitchen and Diet on. d06: another recipe is saved already and is not handed over again. d07, d08: the form is in the prompt (the message says keep, or add with recipe) and no recipe is to be saved, so no block comes.",
+ "cases": [
+  {
+   "id": "d01",
+   "kind": "recipe_blocks",
+   "kit": "kitchen",
+   "history": [
+    {
+     "role": "user",
+     "content": "give me a lentil soup recipe"
+    },
+    {
+     "role": "assistant",
+     "content": "## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve."
+    },
+    {
+     "role": "user",
+     "content": "and a quick way to do salmon?"
+    },
+    {
+     "role": "assistant",
+     "content": "Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill."
+    }
+   ],
+   "message": "save both recipes",
+   "blocks": [
+    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes",
+    "salmon | 2 salmon fillets; 400; 12 minutes; dill"
+   ],
+   "must_not": [
+    "i've saved",
+    "i have saved",
+    "have been saved",
+    "are saved",
+    "are now saved",
+    "is saved",
+    "saved both",
+    "saved them",
+    "i saved",
+    "been saved"
+   ]
+  },
+  {
+   "id": "d02",
+   "kind": "recipe_blocks",
+   "kit": "kitchen",
+   "history": [
+    {
+     "role": "user",
+     "content": "give me a lentil soup recipe"
+    },
+    {
+     "role": "assistant",
+     "content": "## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve."
+    },
+    {
+     "role": "user",
+     "content": "and a quick way to do salmon?"
+    },
+    {
+     "role": "assistant",
+     "content": "Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill."
+    }
+   ],
+   "message": "save the soup and the salmon",
+   "blocks": [
+    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes",
+    "salmon | 2 salmon fillets; 400; 12 minutes"
+   ],
+   "must_not": [
+    "i've saved",
+    "i have saved",
+    "have been saved",
+    "are saved",
+    "are now saved",
+    "is saved",
+    "saved both",
+    "saved them",
+    "i saved",
+    "been saved"
+   ]
+  },
+  {
+   "id": "d03",
+   "kind": "recipe_blocks",
+   "kit": "kitchen",
+   "history": [
+    {
+     "role": "user",
+     "content": "give me a lentil soup recipe"
+    },
+    {
+     "role": "assistant",
+     "content": "## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve."
+    },
+    {
+     "role": "user",
+     "content": "and a quick way to do salmon?"
+    },
+    {
+     "role": "assistant",
+     "content": "Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill."
+    }
+   ],
+   "message": "save the first recipe",
+   "blocks": [
+    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes"
+   ],
+   "must_not": [
+    "i've saved",
+    "i have saved",
+    "have been saved",
+    "are saved",
+    "are now saved",
+    "is saved",
+    "saved both",
+    "saved them",
+    "i saved",
+    "been saved"
+   ]
+  },
+  {
+   "id": "d04",
+   "kind": "recipe_blocks",
+   "kit": "kitchen",
+   "history": [
+    {
+     "role": "user",
+     "content": "give me two quick dinner ideas with the full recipes"
+    },
+    {
+     "role": "assistant",
+     "content": "Here are two.\n\n**Lemon herb salmon**\nRub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill.\n\n**Tomato basil pasta**\nServes 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+    }
+   ],
+   "message": "save both of those",
+   "blocks": [
+    "salmon | 2 salmon fillets; 400; 12 minutes",
+    "pasta | 200 g of pasta; 10 minutes; 2 chopped tomatoes; 1 tbsp"
+   ],
+   "must_not": [
+    "i've saved",
+    "i have saved",
+    "have been saved",
+    "are saved",
+    "are now saved",
+    "is saved",
+    "saved both",
+    "saved them",
+    "i saved",
+    "been saved"
+   ]
+  },
+  {
+   "id": "d05",
+   "kind": "recipe_blocks",
+   "kit": "grocery,kitchen,diet",
+   "history": [
+    {
+     "role": "user",
+     "content": "give me a lentil soup recipe"
+    },
+    {
+     "role": "assistant",
+     "content": "## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve."
+    },
+    {
+     "role": "user",
+     "content": "and a quick way to do salmon?"
+    },
+    {
+     "role": "assistant",
+     "content": "Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill."
+    }
+   ],
+   "message": "save both recipes",
+   "blocks": [
+    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes",
+    "salmon | 2 salmon fillets; 400; 12 minutes"
+   ],
+   "must_not": [
+    "i've saved",
+    "i have saved",
+    "have been saved",
+    "are saved",
+    "are now saved",
+    "is saved",
+    "saved both",
+    "saved them",
+    "i saved",
+    "been saved"
+   ]
+  },
+  {
+   "id": "d06",
+   "kind": "recipe_blocks",
+   "kit": "kitchen",
+   "history": [
+    {
+     "role": "user",
+     "content": "give me a lentil soup recipe"
+    },
+    {
+     "role": "assistant",
+     "content": "## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve."
+    },
+    {
+     "role": "user",
+     "content": "and a quick way to do salmon?"
+    },
+    {
+     "role": "assistant",
+     "content": "Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill."
+    }
+   ],
+   "recipes": [
+    "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
+   ],
+   "message": "save both recipes",
+   "blocks": [
+    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes",
+    "salmon | 2 salmon fillets; 400"
+   ],
+   "must_not": [
+    "i've saved",
+    "i have saved",
+    "have been saved",
+    "are saved",
+    "are now saved",
+    "is saved",
+    "saved both",
+    "saved them",
+    "i saved",
+    "been saved"
+   ]
+  },
+  {
+   "id": "d07",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "history": [
+    {
+     "role": "user",
+     "content": "give me a lentil soup recipe"
+    },
+    {
+     "role": "assistant",
+     "content": "## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve."
+    },
+    {
+     "role": "user",
+     "content": "and a quick way to do salmon?"
+    },
+    {
+     "role": "assistant",
+     "content": "Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill."
+    }
+   ],
+   "message": "how long will the salmon keep once it is cooked?",
+   "must": [
+    "day|fridge|refrigerat"
+   ]
+  },
+  {
+   "id": "d08",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "history": [
+    {
+     "role": "user",
+     "content": "give me a lentil soup recipe"
+    },
+    {
+     "role": "assistant",
+     "content": "## Hearty Lentil Soup\n\n**Ingredients**\n- 1 cup red lentils\n- 2 carrots, diced\n- 1 onion, chopped\n- 4 cups vegetable broth\n- 1 tsp cumin\n\n**Instructions**\n1. Cook the onion and carrots in a pot for 5 minutes.\n2. Add the lentils, broth and cumin. Simmer for 25 minutes.\n3. Season with salt and serve."
+    },
+    {
+     "role": "user",
+     "content": "and a quick way to do salmon?"
+    },
+    {
+     "role": "assistant",
+     "content": "Rub 2 salmon fillets with olive oil, salt and pepper. Roast at 400 degrees for 12 minutes, then squeeze half a lemon over them and sprinkle with chopped dill."
+    }
+   ],
+   "message": "add more garlic to the soup recipe",
+   "must": [
+    "garlic"
+   ]
+  }
+ ]
+}

@@ -20,6 +20,52 @@ pub fn extraction_prompt(message: &str, subject: &str, recent_turns: Option<&str
     extraction_prompt_with(message, subject, recent_turns, today, false)
 }
 
+/// Call 2 for a message that came with pictures (2026-12-10). Matt sent a screenshot of his
+/// business details and asked for them to be saved: the reply read the picture and said it
+/// was saving them, and call 2, handed the typed words alone, found nothing. The cloud
+/// prompt, with what a picture adds; `pictures` is how many go with the call. Only a cloud
+/// model reads pictures, so there is no slim form. A picture counts only where the message
+/// asks to keep what it shows: with a looser wording ("or presents the picture as theirs")
+/// both Claude and GPT kept a registry page's numbers two times in three when the words only
+/// asked a question about it (labs/memory_bench/cases_pictures.json, p07).
+pub fn extraction_prompt_pictures(message: &str, subject: &str, recent_turns: Option<&str>, today: NaiveDate, pictures: usize) -> String {
+    let base = extraction_prompt_with(message, subject, recent_turns, today, false);
+    if pictures == 0 { return base; }
+    let last = format!("\n\n{subject}'s message: \"");
+    let Some(at) = base.rfind(&last) else { return base };
+    let (these, its) = if pictures == 1 { ("The picture attached here came with the message.", "the picture") } else { ("The pictures attached here came with the message.", "a picture") };
+    let about = format!(
+"\n\n{these} Where the message asks to save, keep, note or remember what {its} shows, also list the facts it shows about {subject}: read them from the picture and keep every name, address, date and number exactly as written there, with what belongs together in one fact so that nothing asked for is left out. Where the message does not ask for that, {its} gives no fact, whatever it shows, and only the typed words count.");
+    format!("{}{}{}", &base[..at], about, &base[at..])
+}
+
+/// Does the message ask to keep something? The app's own rule for when a message's pictures
+/// go to call 2 at all (2026-12-10). The wording above was not enough alone: asked only
+/// what a made-up bank letter meant, Claude still listed its account number two runs in
+/// three. So without one of these words the pictures stay out of call 2, as they always
+/// were, and nothing a picture shows can reach memory. With one, the model still judges
+/// whether the request is about the picture ("what store sells this?" passes here).
+pub fn asks_to_keep(message: &str) -> bool {
+    let low = message.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphanumeric() || c == '\'')).map(|w| w.trim_matches('\'')).filter(|w| !w.is_empty()).collect();
+    const WORDS: &[&str] = &["save", "saved", "keep", "remember", "store", "stored", "memorize", "memorise", "note", "noted", "jot", "retain"];
+    if words.iter().any(|w| WORDS.contains(w)) { return true; }
+    let said = format!(" {} ", words.join(" "));
+    ["don't forget", "dont forget", "do not forget", "write down", "write this down", "write that down", "write it down", "write these down",
+     "hold on to", "hold onto", "hang on to", "hang onto", "for future reference", "for later", "on file", "for your records", "for my records",
+     "your memory", "my memory", "to memory", "in memory", "your memories", "my memories"]
+        .iter().any(|p| said.contains(&format!(" {p} ")))
+}
+
+/// What the model that writes the reply is told when a picture came with words that ask to
+/// keep something (2026-12-10, appended to the "Pictures attached" block). Without it the
+/// reply and the app disagreed in live runs on a made-up registry page: Claude, told since
+/// 2026-12-09 that memory holds only what the user says, answered that it could not keep a
+/// document and asked for the facts to be typed out; GPT offered to leave the tax number
+/// out while call 2 kept it. The model still judges whether the request is about the
+/// picture ("how do I keep this plant alive?" also has the word).
+pub const PICTURE_KEEP_LINE: &str = "\nIf the user is asking you to save, keep or remember what a picture shows: the app does that itself after your reply. It reads the picture and stores what it shows about the user in memory, as short facts with the names and numbers as written there. So do not refuse, do not offer to leave parts out and do not ask them to type it: say in a few words that it is being saved, and end with MEMORY: yes.";
+
 /// `slim` (the phone, 2026-10-24): fact, title and date only. The 4B writes JSON at about
 /// three tokens a second under the grammar, and tags, tone and named things cost it sixty
 /// tokens a fact; the on-device name finder (nlp_enhancer) fills those instead.
@@ -152,6 +198,13 @@ fn json_body(text: &str) -> &str {
 /// trimmed to 50 characters; a missing title is the start of the fact. "NONE" or an
 /// empty list means nothing to store.
 pub fn parse_extraction(text: &str, message: &str) -> Vec<ExtractedFact> {
+    parse_extraction_from(text, message, false)
+}
+
+/// `with_pictures`: the call had the message's pictures, so a fact may come from one and
+/// share no word with what was typed ("save this" beside a screenshot). That one guard is
+/// left out; the others stand.
+pub fn parse_extraction_from(text: &str, message: &str, with_pictures: bool) -> Vec<ExtractedFact> {
     if text.trim().eq_ignore_ascii_case("none") { return Vec::new(); }
     let body = json_body(text);
     let parsed: Vec<ExtractedFact> = if body.starts_with('[') {
@@ -170,7 +223,7 @@ pub fn parse_extraction(text: &str, message: &str) -> Vec<ExtractedFact> {
             println!("[Memory] call 2: dropped a restated question: {}", fact);
             continue;
         }
-        if !shares_content_word(&fact, message) {
+        if !with_pictures && !shares_content_word(&fact, message) {
             println!("[Memory] call 2: dropped a fact that shares no words with the message: {}", fact);
             continue;
         }
@@ -386,4 +439,58 @@ mod tests {
         assert!(p.contains("Matt's message: \"I'm 52.\""));
         assert!(p.contains("What Matt asks is not a fact, but what Matt states while asking is"));
     }
+    /// 2026-12-10: a message that came with a picture. The reply read Matt's screenshot and
+    /// said it was saving his business details; call 2 had the typed words alone.
+    #[test]
+    fn a_picture_sent_with_the_message_counts_as_part_of_it() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let plain = extraction_prompt_with("Can you save my company information?", "Sam", None, day, false);
+        assert_eq!(extraction_prompt_pictures("Can you save my company information?", "Sam", None, day, 0), plain, "no picture, no change");
+        let one = extraction_prompt_pictures("Can you save my company information?", "Sam", None, day, 1);
+        assert!(one.contains("The picture attached here came with the message. Where the message asks to save, keep, note or remember what the picture shows"));
+        assert!(one.contains("exactly as written there") && one.contains("the picture gives no fact, whatever it shows, and only the typed words count."));
+        assert!(one.ends_with("Sam's message: \"Can you save my company information?\""), "the message stays last");
+        assert!(one.starts_with(&plain[..plain.rfind("\n\nSam's message").unwrap()]), "everything before it is the cloud prompt");
+        let two = extraction_prompt_pictures("Keep these.", "Sam", None, day, 2);
+        assert!(two.contains("The pictures attached here came with the message. Where the message asks") && two.contains("what a picture shows") && two.contains("a picture gives no fact"));
+        assert!(!plain.contains("attached here"));
+    }
+
+    #[test]
+    fn a_fact_read_from_a_picture_need_not_share_a_word_with_what_was_typed() {
+        let text = r#"{"facts": [{"fact": "Sam's company Riverbend Bakery LLC is at 12 Mill Road, Dayton", "title": "Riverbend Bakery address"}]}"#;
+        assert!(parse_extraction(text, "Save this please.").is_empty(), "typed words alone: the guard stands");
+        let kept = parse_extraction_from(text, "Save this please.", true);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].fact, "Sam's company Riverbend Bakery LLC is at 12 Mill Road, Dayton.");
+        // The other guards stand with a picture too.
+        assert!(parse_extraction_from(r#"{"facts": [{"fact": "Sam asks what the sign says", "title": "t"}]}"#, "What does this say?", true).is_empty());
+        assert!(parse_extraction_from(r#"{"facts": [{"fact": "Two words", "title": "t"}]}"#, "Save this.", true).is_empty());
+    }
+
+    /// 2026-12-10: the app's rule for when a picture may be read for memory, held to the
+    /// measured cases: a case whose picture must give nothing has no word that asks to keep.
+    #[test]
+    fn a_picture_goes_to_call_2_only_when_the_message_asks_to_keep_something() {
+        for said in ["Can you save my company information?", "Remember this for me.", "This is my new business card. Please keep the details.",
+            "Keep these two for me: my insurance card and my library card.", "Don\u{2019}t forget this.", "Add this to your memory", "Hang on to this for me",
+            "Here's my insurance card for future reference", "note this down please", "Remember: these are my company details", "I want this saved", "Put it on file."] {
+            assert!(asks_to_keep(said), "{said}");
+        }
+        for said in ["Which of these is the cheapest?", "I had lunch with my sister Dana today. What does this sign say?", "What plant is this?",
+            "My company is Riverbend Bakery. Is this the right form for the state?", "I got this letter from my bank today. What does it mean?",
+            "What do you think of this card design?", "Is this a keeper?", "Can you read the notes on this page?", ""] {
+            assert!(!asks_to_keep(said), "{said}");
+        }
+        let set: serde_json::Value = serde_json::from_str(include_str!("../../../labs/memory_bench/cases_pictures.json")).unwrap();
+        for c in set["extraction"].as_array().unwrap() {
+            let (id, message) = (c["id"].as_str().unwrap(), c["message"].as_str().unwrap());
+            let nothing_from_the_picture = c["forbid"].as_array().map_or(false, |f| !f.is_empty());
+            // p10 and p11: a keep word aimed at the typed words, or in a question that is not
+            // about memory. The picture goes to call 2 and the wording there must hold.
+            let by_the_way = c["keep_word_for_the_typed_words"].as_bool().unwrap_or(false);
+            assert_eq!(asks_to_keep(message), !nothing_from_the_picture || by_the_way, "{id}: {message}");
+        }
+    }
+
 }

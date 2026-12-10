@@ -1,9 +1,12 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import Icon from './Icon';
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirmDialog } from '../utils/confirmDialog';
 import { withKeptPictures } from '../utils/keptPictures';
+import {
+  phraseOf, matchingIds, matchAt, stepPlace, placeLabel, markedPieces, foundInLabel, resultGroups, scrollTopToShow,
+} from '../utils/findInThread';
 import SealedCopy from './SealedCopy';
 
 // Section header colours (month groups fall back to the muted blue)
@@ -14,6 +17,17 @@ const GROUP_COLORS = {
   "Yesterday": "#bd93f9",
   "This Week": "#ffb86c",
 };
+
+// The search text where it stands in an opened thread (2026-12-09): pale in every message
+// that holds it, solid in the match the bar at the foot is on.
+const MARK = { background: "rgba(241,250,140,0.32)", color: "inherit", borderRadius: "3px", padding: "0 1px" };
+const MARK_SHOWN = { background: "#f1fa8c", color: "#282a36", borderRadius: "3px", padding: "0 1px" };
+// The bar's three buttons, sized for a thumb.
+const findButton = (off) => ({
+  background: "none", border: "1px solid #44475a", color: off ? "#44475a" : "#f8f8f2", width: "44px", height: "44px",
+  borderRadius: "50%", cursor: off ? "default" : "pointer", flexShrink: 0, padding: 0,
+  display: "flex", alignItems: "center", justifyContent: "center",
+});
 
 // Groups sessions by relative date for display
 function dateLabel(dateStr) {
@@ -68,7 +82,7 @@ function groupSessions(sessions, currentSessionId) {
   return ordered;
 }
 
-export default function ConversationHistoryPanel({ isOpen, onClose, userId, containmentMode, onResume, currentSessionId }) {
+export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, userId, containmentMode, onResume, currentSessionId }) {
   const [sessions, setSessions] = useState([]);
   // Each group is a drop-down (Matt, 2026-11-18): the recent groups open, the months closed,
   // and a tap on the bar flips it. The set holds the labels flipped from their default.
@@ -90,6 +104,29 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
   const [copiedMsgId, setCopiedMsgId] = useState(null);
   const [bigPicture, setBigPicture] = useState(null); // "<message id>:<n>" of the picture shown large
   const [renaming, setRenaming] = useState(null); // { id, value } while a title is being edited
+  // Finding a word (2026-12-09; Matt, far down a long thread and looking for a recipe given
+  // at its start: "I'd like to be able to search for chicken"). The search box finds the
+  // threads, the one on screen among them. A thread opened from a result is searched too:
+  // it opens at its newest message that holds the text, every such message has the text
+  // marked, and a bar at the foot steps towards the older ones. `finding` is off for a
+  // thread opened with nothing typed in the box, and after the bar's X.
+  const [finding, setFinding] = useState(false);
+  const [place, setPlace] = useState(0); // which match is shown, counted from the newest
+  const matchIds = useMemo(() => (finding ? matchingIds(messages, searchQuery) : []), [finding, messages, searchQuery]);
+  const shownMatch = matchAt(matchIds, place);
+  // For the effect that puts a thread at its last message: it must know whether a match is
+  // being shown without running again when the marking is cleared.
+  const shownMatchRef = useRef(null);
+  shownMatchRef.current = shownMatch;
+  // A picture takes its room in the thread only once it is read in, which moves everything
+  // under it after the thread was put at a match; each one that arrives counts here, and
+  // the thread is put at the match again.
+  const [picturesIn, setPicturesIn] = useState(0);
+  const searchBoxRef = useRef(null);
+  const focusSearchBox = useRef(false);
+  const [focusTick, setFocusTick] = useState(0);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
 
   const copyMessage = async (id, text) => {
     try {
@@ -119,15 +156,6 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
     }
   }, [userId, isHipaaMode]);
 
-  // Threads changed by a sync (a deletion on another device, a renamed or new thread)
-  // show up without reopening the panel.
-  useEffect(() => {
-    let unlisten = null;
-    (async () => { unlisten = await listen("zynksync-threads-changed", () => { loadSessions(); }); })();
-    return () => { if (unlisten) unlisten(); };
-  }, [loadSessions]);
-
-
   const runSearch = useCallback(async (query, from, to) => {
     if (!userId) return;
     if (!query.trim() && !from && !to) {
@@ -150,6 +178,29 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
     }
   }, [userId, loadSessions]);
 
+  // The list as it stands, read again: the results while a text or a date narrows it, else
+  // every thread. A sync, or a pin, used to load every thread over the results of a
+  // search that was still in the box (2026-12-09).
+  const searchNow = useRef({ query: "", from: "", to: "" });
+  searchNow.current = { query: searchQuery, from: dateFrom, to: dateTo };
+  const refreshList = useCallback(() => {
+    const now = searchNow.current;
+    return runSearch(now.query, now.from, now.to);
+  }, [runSearch]);
+
+  // Threads changed by a sync (a deletion on another device, a renamed or new thread)
+  // show up without reopening the panel.
+  useEffect(() => {
+    if (isHipaaMode) return undefined;
+    let unlisten = null;
+    let gone = false;
+    (async () => {
+      const off = await listen("zynksync-threads-changed", () => { refreshList(); });
+      if (gone) off(); else unlisten = off;
+    })();
+    return () => { gone = true; if (unlisten) unlisten(); };
+  }, [refreshList, isHipaaMode]);
+
   // Debounced search
   useEffect(() => {
     if (!isOpen) return;
@@ -160,25 +211,79 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
     return () => clearTimeout(searchTimeout.current);
   }, [searchQuery, dateFrom, dateTo, isOpen, runSearch]);
 
-  // Load on open
+  // Load on open. The list is read as the box stands (2026-12-09): a text left in it from
+  // the last time used to sit above every thread for a moment, and a thread tapped in
+  // that moment would have opened at a match of a search that was not showing.
   useEffect(() => {
     if (isOpen && !isHipaaMode) {
-      loadSessions();
+      refreshList();
       setSelectedSession(null);
       setMessages([]);
+      setFinding(false);
     }
-  }, [isOpen, isHipaaMode, loadSessions]);
+  }, [isOpen, isHipaaMode, refreshList]);
+
+  // Ctrl+F on a computer (Cmd+F on a Mac keyboard) opens this panel with the search box
+  // ready, from anywhere in the app (2026-12-09): the box is the one place a word is looked
+  // for, in the conversation on screen as in every other. The webview has no find bar of
+  // its own on Linux, and on Windows this takes the place of the browser's.
+  useEffect(() => {
+    if (isHipaaMode) return undefined;
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || String(e.key).toLowerCase() !== "f") return;
+      // A page open over the app (settings, a kit's window, setup): this panel would open
+      // underneath it, unseen. The key is left alone there.
+      if (document.querySelector('[role="dialog"], .modal-overlay, .onboarding-modal-overlay')) return;
+      e.preventDefault();
+      focusSearchBox.current = true;
+      setSelectedSession(null);
+      setMessages([]);
+      setFinding(false);
+      setFocusTick((t) => t + 1);
+      onOpenRef.current?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isHipaaMode]);
+  // The box takes the cursor once it is on screen, which is a draw after the key was pressed
+  // when the panel was closed.
+  useEffect(() => {
+    if (!focusSearchBox.current || !isOpen || selectedSession) return;
+    const box = searchBoxRef.current;
+    if (!box) return;
+    focusSearchBox.current = false;
+    box.focus();
+    if (box.select) box.select();
+  }, [focusTick, isOpen, selectedSession]);
 
   // A thread opens at its last message, not its first (2026-11-01); the list
-  // itself goes back to the top.
+  // itself goes back to the top. A thread opened from a search result is put at its
+  // newest match by the effect below instead (2026-12-09), and this one leaves it there.
   const scrollRef = useRef(null);
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (selectedSession && !isLoadingMessages && shownMatchRef.current != null) return;
     el.scrollTop = selectedSession && !isLoadingMessages ? el.scrollHeight : 0;
   }, [selectedSession, isLoadingMessages, messages]);
+  // The match the bar is on is scrolled to, on opening and at each step: the marked word in
+  // the middle of what is seen. Clearing the marking moves nothing.
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box || !selectedSession || isLoadingMessages || shownMatch == null) return;
+    const bubble = box.querySelector(`[data-msg-id="${shownMatch}"]`);
+    if (!bubble) return;
+    const target = bubble.querySelector("mark") || bubble;
+    const b = box.getBoundingClientRect();
+    const t = target.getBoundingClientRect();
+    box.scrollTop = scrollTopToShow({ boxTop: b.top, boxHeight: box.clientHeight, scrollTop: box.scrollTop, targetTop: t.top, targetHeight: t.height });
+  }, [selectedSession, isLoadingMessages, shownMatch, picturesIn]);
 
   const openSession = async (session) => {
+    // On a phone the keyboard is still up from the search box, and would cover the thread.
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    setFinding(!!phraseOf(searchQuery));
+    setPlace(0);
     setSelectedSession(session);
     setIsLoadingMessages(true);
     try {
@@ -280,7 +385,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
     e.stopPropagation();
     try {
       await invoke("set_session_pinned", { sessionId: session.session_id, userId, pinned: !session.pinned });
-      await loadSessions();
+      await refreshList();
     } catch (err) {
       console.error("[History] pin failed:", err);
     }
@@ -306,9 +411,12 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
     }
   };
 
-  // While searching, the list is one group in the backend's order: title matches
-  // first, then by date, each with the text that matched (2026-11-01).
-  const groups = searchQuery.trim() ? { "Results": sessions } : groupSessions(sessions, currentSessionId);
+  // While searching, the list is in the backend's order: title matches first, then by
+  // date, each with the text that matched (2026-11-01). The conversation on screen, when
+  // the text is in it, leads the list under its own heading (2026-12-09): it is the one
+  // most often meant, and the search box is how a word is found in it.
+  const searching = !!searchQuery.trim();
+  const groups = searching ? resultGroups(sessions, currentSessionId) : groupSessions(sessions, currentSessionId);
   // The matched text with the search word made bold.
   const snippetWithHit = (text) => {
     const q = searchQuery.trim();
@@ -325,7 +433,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
           {selectedSession ? (
             <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <button
-                onClick={() => { setSelectedSession(null); setMessages([]); }}
+                onClick={() => { setSelectedSession(null); setMessages([]); setFinding(false); }}
                 style={{ background: "none", border: "none", color: "#8be9fd", cursor: "pointer", fontSize: "0.9rem", padding: 0, flexShrink: 0 }}
               >← Back</button>
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -374,10 +482,14 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
       {!selectedSession && (
         <div style={{ padding: "12px 16px", borderBottom: "1px solid #44475a", background: "#21222c" }}>
           <input
+            ref={searchBoxRef}
             type="text"
             placeholder="Search conversations..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            enterKeyHint="search"
+            // Enter (the phone keyboard's Search key) puts the keyboard away, off the results.
+            onKeyDown={(e) => { if (e.key === "Enter") e.target.blur(); }}
             style={{
               width: "100%",
               padding: "8px 12px",
@@ -438,26 +550,26 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
             )}
             {!isLoading && Object.entries(groups).map(([label, group]) => (
               <div key={label}>
-                {/* The group's bar: a drop-down, except while searching (one flat list). */}
+                {/* The group's bar: a drop-down, except while searching (a flat list, always open). */}
                 <div
-                  role={label === "Results" ? undefined : "button"}
-                  onClick={label === "Results" ? undefined : () => toggleGroup(label)}
+                  role={searching ? undefined : "button"}
+                  onClick={searching ? undefined : () => toggleGroup(label)}
                   style={{
                     display: "flex", alignItems: "center", gap: "8px",
                     padding: "9px 16px", minHeight: "36px", boxSizing: "border-box",
                     fontSize: "0.75rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em",
                     color: GROUP_COLORS[label] || "#a4acd0",
                     background: "rgba(68,71,90,0.25)", borderBottom: "1px solid rgba(68,71,90,0.5)",
-                    cursor: label === "Results" ? "default" : "pointer", userSelect: "none",
+                    cursor: searching ? "default" : "pointer", userSelect: "none",
                   }}
                 >
-                  {label !== "Results" && (
+                  {!searching && (
                     <span style={{ width: "12px", display: "inline-block", fontSize: "0.7rem" }}>{isGroupOpen(label) ? "▾" : "▸"}</span>
                   )}
                   <span style={{ flex: 1 }}>{label}</span>
                   <span style={{ color: "#6272a4", fontWeight: 400, textTransform: "none", letterSpacing: 0 }}>{group.length}</span>
                 </div>
-                {isGroupOpen(label) && group.map((session) => (
+                {(searching || isGroupOpen(label)) && group.map((session) => (
                   <div
                     key={session.session_id}
                     onClick={() => openSession(session)}
@@ -502,6 +614,8 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                       )}
                       <div style={{ color: "#a4acd0", fontSize: "0.75rem", marginTop: "3px" }}>
                         {session.message_count} messages
+                        {/* In how many of them the searched text stands; the opened thread steps through these. */}
+                        {foundInLabel(session.match_count) && <span style={{ color: "#f1fa8c" }}>{`, ${foundInLabel(session.match_count)}`}</span>}
                         {session.model_backend && ` · ${session.model_backend}`}
                         {" · "}{new Date(session.last_active).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                       </div>
@@ -566,7 +680,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                   alignItems: msg.role === "user" ? "flex-end" : "flex-start",
                 }}
               >
-                <div style={{
+                <div data-msg-id={msg.id} style={{
                   maxWidth: "85%",
                   padding: "10px 14px",
                   borderRadius: msg.role === "user" ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
@@ -577,6 +691,9 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                   lineHeight: "1.5",
                   whiteSpace: "pre-wrap",
                   wordBreak: "break-word",
+                  // The match the bar is on: a line round the whole message, which also shows
+                  // it when the text stands in a picture's record that is not drawn.
+                  ...(finding && msg.id === shownMatch ? { outline: "2px solid #f1fa8c", outlineOffset: "2px" } : {}),
                 }}>
                   {Array.isArray(msg.images) && msg.images.length > 0 && (
                     <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "6px" }}>
@@ -587,6 +704,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                             key={key}
                             src={`data:${img.mimeType};base64,${img.base64}`}
                             alt=""
+                            onLoad={finding ? () => setPicturesIn((n) => n + 1) : undefined}
                             onClick={() => setBigPicture(bigPicture === key ? null : key)}
                             title={bigPicture === key ? "Tap to shrink" : "Tap to enlarge"}
                             style={bigPicture === key
@@ -597,10 +715,17 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                       })}
                     </div>
                   )}
-                  {/* While the picture itself is shown, its one-line record is not (as on the page). */}
-                  {Array.isArray(msg.images) && msg.images.length > 0 && typeof msg.content === "string"
-                    ? msg.content.replace(/\n?\[Picture:[^\]]*\]\s*/g, "").trim()
-                    : msg.content}
+                  {(() => {
+                    // While the picture itself is shown, its one-line record is not (as on the page).
+                    const shown = Array.isArray(msg.images) && msg.images.length > 0 && typeof msg.content === "string"
+                      ? msg.content.replace(/\n?\[Picture:[^\]]*\]\s*/g, "").trim()
+                      : msg.content;
+                    if (!finding || typeof shown !== "string") return shown;
+                    // The text here is plain, not drawn from markdown, so the marks are the text's own pieces.
+                    return markedPieces(shown, searchQuery).map((piece, i) => (piece.hit
+                      ? <mark key={i} style={msg.id === shownMatch ? MARK_SHOWN : MARK}>{piece.text}</mark>
+                      : <React.Fragment key={i}>{piece.text}</React.Fragment>));
+                  })()}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "3px", padding: "0 4px" }}>
                   <span style={{ fontSize: "0.7rem", color: "#44475a" }}>
@@ -624,6 +749,37 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
           </div>
         )}
       </div>
+
+      {/* Finding a word in the opened thread: where the shown match stands among the
+          messages that hold the text, the newest being 1, and the steps. At the foot, under
+          the thumb on a phone. The up arrow goes to older matches, as the thread reads. */}
+      {selectedSession && finding && !isLoadingMessages && matchIds.length > 0 && (
+        <div role="group" aria-label="Matches in this conversation" style={{ display: "flex", alignItems: "center", gap: "6px", padding: "6px 10px 6px 16px", borderTop: "1px solid #44475a", background: "#1e1f2e" }}>
+          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#a4acd0", fontSize: "0.85rem" }}>
+            <b style={{ color: "#f8f8f2" }}>{placeLabel(place, matchIds.length)}</b>{` · “${phraseOf(searchQuery)}”`}
+          </span>
+          <button
+            onClick={() => setPlace((p) => stepPlace(p, matchIds.length, "older"))}
+            disabled={place >= matchIds.length - 1}
+            title="Older match"
+            aria-label="Older match"
+            style={findButton(place >= matchIds.length - 1)}
+          ><Icon name="up" size={20} /></button>
+          <button
+            onClick={() => setPlace((p) => stepPlace(p, matchIds.length, "newer"))}
+            disabled={place <= 0}
+            title="Newer match"
+            aria-label="Newer match"
+            style={findButton(place <= 0)}
+          ><Icon name="up" size={20} style={{ transform: "rotate(180deg)" }} /></button>
+          <button
+            onClick={() => setFinding(false)}
+            title="Clear the marking"
+            aria-label="Clear the marking"
+            style={findButton(false)}
+          ><Icon name="close" size={20} /></button>
+        </div>
+      )}
     </div>
   );
 }

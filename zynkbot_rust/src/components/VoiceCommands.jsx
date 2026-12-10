@@ -68,6 +68,7 @@ export const COMMAND_SECTIONS = [
       { cmd: '"Plan my week"', desc: 'One dinner for each of the next seven days, your liked dishes first, then new ones from what you have. The plan appears in the Kitchen window under This week. "What\'s for dinner tonight?" is answered from it.' },
       { cmd: '"I\'m making chili again"', desc: 'Zynkbot tells you the note you left the last time: "less paprika". After you cook, tap Made it in the Kitchen window, and next time it asks how it went.' },
       { cmd: '"Make that keto" / "for two"', desc: 'Give it a recipe and ask for it changed: keto, vegetarian, fewer people.' },
+      { cmd: '"Save that as a recipe"', desc: 'Keeps the recipe Zynkbot just gave you, word for word, under Recipes in the Kitchen window. Add a name if you like: "save that as a recipe called Sunday soup". "Show me the Sunday soup recipe" reads it back exactly as saved, and "what recipes do I have?" lists them.' },
     ],
   },
   {

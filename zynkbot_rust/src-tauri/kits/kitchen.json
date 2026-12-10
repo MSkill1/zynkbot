@@ -1,7 +1,7 @@
 {
   "id": "kitchen",
   "name": "Kitchen",
-  "version": 5,
+  "version": 6,
   "icon": "🍳",
   "lucide": "kitchen",
   "paid": true,
@@ -12,6 +12,7 @@
     "It learns what is in the kitchen from what you buy on the Grocery list and from what you say you are out of: \"we're out of eggs\".",
     "After you cook, open the Kitchen and type what you made under Meals you made. Next time it asks how it went and what to change, and it uses your answers.",
     "Tell it a recipe and ask it to make it keto, vegetarian, or for two. It never comments on weight.",
+    "When it gives you a recipe worth keeping, say \"save that as a recipe\". It is kept word for word under Recipes in the Kitchen window, and \"show me the chili recipe\" reads it back as saved.",
     "Ask it to plan your week and it fills seven dinners from the dishes you liked and what you have. They show in the Kitchen window, a day at a time."
   ],
   "namespace": "kitchen",
@@ -177,6 +178,7 @@
     "Leftovers: a dish you made counts as food in the fridge for four days, and the week plan and \"what can I make\" use it. Under the dish, \"Leftovers, clears Thursday\" is a tap: keep them ten more days, keep them until you say, finished, or Froze it, which moves the dish into the freezer with a count. \"We finished the brisket\" by voice does the same. A dish with no leftovers counted says \"Leftovers?\": tap it to say there are some.",
     "The freezer: its own list in the Kitchen window, and every thing in it has a count with − and + beside it, \"hamburger (1 lb) ×6\", \"chili ×3\". By voice, \"put six pounds of hamburger in the freezer\" adds six, \"I took a chili out of the freezer\" counts one down, \"I froze the rest of the chili\" moves the leftovers in, and \"no more chili in the freezer\" clears it. Zynkbot is told the counts, so a frozen dish can be dinner.",
     "Plan my week: in the Kitchen window, under This week, tap Plan my week. Zynkbot gives one dinner for each of the next seven days, from the dishes you liked first and then from what is in the kitchen, and the plan appears in the window, a day at a time. Type over any day to change it. When you cook one, tap Made it and it moves to Meals you made. \"What's for dinner tonight?\" is answered from the plan.",
+    "Recipes: when Zynkbot gives you a recipe you want to keep, say or type \"save that as a recipe\", or \"save that as a recipe called Sunday chili\" to name it yourself. The app keeps that reply word for word and tells you the name it went under; if it finds no recipe in the last few replies it says so and saves nothing. For one from further back, name the dish: \"save the chili recipe\". Your recipes are under Recipes in the Kitchen window: tap a name to read it, Change to rename it or fix its text, Remove to delete it, and Add a recipe to paste or type your own. \"Show me the chili recipe\" reads it back exactly as saved, and \"what recipes do I have?\" lists them. Zynkbot is given a recipe's text when you name it, \"how long does the chili simmer?\", and the names of your recipes when you ask about them, \"which of my recipes uses salmon?\". With a cloud model it also suggests one of them when you ask what to make and the kitchen has what it needs. A dish under Meals you made that has a recipe shows a Recipe link. With a cloud model you can also ask for several at once, \"save both recipes\": the app keeps each one and tells you which. With the on-device model, save them one at a time. Recipes travel to your linked devices with the rest of the kit.",
     "Everything stays on your devices. The one thing ever sent to ContainAI is the purchase code, once, when you enter it."
   ],
   "route": {

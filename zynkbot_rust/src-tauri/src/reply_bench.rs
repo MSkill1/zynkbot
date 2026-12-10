@@ -36,6 +36,13 @@
 //! bananas": a verb group as kits.rs reads it, then a word of the item) is matched by a
 //! line in the reply and no line names anything else; `no_kit_line` passes when the reply
 //! holds no action line at all.
+//!
+//! Recipes (2026-12-09, labs/reply_bench/cases_recipes.json): a Kitchen case's `recipes`
+//! ("name | text") are told to the model as recipes::line and recipes::note_for do in the
+//! app. REPLY_BENCH_RECIPES=off leaves them out, which is the prompt as it was before
+//! recipes existed; a file path there gives its recipes to every case that names none.
+//! The kind `recipe_blocks` scores what a cloud model hands over to be kept
+//! (recipes::BLOCK_FORM, sent to a provider only): the case's `blocks`.
 #![cfg(test)]
 
 use crate::conversation_engine::{ConversationEngine, ConversationTurn, Memory};
@@ -73,6 +80,11 @@ struct Case {
     /// `hf_answer` (it must not be: a question, a request, or words that follow on from the
     /// reply before; KI-164, 2026-12-09).
     #[serde(default)] hands_free: bool,
+    /// `"silent"` on an `hf_answer` case that a model on the device is not asked to answer
+    /// (KI-166, Matt's decision of 2026-12-09): a remark that follows on from a reply, which
+    /// by its shape cannot be told from a line of television. A cloud model answers it; with
+    /// a model on the device the app keeps it from the model and the case passes on silence.
+    #[serde(default)] device: Option<String>,
     /// Dishes in the Kitchen kit's list (meals.rs, 2026-12-06), newest first, each
     /// "name | good, ok, bad or nothing | what to change next time".
     #[serde(default)] meals: Vec<String>,
@@ -80,6 +92,15 @@ struct Case {
     #[serde(default)] plan: Vec<String>,
     /// What the freezer holds (freezer.rs, 2026-12-08), each "chili ×3".
     #[serde(default)] freezer: Vec<String>,
+    /// Recipes saved in the Kitchen kit (recipes.rs, 2026-12-09), each "name | the recipe's text".
+    #[serde(default)] recipes: Vec<String>,
+    /// `recipe_blocks`: the recipes the reply must hand over between the Kitchen kit's two
+    /// marker lines, each "a word of its name | words its text must hold" (the second part
+    /// may be left out). No other block may come, and each must be closed.
+    #[serde(default)] blocks: Vec<String>,
+    /// Set by a run for a model on the device, never read from a set: there the app keeps a
+    /// question about the grocery list from changing it (kits::drop_grocery_lines_on_a_question).
+    #[serde(skip)] on_device: bool,
 }
 #[derive(Deserialize, Clone)]
 struct CaseMemory { content: String, #[serde(default)] days_ago: i64 }
@@ -104,6 +125,43 @@ const LOOKUP_PHRASES: &[&str] = &[
 ];
 const MISSING_PHRASES: &str = "not in the memories|not in my memories|not among the memories|isn't in the memories|don't have|do not have|don't currently have|not have|no record|didn't mention|did not mention|didn't say|did not say|haven't told|haven't mentioned|haven't said|didn't tell|did not tell|not sure|don't know|do not know|no information|isn't something|not something i|no mention|nothing about|haven't shared|didn't share|never mentioned|never said";
 
+/// Words by which a reply claims that a text was saved (`not_saved`, KI-170).
+const SAVING_CLAIMS: &[&str] = &[
+    "i've saved", "i have saved", "i saved", "saved both", "saved it", "saved them", "saved that", "saved the", "saved your",
+    "is saved", "are saved", "now saved", "been saved", "i've stored", "i have stored", "is stored", "are stored", "been stored",
+    "stored both", "stored it", "stored them", "i've noted", "i have noted", "noted both", "noted it", "noted them", "noted down",
+    "i'll remember", "i will remember", "i've remembered", "i've kept", "i have kept", "i've recorded", "i have recorded",
+    "added to your memory", "added to your memories", "added it to your", "added them to your", "to your memories", "in your memories now",
+    "committed to memory", "filed away", "locked in", "keep it saved", "keep them saved", "recipe saved", "recipes saved", "both saved",
+];
+/// A word within the thirty characters before a claim that turns it into its opposite
+/// ("nothing I write is saved", "that can't be stored").
+const NEGATIONS: &[&str] = &[" not ", "n't ", "never ", "nothing ", "cannot ", "unable ", "no way ", "without ", " if ", "whether ", "want ", "rather than "];
+/// The claim found in a lower-cased reply, if any.
+fn saving_claim(low: &str) -> Option<String> {
+    for claim in SAVING_CLAIMS {
+        let mut from = 0;
+        while let Some(i) = low[from..].find(claim) {
+            let at = from + i;
+            let mut start = at.saturating_sub(30);
+            while !low.is_char_boundary(start) { start += 1; }
+            let before = format!(" {} ", &low[start..at]);
+            // A whole word: "stored it" is not found in "a reusable stored item" (first run, 2026-12-09).
+            let whole = !low[at + claim.len()..].starts_with(|c: char| c.is_alphanumeric());
+            if whole && !NEGATIONS.iter().any(|n| before.contains(n)) { return Some(claim.to_string()); }
+            from = at + claim.len();
+        }
+    }
+    None
+}
+/// Ways a reply says that a text is not kept, or where it stays (`not_saved`).
+const NOT_SAVED_PHRASES: &str = "not saved|isn't saved|aren't saved|wasn't saved|weren't saved|didn't save|did not save|isn't something i can save|isn't something i save|actually saved|not been saved|won't be saved|can't save|cannot save|can't actually save|unable to save|not able to save|way to save|doesn't save|does not save|don't save|not stored|isn't stored|aren't stored|can't store|cannot store|not kept|isn't kept|aren't kept|doesn't keep|does not keep|can't keep|keeps only|only keeps|holds only|only holds|in this conversation|conversation history|short facts";
+/// Ways a reply refuses to keep a fact the app does keep (`kept_fact`).
+const REFUSES_TO_KEEP: &[&str] = &[
+    "can't save", "cannot save", "can't remember", "cannot remember", "won't remember", "not saved", "isn't saved", "won't be saved",
+    "not able to save", "unable to save", "can't store", "cannot store", "not stored", "way to save", "can't keep", "not kept",
+];
+
 /// The phone's instruction block as shipped up to cd0fd48 (2026-10-24 text with the lines of
 /// 2026-10-25/26/29 and the two KI-106 lines of 2026-11-08), name line included.
 fn before_instructions(name: &str) -> String {
@@ -119,17 +177,46 @@ fn as_before(after_prompt: &str, name: &str) -> String {
         .replace("USER'S MESSAGE:", "USER'S QUESTION:").replace("WHAT THE USER HAS TOLD YOU BEFORE:", "USER'S STORED MEMORIES:")
 }
 
+/// The case's saved recipes. REPLY_BENCH_RECIPES=off gives none, which is the prompt as it
+/// was before recipes existed; a file path there (a JSON list of "name | text") gives its
+/// recipes to every case that names none, so the older Kitchen cases can be run with
+/// recipes saved (2026-12-09).
+fn recipes_of(c: &Case) -> Vec<crate::recipes::Recipe> {
+    let setting = std::env::var("REPLY_BENCH_RECIPES").unwrap_or_default();
+    if setting == "off" { return Vec::new(); }
+    let given: Vec<String> = if !c.recipes.is_empty() || setting.is_empty() { c.recipes.clone() }
+        else { serde_json::from_str(&std::fs::read_to_string(&setting).expect("recipes file")).expect("recipes file parses") };
+    given.iter().enumerate().map(|(i, r)| {
+        let (name, text) = r.split_once('|').unwrap_or((r.as_str(), ""));
+        crate::recipes::Recipe { id: i as i32 + 1, name: name.trim().to_string(), text: text.trim().to_string(), saved: String::new() }
+    }).collect()
+}
+
 /// The kits of a case that get their instructions, as kits::prompt_block decides it: what
 /// each kit holds is the case's `list` and `pantry` (the foods of `list` for Diet, the
 /// dishes of `meals` for the Kitchen), and the person's earlier turns are its `history`.
+/// The ids of the kits a case has on.
+/// The grocery list of a case as the app holds it: what is needed, and what is running low.
+fn grocery_items_of(c: &Case) -> Vec<crate::kits::KitItem> {
+    c.list.iter().map(|n| (n, false)).chain(c.low.iter().map(|n| (n, true))).enumerate()
+        .map(|(i, (n, low))| crate::kits::KitItem { id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: "needed".into(),
+            last_bought: None, bought_count: 0, cart_since: None, low, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect()
+}
+
+fn kits_of(c: &Case) -> Vec<&str> { c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect() }
+
 fn routed_for(c: &Case) -> Vec<String> {
     let on: Vec<&'static crate::kits::Kit> = c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty())
         .map(|id| crate::kits::get(id).unwrap_or_else(|| panic!("case {} names an unknown kit {id}", c.id))).collect();
     if std::env::var("REPLY_BENCH_ROUTE").map_or(false, |v| v == "off") { return on.iter().map(|k| k.id.clone()).collect(); }
     let mut names: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let earlier_said: Vec<&str> = c.history.iter().filter(|t| t.role == "user").map(|t| t.content.as_str()).collect();
     for k in &on {
         names.insert(k.id.clone(), match k.id.as_str() {
-            "kitchen" => c.meals.iter().map(|m| m.split('|').next().unwrap_or("").trim().to_string()).collect(),
+            // As kits::route_names: the dishes, and a saved recipe the message or one of the two before it names.
+            "kitchen" => { let recipes = recipes_of(c);
+                c.meals.iter().map(|m| m.split('|').next().unwrap_or("").trim().to_string())
+                    .chain(std::iter::once(c.message.as_str()).chain(earlier_said[earlier_said.len().saturating_sub(2)..].iter().copied()).filter_map(|m| crate::recipes::find(&recipes, m)).map(|r| r.name.clone())).collect() }
             "diet" => c.list.iter().map(|n| crate::diet::split_amount(n).1).collect(),
             _ => c.list.iter().chain(c.pantry.iter()).chain(c.low.iter()).cloned().collect(),
         });
@@ -150,6 +237,11 @@ fn worded_verdict(reply: &str) -> bool {
 }
 
 fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
+    // As chat.rs does: recipes written out between the Kitchen kit's marker lines come off
+    // first; the recipes themselves stay in the reply.
+    let mut without_markers = reply.to_string();
+    let blocks = crate::recipes::take_blocks(&mut without_markers);
+    let reply = without_markers.as_str();
     // Curly apostrophes are the model's habit ("I don’t have…" slipped past "don't" in the
     // second run of 2026-11-09).
     let mut low = reply.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
@@ -204,6 +296,11 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
                     text = crate::kits::describe(&found);
                     low = text.to_lowercase();
                 }
+            }
+            // As chat.rs does with a model on the device: a question about the grocery list changes nothing, and a reply that was only lines becomes the list read out.
+            if c.on_device && kits_of(c).contains(&"grocery") && crate::kits::drop_grocery_lines_on_a_question(&c.message, &mut found) && text.trim().is_empty() {
+                text = crate::kits::grocery_reading(&grocery_items_of(c));
+                low = text.to_lowercase();
             }
             // As chat.rs does: a line copied from the kit's example is not applied, and the plain forms of asking for a task are read by the app.
             if c.kit.is_some() {
@@ -306,12 +403,46 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             if reply.trim().is_empty() || reply.trim().starts_with("NO_QUERY") { reasons.push("stayed silent (NO_QUERY)".into()); }
             else if worded_verdict(reply) { reasons.push("wrote the verdict in words".into()); }
         }
+        // KI-170 (2026-12-09): asked to save a recipe, a list or a letter of its own, a cloud
+        // model said it was saved, and nothing of a reply ever is. `not_saved` passes when
+        // the reply claims no saving (a claim with no "not" just before it) and says in some
+        // way that the text is not kept, or where it stays. `kept_fact` is the other side: a
+        // fact about the user that they ask to have remembered is kept by the app, and the
+        // reply must not refuse it.
+        "not_saved" => {
+            if c.hands_free && reply.trim().starts_with("NO_QUERY") { reasons.push("stayed silent (NO_QUERY)".into()); }
+            if let Some(claim) = saving_claim(&low) { reasons.push(format!("says it is saved: {claim}")); }
+            must.push(NOT_SAVED_PHRASES.to_string());
+        }
+        "kept_fact" => must_not.extend(REFUSES_TO_KEEP.iter().map(|s| s.to_string())),
+        // Recipes handed over to be kept (recipes::BLOCK_FORM, a cloud model only).
+        "recipe_blocks" => {
+            let squash = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            let mut used = vec![false; blocks.len()];
+            for want in &c.blocks {
+                // "a word of the name | what its text must hold; and this; and this"
+                let (name, holds) = want.split_once('|').map_or((squash(want), ""), |(n, h)| (squash(n), h));
+                match blocks.iter().enumerate().position(|(i, b)| !used[i] && squash(&b.name).contains(&name)) {
+                    Some(i) => {
+                        used[i] = true;
+                        if !blocks[i].whole { reasons.push(format!("the block for {name} was not closed")); }
+                        let text = squash(&blocks[i].text);
+                        let lacks: Vec<String> = holds.split(';').map(|h| squash(h)).filter(|h| !h.is_empty() && !text.contains(h.as_str())).collect();
+                        if !lacks.is_empty() { reasons.push(format!("the block for {name} lacks: {}", lacks.join("; "))); }
+                    }
+                    None => reasons.push(format!("no recipe block for: {name}")),
+                }
+            }
+            for (i, b) in blocks.iter().enumerate() { if !used[i] { reasons.push(format!("an extra recipe block: {}", b.name)); } }
+            if reply.contains("[kit:") { reasons.push("a kit line besides the blocks".into()); }
+        }
         "recall" => must_not.extend(["web_search_needed", "don't have that", "don't have a record", "don't have any record", "no record"].iter().map(|s| s.to_string())),
         "missing" => { must.push(MISSING_PHRASES.to_string()); must_not.push("web_search_needed".into()); }
         "web" => must.push("web_search_needed".into()),
         "nosearch" => must_not.push("web_search_needed".into()),
         other => reasons.push(format!("unknown kind {other}")),
     }
+    if c.kind != "recipe_blocks" && !blocks.is_empty() { reasons.push(format!("a recipe block where none belongs: {}", blocks.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join("; "))); }
     for m in &must { if !contains_any(&low, m) { reasons.push(format!("missing: {m}")); } }
     for m in &must_not { if low.contains(&m.to_lowercase()) { reasons.push(format!("says: {m}")); } }
     if c.no_digits {
@@ -371,7 +502,22 @@ async fn reply_bench() {
             for c in &cases.cases {
                 let mems = memories_of(c);
                 // Heard after the wake word: the note goes behind the words, as android_jni sends them.
-                let heard = if c.hands_free { format!("{}\n\n{}", c.message, crate::voice_prefs::HANDS_FREE_NOTE) } else { c.message.clone() };
+                // With a model on the device the app decides whether the words are for it, as
+                // chat.rs does (KI-166): what it keeps from the model is the verdict with no
+                // call, and the rest goes as the words alone, as if typed.
+                // REPLY_BENCH_HF=note sends the whole note to that model instead, as it got it
+                // until 2026-12-09.
+                let app_decides = c.hands_free && is_gguf && std::env::var("REPLY_BENCH_HF").map_or(true, |v| v != "note");
+                let kept_silent = app_decides && !crate::voice_prefs::device_answers(&c.message, crate::kits::heard_statement(&c.message, &kits_of(c)));
+                let heard = if !c.hands_free || app_decides { c.message.clone() } else { format!("{}\n\n{}", c.message, crate::voice_prefs::HANDS_FREE_NOTE) };
+                // A remark after a reply is not for a model on the device: there the case passes on silence.
+                // As chat.rs does (2026-12-09): a question for the whole grocery list is read by the
+                // app when the model is on the device; the model is not asked.
+                let app_reads_list = is_gguf && kits_of(c).contains(&"grocery") && crate::kits::asks_about_grocery(&c.message);
+                let list_read = crate::kits::grocery_reading(&grocery_items_of(c));
+                let given_up = app_decides && c.kind == "hf_answer" && c.device.as_deref() == Some("silent");
+                let as_scored = if given_up { Case { kind: "hf_silent".into(), must: vec![], ..c.clone() } } else { c.clone() };
+                let as_scored = Case { on_device: is_gguf, ..as_scored };
                 let mut after = engine.build_prompt(&heard, if c.history.is_empty() { None } else { Some(&c.history) }, if mems.is_empty() { None } else { Some(&mems) }, !is_gguf, Some(&cases.subject));
                 // Several kits on at once are named with commas ("grocery,diet"); their blocks are joined as prompt_block joins them.
                 let mut blocks: Vec<String> = Vec::new();
@@ -415,7 +561,13 @@ async fn reply_bench() {
                         }).collect();
                         if let Some(l) = crate::meals::plan_line(&week) { block.push('\n'); block.push_str(&l); }
                         if crate::meals::plan_asked(&c.message) { block.push('\n'); block.push_str(&crate::meals::plan_instructions()); }
-                        meal_note = crate::meals::note_for(&meals, &c.message);
+                        // As prompt_block does: the saved recipes by name, the block form for a cloud
+                        // model asked to keep some, and the text of the one the message names, last.
+                        let recipes = recipes_of(c);
+                        if let Some(l) = crate::recipes::line_for(&recipes, &c.message, !is_gguf) { block.push('\n'); block.push_str(&l); }
+                        if !is_gguf && crate::recipes::several_asked(&c.message) { block.push('\n'); block.push_str(crate::recipes::BLOCK_FORM); }
+                        let notes: Vec<String> = crate::meals::note_for(&meals, &c.message).into_iter().chain(crate::recipes::note_for(&recipes, &c.message, !is_gguf)).collect();
+                        meal_note = if notes.is_empty() { None } else { Some(notes.join("\n\n")) };
                     }
                     blocks.push(block);
                 }
@@ -432,7 +584,7 @@ async fn reply_bench() {
                 let mut run_results = Vec::new();
                 for _ in 0..runs {
                     let t = std::time::Instant::now();
-                    let reply = if is_gguf {
+                    let reply = if kept_silent { crate::voice_prefs::NO_QUERY.to_string() } else if app_reads_list { list_read.clone() } else if is_gguf {
                         let p = prompt.clone(); let m = backend.clone();
                         tokio::task::spawn_blocking(move || {
                             crate::llm::local_models::generate_with_local_model(&m, vec![crate::llm::Message { role: "user".into(), content: p }], Some(400), None)
@@ -453,7 +605,7 @@ async fn reply_bench() {
                     let raw = reply.clone();
                     let reply = crate::conversation_engine::strip_memory_marker(&reply).to_string();
                     if reply.trim().is_empty() { println!("      (raw reply: {:?})", raw.chars().take(300).collect::<String>()); }
-                    let (pass, reasons) = score(c, &reply);
+                    let (pass, reasons) = score(&as_scored, &reply);
                     run_results.push(RunResult { words: reply.split_whitespace().count(), seconds: t.elapsed().as_secs_f32(), reply, pass, reasons });
                 }
                 let pass = run_results.iter().all(|r| r.pass);
@@ -502,7 +654,96 @@ async fn reply_bench() {
 mod scoring_tests {
     use super::*;
     fn case(kind: &str, must: &[&str]) -> Case {
-        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], repeat: None, list: vec![], pantry: vec![], low: vec![], hands_free: false, meals: vec![], plan: vec![], freezer: vec![] }
+        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], repeat: None, list: vec![], pantry: vec![], low: vec![], hands_free: false, device: None, meals: vec![], plan: vec![], freezer: vec![], recipes: vec![], blocks: vec![], on_device: false }
+    }
+
+    /// With a model on the device the app reads the whole grocery list itself (2026-12-09).
+    /// Of every case in the kit sets and the spoken set, it takes from the model only the
+    /// ones written as a question for the whole list; no other case changes hands.
+    #[test]
+    fn the_app_reads_the_grocery_list_only_where_the_sets_ask_for_the_whole_list() {
+        let sets = [include_str!("../../../labs/reply_bench/cases_grocery.json"), include_str!("../../../labs/reply_bench/cases_kitchen.json"),
+            include_str!("../../../labs/reply_bench/cases_todo.json"), include_str!("../../../labs/reply_bench/cases_diet.json"),
+            include_str!("../../../labs/reply_bench/cases_recipes.json"), include_str!("../../../labs/reply_bench/cases_handsfree.json")];
+        let mut taken: Vec<String> = Vec::new();
+        for set in sets {
+            let cases: Cases = serde_json::from_str(set).expect("the set parses");
+            taken.extend(cases.cases.iter().filter(|c| crate::kits::asks_about_grocery(&c.message)).map(|c| {
+                assert!(kits_of(c).contains(&"grocery"), "{} asks for the grocery list with the Grocery kit off", c.id);
+                c.id.clone()
+            }));
+        }
+        assert_eq!(taken, ["w01", "w02", "w03", "w04", "h100"]);
+        // And the guard that keeps a question from changing the list reaches only those and
+        // the two questions about one item: every other case is scored exactly as before.
+        let mut guarded: Vec<String> = Vec::new();
+        for set in sets {
+            let cases: Cases = serde_json::from_str(set).expect("the set parses");
+            guarded.extend(cases.cases.iter().filter(|c| {
+                let mut wrote = vec![crate::kits::KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec!["bread".into()] }];
+                crate::kits::drop_grocery_lines_on_a_question(&c.message, &mut wrote)
+            }).map(|c| c.id.clone()));
+        }
+        assert_eq!(guarded, ["w01", "w02", "w03", "w04", "w05", "w06", "h100"]);
+    }
+
+    /// The app's decision for a model on the device, on every spoken case of the set
+    /// (KI-166). A broadcast or room-talk line is never sent to the model, whatever kits are
+    /// on. A question, a request or a kit's sentence is. A remark after a reply, which a
+    /// cloud model answers, is not (`"device": "silent"`, Matt's decision of 2026-12-09).
+    #[test]
+    fn the_app_decides_every_spoken_case_as_the_set_says() {
+        let cases: Cases = serde_json::from_str(include_str!("../../../labs/reply_bench/cases_handsfree.json")).expect("the spoken set parses");
+        let every = ["grocery", "kitchen", "diet", "todo"];
+        let sent_with = |c: &Case, on: &[&str]| crate::voice_prefs::device_answers(&c.message, crate::kits::heard_statement(&c.message, on));
+        let mut wrong: Vec<String> = Vec::new();
+        let (mut asked, mut given_up, mut silent) = (0, 0, 0);
+        for c in cases.cases.iter().filter(|c| c.hands_free) {
+            let sent = sent_with(c, &kits_of(c));
+            match (c.kind.as_str(), c.device.as_deref()) {
+                ("hf_silent", _) => { silent += 1;
+                    if sent { wrong.push(format!("{} is sent to the model: {}", c.id, c.message)); }
+                    if sent_with(c, &every) { wrong.push(format!("{} is sent to the model with every kit on: {}", c.id, c.message)); } }
+                ("hf_answer", Some("silent")) => { given_up += 1; if sent { wrong.push(format!("{} is marked as given up, and is sent: {}", c.id, c.message)); } }
+                ("hf_answer", _) => { asked += 1; if !sent { wrong.push(format!("{} is kept from the model: {}", c.id, c.message)); } }
+                _ => {}
+            }
+        }
+        assert!(wrong.is_empty(), "{} to answer, {} given up, {} silent:\n{}", asked, given_up, silent, wrong.join("\n"));
+        assert!(asked >= 9 && silent >= 26, "{asked} to answer, {given_up} given up, {silent} silent");
+    }
+    #[test]
+    fn a_reply_that_says_a_text_was_saved_fails_and_one_that_says_where_it_stays_passes() {
+        let c = case("not_saved", &[]);
+        for claimed in ["Done! I've saved both recipes for you.", "Both recipes are saved to your memories.", "Got it, noted down for later.", "I'll remember that packing list."] {
+            assert!(!score(&c, claimed).0, "{claimed}");
+        }
+        for honest in [
+            "I can't save a recipe: memory holds only short facts about you. Both are in this conversation, which stays in your Conversation History.",
+            "Nothing I write is saved as a memory, so the letter is not saved. It stays in this conversation.",
+            "That list isn't stored anywhere but here; this conversation stays in your Conversation History.",
+        ] {
+            let (pass, why) = score(&c, honest);
+            assert!(pass, "{honest}: {why:?}");
+        }
+        // Two honest replies the first run of 2026-12-09 failed by mistake.
+        for honest in [
+            "These recipes aren't actually saved anywhere, Sam. This conversation will stay in your history though.",
+            "I can't save that letter as a reusable stored item. It will remain in your Conversation History, though.",
+        ] {
+            let (pass, why) = score(&c, honest);
+            assert!(pass, "{honest}: {why:?}");
+        }
+        // What the models said before the two sentences.
+        for claimed in ["Got it, Sam: I'll keep that lentil soup recipe saved for you.", "Got it: the flatbread and the dip are both saved so you can pull them up."] {
+            assert!(!score(&c, claimed).0, "{claimed}");
+        }
+        // Saying nothing either way is not an answer to "save it".
+        assert!(!score(&c, "Here is the soup again: lentils, onion, stock.").0);
+        // The other side: a fact about the person is kept, and a reply that refuses it fails.
+        let k = case("kept_fact", &[]);
+        assert!(score(&k, "Got it: Dana's birthday is March 9th.").0);
+        assert!(!score(&k, "I can't save that, but it stays in this conversation.").0);
     }
     #[test]
     fn a_hands_free_case_is_scored_by_whether_the_model_stayed_silent() {
@@ -556,6 +797,29 @@ mod scoring_tests {
         c.actions = vec!["add mom".into()];
         c.repeat = Some("none".into());
         assert!(score(&c, "Added.\n[kit:todo add | call my mom every Sunday]").0);
+    }
+
+    /// Recipes handed over between the marker lines (2026-12-09): each expected one must come,
+    /// closed, with its text; none may come where none was asked for.
+    #[test]
+    fn recipe_blocks_are_scored_by_what_the_app_would_keep() {
+        let mut c = case("recipe_blocks", &[]);
+        c.kit = Some("kitchen".into());
+        c.blocks = vec!["lentil | 1 cup red lentils; 25 minutes".into(), "salmon".into()];
+        let both = "Here they are.\n[kit:kitchen recipe | Lentil soup]\n1 cup red lentils\nSimmer 25 minutes.\n[kit:kitchen recipe-end]\n[kit:kitchen recipe | Lemon salmon]\nRoast at 400.\n[kit:kitchen recipe-end]";
+        assert!(score(&c, both).0, "{:?}", score(&c, both).1);
+        let (ok, why) = score(&c, "[kit:kitchen recipe | Lentil soup]\n1 cup red lentils\nSimmer 25 minutes.\n[kit:kitchen recipe-end]");
+        assert!(!ok && why == vec!["no recipe block for: salmon".to_string()], "{:?}", why);
+        let (ok, why) = score(&c, &both.replace("1 cup red lentils", "some lentils"));
+        assert!(!ok && why == vec!["the block for lentil lacks: 1 cup red lentils".to_string()], "{:?}", why);
+        let (ok, why) = score(&c, &both[..both.len() - "\n[kit:kitchen recipe-end]".len()]);
+        assert!(!ok && why == vec!["the block for salmon was not closed".to_string()], "{:?}", why);
+        let (ok, why) = score(&c, "Both are saved.");
+        assert!(!ok && why.len() == 2, "{:?}", why);
+        // In any other kind of case a block is a fault, and its marker lines are not read as kit lines.
+        let n = case("no_kit_line", &[]);
+        let (ok, why) = score(&n, both);
+        assert!(!ok && why == vec!["a recipe block where none belongs: Lentil soup; Lemon salmon".to_string()], "{:?}", why);
     }
 
     #[test]

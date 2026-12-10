@@ -20,7 +20,15 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 struct Cases { subject: String, extraction: Vec<ExtractionCase>, relationships: Vec<RelationshipCase> }
 #[derive(Deserialize)]
-struct ExtractionCase { id: String, message: String, #[serde(default)] context: Option<String>, expected: Vec<Expected> }
+struct ExtractionCase {
+    id: String, message: String, #[serde(default)] context: Option<String>, expected: Vec<Expected>,
+    /// Pictures sent with the message (2026-12-10): file names under `pictures/` beside the
+    /// case file. A provider reads them with call 2, as the app does; a model on the device
+    /// gets the words alone.
+    #[serde(default)] pictures: Vec<String>,
+    /// Words no fact may hold: what a picture shows when the message did not ask to keep it.
+    #[serde(default)] forbid: Vec<String>,
+}
 #[derive(Deserialize)]
 struct Expected { must: Vec<String>, #[serde(default)] days_ago: Option<i64> }
 #[derive(Deserialize)]
@@ -34,6 +42,8 @@ struct ExpectedRel { memory_id: i32, #[serde(rename = "type")] kind: String }
 struct ExtractionResult {
     id: String, raw: String, facts: Vec<String>, titles: Vec<String>, dates: Vec<Option<String>>,
     found: usize, missed: usize, invented: usize, junk: usize, titles_ok: usize, dates_ok: usize, dates_wrong: usize,
+    /// How many of the case's forbidden words turned up in a fact.
+    kept_unasked: usize,
     seconds: f32, error: Option<String>,
 }
 #[derive(Serialize, Default)]
@@ -46,6 +56,7 @@ struct Summary {
     cases_without_facts: usize, clean: usize, junk: usize,
     facts_total: usize, titles_ok: usize, dates_expected: usize, dates_ok: usize, dates_wrong: usize,
     relationship_cases: usize, relationships_correct: usize, errors: usize, seconds: f32,
+    kept_unasked: usize,
 }
 
 /// Does a produced fact match an expected one: every `must` term present, case-insensitive.
@@ -100,22 +111,39 @@ async fn memory_bench() {
             // MEMORY_BENCH_SLIM: the phone's prompt and schema (fact, title, date, passing), so a
             // model tuned on that prompt is scored on it (2026-10-28, labs/finetune).
             let slim = std::env::var("MEMORY_BENCH_SLIM").is_ok();
-            let prompt = crate::memory_prompts::extraction_prompt_with(&c.message, &cases.subject, c.context.as_deref(), today, slim);
+            // MEMORY_BENCH_NO_PICTURES: a case's pictures are left out, which is what the app
+            // did until 2026-12-10, for the before and after.
+            // As the app does, a picture goes along only when the words ask to keep something.
+            let images: Vec<crate::llm::ImageAttachment> = if std::env::var("MEMORY_BENCH_NO_PICTURES").is_ok() || !crate::reads_pictures(backend) || !crate::memory_prompts::asks_to_keep(&c.message) { Vec::new() } else {
+                c.pictures.iter().map(|name| {
+                    use base64::Engine as _;
+                    let path = std::path::Path::new(&set).parent().unwrap_or(std::path::Path::new(".")).join("pictures").join(name);
+                    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("picture {}: {}", path.display(), e));
+                    let mime = if name.to_lowercase().ends_with(".png") { "image/png" } else { "image/jpeg" };
+                    crate::llm::ImageAttachment { base64: base64::engine::general_purpose::STANDARD.encode(bytes), mime_type: mime.to_string() }
+                }).collect()
+            };
+            let with_pictures = !images.is_empty();
+            let prompt = if with_pictures { crate::memory_prompts::extraction_prompt_pictures(&c.message, &cases.subject, c.context.as_deref(), today, images.len()) }
+                else { crate::memory_prompts::extraction_prompt_with(&c.message, &cases.subject, c.context.as_deref(), today, slim) };
             let schema = if slim { crate::memory_prompts::EXTRACTION_SCHEMA_SLIM } else { crate::memory_prompts::EXTRACTION_SCHEMA };
             let t = std::time::Instant::now();
             let mut r = ExtractionResult { id: c.id.clone(), ..Default::default() };
             // MEMORY_BENCH_NO_SCHEMA: let a local model answer free-form (the JSON is parsed
             // leniently) to measure what the grammar itself costs in recall (2026-10-24).
-            let answer = if std::env::var("MEMORY_BENCH_NO_SCHEMA").is_ok() { crate::call_backend_with_prompt(&prompt, backend).await }
+            let answer = if with_pictures { crate::call_backend_with_pictures(&prompt, backend, &images).await }
+                else if std::env::var("MEMORY_BENCH_NO_SCHEMA").is_ok() { crate::call_backend_with_prompt(&prompt, backend).await }
                 else { crate::call_backend_with_schema(&prompt, backend, schema).await };
             match answer {
                 Ok(text) => {
                     r.raw = text.clone();
-                    let facts = crate::memory_prompts::parse_extraction(&text, &c.message);
+                    let facts = crate::memory_prompts::parse_extraction_from(&text, &c.message, with_pictures);
                     r.facts = facts.iter().map(|f| f.fact.clone()).collect();
                     r.titles = facts.iter().map(|f| f.title.clone().unwrap_or_default()).collect();
                     r.dates = facts.iter().map(|f| f.extras.event_date.clone()).collect();
                     r.titles_ok = r.titles.iter().filter(|t| !t.trim().is_empty() && t.chars().count() <= 50).count();
+                    r.kept_unasked = c.forbid.iter().filter(|w| r.facts.iter().any(|f| f.to_lowercase().contains(&w.to_lowercase()))).count();
+                    sm.kept_unasked += r.kept_unasked;
                     sm.facts_total += facts.len(); sm.titles_ok += r.titles_ok;
                     if c.expected.is_empty() {
                         sm.cases_without_facts += 1;
@@ -143,7 +171,7 @@ async fn memory_bench() {
                 Err(e) => { r.error = Some(e); sm.errors += 1; if c.expected.is_empty() { sm.cases_without_facts += 1 } else { sm.cases_with_facts += 1; sm.expected_facts += c.expected.len(); sm.missed += c.expected.len(); } }
             }
             r.seconds = t.elapsed().as_secs_f32();
-            let mark = if r.error.is_some() { "ERR" } else if c.expected.is_empty() { if r.junk == 0 { "clean" } else { "JUNK" } } else if r.missed == 0 && r.invented == 0 { "ok" } else { "part" };
+            let mark = if r.error.is_some() { "ERR" } else if r.kept_unasked > 0 { "KEPT" } else if c.expected.is_empty() { if r.junk == 0 { "clean" } else { "JUNK" } } else if r.missed == 0 && r.invented == 0 { "ok" } else { "part" };
             let shown: Vec<String> = r.facts.iter().zip(r.titles.iter()).zip(r.dates.iter())
                 .map(|((f, t), d)| format!("{} [{}{}]", f, t, d.as_ref().map(|d| format!(", {d}")).unwrap_or_default())).collect();
             println!("  {} {:5} {:4.1}s  {:?}", c.id, mark, r.seconds, shown);
@@ -202,6 +230,9 @@ async fn memory_bench() {
         sm.seconds = t_all.elapsed().as_secs_f32();
         println!("--- {} summary: facts found {}/{}, invented {}, junk on {}/{} no-fact messages, titles ok {}/{}, dates ok {}/{}, relationships {}/{} correct, errors {}, {:.0}s",
             short_name(backend), sm.found, sm.expected_facts, sm.invented, sm.junk, sm.cases_without_facts, sm.titles_ok, sm.facts_total, sm.dates_ok, sm.dates_expected, sm.relationships_correct, sm.relationship_cases, sm.errors, sm.seconds);
+        if cases.extraction.iter().any(|c| !c.forbid.is_empty()) {
+            println!("    kept from a picture without being asked: {} forbidden word(s) in a fact", sm.kept_unasked);
+        }
         report.summary = sm.clone();
         let path = format!("{}/{}-{}.json", out_dir, short_name(backend), date);
         std::fs::write(&path, serde_json::to_string_pretty(&report).unwrap()).expect("write report");

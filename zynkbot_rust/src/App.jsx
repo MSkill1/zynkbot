@@ -58,6 +58,9 @@ import { dueWords } from './utils/zynkTimer';
 import { confirmDialog, messageDialog } from './utils/confirmDialog';
 import { tooLongNotice, textBlockOf } from './utils/fileTooLong';
 
+// How many of the thread's messages go to the backend with a new one (see handleSend).
+const THREAD_MESSAGES_SENT = 2000;
+
 // API Base URL - DEPRECATED: All API calls now use Tauri commands
 // Keeping this for legacy components that haven't been migrated yet (ZynkSync, ZynkLink, etc.)
 const API_BASE_URL = process.env.REACT_APP_API_URL || (window.__TAURI__ ? 'http://localhost:5000' : '');
@@ -1868,9 +1871,13 @@ export default function App() {
       console.log('Containment Mode:', containmentMode);
       console.log('Backend:', modelType);
 
-      // Build conversation history from recent messages
-      // Send up to last 50 messages - backend will apply adaptive limits based on model type
-      // (Local models: 8 messages, API models: 40 messages)
+      // Build conversation history from the thread on the page.
+      // The whole thread goes to the backend (2026-12-09, KI-170). Until then the last 50
+      // messages were sent and a cloud model got 40 of them: far down a long thread, a
+      // recipe given at its start was out of the model's sight when Matt asked for it to be
+      // saved. The backend decides how much the model gets (conversation_engine.rs): a
+      // cloud model the whole thread up to a size limit, a model on the device its last
+      // few messages. 2,000 is a guard only; the longest thread seen holds 478.
       // Format: [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]
       // The newest three pictures in the thread travel with their turns (2026-10-28), but
       // only while the last picture is recent: once more than two user turns have gone by
@@ -1878,7 +1885,7 @@ export default function App() {
       // alone (2026-11-01). All or none, so a comparison never sees one side only.
       // A message that speaks of a picture sends the newest ones again however far back
       // they are (2026-12-09).
-      const recent = historyBase.slice(-50);
+      const recent = historyBase.slice(-THREAD_MESSAGES_SENT);
       // The newest picture turn travels whole, earlier ones while three fit (utils/picturesToCarry.js, KI-130).
       const withPictures = picturesToCarry(recent, Array.isArray(imageData) && imageData.length > 0, speaksOfAPicture(message));
       const conversationHistory = recent.map((msg, i) => ({
@@ -1886,7 +1893,7 @@ export default function App() {
         content: msg.content,
         ...(withPictures.has(i) ? { images: msg.images } : {}),
       }));
-      console.log('Conversation History:', conversationHistory.length, 'messages (backend will apply adaptive limits)');
+      console.log('Conversation History:', conversationHistory.length, 'messages (the backend decides how many the model gets)');
       console.log('KB Enabled:', kbEnabled);
 
       // Add a streaming placeholder message immediately so the user sees tokens as they arrive
@@ -3730,6 +3737,8 @@ export default function App() {
         currentSessionId={sessionId}
         isOpen={showConversationHistory}
         onClose={() => setShowConversationHistory(false)}
+        // Ctrl+F opens it with the search box ready (the panel listens for the key itself).
+        onOpen={() => setShowConversationHistory(true)}
         userId={userId}
         containmentMode={containmentMode}
         onResume={handleResumeSession}
@@ -3834,6 +3843,7 @@ export default function App() {
         onVoiceSourceChange={voice.setVoiceInputSource}
         heyZynkEnabled={voice.heyZynkEnabled}
         onHeyZynkChange={voice.setHeyZynkEnabled}
+        ownModel={!!modelType && (modelType.endsWith('.gguf') || modelType.startsWith('local'))}
         fruitlessTone={voice.fruitlessTone}
         onFruitlessToneChange={voice.setFruitlessTone}
         wakeWordModelReady={voice.wakeWordModelReady}

@@ -36,6 +36,46 @@ const MAX_ATTEMPTS: i64 = 4;
 static WAKE: once_cell::sync::Lazy<tokio::sync::Notify> = once_cell::sync::Lazy::new(tokio::sync::Notify::new);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
+/// The pictures a message came with, held in memory for its job (2026-12-10). Call 2 was
+/// handed the typed words alone, so "save my company information" beside a screenshot
+/// stored nothing while the reply, which had read the picture, said it was saving it. A
+/// row keeps no picture (pictures are this device's alone and never in the database), so
+/// they wait here under the thread and the message's words. A job that outlives the app,
+/// or one of more than `PICTURES_HELD` waiting at once, runs on the words alone as before.
+static PICTURES: once_cell::sync::Lazy<std::sync::Mutex<Vec<(String, Arc<Vec<crate::llm::ImageAttachment>>)>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(Vec::new()));
+/// Messages whose pictures wait at one time. A phone's picture is a few hundred kilobytes.
+const PICTURES_HELD: usize = 6;
+
+fn picture_key(session_id: &str, message: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{}|{:x}", session_id, Sha256::digest(message.as_bytes()))
+}
+
+/// Hold the pictures of a message until its job has run. Call before `enqueue`.
+pub fn hold_pictures(session_id: &str, message: &str, images: Vec<crate::llm::ImageAttachment>) {
+    if images.is_empty() { return; }
+    let key = picture_key(session_id, message);
+    let mut held = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|(k, _)| *k != key);
+    held.push((key, Arc::new(images)));
+    while held.len() > PICTURES_HELD { held.remove(0); }
+}
+
+/// The pictures held for a message; empty when there are none. They stay held, so a job
+/// that is interrupted or retried finds them again.
+pub fn pictures_of(session_id: &str, message: &str) -> Arc<Vec<crate::llm::ImageAttachment>> {
+    let key = picture_key(session_id, message);
+    let held = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
+    held.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+}
+
+/// Let go of a message's pictures: its job is done, or has failed for good.
+pub fn release_pictures(session_id: &str, message: &str) {
+    let key = picture_key(session_id, message);
+    PICTURES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _)| *k != key);
+}
+
 /// Queue the memory work for one message. Returns the row id.
 pub async fn enqueue(pool: &SqlitePool, job: &Job) -> Result<i64, sqlx::Error> {
     let id: i64 = sqlx::query_scalar(
@@ -111,8 +151,9 @@ async fn run_worker(sink: Arc<dyn crate::response_sink::ResponseSink>) {
         match job {
             Ok(Some(job)) => {
                 let id = job.id;
+                let (of_session, of_message) = (job.session_id.clone(), job.message.clone());
                 match process(&pool, job, sink.clone()).await {
-                    Ok(()) => mark(&pool, id, "done", None, true).await,
+                    Ok(()) => { mark(&pool, id, "done", None, true).await; release_pictures(&of_session, &of_message); }
                     Err(e) if e.contains("interrupted") => {
                         // The user is talking to the model; the row waits its turn.
                         println!("[Memory jobs] job {} waits for the model (user message in progress)", id);
@@ -124,6 +165,7 @@ async fn run_worker(sink: Arc<dyn crate::response_sink::ResponseSink>) {
                         let status = if attempts + 1 >= MAX_ATTEMPTS { "failed" } else { "pending" };
                         println!("[Memory jobs] job {} {}: {}", id, if status == "failed" { "failed for good" } else { "failed, will retry" }, e);
                         mark(&pool, id, status, Some(&e), true).await;
+                        if status == "failed" { release_pictures(&of_session, &of_message); }
                         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                     }
                 }
@@ -161,10 +203,15 @@ async fn process(pool: &SqlitePool, job: Job, sink: Arc<dyn crate::response_sink
         query_entities: job.query_entities.clone(),
         bg_correction: crate::memory_prompts::detect_name_correction(&job.message),
         bg_sibling_ids: Vec::new(),
+        bg_pictures: pictures_of(&job.session_id, &job.message),
     };
+    let mut stored: Vec<i32> = Vec::new();
     if let Some(text) = job.remember_text.clone().filter(|t| !t.trim().is_empty()) {
-        crate::commands::chat::run_memory_background(bg, crate::memory_prompts::ExtractedFact { fact: text, title: None, extras: Default::default() }).await;
-        return Ok(());
+        let said = crate::commands::chat::run_memory_background(bg.clone(), crate::memory_prompts::ExtractedFact { fact: text, title: None, extras: Default::default() }).await;
+        // The words are stored as said. A picture sent with them is read as well
+        // (2026-12-10): "Remember: these are my company details" keeps nothing of use alone.
+        if bg.bg_pictures.is_empty() || crate::commands::chat::is_local_backend(&job.backend) { return Ok(()); }
+        stored.extend(said);
     }
     let mut facts = crate::commands::chat::extract_facts(&bg).await?;
     // A name correction is a fact of its own, whatever call 2 kept (2026-10-25): it is
@@ -180,13 +227,13 @@ async fn process(pool: &SqlitePool, job: Job, sink: Arc<dyn crate::response_sink
     }
     if facts.is_empty() {
         println!("[Memory jobs] job {}: call 2 found nothing to remember", job.id);
+        if !stored.is_empty() { return Ok(()); }
         if let Ok(p) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             crate::conversation_history::set_extraction_outcome(&p, &job.session_id, "model_declined").await;
             p.close().await;
         }
         return Ok(());
     }
-    let mut stored: Vec<i32> = Vec::new();
     for fact in facts {
         let mut this = bg.clone();
         this.bg_sibling_ids = stored.clone();
@@ -250,4 +297,26 @@ mod tests {
         let again = take_next(&p).await.unwrap().unwrap();
         assert_eq!(again.id, b.id, "a row put back to pending is picked up again");
     }
+    /// 2026-12-10: a message's pictures wait for its job, under the thread and the words.
+    #[test]
+    fn pictures_are_held_for_their_message_until_the_job_ends() {
+        let pic = |n: &str| crate::llm::ImageAttachment { base64: n.to_string(), mime_type: "image/png".into() };
+        assert!(pictures_of("held-s1", "save this").is_empty());
+        hold_pictures("held-s1", "save this", vec![pic("a"), pic("b")]);
+        hold_pictures("held-s1", "nothing here", Vec::new());
+        assert_eq!(pictures_of("held-s1", "save this").len(), 2);
+        assert_eq!(pictures_of("held-s1", "save this").len(), 2, "still there for a retry");
+        assert!(pictures_of("held-s2", "save this").is_empty(), "another thread's message has none");
+        assert!(pictures_of("held-s1", "save that").is_empty() && pictures_of("held-s1", "nothing here").is_empty());
+        hold_pictures("held-s1", "save this", vec![pic("c")]);
+        assert_eq!(pictures_of("held-s1", "save this")[0].base64, "c", "sent again: the newer pictures");
+        release_pictures("held-s1", "save this");
+        assert!(pictures_of("held-s1", "save this").is_empty());
+        // No more than PICTURES_HELD messages wait at once; the oldest goes first.
+        for n in 0..(PICTURES_HELD + 2) { hold_pictures("held-s3", &format!("m{n}"), vec![pic("x")]); }
+        assert!(pictures_of("held-s3", "m0").is_empty() && pictures_of("held-s3", "m1").is_empty());
+        assert_eq!(pictures_of("held-s3", &format!("m{}", PICTURES_HELD + 1)).len(), 1);
+        for n in 0..(PICTURES_HELD + 2) { release_pictures("held-s3", &format!("m{n}")); }
+    }
+
 }

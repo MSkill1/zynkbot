@@ -24,7 +24,8 @@ struct XAIResponse {
     id: String,
     model: String,
     choices: Vec<Choice>,
-    usage: UsageInfo,
+    #[serde(default)]
+    usage: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,14 +40,6 @@ struct Choice {
 struct MessageContent {
     role: String,
     content: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct UsageInfo {
-    prompt_tokens: u32,
-    completion_tokens: u32,
-    total_tokens: u32,
 }
 
 /// Send a message to Grok via xAI API
@@ -105,13 +98,13 @@ pub async fn send_message(
 
     println!("[Rust xAI] ✅ Received response from Grok");
 
+    let (usage, reported_usd) = crate::usage_log::from_openai_style(&xai_response.usage).unwrap_or_default();
+    crate::usage_log::note("xai", model, crate::usage_log::Call { usage: usage.clone(), searches: 0, reported_usd });
+
     Ok(LLMResponse {
         content,
         model: xai_response.model,
-        usage: Some(Usage {
-            input_tokens: xai_response.usage.prompt_tokens,
-            output_tokens: xai_response.usage.completion_tokens,
-        }),
+        usage: Some(usage),
     })
 }
 

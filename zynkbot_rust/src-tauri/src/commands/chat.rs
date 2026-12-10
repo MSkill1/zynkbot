@@ -421,6 +421,33 @@ pub async fn generate_reply(
         }
     }
 
+    // "Save that as a recipe", "show me the lentil soup recipe", "what recipes do I have"
+    // (recipes.rs, 2026-12-09): the Kitchen kit's recipes are kept and read back by the app,
+    // with no model call. Matt had asked for two recipes to be saved far down a thread; the
+    // model said they were, and nothing was (KI-170). Here the sentence is written after the
+    // row is, and when no reply reads like a recipe the app says so and saves nothing.
+    if image_data.is_none() && !skip_containment.unwrap_or(false) && crate::recipes::may_answer(&query) {
+        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            if crate::kits::is_enabled(&pool, "kitchen").await {
+                let turns: Vec<(String, String)> = conversation_history.as_ref().map(|h| h.iter().map(|t| (t.role.clone(), t.content.clone())).collect()).unwrap_or_default();
+                // HIPAA mode keeps no history: the turns the page holds are the thread then.
+                let kept = if containment_mode.to_lowercase() == "hipaa" { None } else { Some(session_id.as_str()) };
+                if let Some(text) = crate::recipes::answer(&pool, &user_id, kept, &turns, &query).await {
+                    sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] }));
+                    sink.token(&text);
+                    if containment_mode.to_lowercase() != "hipaa" {
+                        if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                            eprintln!("[ConvHistory] ⚠️ Failed to log the kitchen exchange: {}", e);
+                        }
+                    }
+                    pool.close().await;
+                    return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("kitchen".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
+                }
+            }
+            pool.close().await;
+        }
+    }
+
     // "Remind me to call the plumber", "add call the plumber to my to-do list", "don't let
     // me forget to ..." (kits::todo_asked): the plainest ways of asking for a task are done
     // by the app, with no model call, so they are instant and the same every time (Matt,
@@ -693,6 +720,42 @@ pub async fn generate_reply(
         }
     }
 
+    // "What's on my grocery list?" with a model on the device (kits.rs, 2026-12-09): the app
+    // reads the list itself, as it does for the To-do list. The phone's model, asked, wrote the
+    // kit's own example lines or read the example's items out as if they were on the list. A
+    // cloud model reads the list right and is still asked.
+    if image_data.is_none() && !skip_containment.unwrap_or(false) && is_local_backend(&forced_backend) && crate::kits::asks_about_grocery(&query) {
+        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            if crate::kits::is_enabled(&pool, "grocery").await {
+                let text = crate::kits::grocery_reading(&crate::kits::list_items(&pool, &user_id, "grocery").await);
+                println!("[Kits] grocery: a question for the whole list with a model on the device, answered by the app");
+                sink.token(&text);
+                if containment_mode.to_lowercase() != "hipaa" {
+                    if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "grocery", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                        eprintln!("[ConvHistory] ⚠️ Failed to log the grocery exchange: {}", e);
+                    }
+                }
+                pool.close().await;
+                return Ok(ReplyResponse {
+                    reply_text: text,
+                    picture_note: None,
+                    recalled_memories: None,
+                    model_backend: Some("grocery".to_string()),
+                    containment_mode: Some(containment_mode),
+                    schema: None,
+                    blocked: None,
+                    web_search_needed: None,
+                    web_search_query: None,
+                    original_query: None,
+                    pre_search_reply: None,
+                    kb_note: None,
+                    web_search_results: None,
+                });
+            }
+            pool.close().await;
+        }
+    }
+
     // "What time is it?", "What's the date?" (clock.rs, 2026-12-09, after KI-160): the app
     // reads the device's clock itself. No model call, so the answer is instant and cannot be
     // a minute the model copied from an earlier answer in the thread.
@@ -763,6 +826,44 @@ pub async fn generate_reply(
             }
         }
     }
+
+    // Words heard after the wake word, with a model on the device to answer them (KI-166,
+    // 2026-12-09). That model cannot judge whether such words are for it: given the note
+    // that asks for the verdict it stayed silent on 34 of 37 things that deserved an answer,
+    // and asked only to answer it answered 20 of 21. So here the app decides, by the shape
+    // of the words (voice_prefs::reads_as_asked) and by whether a kit that is on acts on
+    // them as they stand (kits::heard_statement), and the model gets the words alone, as
+    // if typed (voice_prefs::for_device says why no note goes with them). Everything the
+    // app answers itself has returned above. Tested for a local model first: a cloud
+    // model keeps the whole note and makes the judgement itself.
+    // Matt, 2026-12-09: "it's more important to preserve the ability to ask a question than
+    // the integrity of a conversation": a remark that follows on from a reply is not answered.
+    let message = if hands_free && image_data.is_none() && is_local_backend(&forced_backend) {
+        let on: Vec<String> = match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            Ok(pool) => { let ids = crate::kits::enabled_kits(&pool).await.iter().map(|k| k.id.clone()).collect(); pool.close().await; ids }
+            Err(_) => Vec::new(),
+        };
+        let on: Vec<&str> = on.iter().map(|s| s.as_str()).collect();
+        if !crate::voice_prefs::device_answers(&query, crate::kits::heard_statement(&query, &on)) {
+            println!("[HandsFree] a model on the device: not a question, a request or a kit's sentence; silent, no model call");
+            return Ok(ReplyResponse {
+                reply_text: crate::voice_prefs::NO_QUERY.to_string(),
+                picture_note: None,
+                recalled_memories: None,
+                model_backend: Some(forced_backend),
+                containment_mode: Some(containment_mode),
+                schema: None,
+                blocked: None,
+                web_search_needed: None,
+                web_search_query: None,
+                original_query: None,
+                pre_search_reply: None,
+                kb_note: None,
+                web_search_results: None,
+            });
+        }
+        crate::voice_prefs::for_device(&message)
+    } else { message };
 
     // STEP 1: Safety check via containment layer (skip for internal operations like web search synthesis)
     let mut warning_prefix: Option<String> = None;
@@ -1149,7 +1250,8 @@ pub async fn generate_reply(
     // Only the kits this message could be for (kits::route_kits, 2026-12-07); the person's
     // two messages before it count too, so a follow-up stays with its kit.
     let earlier_said: Vec<String> = conversation_history.as_ref().map(|h| h.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect()).unwrap_or_default();
-    let kit_block = if lean_editing { None } else { crate::kits::prompt_block(&db_pool, &user_id, &query, &earlier_said).await };
+    // A cloud model also gets a saved recipe whole and the way to hand over recipes to keep (recipes.rs).
+    let kit_block = if lean_editing { None } else { crate::kits::prompt_block_for(&db_pool, &user_id, &query, &earlier_said, ConversationEngine::is_api_model(&forced_backend)).await };
 
     // Close database connection
     db_pool.close().await;
@@ -1194,6 +1296,19 @@ pub async fn generate_reply(
         all.extend(image_data.clone().unwrap_or_default());
         if all.is_empty() || !is_api_model { None } else { Some(all) }
     };
+    // A picture the model sees, with words that ask to keep something (2026-12-10, Matt's
+    // screenshot of his business details: the reply said it was saving them and nothing was
+    // stored). The app then reads the picture for memory after the reply, whatever the
+    // reply's MEMORY line says, and the reply is told so (memory_prompts::PICTURE_KEEP_LINE).
+    // Not where nothing is learned from a message anyway: memory switched off for it, HIPAA
+    // mode, a mode that keeps nothing, a request to translate or rewrite.
+    let picture_to_keep = vision_images.as_ref().map_or(false, |v| !v.is_empty())
+        && crate::memory_prompts::asks_to_keep(&query)
+        && !lean_editing
+        && !skip_memory_storage.unwrap_or(false)
+        && containment_mode.to_lowercase() != "hipaa"
+        && crate::chat_modes::records_memory(mode.as_deref())
+        && !crate::memory_extras::is_rewrite_request(&query);
 
     // Convert recalled memories to conversation engine format
     // Include semantic results AND one-hop graph-linked memories only.
@@ -1221,7 +1336,9 @@ pub async fn generate_reply(
         let with_picture = image_data.as_ref().map_or(false, |v| !v.is_empty());
         crate::chat_modes::editing_prompt(&message, last_reply.as_deref(), with_picture)
     } else {
-        engine.build_prompt(
+        // With the marks where a cloud prompt may be cut for a provider's cache; they are
+        // taken out again below, before the call (conversation_engine::CACHE_CUT).
+        engine.build_prompt_marked(
             &message,
             engine_history.as_deref(),
             Some(&engine_memories),
@@ -1236,14 +1353,22 @@ pub async fn generate_reply(
         full_prompt = format!("{}\n\n{}", b, full_prompt);
     }
 
+    // Text that goes in front of the instructions and is different for every question
+    // (passages found for this message, a page read for it). With it the prompt has no
+    // beginning in common with the one before, so nothing is marked for a cache then:
+    // marking would pay the cache's write price for a beginning never read again.
+    let mut changing_front = false;
+
     // Prepend KB context if available
     if !kb_context.is_empty() {
+        changing_front = true;
         full_prompt = format!("{}{}", kb_context, full_prompt);
         println!("[KB RAG] Added {} chars of KB context to prompt", kb_context.len());
     }
 
     // The guide passages found before the pool closed (see above the close).
     if let Some(block) = guide_block {
+        changing_front = true;
         full_prompt = format!("{}{}", block, full_prompt);
     }
 
@@ -1270,6 +1395,7 @@ pub async fn generate_reply(
                 }
             }
         }
+        changing_front = true;
         full_prompt = format!("{}{}", crate::web_read::build_block(&pages, &failures), full_prompt);
         if !pages.is_empty() {
             read_sources = Some(serde_json::json!({
@@ -1301,6 +1427,10 @@ pub async fn generate_reply(
             }
             block.push_str("\nAt the very end of your reply, on its own last line, write PICTURE: followed by one plain sentence saying what the picture sent with this message shows (who or what, where; no opinion). That line is the thread's record of the picture and is not part of your answer.");
         }
+        // The app will read the picture for memory after the reply, so the reply is told.
+        if picture_to_keep {
+            block.push_str(crate::memory_prompts::PICTURE_KEEP_LINE);
+        }
         let _ = imgs;
         full_prompt.push_str(&block);
     }
@@ -1326,6 +1456,14 @@ pub async fn generate_reply(
             crate::containment::audit_phi_removed("chat", &phi_removed);
         }
     }
+
+    // The prompt in pieces for Anthropic's cache, where that can save anything (KI-170,
+    // 2026-12-09): a cloud model, a prompt the engine marked, nothing changing in front of
+    // it. Not in HIPAA mode, where nothing is asked to be kept at a provider even for the
+    // five minutes a cache entry lives. Every other call gets the text with the marks out.
+    let cache_pieces: Option<Vec<String>> = Some(full_prompt.split(crate::conversation_engine::CACHE_CUT).map(|p| p.to_string()).collect::<Vec<_>>())
+        .filter(|p| p.len() > 1 && is_api_model && !is_hipaa && !changing_front);
+    let full_prompt = full_prompt.replace(crate::conversation_engine::CACHE_CUT, "");
 
     // STEP 6: Call LLM based on backend (use forced_backend for Child mode)
     // All API backends use SSE streaming so the frontend can display tokens as they arrive.
@@ -1362,19 +1500,31 @@ pub async fn generate_reply(
             response.content
         } else {
             println!("[⏱️ PERF] Calling Anthropic API ({}) with streaming...", model_name);
-            let messages = vec![crate::llm::Message {
-                role: "user".to_string(),
-                content: full_prompt,
-            }];
-            let response = crate::llm::anthropic::send_message_streaming(
-                &api_key,
-                model_name,
-                messages,
-                None,
-                Some(CLOUD_REPLY_TOKENS),
-                None,
-                move |token| { sink_c.token(&token); },
-            ).await.map_err(|e| format_api_error(&forced_backend, &e.to_string()))?;
+            let response = if let Some(pieces) = cache_pieces.as_ref() {
+                // Cut where the engine marked it: the unchanged beginning of a long thread
+                // is then billed at Anthropic's cache price (llm::anthropic::cached_content).
+                crate::llm::anthropic::send_pieces_streaming(
+                    &api_key,
+                    model_name,
+                    pieces,
+                    Some(CLOUD_REPLY_TOKENS),
+                    move |token| { sink_c.token(&token); },
+                ).await
+            } else {
+                let messages = vec![crate::llm::Message {
+                    role: "user".to_string(),
+                    content: full_prompt,
+                }];
+                crate::llm::anthropic::send_message_streaming(
+                    &api_key,
+                    model_name,
+                    messages,
+                    None,
+                    Some(CLOUD_REPLY_TOKENS),
+                    None,
+                    move |token| { sink_c.token(&token); },
+                ).await
+            }.map_err(|e| format_api_error(&forced_backend, &e.to_string()))?;
             response.content
         }
 
@@ -1991,6 +2141,9 @@ pub async fn generate_reply(
 
     // A kit's action lines (kits.rs): off the reply, onto the list. A turn that changed a
     // list is not also sent through the memory extractor: the item is the memory.
+    // Recipes written out between the Kitchen kit's two marker lines come off first: the
+    // markers go, the recipes stay to be read, and the app keeps them below (recipes.rs).
+    let recipe_blocks = if kit_block.as_deref().map_or(false, |b| b.contains("Kitchen kit is on.")) { crate::recipes::take_blocks(&mut final_reply_text) } else { Vec::new() };
     let mut kit_actions = if kit_block.is_some() { crate::kits::take_actions(&mut final_reply_text) } else { Vec::new() };
     // The app's own checks read what the person said (`query`), not `message`: on the phone's
     // voice path `message` carries the hands-free preface after the words, and until
@@ -2000,6 +2153,24 @@ pub async fn generate_reply(
     // for the ear: the phone's voice stops reading at the first line, so until 2026-12-06
     // "Logged: 2 eggs ... Today so far ..." was shown and never said.
     let say = |text: &str| { if !text.trim().is_empty() { sink.event("reply-note", serde_json::json!({ "text": text })); } };
+    // A question about the grocery list changes nothing with a model on the device, whatever
+    // lines the model wrote; when it wrote nothing else, the app reads the list
+    // (kits::drop_grocery_lines_on_a_question, 2026-12-09: "did I put bread on my shopping
+    // list" came back from the phone's model as an add line in three runs of three). Before
+    // the check for a copied example, so that such a reply becomes the list and not "Sorry, I
+    // lost my thread there". The plain forms never reach here: the app answered them before
+    // the model was asked.
+    if is_local_backend(&forced_backend) && crate::kits::drop_grocery_lines_on_a_question(&query, &mut kit_actions) {
+        println!("[Kits] grocery: a question about the list with a model on the device; the reply's change lines were dropped");
+        if final_reply_text.trim().is_empty() {
+            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                final_reply_text = crate::kits::grocery_reading(&crate::kits::list_items(&pool, &user_id, "grocery").await);
+                pool.close().await;
+                say(&final_reply_text);
+                sink.token(&final_reply_text);
+            }
+        }
+    }
     // A reply that is the kit's own example, or its instructions read back, changes nothing;
     // and "remind me to X" is a task whether or not the model wrote the line
     // (kits::mend_copied_reply, 2026-12-07).
@@ -2007,6 +2178,32 @@ pub async fn generate_reply(
         let todo_sent = kit_block.as_deref().map_or(false, |b| b.contains("To-do kit is on."));
         for line in crate::kits::mend_copied_reply(&query, todo_sent, &mut final_reply_text, &mut kit_actions) { println!("[Kits] {}", line); }
         if final_reply_text == crate::kits::LOST_THREAD { say(&final_reply_text); sink.token(&final_reply_text); }
+    }
+    // The recipes a cloud model wrote out to be kept: the app keeps them and says which, after
+    // whatever the model wrote. A recipe the reply did not finish is not kept, and that is said too.
+    if !recipe_blocks.is_empty() {
+        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            if let Some(note) = crate::recipes::keep_blocks(&pool, &user_id, &recipe_blocks).await {
+                let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
+                final_reply_text.push_str(&add);
+                say(add.trim());
+                sink.token(&add);
+                sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] }));
+            }
+            pool.close().await;
+        }
+    }
+    // Told to save recipes in words the app does not carry out itself ("save both recipes"),
+    // and this reply kept none: the phone's own model has no way to, and a cloud model may
+    // not have used its form. The app says so, whatever the model wrote (Matt, 2026-12-09:
+    // it said two recipes were saved, and nothing was).
+    if recipe_blocks.is_empty() && kit_block.as_deref().map_or(false, |b| b.contains("Kitchen kit is on."))
+        && !final_reply_text.trim().starts_with("NO_QUERY") && crate::recipes::save_meant(&query) {
+        println!("[Kits] kitchen: asked to save recipes and the reply kept none; the app says so");
+        let add = if final_reply_text.trim().is_empty() { crate::recipes::NOT_KEPT.to_string() } else { format!("\n\n{}", crate::recipes::NOT_KEPT) };
+        final_reply_text.push_str(&add);
+        say(crate::recipes::NOT_KEPT);
+        sink.token(&add);
     }
     // "We're out of chicken" with the Grocery kit on is an add whether or not the model wrote
     // the line (kits::add_missed_out_of). When it wrote none at all, its remark ("No chicken
@@ -2272,7 +2469,7 @@ pub async fn generate_reply(
     // weak matches only) is not trusted enough to learn from: a tester's
     // invented answer was stored as a memory and then "confirmed" by a later
     // memory (GitHub #17/#22). An explicit "Remember:" still stores verbatim.
-    let kb_ungrounded_reply = kb_enabled && !kb_grounded && !is_explicit_remember;
+    let kb_ungrounded_reply = kb_enabled && !kb_grounded && !is_explicit_remember && !picture_to_keep;
     // Tool, Premise and Editing conversations teach Zynkbot nothing about the user
     // (chat_modes::records_memory, 2026-11-17); "Remember:" still stores in every mode.
     let mode_keeps_nothing = !is_explicit_remember && !crate::chat_modes::records_memory(mode.as_deref());
@@ -2280,7 +2477,8 @@ pub async fn generate_reply(
         || hipaa_ephemeral_enforcement
         || kb_ungrounded_reply
         || mode_keeps_nothing
-        || kit_acted;
+        || kit_acted
+        || !recipe_blocks.is_empty();   // the recipes kept are the record of this turn
 
     if mode_keeps_nothing {
         println!("[Mode] {}: nothing is learned about the user from this message", mode.as_deref().unwrap_or("").trim().to_lowercase());
@@ -2299,13 +2497,18 @@ pub async fn generate_reply(
     // nothing in it is learned about the user (Matt, 2026-10-26). "Remember:" still stores.
     let rewrite_request = !is_explicit_remember && crate::memory_extras::is_rewrite_request(&query);
     if rewrite_request { println!("[RUST] Translate/rewrite request: no memory extraction for this message"); }
-    let memory_gate_passed = is_explicit_remember || (engine.is_memory_worthy(&query) && !rewrite_request);
+    // A picture the user asks to keep passes too: "Save this" and "Please save this" are
+    // two and three words, and the gate reads them as filler (2026-12-10).
+    let memory_gate_passed = is_explicit_remember || picture_to_keep || (engine.is_memory_worthy(&query) && !rewrite_request);
     let on_device_flow = is_local_backend(&forced_backend);
     // Call 1's answer. Cloud and custom: the MEMORY line, or an old-style fact line, says
     // yes; no line at all means no memory. On-device: no marker is asked for, so every
     // non-trivial message goes to call 2, which decides (an explicit "no" is honoured).
     let remember_content: Option<String> = explicit_remember_content.filter(|t| !t.is_empty());
-    let call1_yes = if is_explicit_remember { true }
+    // A picture the user asks to keep: call 2 runs whatever the reply's MEMORY line says,
+    // and reads the picture. Claude wrote "no" for "Can you save my company information?"
+    // beside a registry page in a live run, since the typed words state no fact.
+    let call1_yes = if is_explicit_remember || picture_to_keep { true }
         else if on_device_flow { memory_flag != Some(false) }
         else { memory_flag == Some(true) || legacy_fact_line };
     if !is_explicit_remember && !on_device_flow && memory_flag.is_none() && !legacy_fact_line && memory_gate_passed && !effective_skip_memory {
@@ -2326,6 +2529,17 @@ pub async fn generate_reply(
         let bg_user_name = user_display_name.clone();
         // The last exchange, so call 2 can resolve "she" and "it"; facts come from the message only.
         let bg_recent_turns = recent_turns_text(conversation_history.as_deref());
+        // The pictures the reply's model saw wait in memory for the job (2026-12-10): call 2
+        // reads them too, so what a picture shows can be stored when the message asks. Only
+        // then: without a word that asks to keep something they stay out of call 2, as they
+        // always were (memory_prompts::asks_to_keep).
+        if let Some(seen) = vision_images.as_ref().filter(|v| !v.is_empty()) {
+            if picture_to_keep {
+                crate::memory_jobs::hold_pictures(&bg_session_id, &bg_message, seen.clone());
+            } else {
+                println!("[Picture] not read for memory: the message does not ask to keep anything");
+            }
+        }
         // The memory job queue (memory_jobs.rs, 2026-10-24): one row per message, one
         // worker, oldest first. A spawned task per message raced the next question for the
         // phone's one model and gave up after three interruptions.
@@ -2338,13 +2552,28 @@ pub async fn generate_reply(
         crate::memory_jobs::ensure_worker(bg_sink.clone());
         match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             Ok(pool) => {
-                match crate::memory_jobs::enqueue(&pool, &job).await {
+                // A busy database must not lose the job, and with it the memory: the live
+                // picture test met "database is locked" here once in ten runs (2026-12-10),
+                // while the exchange was being written by its own task. A few tries.
+                let mut queued = crate::memory_jobs::enqueue(&pool, &job).await;
+                for wait_ms in [300u64, 800, 1500] {
+                    if queued.is_ok() { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+                    queued = crate::memory_jobs::enqueue(&pool, &job).await;
+                }
+                match queued {
                     Ok(id) => println!("[RUST] Memory job {} queued", id),
-                    Err(e) => println!("[RUST] ⚠️ Could not queue the memory job: {}", e),
+                    Err(e) => {
+                        println!("[RUST] ⚠️ Could not queue the memory job: {}", e);
+                        crate::memory_jobs::release_pictures(&job.session_id, &job.message);
+                    }
                 }
                 pool.close().await;
             }
-            Err(e) => println!("[RUST] ⚠️ Could not open the database for the memory job: {}", e),
+            Err(e) => {
+                println!("[RUST] ⚠️ Could not open the database for the memory job: {}", e);
+                crate::memory_jobs::release_pictures(&job.session_id, &job.message);
+            }
         }
     }
  else {
@@ -3405,6 +3634,9 @@ pub(crate) struct MemoryBg {
     /// A name correction in the message (wrong, right): memories holding the wrong name
     /// are put in front of the relationship classifier (2026-10-25).
     pub(crate) bg_correction: Option<(String, String)>,
+    /// The pictures the reply's model saw with this message, for call 2 (2026-12-10,
+    /// memory_jobs::hold_pictures). Empty for a message with none.
+    pub(crate) bg_pictures: std::sync::Arc<Vec<crate::llm::ImageAttachment>>,
 }
 
 /// The message's embedding and, for a long message, one per part of it
@@ -3447,11 +3679,21 @@ pub(crate) async fn extract_facts(bg: &MemoryBg) -> Result<Vec<crate::memory_pro
     let subject = bg.bg_user_name.clone().unwrap_or_else(|| "User".to_string());
     let today = chrono::Local::now().date_naive();
     let on_device = is_local_backend(&bg.bg_forced_backend);
-    let prompt = crate::memory_prompts::extraction_prompt_with(&bg.bg_message, &subject, bg.bg_recent_turns.as_deref(), today, on_device);
-    let schema = if on_device { crate::memory_prompts::EXTRACTION_SCHEMA_SLIM } else { crate::memory_prompts::EXTRACTION_SCHEMA };
-    let text = crate::call_backend_with_schema(&prompt, &bg.bg_forced_backend, schema).await
-        .map_err(|e| { println!("[RUST BACKGROUND] Call 2 failed: {}", e); e })?;
-    let facts = crate::memory_prompts::parse_extraction(&text, &bg.bg_message);
+    // A message that came with pictures (2026-12-10): call 2 is handed the pictures the
+    // reply's model saw, or a fact that is only in a picture can never be stored. Only a
+    // cloud provider reads pictures; anything else gets the words, as before.
+    let with_pictures = !bg.bg_pictures.is_empty() && crate::reads_pictures(&bg.bg_forced_backend);
+    let answer = if with_pictures {
+        println!("[RUST BACKGROUND] Call 2 reads the {} picture(s) sent with the message", bg.bg_pictures.len());
+        let prompt = crate::memory_prompts::extraction_prompt_pictures(&bg.bg_message, &subject, bg.bg_recent_turns.as_deref(), today, bg.bg_pictures.len());
+        crate::call_backend_with_pictures(&prompt, &bg.bg_forced_backend, &bg.bg_pictures).await
+    } else {
+        let prompt = crate::memory_prompts::extraction_prompt_with(&bg.bg_message, &subject, bg.bg_recent_turns.as_deref(), today, on_device);
+        let schema = if on_device { crate::memory_prompts::EXTRACTION_SCHEMA_SLIM } else { crate::memory_prompts::EXTRACTION_SCHEMA };
+        crate::call_backend_with_schema(&prompt, &bg.bg_forced_backend, schema).await
+    };
+    let text = answer.map_err(|e| { println!("[RUST BACKGROUND] Call 2 failed: {}", e); e })?;
+    let facts = crate::memory_prompts::parse_extraction_from(&text, &bg.bg_message, with_pictures);
     let facts = drop_near_duplicates(facts);
     println!("[RUST BACKGROUND] Call 2: {} fact(s)", facts.len());
     Ok(facts)
@@ -3497,7 +3739,7 @@ fn merge_extras(a: crate::memory_extras::MemoryExtras, b: crate::memory_extras::
 /// contradiction card, or an error), so the caller can link the facts of one message.
 pub(crate) async fn run_memory_background(bg: MemoryBg, fact: crate::memory_prompts::ExtractedFact) -> Option<i32> {
     let MemoryBg { bg_message, bg_user_id, bg_session_id, bg_forced_backend, bg_source_type, bg_containment_mode,
-        bg_sink, bg_is_explicit_remember, bg_user_name: _, bg_recent_turns: _, query_entities, bg_sibling_ids, bg_correction } = bg;
+        bg_sink, bg_is_explicit_remember, bg_user_name: _, bg_recent_turns: _, query_entities, bg_sibling_ids, bg_correction, bg_pictures: _ } = bg;
             // The stored text is the fact from call 2 (or the words after "Remember:"), never
             // the raw message: until 2026-10-24 a cloud reply with no fact line stored the
             // user's message verbatim (219 of them in September).

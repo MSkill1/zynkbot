@@ -6,9 +6,41 @@ This file tracks known bugs, edge cases, and rough edges that do not block relea
 
 ## Memory Pipeline
 
-### KI-170 — In a long thread the model cannot see what was said more than 20 exchanges back, and it said two recipes were "noted" when neither was stored (Matt, 2026-12-09; open, to be designed with him)
-**Status:** Open (found by Matt in ordinary use, 2026-12-09; measured the same evening; nothing built)  
-**Affected:** Every thread longer than 20 exchanges with a cloud model, and longer than four exchanges with the model on the device  
+### KI-172 — Asked to save what a screenshot showed, the reply said it was saving and nothing was stored (Matt, 2026-12-10; fixed the same day, not yet seen on a device)
+**Status:** Fixed (found by Matt in ordinary use on the Pixel with Claude, 2026-12-10; the fix measured on made-up pictures and run through the whole chat path in tests; not yet seen on a device)  
+**Affected:** Every message with a picture, on every cloud model, since pictures could be sent at all. The phone's own model reads no pictures.
+
+Matt sent a screenshot of his business details and asked for the information to be saved. The reply read the details off the picture and said it was saving them. Nothing was stored. The Pixel's log shows the whole of it: the reply's last line said yes to memory, the job was queued, the step that lists the facts of a message ran as a text-only call, answered with no fact, and the job ended with "call 2 found nothing to remember".
+
+**Cause.** The memory pipeline is three calls: the reply's own yes or no, then a call that lists the facts of the message, then the storing. The second call was handed the typed words and the recent turns, never the picture, and "save my business information" states no fact. A guard would have dropped the facts in any case: every fact had to share a word with what was typed.
+
+**Fixed (2026-12-10).**
+- **The pictures go to the call that lists the facts.** The pictures the reply's model saw, this message's and the earlier ones the page still sends along, wait in memory for the message's job (`memory_jobs::hold_pictures`, at most six messages' worth, let go when the job ends or fails for good) and are sent with the call (`lib.rs`, `call_backend_with_pictures`; the prompt in `memory_prompts::extraction_prompt_pictures`). A fact read from a picture need not share a word with what was typed.
+- **The app decides when, not the model.** Only a message with a word that asks to keep something has its pictures read for memory (`memory_prompts::asks_to_keep`: save, keep, remember, store, note, memorize, retain, jot, "don't forget", "write this down", "hold on to", "for later", "for future reference", "on file", "for my records", "in memory"). With such a word and a picture the job runs whatever the reply's yes or no said, and however short the message is: "Please save this" was dropped as filler before any model was asked. Without such a word the picture stays out of the call, as it always did, so nothing a picture shows can reach memory unasked. That rule was added after measuring: left to the wording alone, Claude kept a made-up bank letter's account number in 2 of 3 runs when asked only what the letter meant.
+- **The reply is told what the app does** (`PICTURE_KEEP_LINE`). In the first live run Claude answered that it holds only short facts told to it directly and asked for the details to be typed, and GPT offered to leave the tax number out while the app kept it. Both now say in a few words that it is being saved.
+- **A busy database no longer loses the job.** The live test met "Could not queue the memory job: database is locked" once in ten runs; queueing is now tried four times over about three seconds.
+
+Measured on made-up pictures, subject "Sam", three runs (`labs/memory_bench/cases_pictures.json`, `docs/BENCHMARKS.md` 5g):
+
+| | Claude | GPT |
+|---|---|---|
+| Details kept, of 26 (23 are only in a picture), as the app was | 3, 3, 2 | 3, 3, 3 |
+| Details kept, of 26, fixed | 26, 26, 26 | 26, 26, 26 |
+| Details kept from a picture that was only asked about, five cases | 0 | 0 |
+| A keep word aimed at the typed words, a picture beside it, two cases: details kept from the picture | 0 | 0 |
+
+Grok kept 26 of 26 and nothing unasked in one run. Mistral's large model kept 25, 18 and 25 of 26 once KI-173 was fixed, and nothing unasked; its misses were calls in which it thought its whole allowance away and wrote no answer, and the test through the chat path did not pass on it for that reason. Through the whole chat path (`chat_harness_tests.rs`, c18, a live test run by hand): "Can you save my company information?" beside a registry page, "Please save this." beside an appointment card, a question about a menu and "Should I keep this card design or change it?", three runs each on Claude and GPT. Every detail of the first two was stored and the reply said so, and nothing was stored or claimed for the other two, in all six runs.
+
+**Limits.**
+- A request that uses none of those words ("put this in your files") stores nothing from a picture. The reply may still say it is saved; that part of the fault is then as it was.
+- With a keep word in a question that is not about memory, the model judges. Nothing from the picture was kept in any run; Claude kept a passing note that Sam was weighing a card design in 2 of 3.
+- At most three facts a message. Both models packed a whole registry page into one to three facts, with nothing left out.
+- The pictures wait in memory, not on disk. If the app is closed before the job has run, a matter of seconds, the job runs later on the words alone.
+- A page's worth of numbers becomes an ordinary memory, synced and backed up like any other. That is what was asked for, and it is seen and deleted in the Memory Manager.
+
+### KI-170 — In a long thread the model cannot see what was said more than 20 exchanges back, and it said two recipes were "noted" when neither was stored (Matt, 2026-12-09; four of the six parts built the same night, two open)
+**Status:** Partly fixed (found by Matt in ordinary use, 2026-12-09; parts a, b, d and f built that night on his word, not yet seen on a device; parts c and e open)  
+**Affected:** As found: every thread longer than 20 exchanges with a cloud model, and longer than four exchanges with the model on the device. After the night's work: a thread past about 80,000 characters with a cloud model, and still every thread longer than four exchanges with the model on the device  
 
 Matt kept one thread going for a day and a half. Early in it he asked for a recipe and got one. The next evening, 144 messages later, he asked for a second recipe to go with the first, cooked both, and said both should be saved. The reply recited the second recipe and what it could gather of the first, and ended: "Both recipes are noted so I can pull them up again whenever you want." Asked a minute later for the first recipe, it did not have it. His reading: "we weren't sending the whole thread." That is right, and two more things were in it. All three were checked in the code and against the shape of that thread (positions, sizes and counts).
 
@@ -16,13 +48,16 @@ Matt kept one thread going for a day and a half. Early in it he asked for a reci
 2. **"Save it" keeps a short fact, never a reply.** The memory writer is shown the person's message and the last two turns, each cut to 300 characters (`chat.rs::recent_turns_text`), and stores facts about the person. The one memory written at that moment was 42 characters long and was not about the dish. Nothing in the app keeps a long reply whole on request; it stays only in the conversation, in History.
 3. **The model said it was saved.** The cloud prompt tells the model how to mark a message for memory (the `MEMORY:` line) but not what memory keeps, and nothing stops it saying a thing is "noted" or "saved". The on-device prompt already has "say nothing about noting, saving or storing it". A false "it is saved" is the part that costs trust.
 
-**Fix candidates (not built; Matt: "When we finish everything else, go ahead and pause and we'll address this"):**
-- (a) **The truth first.** The model is told what memory keeps, and never says a recipe, a list or other long text has been saved unless the app did it. A prompt line, measured before and after.
-- (b) **A cloud model gets the thread by size.** All of it up to a budget well inside the model's window, in place of the last 40 messages, with the unchanging part first in the prompt so the provider's cache can carry it (Anthropic needs `cache_control` set, and none is set today; a custom server's window may be small, so the budget follows the model).
-- (c) **Past that budget, and always on the device, the older part of the thread is looked up.** Before the answer, the earlier messages of the thread that match the question, by words and by meaning, are found and given to the model whole. That brings back the exact words, which a summary would not. The full-text table `conversation_messages_fts` has been in the schema since the first migration and has never been filled or used; messages are not indexed by meaning at all.
-- (d) **"Save that as a recipe"**, and more generally a way to keep one reply whole, so that "saved" is true (roadmap, cookbook).
+**Built on 2026-12-09 (Matt that evening: "go ahead and add the 1 or 2 sentence fix", "Same thing with 23. As long as we can do that", "go ahead and build recipes in the kitchen", "be able to search your conversation history and your current conversation. Go ahead and just do that"):**
+- (a) **The truth first.** Two sentences in the instructions every cloud model gets (`conversation_engine::WHAT_IS_KEPT`): memory holds short facts taken from the person's own messages, a recipe, list, plan or draft the model writes stays in the conversation, and it is never called saved unless a kit's own line saved it. Measured on made-up cases (`labs/reply_bench/cases_saved.json`, three runs each, a case passing only when all three do): asked to save a text of its own, Claude Sonnet 5 answered truthfully in 1 case of 7 before and 7 of 7 after, GPT-5.5 in 0 of 7 before and 7 of 7 after. A fact about the person was still accepted in 4 cases of 4 throughout. The phone's own model already had its own sentence. With the Kitchen kit on, where the same prompt also carries the instructions for saving recipes, the two did not get in each other's way: asked to save a text that is not a recipe, Claude told the truth in 8 cases of 8 and GPT in 8 of 8, three runs each (a first count of 6 for Claude was the scorer missing two honest ways of saying it, "it wasn't saved" and "isn't something I can save"; corrected and run again).
+- (b) **A cloud model gets the thread by size.** The whole thread up to 80,000 characters, about 20,000 tokens, where it was the last 40 messages; the thread that showed the hole was 46,000. Past the limit the start moves in steps of 20 messages and the heading tells the model that the beginning is not shown to it and what to answer when asked for something from that part (`LONG_THREAD_HEADING`). The first heading said only that the earlier messages were not shown. Tried in a test copy of the desktop app on a made-up thread of 150 long messages, of which the model was given the last 90, 69,000 characters: asked for a fact from the thread's first message, Claude Sonnet 5 blamed memory in 3 runs of 3 and said "you haven't told me" in 2 of them, which was false. With the heading that says what to answer it said in 3 runs of 3 that it may have been said earlier in the thread than it can see, and pointed to the search in Conversation History; a question about the part in view and a general question were answered as before. In the same copy a thread of 66 short messages was sent whole, and a fact from its first message was given back right. The prompt's order changed with it: instructions, thread, and only then the clock, the recalled memories and the question, so the text in front of the newest messages is the same from one question to the next. Anthropic's cache is told where to keep it (`llm::anthropic::cached_content`); OpenAI and xAI keep an unchanged beginning by themselves. Tried live with made-up text: a second question read 3,324 tokens at the cache price and paid full price for 269. **What it costs:** a thread at the limit is about 4 cents a question on Claude Sonnet 5 when nothing is cached, against well under 1 cent for 40 short messages before; while questions follow each other within five minutes the unchanged part costs a tenth of that. What is actually spent can be read in the app (the cost page, `usage_log.rs`).
+- (d) **Recipes in the Kitchen kit**, so that "save that as a recipe" is true (see the CHANGELOG). Seen in a test copy of the desktop app that night: the app kept a reply word for word, listed and read back what it kept, said so when a thread held no recipe, and the Kitchen window's Recipes section showed, added and removed one. The same check found that a recipe already kept was kept twice when a cloud model wrote it out again without its heading; two texts with the same words and numbers are now one recipe (`recipes::kernel`).
+- (f) **Finding a word**: History's search lists the conversation on screen first and opens a thread at the match (see the CHANGELOG).
+
+**Still open:**
+- (c) **Past the limit, and always on the device, the older part of the thread is not looked up.** The model on the device still sees the last eight messages, each cut to 400 characters. The idea stands: before the answer, the earlier messages of the thread that match the question, by words and by meaning, are found and given to the model whole. That brings back the exact words, which a summary would not. The full-text table `conversation_messages_fts` has been in the schema since the first migration and has never been filled or used; messages are not indexed by meaning at all.
 - (e) **A running summary of the older part of a thread (compaction).** It costs a model call each time it is renewed, slow on a phone and paid on a cloud, and it loses the very details that were wanted here, the amounts. Not proposed first.
-- (f) **For the person:** History's search finds the threads that hold a word but opens a thread at its end, and there is no way to find a word inside the thread on screen (roadmap, "Finding a word inside a thread").
+- **In HIPAA mode, with a picture in the message, and when passages from the Knowledge Base or a web page are put in front of the prompt, nothing is marked for Anthropic's cache**, so those questions pay the full price for the thread each time.
 
 ### KI-102 — A repeated passing fact is dropped as a duplicate
 **Status:** Open (noted 2026-10-29, not scheduled)  
@@ -98,6 +133,29 @@ Matt kept one thread going for a day and a half. Early in it he asked for a reci
 ---
 
 ## Local Models
+
+### KI-171 — With the phone's own model, "what's on my grocery list" was answered from the kit's own example (found in measurement, 2026-12-09; the whole list and "a question changes nothing" fixed that night; what that model says about one item is still unreliable)
+**Status:** Partly fixed (found while reading the replies measured for KI-166, not reported by anyone; the fix seen in a test copy of the desktop app with the phone's model file chosen; not yet seen on a phone)  
+**Affected:** The Grocery kit with a model on the device, typed or by voice. A cloud model reads the list right: Claude and GPT, the same twelve questions on made-up lists, three runs each, 12 of 12 cases each, and none of the 72 replies named anything that was not on the list.
+
+The Grocery kit shows the model two sample items, milk and bananas, so that it writes its change lines in the right form. Asked what is on the list, the phone's model answers from those samples. With milk and coffee on the list, "what's on my grocery list" came back as "On your grocery list: dairy: milk (1 gallon), produce: bananas", with the coffee left out; or as the sample lines and nothing else, which the app does not apply (`kits::drop_copied_examples`), so the person was told "Sorry, I lost my thread there. Could you say that again?".
+
+Measured on the model file the phone uses, run on the desktop, typed, three runs a case (`labs/reply_bench`; `docs/BENCHMARKS.md` 5f):
+
+| | Before | After |
+|---|---|---|
+| Four ways of asking for the whole list, 12 replies | 5 right in one measurement, none in a second | 12: the app reads the list |
+| Six other questions about the list, 18 replies | 6 right; 5 would have been answered "Added milk" or "Added bread" to a question | 11 right or the list itself; none changes the list |
+| The same six: wrong in the model's own words | 7: bananas from the kit's example in 6, a muddle in 1 | 7: bananas in each |
+
+**Fixed (2026-12-09).** It is the fault the To-do list had on 2026-12-06 and the fix is the same. With a model on the device:
+- **The whole list is read by the app**, with no model call (`kits::asks_about_grocery`, `kits::grocery_reading`, the block after the To-do one in `commands/chat.rs`): "3 things on your grocery list: Carrots; Milk, 1 gallon; Coffee.", in the order of the store's sections, with what is ticked in the store named apart, or "Your grocery list is empty." Narrow on purpose: every word of the message is one of the few such a question is made of, so "is there milk on my grocery list" and "what's on my grocery list for the party" are still the model's.
+- **A question about the list changes nothing** (`kits::drop_grocery_lines_on_a_question`). "Did I put bread on my shopping list" came back as an add line and nothing else in three runs of three; the app would have said "Added bread to your grocery list". Such lines are dropped, and a reply that was nothing else becomes the list read out.
+
+**Still open.** What that model says about the list in its own words: asked "what's on my grocery list besides milk", it named bananas in three runs of three. The same with the Kitchen kit on and "what am I out of", milk and coffee being on the grocery list: "You're out of milk. You have bananas on your list", three runs of three, the coffee left out. What the kitchen holds it reads right: "what's in my kitchen", "do I have eggs", "do we have any chicken left" and "what do I have in the kitchen right now" were right in every run (4 cases of 5 with that one miss). So the fault is the Grocery kit's two sample items, not lists in general. **Possible fixes, not built (for Matt's word):** with a model on the device the app also answers "is milk on my grocery list" itself, yes or no from the list, and reads the list for any other question that names it; or the kit's sample items are changed for ones nobody could take for a real list, which is a change to the prompt and needs the whole Grocery set measured before and after.
+
+**Not reached by the change:** the 47 older Grocery cases, which a test checks (`reply_bench::the_app_reads_the_grocery_list_only_where_the_sets_ask_for_the_whole_list`). They scored 41 before, and 40 and 38 after, different cases failing each time: the prompts are the same, and that model's replies change with the minute in the prompt.
+
 
 ### KI-108 — Cloud replies took a minute on the phone, one with no text at all: the models were thinking in silence (fixed on `v1`, 2026-11-17; Pixel check pending)
 
@@ -1034,19 +1092,36 @@ Matt, on his phone, the day "Meals you made" was built: he added a dish, typed a
 
 ## Voice & Dictation
 
-### KI-166 — With the phone's own model almost nothing said after "Hey Zynk" is answered (measured on the desktop, 2026-12-09, not seen on a phone; open, waiting on a decision); and a "not for me" verdict was spoken as the words "no query" (heard by Matt on the Pixel; fixed 2026-12-09, not yet heard on a device)
+### KI-166 — With the phone's own model almost nothing said after "Hey Zynk" was answered (measured on the desktop, 2026-12-09; fixed that night on Matt's decision: a question or a request is answered, a remark after a reply is not; not yet heard on a phone); and a "not for me" verdict was spoken as the words "no query" (heard by Matt on the Pixel; fixed 2026-12-09, not yet heard on a device)
 
 Two things found while measuring for KI-164. The first has not been seen on a phone: the Pixel's voice turns use a cloud model. The second is what Matt heard at 2:33 and 2:34 PM that day.
 
 **1. The phone's own model stays silent on nearly everything said by voice.** Hands-free text goes to the model with a note that it may be a television or other people talking, and to reply `NO_QUERY` unless it is plainly a question or a request (`voice_prefs::HANDS_FREE_NOTE`). Measured with 38 made-up cases (`labs/reply_bench/cases_handsfree.json`; `docs/BENCHMARKS.md` 5d), three runs each, on the model file the phone uses, run on the desktop. Of 21 things that deserved an answer (a correction or a clarification after an answer, plain questions, "tell me a joke", a sentence for a kit that is on) it answered 2 in one measurement and 4 in another; "How many ounces are in a pound?" got `NO_QUERY`. Typed, with no note, it answered all 21. It stayed silent on all 17 broadcast and room-talk lines. No wording changed this usefully: four rewordings of the sentence about statements reached 3 or 4 of 21, and shorter notes traded one failure for the other (13 of 21 answered with 7 of 17 kept silent; 17 of 21 with none of the 17; with no verdict asked for at all, 20 of 21 and none of the 17). A model of this size does not make that judgement from a note. The cloud model the Pixel uses answered all 21 of these and stayed silent on 15 of the 17 with the note as it was. In the evening the set grew to 63 cases and the note's sentence about statements was changed for the cloud model's sake (KI-164): the phone's model answered 3 of 37 before and 3 of 37 after, and stayed silent on 26 of 26 before and 24 of 26 after. What the app does by itself is not affected: timers and alarms, the time and the date, the weather, "we're out of milk", a reminder, the food log's own sentences.
 
-**Possible fix, not built (waiting on Matt):** with a model on the device the app itself decides what is for it, from the shape of the sentence and from whether it follows an answer just given, and the model is only asked to answer.
+**Fixed for questions and requests (2026-12-09, late).** The cost was put to Matt first: the app can tell a question or a request by its shape, but a remark that follows on from a reply ("no, I meant soft boiled") cannot be told from a line of television, so either such remarks are answered and so is the television, or neither. Matt: "if we have to pick between the two, it's more important to preserve the ability to ask a question than the integrity of a conversation ... when you're using Hey Zynk with the local model, you can ask a question, but you can't really hold a conversation. You should open the dialogue and use the dictation button for that."
+
+So with a model on the device the app decides, and the model is only asked to answer (`voice_prefs::device_answers`, `kits::heard_statement`, the block before the safety check in `commands/chat.rs`). Sent to the model: a question (a question mark from the speech engine, or an opening asking word), a request (an opening telling word, "remember" among them, or "I need", "I want", "let's" and their like), and a sentence that a kit which is on acts on, in the speaker's own words with a food in it ("we're out of milk", "I had two eggs for breakfast", "I made chili last night"). Kept from the model, with the close tone and nothing said: everything else, and anything with a broadcast phrase in it ("stay tuned", "after the break") or opening the way people speak to each other ("are you kidding", "what were you thinking"). What is sent goes as the words alone, exactly as if typed: three wordings were tried on the 22 cases the app sends, three runs each. A shorter note that asked for no verdict: 16 of 22 answered properly, the rest read the note back or answered something not asked. One short line: 20. No note: 22. A cloud model gets the note as before, byte for byte.
+
+Measured the same way as above, the set now 81 spoken cases (`docs/BENCHMARKS.md` 5d):
+
+| On the phone's model file, three runs a case | Answered, of the 50 a cloud model answers | Left alone, of 31 broadcast and room lines |
+|---|---|---|
+| Before: the whole note goes to the model | 4 (3 in an earlier run) | 31 (30 in the earlier run) |
+| After: the app decides, the words go alone | 22 of the 22 sent; the other 28 silent by the decision | 31 |
+
+**What this gives up, said in the app.** The 28 are remarks that follow a reply: a correction, a clarification, a comment, an answer to a question Zynkbot asked. With the phone's own model they get the close tone and no reply. The Voice page says so in its "How It Works" list while that model is chosen, and the Android guide's section 5 says to put it as a question or to open Zynkbot and use the microphone button, where nothing is refused.
+
+**What slips through.** A question on the television shaped like one for Zynkbot is sent and answered: "have you been injured in an accident that wasn't your fault", "do you want fries with that", "tell me you didn't just say that to her" (written down in `voice_prefs::device_tests::what_slips_through_is_written_down`). The wake word and the voice check stand in front of this, as before.
+
+**A wake clip is labelled as before.** A turn the app keeps from the model ends as a model's own verdict did: the clip is filed as not the owner's unless the voice check was sure (read in `NativeVoiceAnswerer.kt`; no Kotlin was changed).
+
+Not yet heard on a phone: the Pixel's voice turns use a cloud model, so this is tried by choosing the phone's own model first.
 
 **2. The verdict is spoken.** When a model replies `NO_QUERY` the answerer drops the text (`SentenceSpeaker.discard`) and then calls `finish` with the whole reply, and `finish`, finding nothing spoken and nothing waiting, takes the reply back and speaks it: the words "no query". This is read in the code (`NativeVoiceAnswerer.kt`) and it agrees with what Matt has reported twice ("it just responded, no query", 2026-12-06; "it just said no query", 2026-12-09), and with the wake log of 2026-12-09, where each of his two refused turns runs one second on after the verdict. The Android guide says such a turn ends with the close tone and nothing spoken. It is left as it is for now: the words do tell the person that the phone heard them. The record built for KI-163 writes what was handed to the speech engine after such a verdict, so the next one settles it. In the same measurement the phone's model sometimes wrote the verdict in words, "No query.", which the phone does not take for the verdict at all: it is read aloud and kept as a turn in the thread.
 
 **Fixed (2026-12-09).** Matt: "Should we get rid of the no query? At this point, it's kind of annoying. Does it serve a purpose, or should it just go silent?" It served none: it was the fault above, not a design. `finish` no longer takes back a reply that was dropped, and never takes the verdict (`SpokenReply.atFinish`, five unit tests). Two holes beside it are closed as well. A reply that opened with the verdict and carried on ("NO_QUERY. This reads like a broadcast.") was long enough to be taken for a sentence and spoken while the reply was still arriving; the speaker now drops a reply that opens with the verdict. And the verdict written in words, "No query.", is taken for the verdict on a hands-free turn: nothing is said and no turn is kept (`voice_prefs::settled_verdict`, three tests). After the "sent" tone such a turn is now silent, as the Android guide's section 5 says. The record built for KI-163 still writes one line for such a turn, and it should now show nothing handed to the speech engine.
 
-**Still waiting on Matt:** part 1, the fix where the app decides and the model only answers.
+**Nothing here waits on Matt now.** Part 1 was decided and built the same night (above). Found while measuring it and filed apart: what the phone's model says when asked what is on the grocery list (KI-171).
 
 ### KI-164 — A clarifying statement after "Hey Zynk" got "no query", twice; and six other spoken turns were dropped before any model saw them (Matt, Pixel, 2026-12-09; both fixed the same day, neither fix seen on a device yet)
 
@@ -1204,6 +1279,16 @@ error: could not compile `app` (bin "import_persona_collection") due to 1 previo
 ---
 
 ## Chat & Responses
+
+### KI-173 — Mistral's large model lost the first words of every answer (found in measurement, 2026-12-10; the lost words fixed the same day; the model thinking its allowance away is open)
+**Status:** Partly fixed (found while measuring KI-172, not reported by anyone; not yet seen on a device)  
+**Affected:** Mistral with the model "mistral-large-latest", in every reply and every memory call, since Mistral began to stream that model's thinking. Since when is not known. Mistral Small was not affected.
+
+That model thinks before it answers, and streams the thinking as a list of parts where every other provider and model sends a plain string. The first words of the answer arrive in the same piece as the last of the thinking. The app skipped any piece that was not a plain string, so the answer began a few words in. In a conversation that is a reply starting mid-sentence. In a memory call it is JSON without its opening, from which no fact is read: on the nine picture cases of KI-172 the model wrote the right facts and the app read 7 of 26 details.
+
+**Fixed (2026-12-10).** The words of the answer are taken out of such a piece and the thinking is left out (`llm/openai.rs`, `text_of_delta`, with a test on the three shapes seen). On the nine picture cases the model then kept 25, 18 and 25 of 26 details in three runs, and nothing unasked.
+
+**Still open.** In 4 of those 27 calls the model spent its whole allowance of 4,096 tokens thinking and wrote no answer: one question about a bank letter in all three runs, and the registry page once. The app reports that as an error ("the model spent its whole reply allowance reasoning and wrote no text") and the memory job tries again, up to four times, so a memory may arrive late or not at all. The test through the whole chat path (KI-172, c18) did not pass on this model for that reason. Possible fixes, neither tried: a larger allowance for this model's memory calls, or Mistral Small for them.
 
 ### KI-162 — A restaurant dish that shares its name with a packaged product is counted by the food table's guess, not by an estimate (found in the desktop test copy, 2026-12-09; fixed the same day on Matt's go, not yet seen on a device)
 

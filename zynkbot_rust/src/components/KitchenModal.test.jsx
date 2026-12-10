@@ -2,11 +2,11 @@
 import React, { useState } from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import KitchenModal from './KitchenModal';
+import KitchenModal, { recipeFor } from './KitchenModal';
 import { localDay } from './GroceryListModal';
 
 // The Tauri bridge, as the app sees it: set_kit_enabled stores the answers, list_kits reads them back.
-const store = { answers: {}, grocery: [], meals: [], week: [] };
+const store = { answers: {}, grocery: [], meals: [], week: [], recipes: [] };
 const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return localDay(d); };
 // react-scripts resets mocks before each test, so the bridge is given its behaviour in beforeEach.
 const mockInvoke = jest.fn();
@@ -50,16 +50,31 @@ const bridge = async (cmd, args) => {
     const until = args.until === 'finished' ? '' : args.until === 'keep' ? 'keep' : inDays(Number(args.until));
     store.meals = store.meals.map((m) => (m.id === args.memoryId ? { ...m, until } : m)); return store.meals.find((m) => m.id === args.memoryId);
   }
+  if (cmd === 'kitchen_recipes') return store.recipes;
+  if (cmd === 'kitchen_recipe_add') {
+    const same = store.recipes.find((r) => r.text === args.text);
+    if (same) return { recipe: same, note: `That recipe is already saved, as ${same.name}.` };
+    const r = { id: 900 + store.recipes.length, name: args.name, text: args.text, saved: localDay() };
+    store.recipes = [...store.recipes, r];
+    return { recipe: r, note: null };
+  }
+  if (cmd === 'kitchen_recipe_set') { store.recipes = store.recipes.map((r) => (r.id === args.memoryId ? { ...r, name: args.name, text: args.text } : r)); return store.recipes.find((r) => r.id === args.memoryId); }
+  if (cmd === 'kitchen_recipe_forget') { store.recipes = store.recipes.filter((r) => r.id !== args.memoryId); return null; }
   if (cmd === 'list_kits') return { kits: [{ ...baseKit, answers: store.answers }], future: [] };
   throw new Error('unexpected ' + cmd);
 };
 // Every section starts closed; most tests work inside them, so they start with every section open.
-const ALL_OPEN = { week: true, meals: true, cupboard: true, freezer: true, grocery: true };
+const ALL_OPEN = { week: true, meals: true, recipes: true, cupboard: true, freezer: true, grocery: true };
 let startOpen = ALL_OPEN;
+// Removing a recipe asks first; the answer is "yes" unless a test says otherwise.
+const mockConfirm = jest.fn();
+const notify = jest.fn();
 beforeEach(() => {
-  mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; store.week = [];
+  mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; store.week = []; store.recipes = [];
+  mockConfirm.mockResolvedValue(true);
   startOpen = ALL_OPEN;
 });
+jest.mock('../utils/confirmDialog', () => ({ confirmDialog: (...a) => mockConfirm(...a) }));
 jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
 jest.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 jest.mock('./ControlsPage', () => ({ children, title, subtitle }) => {
@@ -81,7 +96,7 @@ const baseKit = {
 function Host() {
   const [kitsOn, setKitsOn] = useState([{ ...baseKit, answers: store.answers }]);
   const loadKits = async () => { const v = await mockInvoke('list_kits'); setKitsOn(v.kits.filter((k) => k.enabled)); };
-  return <KitchenModal kit={kitsOn.find((k) => k.id === 'kitchen')} userId="u" onClose={() => {}} onChanged={loadKits} onAsk={onAsk} startOpen={startOpen} />;
+  return <KitchenModal kit={kitsOn.find((k) => k.id === 'kitchen')} userId="u" onClose={() => {}} onChanged={loadKits} onAsk={onAsk} notify={notify} startOpen={startOpen} />;
 }
 const onAsk = jest.fn();
 
@@ -337,4 +352,99 @@ test('a dish with no leftovers counted says "Leftovers?", and a tap gives them',
   expect(screen.getByText('Froze it')).toBeInTheDocument();
   fireEvent.click(screen.getByText('Keep until I say'));
   await waitFor(() => expect(screen.getByLabelText('Leftovers of brisket: kept until you say')).toBeInTheDocument());
+});
+
+// ---- Recipes (recipes.rs, 2026-12-09). Made-up dishes throughout. ----
+const SOUP = '## Hearty Lentil Soup\n\n- 1 cup red lentils\n- 4 cups broth\n\nSimmer for 25 minutes.';
+
+test('recipes: a tap on a name opens the text as it was saved; Change renames it; Remove asks first', async () => {
+  store.recipes = [
+    { id: 1, name: 'Hearty Lentil Soup', text: SOUP, saved: '2026-12-09' },
+    { id: 2, name: 'Lemon herb salmon', text: 'Roast 2 fillets at 400 degrees for 12 minutes.', saved: '2026-12-09' },
+  ];
+  render(<Host />);
+  const soup = await screen.findByTestId('recipe-1');
+  expect(screen.getByRole('button', { name: /^Recipes/ })).toHaveTextContent('2');
+  expect(within(soup).queryByText(/1 cup red lentils/)).not.toBeInTheDocument();   // names only, until one is tapped
+  fireEvent.click(within(soup).getByRole('button', { name: 'Hearty Lentil Soup' }));
+  // The text exactly, line breaks and all.
+  expect(within(soup).getByText((_, el) => el.textContent === SOUP)).toBeInTheDocument();
+
+  fireEvent.click(within(soup).getByLabelText('Change Hearty Lentil Soup'));
+  fireEvent.change(within(soup).getByLabelText('Name of the recipe'), { target: { value: 'Sunday soup' } });
+  fireEvent.click(within(soup).getByText('Save'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kitchen_recipe_set', { memoryId: 1, name: 'Sunday soup', text: SOUP }));
+  await waitFor(() => expect(within(screen.getByTestId('recipe-1')).getByRole('button', { name: 'Sunday soup' })).toBeInTheDocument());
+  expect(store.recipes[0].text).toBe(SOUP);   // a new name leaves the text alone
+
+  // Remove asks first, and "no" keeps the recipe.
+  mockConfirm.mockResolvedValueOnce(false);
+  fireEvent.click(await within(screen.getByTestId('recipe-1')).findByLabelText('Remove Sunday soup'));
+  await waitFor(() => expect(mockConfirm).toHaveBeenCalledWith('Remove the recipe "Sunday soup"? Its text is deleted for good.'));
+  expect(store.recipes).toHaveLength(2);
+  fireEvent.click(within(screen.getByTestId('recipe-1')).getByLabelText('Remove Sunday soup'));
+  await waitFor(() => expect(screen.queryByTestId('recipe-1')).not.toBeInTheDocument());
+  expect(store.recipes.map((r) => r.name)).toEqual(['Lemon herb salmon']);
+});
+
+test('Add a recipe: one pasted in is kept under its name, Save waits for both, and the same text twice is one recipe', async () => {
+  const text = '200 g pasta\n2 tomatoes\n\nBoil the pasta for 10 minutes.';
+  render(<Host />);
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kitchen_recipes', { userId: 'u' }));
+  expect(screen.getByRole('button', { name: /^Recipes/ })).toHaveTextContent('none yet');
+  fireEvent.click(screen.getByText('Add a recipe'));
+  const save = screen.getByText('Save');
+  expect(save).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Name of the recipe'), { target: { value: 'Tomato basil pasta' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('The recipe'), { target: { value: `${text}\n` } });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await waitFor(() => expect(store.recipes).toHaveLength(1));
+  expect(mockInvoke).toHaveBeenCalledWith('kitchen_recipe_add', { userId: 'u', name: 'Tomato basil pasta', text });
+  // It is open once saved, and the form is gone.
+  const row = await screen.findByTestId('recipe-900');
+  expect(within(row).getByText(/Boil the pasta for 10 minutes\./)).toBeInTheDocument();
+  expect(screen.queryByLabelText('The recipe')).not.toBeInTheDocument();
+
+  // The same text again: nothing new, and the window says which recipe holds it.
+  fireEvent.click(screen.getByText('Add a recipe'));
+  fireEvent.change(screen.getByLabelText('Name of the recipe'), { target: { value: 'Pasta again' } });
+  fireEvent.change(screen.getByLabelText('The recipe'), { target: { value: text } });
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('That recipe is already saved, as Tomato basil pasta.'));
+  expect(store.recipes).toHaveLength(1);
+
+  // Cancel leaves everything as it was.
+  fireEvent.click(await screen.findByText('Add a recipe'));
+  fireEvent.change(screen.getByLabelText('Name of the recipe'), { target: { value: 'Never mind' } });
+  fireEvent.click(screen.getByText('Cancel'));
+  expect(screen.queryByLabelText('Name of the recipe')).not.toBeInTheDocument();
+  expect(store.recipes).toHaveLength(1);
+});
+
+test('a dish under Meals you made that has a recipe offers it, and a dish without one does not', async () => {
+  store.meals = [
+    { id: 1, name: 'lentil soup', made: '2026-12-05', verdict: 'good', note: '', times: 1 },
+    { id: 2, name: 'Meatloaf', made: '2026-12-01', verdict: 'ok', note: '', times: 1 },
+  ];
+  store.recipes = [{ id: 1, name: 'Hearty Lentil Soup', text: SOUP, saved: '2026-12-09' }];
+  render(<Host />);
+  const dish = await screen.findByTestId('meal-1');
+  const link = await within(dish).findByLabelText('Recipe for lentil soup');
+  expect(within(screen.getByTestId('meal-2')).queryByLabelText(/^Recipe for/)).not.toBeInTheDocument();
+  fireEvent.click(link);
+  expect(screen.getByTestId('meal-recipe-1')).toHaveTextContent('1 cup red lentils');
+  fireEvent.click(link);
+  expect(screen.queryByTestId('meal-recipe-1')).not.toBeInTheDocument();
+});
+
+test('recipeFor: the same name, or the one recipe whose name covers the dish; two that fit are no answer', () => {
+  const all = [{ id: 1, name: 'Hearty Lentil Soup' }, { id: 2, name: 'Bean soup' }, { id: 3, name: 'Tacos' }];
+  expect(recipeFor(all, 'lentil soup')?.id).toBe(1);
+  expect(recipeFor(all, 'BEAN SOUP')?.id).toBe(2);
+  expect(recipeFor(all, 'taco')?.id).toBe(3);
+  expect(recipeFor(all, 'soup')).toBeNull();
+  expect(recipeFor(all, 'meatloaf')).toBeNull();
+  expect(recipeFor(null, 'tacos')).toBeNull();
 });

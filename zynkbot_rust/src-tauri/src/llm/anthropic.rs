@@ -12,7 +12,9 @@ const ANTHROPIC_API_URL: &str = "https://api.anthropic.com/v1/messages";
 struct AnthropicRequest {
     model: String,
     max_tokens: u32,
-    messages: Vec<Message>,
+    /// The messages as JSON: plain `{role, content}` pairs, or one user message cut into
+    /// text blocks with cache marks (`cached_content`).
+    messages: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     system: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +68,11 @@ struct AnthropicSSEEvent {
     delta: Option<AnthropicStreamDelta>,
     #[serde(default)]
     usage: Option<AnthropicStreamUsage>,
+    /// On `message_start` the counts sit one level down, in `message.usage`. Until
+    /// 2026-12-09 only the top level was read, so the input count of a stream was never
+    /// seen and stayed 0.
+    #[serde(default)]
+    message: Option<AnthropicStreamMessage>,
     /// Present on `{"type":"error",...}` events, which Anthropic sends inside an
     /// otherwise successful stream for overload and rate-limit conditions.
     #[serde(default)]
@@ -92,11 +99,63 @@ struct AnthropicStreamDelta {
 }
 
 #[derive(Debug, Deserialize)]
+struct AnthropicStreamMessage {
+    #[serde(default)]
+    usage: Option<AnthropicStreamUsage>,
+}
+
+#[derive(Debug, Deserialize)]
 struct AnthropicStreamUsage {
     #[serde(default)]
     input_tokens: Option<u32>,
     #[serde(default)]
     output_tokens: Option<u32>,
+    /// Written to the prompt cache by this request, and read from it (see `cached_content`).
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u32>,
+    #[serde(default)]
+    cache_read_input_tokens: Option<u32>,
+}
+
+/// The counts of one stream, gathered from its events: `message_start` carries the input
+/// side, `message_delta` the output (and, on newer API versions, the input side again).
+#[derive(Debug, Default)]
+struct StreamCounts { usage: Usage }
+impl StreamCounts {
+    fn take(&mut self, u: &AnthropicStreamUsage) {
+        if let Some(n) = u.input_tokens { self.usage.input_tokens = n; }
+        if let Some(n) = u.output_tokens { self.usage.output_tokens = n; }
+        if let Some(n) = u.cache_creation_input_tokens { self.usage.cache_write_tokens = n; }
+        if let Some(n) = u.cache_read_input_tokens { self.usage.cache_read_tokens = n; }
+    }
+    fn of(&mut self, event: &AnthropicSSEEvent) {
+        if let Some(u) = event.message.as_ref().and_then(|m| m.usage.as_ref()) { self.take(u); }
+        if let Some(u) = event.usage.as_ref() { self.take(u); }
+    }
+}
+
+/// One user message as text blocks, for Anthropic's prompt cache (2026-12-09, KI-170).
+/// `pieces` is the prompt cut where the engine marked it (conversation_engine::CACHE_CUT):
+/// the instructions, the thread in pieces of ten messages, and last the part that changes
+/// with every question. The cache keeps a beginning only up to a block that is marked, and
+/// finds it again only while that beginning is the same text: so the instructions are
+/// marked, and the last full piece of the thread. The next question then reads everything
+/// up to that piece at the cache price (a tenth, or less on newer models) and pays the full
+/// price only for the newest messages. A beginning shorter than the model's minimum (512 to
+/// 1,024 tokens on current models) is simply not cached. Entries live five minutes from the
+/// request that last used them.
+pub fn cached_content(pieces: &[String]) -> serde_json::Value {
+    let kept: Vec<&String> = pieces.iter().filter(|p| !p.trim().is_empty()).collect();
+    let last = kept.len().saturating_sub(1);
+    serde_json::Value::Array(kept.iter().enumerate().map(|(i, text)| {
+        // The last block is never marked: it is new every time, and marking it would pay
+        // the cache's write price for text nobody reads again.
+        if i < last && (i == 0 || i + 1 == last) {
+            serde_json::json!({ "type": "text", "text": text, "cache_control": { "type": "ephemeral" } })
+        } else {
+            serde_json::json!({ "type": "text", "text": text })
+        }
+    }).collect())
 }
 
 /// Anthropic API response structure
@@ -130,6 +189,10 @@ struct ContentBlock {
 struct UsageInfo {
     input_tokens: u32,
     output_tokens: u32,
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u32>,
+    #[serde(default)]
+    cache_read_input_tokens: Option<u32>,
 }
 
 /// Send a message to Claude via Anthropic API
@@ -148,7 +211,7 @@ pub async fn send_message(
     let request_body = AnthropicRequest {
         model: model.to_string(),
         max_tokens: max_tokens.unwrap_or(4096),
-        messages,
+        messages: serde_json::to_value(&messages).map_err(|e| LLMError::RequestFailed(e.to_string()))?,
         system: system_prompt,
         temperature,
         stream: None,
@@ -195,13 +258,18 @@ pub async fn send_message(
 
     println!("[Rust Anthropic] ✅ Received response from Claude");
 
+    let usage = Usage {
+        input_tokens: anthropic_response.usage.input_tokens,
+        output_tokens: anthropic_response.usage.output_tokens,
+        cache_read_tokens: anthropic_response.usage.cache_read_input_tokens.unwrap_or(0),
+        cache_write_tokens: anthropic_response.usage.cache_creation_input_tokens.unwrap_or(0),
+    };
+    crate::usage_log::note("anthropic", model, crate::usage_log::Call { usage: usage.clone(), ..Default::default() });
+
     Ok(LLMResponse {
         content,
         model: anthropic_response.model,
-        usage: Some(Usage {
-            input_tokens: anthropic_response.usage.input_tokens,
-            output_tokens: anthropic_response.usage.output_tokens,
-        }),
+        usage: Some(usage),
     })
 }
 
@@ -231,6 +299,38 @@ pub async fn send_message_streaming<F>(
 where
     F: Fn(String),
 {
+    let messages = serde_json::to_value(&messages).map_err(|e| LLMError::RequestFailed(e.to_string()))?;
+    stream_with_retry(api_key, model, messages, system_prompt, max_tokens, temperature, on_token).await
+}
+
+/// `send_message_streaming` for a prompt cut into pieces: one user message whose text blocks
+/// carry the cache marks (`cached_content`). The reply is the same; what changes is the bill.
+pub async fn send_pieces_streaming<F>(
+    api_key: &str,
+    model: &str,
+    pieces: &[String],
+    max_tokens: Option<u32>,
+    on_token: F,
+) -> Result<LLMResponse, LLMError>
+where
+    F: Fn(String),
+{
+    let messages = serde_json::json!([{ "role": "user", "content": cached_content(pieces) }]);
+    stream_with_retry(api_key, model, messages, None, max_tokens, None, on_token).await
+}
+
+async fn stream_with_retry<F>(
+    api_key: &str,
+    model: &str,
+    messages: serde_json::Value,
+    system_prompt: Option<String>,
+    max_tokens: Option<u32>,
+    temperature: Option<f32>,
+    on_token: F,
+) -> Result<LLMResponse, LLMError>
+where
+    F: Fn(String),
+{
     let emitted = std::sync::atomic::AtomicBool::new(false);
     let first = send_message_streaming_once(
         api_key, model, messages.clone(), system_prompt.clone(), max_tokens, temperature,
@@ -251,7 +351,7 @@ where
 async fn send_message_streaming_once<F>(
     api_key: &str,
     model: &str,
-    messages: Vec<Message>,
+    messages: serde_json::Value,
     system_prompt: Option<String>,
     max_tokens: Option<u32>,
     temperature: Option<f32>,
@@ -299,8 +399,7 @@ where
     let mut byte_stream = response.bytes_stream();
     let mut line_buffer = String::new();
     let mut full_text = String::new();
-    let mut input_tokens: u32 = 0;
-    let mut output_tokens: u32 = 0;
+    let mut counts = StreamCounts::default();
     let mut stop_reason: Option<String> = None;
 
     while let Some(chunk_result) = byte_stream.next().await {
@@ -330,6 +429,7 @@ where
                 Ok(e) => e,
                 Err(_) => continue, // Skip malformed lines
             };
+            counts.of(&event);
 
             match event.event_type.as_str() {
                 "content_block_delta" => {
@@ -342,17 +442,8 @@ where
                         }
                     }
                 }
-                "message_start" => {
-                    if let Some(usage) = event.usage {
-                        input_tokens = usage.input_tokens.unwrap_or(0);
-                    }
-                }
+                "message_start" => {}
                 "message_delta" => {
-                    if let Some(usage) = event.usage {
-                        if let Some(tokens) = usage.output_tokens {
-                            output_tokens = tokens;
-                        }
-                    }
                     if let Some(d) = event.delta {
                         if d.stop_reason.is_some() { stop_reason = d.stop_reason; }
                     }
@@ -373,16 +464,16 @@ where
         }
     }
 
-    println!("[Rust Anthropic] ✅ Streaming complete ({} tokens)", output_tokens);
+    let u = &counts.usage;
+    println!("[Rust Anthropic] ✅ Streaming complete ({} tokens out; in: {} at full price, {} written to the cache, {} read from it)", u.output_tokens, u.input_tokens, u.cache_write_tokens, u.cache_read_tokens);
+    // Counted before the check below: a reply that came back empty was paid for all the same.
+    crate::usage_log::note("anthropic", model, crate::usage_log::Call { usage: counts.usage.clone(), ..Default::default() });
     if let Err(e) = starved_of_text(&full_text, stop_reason.as_deref(), max_tokens.unwrap_or(4096)) { return Err(e); }
 
     Ok(LLMResponse {
         content: full_text,
         model: model.to_string(),
-        usage: Some(Usage {
-            input_tokens,
-            output_tokens,
-        }),
+        usage: Some(counts.usage),
     })
 }
 
@@ -459,8 +550,7 @@ where
     let mut byte_stream = response.bytes_stream();
     let mut line_buffer = String::new();
     let mut full_text = String::new();
-    let mut input_tokens: u32 = 0;
-    let mut output_tokens: u32 = 0;
+    let mut counts = StreamCounts::default();
     let mut stop_reason: Option<String> = None;
 
     while let Some(chunk_result) = byte_stream.next().await {
@@ -484,6 +574,7 @@ where
                 Ok(e) => e,
                 Err(_) => continue,
             };
+            counts.of(&event);
 
             match event.event_type.as_str() {
                 "content_block_delta" => {
@@ -496,17 +587,8 @@ where
                         }
                     }
                 }
-                "message_start" => {
-                    if let Some(usage) = event.usage {
-                        input_tokens = usage.input_tokens.unwrap_or(0);
-                    }
-                }
+                "message_start" => {}
                 "message_delta" => {
-                    if let Some(usage) = event.usage {
-                        if let Some(tokens) = usage.output_tokens {
-                            output_tokens = tokens;
-                        }
-                    }
                     if let Some(d) = event.delta {
                         if d.stop_reason.is_some() { stop_reason = d.stop_reason; }
                     }
@@ -527,19 +609,105 @@ where
         }
     }
 
-    println!("[Rust Anthropic] ✅ Vision streaming complete ({} tokens)", output_tokens);
+    println!("[Rust Anthropic] ✅ Vision streaming complete ({} tokens)", counts.usage.output_tokens);
+    // Counted before the check below: a reply that came back empty was paid for all the same.
+    crate::usage_log::note("anthropic", model, crate::usage_log::Call { usage: counts.usage.clone(), ..Default::default() });
     if let Err(e) = starved_of_text(&full_text, stop_reason.as_deref(), max_tokens.unwrap_or(4096)) { return Err(e); }
 
     Ok(LLMResponse {
         content: full_text,
         model: model.to_string(),
-        usage: Some(Usage { input_tokens, output_tokens }),
+        usage: Some(counts.usage),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-09: `message_start` holds the counts one level down, in `message.usage`.
+    /// Read at the top level only, a stream's input count was always 0.
+    #[test]
+    fn the_counts_of_a_stream_come_from_its_first_and_last_events() {
+        let mut c = StreamCounts::default();
+        let start: AnthropicSSEEvent = serde_json::from_str(
+            r#"{"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":212,"cache_creation_input_tokens":1800,"cache_read_input_tokens":5400,"output_tokens":1}}}"#,
+        ).unwrap();
+        c.of(&start);
+        let text: AnthropicSSEEvent = serde_json::from_str(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}"#).unwrap();
+        c.of(&text);
+        let end: AnthropicSSEEvent = serde_json::from_str(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":87}}"#).unwrap();
+        c.of(&end);
+        assert_eq!(c.usage, Usage { input_tokens: 212, output_tokens: 87, cache_read_tokens: 5400, cache_write_tokens: 1800 });
+    }
+
+    /// By hand, with a key in ANTHROPIC_API_KEY and made-up text only (three short replies
+    /// are paid for): a thread sent a second time reads its beginning from the cache, a
+    /// thread grown by one piece reads the old pieces and writes only the new one, and a
+    /// fact from the thread's first message is still found 40 messages on.
+    ///   cargo test --lib live_a_thread_s_beginning_is_read_from_the_cache -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn live_a_thread_s_beginning_is_read_from_the_cache() {
+        use crate::conversation_engine::{ConversationEngine, ConversationTurn, CACHE_CUT};
+        let key = std::env::var("ANTHROPIC_API_KEY").expect("ANTHROPIC_API_KEY");
+        let model = std::env::var("ANTHROPIC_MODEL").unwrap_or_else(|_| "claude-sonnet-5".to_string());
+        // A different thread every run, so the first request cannot find an earlier run's entry.
+        let run = chrono::Utc::now().timestamp_millis();
+        let turns: Vec<ConversationTurn> = (0..44).map(|i| ConversationTurn {
+            role: if i % 2 == 0 { "user".into() } else { "assistant".into() },
+            content: match i {
+                0 => format!("Note {run}: my favourite bakery is in Millbrook and it sells rye bread with caraway."),
+                _ if i % 2 == 0 => format!("Item {i}: I walked {} minutes today and read chapter {} of the book about canals and the people who dug them.", 20 + i, i / 2),
+                _ => format!("That is {} minutes of walking and one more chapter. The canal book sounds like steady going; chapter {} is where the locks come in, if I have the order right.", 19 + i, (i + 1) / 2),
+            },
+        }).collect();
+        let engine = ConversationEngine::new();
+        let pieces = |n: usize, q: &str| -> Vec<String> {
+            engine.build_prompt_marked(q, Some(&turns[..n]), None, true, Some("Sam")).split(CACHE_CUT).map(|s| s.to_string()).collect()
+        };
+        let mut seen = Vec::new();
+        for (n, q) in [(32, "Which town is my favourite bakery in?"), (34, "And what does that bakery sell?"), (42, "Which town was the bakery in, again?")] {
+            let p = pieces(n, q);
+            let r = send_pieces_streaming(&key, &model, &p, Some(120), |_| {}).await.expect("a reply");
+            let u = r.usage.clone().expect("counts");
+            println!("LIVE {model} · {n} messages in {} pieces · in {} full price, {} written, {} read · out {} · names the town: {}",
+                p.len(), u.input_tokens, u.cache_write_tokens, u.cache_read_tokens, u.output_tokens, r.content.contains("Millbrook"));
+            seen.push((u, r.content));
+        }
+        assert!(seen[0].0.cache_write_tokens > 0, "the first request writes the beginning");
+        assert!(seen[1].0.cache_read_tokens >= seen[0].0.cache_write_tokens, "the second reads what the first wrote");
+        assert_eq!(seen[1].0.cache_write_tokens, 0, "and writes nothing: the same three full pieces");
+        assert!(seen[2].0.cache_read_tokens >= seen[1].0.cache_read_tokens && seen[2].0.cache_write_tokens > 0, "a new full piece is written behind the old ones, which are read");
+        assert!(seen[0].1.contains("Millbrook") && seen[2].1.contains("Millbrook"), "the first message of the thread is in sight");
+    }
+
+    /// The marks Anthropic's cache needs: on the instructions and on the last full piece of
+    /// the thread, never on the last block, which is new with every question.
+    #[test]
+    fn the_instructions_and_the_last_full_piece_are_marked_for_the_cache() {
+        let marked = |pieces: &[&str]| -> Vec<bool> {
+            let v = cached_content(&pieces.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+            v.as_array().unwrap().iter().map(|b| {
+                assert_eq!(b["type"], "text");
+                if !b["cache_control"].is_null() { assert_eq!(b["cache_control"]["type"], "ephemeral"); }
+                !b["cache_control"].is_null()
+            }).collect()
+        };
+        assert_eq!(marked(&["instructions", "piece 1", "piece 2", "the rest and the question"]), vec![true, false, true, false]);
+        assert_eq!(marked(&["instructions", "piece 1", "the question"]), vec![true, true, false]);
+        // A thread shorter than one piece: the instructions alone.
+        assert_eq!(marked(&["instructions", "the question"]), vec![true, false]);
+        // An empty piece is not sent: the API refuses an empty text block.
+        assert_eq!(marked(&["instructions", "", " \n", "the question"]), vec![true, false]);
+        assert_eq!(marked(&["all of it"]), vec![false]);
+        // Never more than two marks, of the four a request may carry.
+        let many: Vec<String> = (0..30).map(|i| format!("piece {i}")).collect();
+        let v = cached_content(&many);
+        assert_eq!(v.as_array().unwrap().iter().filter(|b| !b["cache_control"].is_null()).count(), 2);
+        assert_eq!(v[29]["text"], "piece 29");
+        assert!(v[29]["cache_control"].is_null() && !v[28]["cache_control"].is_null() && !v[0]["cache_control"].is_null());
+    }
 
     #[test]
     fn effort_goes_to_the_models_that_take_it() {
@@ -660,12 +828,23 @@ pub async fn search_and_answer(api_key: &str, model: &str, query: &str, max_sear
     }
     let mut blocks: Vec<serde_json::Value> = Vec::new();
     let mut searches = 0u64;
+    let mut usage = Usage::default();
     super::read_sse(response, |ev| {
         if ev["type"].as_str() == Some("message_delta") {
             searches = ev["usage"]["server_tool_use"]["web_search_requests"].as_u64().unwrap_or(searches);
         }
+        // The counts stand in the first event's `message.usage` and again, with what the
+        // searches added to the input, in the last event's `usage`: the later one wins.
+        for u in [&ev["message"]["usage"], &ev["usage"]] {
+            let n = |key: &str, into: &mut u32| if let Some(v) = u[key].as_u64() { *into = v as u32; };
+            n("input_tokens", &mut usage.input_tokens);
+            n("output_tokens", &mut usage.output_tokens);
+            n("cache_creation_input_tokens", &mut usage.cache_write_tokens);
+            n("cache_read_input_tokens", &mut usage.cache_read_tokens);
+        }
         fold_stream_event(&mut blocks, ev, on_token)
     }).await?;
+    crate::usage_log::note("anthropic", model, crate::usage_log::Call { usage, searches: searches as u32, reported_usd: None });
     let answer = parse_web_answer(&serde_json::json!({ "content": blocks }))?;
     println!("[Rust Anthropic] ✅ Web answer: {} chars, {} sources, {} searches", answer.answer.len(), answer.sources.len(), searches);
     Ok(answer)

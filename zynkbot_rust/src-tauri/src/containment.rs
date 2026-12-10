@@ -667,6 +667,10 @@ impl ContainmentLayer {
             .await
             .map_err(|e| format!("Failed to parse OpenAI response: {}", e))?;
 
+        if let Some((usage, reported_usd)) = crate::usage_log::from_openai_style(&response_json["usage"]) {
+            crate::usage_log::note("openai", "gpt-4o-mini", crate::usage_log::Call { usage, searches: 0, reported_usd });
+        }
+
         // Extract the assistant's message
         let assistant_message = response_json["choices"][0]["message"]["content"]
             .as_str()

@@ -39,10 +39,27 @@ async fn request(api_key: &str, model: &str, query: &str, on_token: super::OnTok
         return Err(LLMError::APIError(format!("Status {}: {}", status, text)));
     }
     let mut chunks: Vec<serde_json::Value> = Vec::new();
-    super::read_sse(response, |ev| fold_stream_event(&mut chunks, ev, on_token)).await?;
+    let mut usage: Option<serde_json::Value> = None;
+    super::read_sse(response, |ev| {
+        if ev["type"].as_str() == Some("conversation.response.done") && ev["usage"].is_object() { usage = Some(ev["usage"].clone()); }
+        fold_stream_event(&mut chunks, ev, on_token)
+    }).await?;
+    if let Some(u) = &usage { crate::usage_log::note("mistral", model, call_of(u)); }
     let answer = parse_web_answer(&serde_json::json!({"outputs": [{"type": "message.output", "content": chunks}]}))?;
     println!("[Rust Mistral] ✅ Web answer: {} chars, {} sources", answer.answer.len(), answer.sources.len());
     Ok(answer)
+}
+
+/// The counts at the end of a Conversations stream (seen 2026-12-09): the text the search
+/// brought back is counted on its own, as `connector_tokens`, and read by the model like
+/// the prompt; `connectors` says how often each connector ran.
+fn call_of(usage: &serde_json::Value) -> crate::usage_log::Call {
+    let n = |key: &str| usage[key].as_u64().unwrap_or(0) as u32;
+    crate::usage_log::Call {
+        usage: super::Usage { input_tokens: n("prompt_tokens") + n("connector_tokens"), output_tokens: n("completion_tokens"), ..Default::default() },
+        searches: usage["connectors"].as_object().map_or(0, |c| c.values().filter_map(|v| v.as_u64()).sum::<u64>()) as u32,
+        reported_usd: None,
+    }
 }
 
 /// One streamed Conversations event: a `message.output.delta` carries a piece of the
@@ -154,5 +171,18 @@ mod web_stream_tests {
         let a = parse_web_answer(&serde_json::json!({"outputs": [{"type": "message.output", "content": chunks}]})).unwrap();
         assert_eq!(a.answer, "Green Mountain has a branch in Rutland.");
         assert_eq!(a.sources[0].url, "https://gmcu.org/");
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    /// The end of a search through the Conversations API as Mistral sent it on 2026-12-09
+    /// (a made-up question): the pages' text is `connector_tokens`, read like the prompt.
+    #[test]
+    fn the_text_a_search_brought_back_counts_as_input() {
+        let call = super::call_of(&serde_json::json!({"prompt_tokens": 804, "completion_tokens": 68, "total_tokens": 7679, "connector_tokens": 6807, "connectors": {"web_search": 1}}));
+        assert_eq!((call.usage.input_tokens, call.usage.output_tokens, call.searches, call.reported_usd), (7611, 68, 1, None));
+        let none = super::call_of(&serde_json::json!({"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}));
+        assert_eq!((none.usage.input_tokens, none.usage.output_tokens, none.searches), (10, 5, 0));
     }
 }

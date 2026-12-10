@@ -41,12 +41,20 @@ pub struct LLMResponse {
     pub usage: Option<Usage>,
 }
 
-/// Token usage information
-#[derive(Debug, Serialize, Deserialize)]
+/// Token usage information, as the provider reports it.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub struct Usage {
+    /// Input tokens billed at the full price: what was written to or read from the
+    /// provider's prompt cache is counted in the two fields below, not here (2026-12-09).
     pub input_tokens: u32,
     pub output_tokens: u32,
+    /// Input tokens the provider read from its prompt cache, billed at a fraction.
+    #[serde(default)]
+    pub cache_read_tokens: u32,
+    /// Input tokens written to the provider's prompt cache (Anthropic bills them at 1.25x).
+    #[serde(default)]
+    pub cache_write_tokens: u32,
 }
 
 /// Error type for LLM operations

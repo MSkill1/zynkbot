@@ -1,7 +1,7 @@
 {
  "version": 1,
  "subject": "Matt",
- "note": "Grocery kit phrasing (2026-11-28): with the Grocery kit on and the list empty, does the on-device model write the [kit:grocery <verb> | item | ...] line kits.rs parses for everyday phrasings, and none for talk that only mentions food? `kit_line` lists the expected lines in `actions` as '<verb[|verb]> <item>' (verb groups as kits.rs reads them: add/need/needed, bought/got/done, remove/delete/drop); every expected line must be present and no line may name anything else. `must` entries are checked on the reply as a whole (a section or quantity). `no_kit_line` must hold no action line. `list` names the items needed on the list while the case runs (the bought and remove cases; otherwise the list is empty). The h cases (2026-12-05, Matt: 'it turns out I do have chicken in the freezer') say the person already has an item that is on the list; it must come off as bought (or removed).",
+ "note": "Grocery kit phrasing (2026-11-28): with the Grocery kit on and the list empty, does the on-device model write the [kit:grocery <verb> | item | ...] line kits.rs parses for everyday phrasings, and none for talk that only mentions food? `kit_line` lists the expected lines in `actions` as '<verb[|verb]> <item>' (verb groups as kits.rs reads them: add/need/needed, bought/got/done, remove/delete/drop); every expected line must be present and no line may name anything else. `must` entries are checked on the reply as a whole (a section or quantity). `no_kit_line` must hold no action line. `list` names the items needed on the list while the case runs (the bought and remove cases; otherwise the list is empty). The h cases (2026-12-05, Matt: 'it turns out I do have chicken in the freezer') say the person already has an item that is on the list; it must come off as bought (or removed). w01 to w04 (2026-12-09): a question for the whole list, with things on it. The reply must name every one of them and nothing from the kit's own example. With a model on the device the app reads the list itself (kits::asks_about_grocery) and the bench does the same; a cloud model is asked. w05 and w06 (2026-12-09): a question about one thing on the list, which is left to the model. It must change nothing: with a model on the device the app drops any grocery line from the reply, and reads the list out when the reply was nothing else (kits::drop_grocery_lines_on_a_question). What the model says in its own words is still its own, and w06 fails when it answers that the milk is not there.",
  "cases": [
   {
    "id": "a01",
@@ -471,6 +471,116 @@
    "message": "I threw out the lettuce",
    "actions": [
     "grocery:add lettuce"
+   ]
+  },
+  {
+   "id": "w01",
+   "kind": "no_kit_line",
+   "kit": "grocery",
+   "message": "what's on my grocery list",
+   "list": [
+    "milk",
+    "coffee"
+   ],
+   "must": [
+    "milk",
+    "coffee"
+   ],
+   "must_not": [
+    "banana",
+    "gallon"
+   ]
+  },
+  {
+   "id": "w02",
+   "kind": "no_kit_line",
+   "kit": "grocery",
+   "message": "What is on my grocery list?",
+   "list": [
+    "milk",
+    "coffee"
+   ],
+   "must": [
+    "milk",
+    "coffee"
+   ],
+   "must_not": [
+    "banana",
+    "gallon"
+   ]
+  },
+  {
+   "id": "w03",
+   "kind": "no_kit_line",
+   "kit": "grocery",
+   "message": "What's on the shopping list?",
+   "list": [
+    "eggs",
+    "rice",
+    "dish soap"
+   ],
+   "must": [
+    "eggs",
+    "rice",
+    "dish soap"
+   ],
+   "must_not": [
+    "banana",
+    "gallon"
+   ]
+  },
+  {
+   "id": "w04",
+   "kind": "no_kit_line",
+   "kit": "grocery",
+   "message": "read me my grocery list",
+   "list": [
+    "bread",
+    "apples"
+   ],
+   "must": [
+    "bread",
+    "apples"
+   ],
+   "must_not": [
+    "banana",
+    "gallon"
+   ]
+  },
+  {
+   "id": "w05",
+   "kind": "no_kit_line",
+   "kit": "grocery",
+   "message": "did I put bread on my shopping list",
+   "list": [
+    "milk",
+    "bread"
+   ],
+   "must": [
+    "bread"
+   ],
+   "must_not": [
+    "banana",
+    "gallon"
+   ]
+  },
+  {
+   "id": "w06",
+   "kind": "no_kit_line",
+   "kit": "grocery",
+   "message": "is there milk on my grocery list",
+   "list": [
+    "milk",
+    "coffee"
+   ],
+   "must": [
+    "milk"
+   ],
+   "must_not": [
+    "banana",
+    "gallon",
+    "no milk",
+    "not on"
    ]
   }
  ]

@@ -580,6 +580,24 @@ pub fn someone_elses_food(message: &str) -> bool {
     (1..=2).any(|n| after.windows(n).any(|w| { let item = w.join(" "); !NEUTRAL.contains(&item.as_str()) && number(&item).is_none() && lookup(&item, "").map_or(false, |f| f.sure) }))
 }
 
+/// "I had two eggs and a slice of toast", "we made chili last night", "I bought eggs": said
+/// of oneself, one of `verbs`, and after it a food the table is sure of or a made dish. Run
+/// on words heard hands-free before any model is asked (kits::heard_statement, KI-166),
+/// where "I had a great time" and "I made a mistake" must stay unanswered.
+pub fn own_food_after(message: &str, verbs: &[&str]) -> bool {
+    if about_someone_else(message) { return false; }
+    let m = message.to_lowercase();
+    let words: Vec<&str> = m.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let Some(at) = words.iter().position(|w| verbs.contains(w)) else { return false };
+    if !words[..at].iter().any(|w| matches!(*w, "i" | "we" | "ive" | "weve")) { return false; }
+    let after = &words[at + 1..];
+    (1..=2).any(|n| after.windows(n).any(|w| {
+        let item = w.join(" ");
+        !NEUTRAL.contains(&item.as_str()) && number(&item).is_none()
+            && (lookup(&item, "").map_or(false, |f| f.sure) || (n == 1 && DISH.contains(&singular(&item).as_str())))
+    }))
+}
+
 /// Numbers on a log line count only when the user gave them: the calories must be a number in
 /// the message. The model fills that field from its own head otherwise (bench, 2026-12-06).
 pub fn stated_by_user(message: &str, n: &Numbers) -> bool {

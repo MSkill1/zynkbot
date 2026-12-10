@@ -365,6 +365,13 @@ const PANTRY_DAYS: i64 = 14;
 /// lines the model is asked to end with. None when no kit is on.
 /// `message`: the person's words, by which the Kitchen kit's dishes are chosen (meals::line).
 pub async fn prompt_block(pool: &SqlitePool, user_id: &str, message: &str, earlier: &[String]) -> Option<String> {
+    prompt_block_for(pool, user_id, message, earlier, false).await
+}
+
+/// The same, told which kind of model will read it. `cloud`: a cloud model gets a saved
+/// recipe whole and the way to hand over recipes to keep (recipes.rs, 2026-12-09); the
+/// phone's own model gets neither the long text nor the extra instruction.
+pub async fn prompt_block_for(pool: &SqlitePool, user_id: &str, message: &str, earlier: &[String], cloud: bool) -> Option<String> {
     let on: Vec<&'static Kit> = enabled_kits(pool).await.into_iter()
         // A kit with a window and nothing to say to the model (Scanner) is not in the prompt.
         .filter(|k| !k.instructions.trim().is_empty()).collect();
@@ -372,7 +379,7 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str, message: &str, earli
     // Which of them this message could be for (route_kits).
     let started = std::time::Instant::now();
     let mut names: HashMap<String, Vec<String>> = HashMap::new();
-    for kit in &on { if kit.route.is_some() { names.insert(kit.id.clone(), route_names(pool, user_id, kit).await); } }
+    for kit in &on { if kit.route.is_some() { names.insert(kit.id.clone(), route_names(pool, user_id, kit, message, earlier).await); } }
     let sent = route_kits(&on, message, earlier, &names, &|kit, m| if m == message { like_score(kit, m) } else { like_score_if_held(kit, m) });
     let not_sent: Vec<&str> = on.iter().filter(|k| !sent.iter().any(|(id, _)| id == &k.id)).map(|k| k.id.as_str()).collect();
     println!("[Kits] sent: {}; not sent: {} ({} ms)",
@@ -402,7 +409,12 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str, message: &str, earli
             // The week's dinners, and how to write a plan when one is asked for (2026-12-07).
             if let Some(l) = crate::meals::plan_line(&crate::meals::week(pool, user_id).await) { block.push('\n'); block.push_str(&l); }
             if crate::meals::plan_asked(message) { block.push('\n'); block.push_str(&crate::meals::plan_instructions()); }
-            last = crate::meals::note_for(&meals, message);
+            // The saved recipes by name, and the text of the one the message names (recipes.rs, 2026-12-09).
+            let recipes = crate::recipes::list(pool, user_id).await;
+            if let Some(l) = crate::recipes::line_for(&recipes, message, cloud) { block.push('\n'); block.push_str(&l); }
+            if cloud && crate::recipes::several_asked(message) { block.push('\n'); block.push_str(crate::recipes::BLOCK_FORM); }
+            let notes: Vec<String> = crate::meals::note_for(&meals, message).into_iter().chain(crate::recipes::note_for(&recipes, message, cloud)).collect();
+            last = if notes.is_empty() { None } else { Some(notes.join("\n\n")) };
         }
         parts.push(block);
     }
@@ -413,10 +425,21 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str, message: &str, earli
 
 /// The names a kit holds, for route_kits: the things on its list (Grocery, To-do), the
 /// dishes made (Kitchen), the foods logged today (Diet). A message that says one of them is
-/// for that kit.
-async fn route_names(pool: &SqlitePool, user_id: &str, kit: &Kit) -> Vec<String> {
+/// for that kit. `message`, `earlier`: as prompt_block has them; the Kitchen kit's saved
+/// recipes are among its names only when one of these says the recipe's name itself.
+async fn route_names(pool: &SqlitePool, user_id: &str, kit: &Kit, message: &str, earlier: &[String]) -> Vec<String> {
     match kit.id.as_str() {
-        "kitchen" => crate::meals::list(pool, user_id).await.into_iter().map(|m| m.name).collect(),
+        "kitchen" => {
+            // A dish made is named by any word of its name. A saved recipe is named by its
+            // name as it is said (recipes::find): a recipe's name often comes from a reply's
+            // heading, and "Quick", "Easy" or "Sunday" alone should not bring the kitchen
+            // into a message (2026-12-09).
+            let recipes = crate::recipes::list(pool, user_id).await;
+            let from = earlier.len().saturating_sub(2);
+            let named: Vec<String> = std::iter::once(message).chain(earlier[from..].iter().map(String::as_str))
+                .filter_map(|m| crate::recipes::find(&recipes, m)).map(|r| r.name.clone()).collect();
+            crate::meals::list(pool, user_id).await.into_iter().map(|m| m.name).chain(named).collect()
+        }
         "diet" => { let today = crate::diet::today().format("%Y-%m-%d").to_string(); crate::diet::entries(pool, user_id, &today, &today).await.into_iter().map(|e| e.food).collect() }
         _ if kit.actions.is_some() => list_items(pool, user_id, &kit.id).await.into_iter().filter(|i| i.state != "removed").map(|i| i.name).collect(),
         _ => Vec::new(),
@@ -556,6 +579,22 @@ pub fn out_of(message: &str) -> Vec<String> {
     };
     if !said { return vec![]; }
     things_named(&words[at + 2..].join(" "))
+}
+
+/// A plain statement that a kit which is on acts on as it stands: "we're out of milk",
+/// "we're running low on coffee", "I bought eggs", "I had two eggs and a slice of toast",
+/// "I made chili last night". With a model on the device, words heard after the wake word
+/// are answered only when they are a question, a request or one of these
+/// (voice_prefs::device_answers, KI-166), so each test here asks for the speaker's own
+/// "I" or "we" and for a food: a line of television must not pass.
+/// `on`: the ids of the kits that are switched on.
+pub fn heard_statement(message: &str, on: &[&str]) -> bool {
+    let has = |id: &str| on.contains(&id);
+    let shops = has("grocery") || has("kitchen");
+    (shops && (!out_of(message).is_empty() || !low_on(message).is_empty()))
+        || (shops && crate::diet::own_food_after(message, &["bought", "got", "picked"]))
+        || (has("diet") && (crate::diet::own_food_after(message, &["had", "ate", "drank", "eaten"]) || crate::diet::someone_elses_food(message)))
+        || (has("kitchen") && crate::diet::own_food_after(message, &["made", "cooked", "baked", "grilled", "roasted", "fried", "froze"]))
 }
 
 /// The things named after "out of" or "low on", to the end of the sentence: "milk and eggs
@@ -1031,6 +1070,99 @@ pub fn todo_reading(items: &[KitItem]) -> String {
         1 => format!("One thing on your to-do list: {}.", tasks[0]),
         n => format!("{} things on your to-do list: {}.", n, tasks.join("; ")),
     }
+}
+
+// ── the Grocery list, read by the app for a model on the device ──────────────
+// Measured on the phone's model, 2026-12-09 (labs/reply_bench, typed, three runs a case,
+// four ways of asking with two or three things on the list): five replies of twelve were
+// the kit's own example lines and nothing else, which the app does not apply, so the person
+// was told "Sorry, I lost my thread there"; two read out the example's milk and bananas as
+// if they were on the list, one of them leaving out the coffee that was; five were right.
+// A second measurement the same evening, the same four in the standard set: none of twelve
+// right (a local model's runs differ with the minute in the prompt). It is what the To-do
+// list did on 2026-12-06, and the answer is the same: the app reads the list. Only for a
+// model on the device: a cloud model reads the list right, and can say more about it than
+// its items.
+
+/// The words a question for the whole grocery list is made of. Every word of the message
+/// must be one of them, so that anything else named ("for the party", "besides milk", an
+/// item, "add", "remove") leaves the message to the model.
+const GROCERY_ASK_WORDS: &[&str] = &["what", "what's", "whats", "which", "is", "are", "does", "do", "on", "in", "my", "our", "the", "grocery",
+    "groceries", "shopping", "list", "read", "me", "us", "back", "show", "tell", "say", "i", "we", "have", "got", "need", "to", "buy", "it",
+    "anything", "there", "how", "many", "things", "items", "left", "still", "all", "right", "now", "currently", "today", "again", "far",
+    "moment", "please", "can", "could", "you", "of", "at", "from", "store", "shop", "hey", "hi", "zynk", "ok", "okay", "so", "and"];
+
+/// "What's on my grocery list?", "read me the shopping list", "what do I need to buy": a
+/// question that asks for the whole list and names nothing else. With a model on the device
+/// the app answers it by reading the list, with no model call (chat.rs). Narrow on purpose,
+/// since the model is not asked: "is there milk on my grocery list", "what's on my grocery
+/// list for the party" and "how do I read the grocery list" are questions for the model.
+pub fn asks_about_grocery(message: &str) -> bool {
+    let low = message.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    let all: Vec<&str> = low.split(|c: char| !(c.is_alphanumeric() || c == '\'')).map(|w| w.trim_matches('\'')).filter(|w| !w.is_empty()).collect();
+    if all.is_empty() || !all.iter().all(|w| GROCERY_ASK_WORDS.contains(w)) { return false; }
+    let mut words = &all[..];
+    while let Some(first) = words.first() { if ["hey", "hi", "zynk", "ok", "okay", "so", "and", "please", "now"].contains(first) { words = &words[1..]; } else { break; } }
+    if words.len() > 2 && matches!(words[0], "can" | "could") && words[1] == "you" { words = &words[2..]; }
+    let Some(first) = words.first().copied() else { return false };
+    let said = format!(" {} ", words.join(" ")).replace(" grocery store ", " store ").replace(" grocery shop ", " shop ");
+    let has = |p: &str| said.contains(&format!(" {p} "));
+    // "How" asks for the list only as "how many": "how do I read the grocery list" asks how.
+    if has("how to") || (first == "how" && words.get(1).copied() != Some("many")) { return false; }
+    let names_list = ["grocery list", "groceries list", "shopping list", "list of groceries"].iter().any(|p| has(p));
+    let asks = matches!(first, "what" | "what's" | "whats" | "which" | "read" | "show" | "tell" | "is" | "are" | "do" | "how" | "anything");
+    let to_buy = matches!(first, "what" | "what's" | "whats" | "which" | "is" | "do" | "how" | "anything")
+        && ["need to buy", "have to buy", "left to buy", "need from the store", "need at the store", "need from the shop", "need at the shop", "groceries do"].iter().any(|p| has(p));
+    asks && (names_list || to_buy)
+}
+
+/// The grocery list as the app reads it out: what is still to buy, in the order of the
+/// store's sections and oldest first within one, each with its amount where one was given.
+/// What was ticked in the store and is waiting for "Done shopping" is named apart.
+pub fn grocery_reading(items: &[KitItem]) -> String {
+    let sections = get("grocery").map(|k| k.sections.clone()).unwrap_or_default();
+    let mut needed: Vec<&KitItem> = items.iter().filter(|i| i.state == "needed").collect();
+    needed.reverse();                                                                               // list_items gives the newest first
+    needed.sort_by_key(|i| sections.iter().position(|s| *s == i.section).unwrap_or(sections.len()));  // stable: oldest first within a section
+    let words = |i: &&KitItem| match i.quantity.as_deref().map(str::trim).filter(|q| !q.is_empty()) { Some(q) => format!("{}, {}", i.name, q), None => i.name.clone() };
+    let to_buy: Vec<String> = needed.iter().filter(|i| i.cart_since.is_none()).map(words).collect();
+    let in_cart: Vec<String> = needed.iter().filter(|i| i.cart_since.is_some()).map(words).collect();
+    let cart = if in_cart.is_empty() { String::new() } else { format!(" Already in the cart: {}.", in_cart.join("; ")) };
+    match to_buy.len() {
+        0 if in_cart.is_empty() => "Your grocery list is empty.".to_string(),
+        0 => format!("Nothing is left to buy on your grocery list.{}", cart),
+        1 => format!("One thing on your grocery list: {}.{}", to_buy[0], cart),
+        n => format!("{} things on your grocery list: {}.{}", n, to_buy.join("; "), cart),
+    }
+}
+
+/// A wider test than asks_about_grocery, for the questions about the list that are left to
+/// the model ("is there milk on my grocery list", "did I put bread on the shopping list"):
+/// it opens like a question, names the list, and asks for no change. Wide is safe here,
+/// since all it does is keep a question from changing the list.
+fn question_touching_grocery(message: &str) -> bool {
+    let m = message.trim().to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    let about = ["grocery list", "groceries list", "shopping list", "list of groceries"].iter().any(|p| m.contains(p));
+    let asking = ["what", "which", "is ", "are ", "do i ", "do we ", "did i ", "did we ", "does ", "have i ", "have we ", "anything", "how many", "read", "show", "tell me"].iter().any(|p| m.starts_with(p));
+    // "Did I put bread on the list" asks about the past; "put bread on the list" does not.
+    let past = ["did ", "have i ", "have we "].iter().any(|p| m.starts_with(p));
+    let changing = ["if not", "otherwise", "go ahead", "remove", "take ", "cross", "tick", "check off", "delete", "mark ", "forget", "bought", "i got", "we got", "got the",
+        "out of", "ran out", "run out", "all out", "we're out", "i'm out", "running low", "low on", "we need", "i need", "pick up", "used up", "used the last", "finished"].iter().any(|p| m.contains(p))
+        || (!past && ["add ", "put "].iter().any(|p| m.contains(p)));
+    about && asking && !changing
+}
+
+/// With a model on the device, take the grocery lines out of a reply to a question about
+/// the list. Returns whether any went. Measured on the phone's model, 2026-12-09 (six such
+/// questions, three runs each): "did I put bread on my shopping list" came back as an add
+/// line and nothing else in three runs of three, and "is there milk on my grocery list" in
+/// two, so the app would have answered a question with "Added bread to your grocery list".
+/// The second guard: asks_about_grocery answers the plain forms before the model is asked.
+pub fn drop_grocery_lines_on_a_question(message: &str, actions: &mut Vec<KitAction>) -> bool {
+    if !asks_about_grocery(message) && !question_touching_grocery(message) { return false; }
+    let before = actions.len();
+    actions.retain(|a| a.kit != "grocery");
+    actions.len() != before
 }
 
 // ── a reply that copied the kit's example ────────────────────────────────────
@@ -2239,6 +2371,68 @@ pub async fn forget(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<us
 mod tests {
     use super::*;
 
+    /// The phone's model, asked what is on the grocery list, wrote the kit's example lines or
+    /// read the example's items out (reply bench, 2026-12-09). With a model on the device the
+    /// app reads the list; only a question for the whole list, with nothing else named.
+    #[test]
+    fn a_question_for_the_whole_grocery_list_is_read_by_the_app() {
+        for yes in ["what's on my grocery list", "What is on my grocery list?", "What\u{2019}s on the shopping list?", "read me my grocery list",
+            "Read the shopping list back to me.", "show me the grocery list", "Hey Zynk, what's on my grocery list right now?",
+            "can you tell me what's on the grocery list please", "what do I have on my grocery list", "is there anything on my grocery list",
+            "anything on the shopping list?", "how many things are on my grocery list", "what's left on my grocery list", "what's still on our grocery list today",
+            "what do I need to buy", "What do we need from the store?", "what do I need at the grocery store", "what's left to buy", "what groceries do I need",
+            "do I need to buy anything", "what does my grocery list say", "whats on my grocery list"] {
+            assert!(asks_about_grocery(yes), "the app reads the list for: {yes}");
+        }
+        for no in ["is there milk on my grocery list", "what's on my grocery list for the party", "what's on my grocery list besides milk",
+            "add milk to my grocery list", "put eggs on the shopping list", "take the bananas off my grocery list", "what's on my list",
+            "what's on my to-do list", "read me the list", "how do I read the grocery list", "show me how to read the grocery list",
+            "what do I need to buy for the lasagna", "what do I need to do", "what should I buy", "I need to buy milk", "we need to buy it",
+            "what is a grocery list", "do I have a grocery list", "what time is it", "", "the grocery list", "my grocery list is long",
+            "I read the grocery list", "you are on my grocery list", "what do I need to get a passport"] {
+            assert!(!asks_about_grocery(no), "left to the model: {no}");
+        }
+    }
+
+    #[test]
+    fn a_question_about_the_grocery_list_changes_nothing() {
+        let line = |verb: &str, item: &str| KitAction { kit: "grocery".into(), verb: verb.into(), fields: vec![item.into()] };
+        for q in ["did I put bread on my shopping list", "Is there milk on my grocery list?", "is coffee already on the grocery list or not",
+            "do we have eggs on the shopping list", "what's on my grocery list besides milk", "have I added rice to my grocery list", "what's on my grocery list"] {
+            let mut wrote = vec![line("add", "bread"), line("bought", "milk"), KitAction { kit: "todo".into(), verb: "add".into(), fields: vec!["call the vet".into()] }];
+            assert!(drop_grocery_lines_on_a_question(q, &mut wrote), "{q}");
+            assert_eq!(wrote.len(), 1, "another kit's line stays: {q}");
+            assert_eq!(wrote[0].kit, "todo");
+            assert!(!drop_grocery_lines_on_a_question(q, &mut wrote), "nothing left to drop: {q}");
+        }
+        // A change asked for, in whatever form, is the model's to make.
+        for change in ["put bread on my shopping list", "add milk to the grocery list", "is milk on my grocery list? if not, add it", "we're out of milk",
+            "what's on my grocery list, and put eggs on it", "did I put bread on my shopping list? we're out", "got the eggs", "take bread off the shopping list",
+            "can you add eggs to my grocery list", "I need milk on the grocery list", "is there milk in the fridge"] {
+            let mut wrote = vec![line("add", "bread")];
+            assert!(!drop_grocery_lines_on_a_question(change, &mut wrote) && wrote.len() == 1, "{change}");
+        }
+    }
+
+    #[test]
+    fn the_grocery_list_is_read_in_the_stores_order_with_amounts_and_the_cart_apart() {
+        let item = |id: i32, name: &str, section: &str, quantity: Option<&str>, state: &str, cart: bool| KitItem { id, name: name.into(), section: section.into(),
+            quantity: quantity.map(String::from), price: None, state: state.into(), last_bought: None, bought_count: 0,
+            cart_since: if cart { Some("2026-12-09".into()) } else { None }, low: false, due: None, repeat: None, created_at: String::new(), updated_at: None };
+        assert_eq!(grocery_reading(&[]), "Your grocery list is empty.");
+        assert_eq!(grocery_reading(&[item(1, "Rice", "pantry", None, "bought", false)]), "Your grocery list is empty.", "what was bought is not on the list");
+        assert_eq!(grocery_reading(&[item(1, "Coffee", "drinks", None, "needed", false)]), "One thing on your grocery list: Coffee.");
+        // list_items gives the newest first; the reading goes by the store's sections, oldest first within one.
+        let list = [item(4, "Apples", "produce", None, "needed", false), item(3, "Coffee", "drinks", None, "needed", false),
+            item(2, "Milk", "dairy", Some("1 gallon"), "needed", false), item(1, "Carrots", "produce", Some(" "), "needed", false)];
+        assert_eq!(grocery_reading(&list), "4 things on your grocery list: Carrots; Apples; Milk, 1 gallon; Coffee.");
+        let shopping = [item(3, "Eggs", "dairy", None, "needed", true), item(2, "Milk", "dairy", None, "needed", false), item(1, "Bread", "bakery", None, "needed", true)];
+        assert_eq!(grocery_reading(&shopping), "One thing on your grocery list: Milk. Already in the cart: Eggs; Bread.");
+        assert_eq!(grocery_reading(&shopping[..1]), "Nothing is left to buy on your grocery list. Already in the cart: Eggs.");
+        // Never an item of the kit's own example that is not on the list.
+        assert!(!grocery_reading(&list[1..2]).to_lowercase().contains("banana"));
+    }
+
     #[test]
     fn every_snap_in_belongs_to_a_family_and_no_kit_does() {
         for kit in all() {
@@ -3375,5 +3569,53 @@ mod tests {
         let mut reply = "[kit:grocery remove | milk]".to_string();
         let acts = take_actions(&mut reply);
         assert_eq!(describe(&acts), "");
+    }
+
+    /// Saved recipes (recipes.rs, 2026-12-09): the Kitchen kit's lines name them, a message
+    /// that says a recipe's name gets its text last, and the kit is brought into a message
+    /// by a recipe's name as it is said, not by one word of it. A cloud model gets a long
+    /// recipe whole and, when asked to save, the block form; the phone's own model gets
+    /// neither. With no recipe saved the kit's lines are what they were.
+    #[tokio::test]
+    async fn saved_recipes_reach_the_model_by_name_and_the_named_one_by_its_text() {
+        let pool = pool().await;
+        set_enabled(&pool, "kitchen", true).await.unwrap();
+        let before = prompt_block(&pool, "u", "what can I make tonight?", &[]).await.unwrap();
+        assert!(!before.contains("saved recipe"), "{before}");
+        assert_eq!(prompt_block_for(&pool, "u", "what can I make tonight?", &[], true).await.unwrap(), before, "no recipe saved: one prompt for every model");
+
+        let long: String = (1..=60).map(|i| format!("Step {}: stir the pot and wait five minutes.", i)).collect::<Vec<_>>().join("\n");
+        crate::recipes::add(&pool, "u", "Quick lemon salmon", "Roast 2 salmon fillets at 400 degrees for 12 minutes.").await.unwrap();
+        crate::recipes::add(&pool, "u", "Long stew", &long).await.unwrap();
+        crate::meals::add(&pool, "u", "Chili").await.unwrap();
+
+        // The names the kit is routed by.
+        let kitchen = get("kitchen").unwrap();
+        let names = |m: &'static str, earlier: Vec<String>| { let pool = pool.clone(); async move { route_names(&pool, "u", kitchen, m, &earlier).await } };
+        assert_eq!(names("what's a quick way to fix a leak?", vec![]).await, vec!["Chili"], "one word of a recipe's name is not the recipe");
+        assert_eq!(names("how long for the lemon salmon?", vec![]).await, vec!["Chili", "Quick lemon salmon"]);
+        assert_eq!(names("and how hot?", vec!["how long for the lemon salmon?".to_string()]).await, vec!["Chili", "Quick lemon salmon"]);
+        assert_eq!(names("add lemon and salmon to my list", vec![]).await, vec!["Chili"]);
+
+        // A cloud model: the names in every Kitchen prompt once there are some; no text unless one is named.
+        let plain = prompt_block_for(&pool, "u", "what can I make tonight?", &[], true).await.unwrap();
+        let line = "\nThe user's saved recipes: Long stew; Quick lemon salmon. When they ask what to make, suggest one of these first if the kitchen has what it needs.";
+        assert!(plain.contains(line) && !plain.contains("is below.") && !plain.contains("[kit:kitchen recipe"), "{plain}");
+        // The phone's own model: the names alone, and only when the message speaks of recipes.
+        assert_eq!(prompt_block(&pool, "u", "what can I make tonight?", &[]).await.unwrap(), plain.replace(line, ""), "as it was before recipes");
+        assert!(prompt_block(&pool, "u", "which of my recipes is a fish dish?", &[]).await.unwrap().ends_with("\nThe user's saved recipes: Long stew; Quick lemon salmon."));
+        // Named: its text comes last of all.
+        let named = prompt_block(&pool, "u", "how long for the lemon salmon?", &[]).await.unwrap();
+        assert!(named.ends_with("The user's saved recipe \"Quick lemon salmon\" is below. When they ask about it, go by it and keep its amounts.\nRoast 2 salmon fillets at 400 degrees for 12 minutes."), "{named}");
+        // A long one: cut for the phone's own model, whole for a cloud model.
+        let phone = prompt_block_for(&pool, "u", "what comes after step 3 of the long stew?", &[], false).await.unwrap();
+        let cloud = prompt_block_for(&pool, "u", "what comes after step 3 of the long stew?", &[], true).await.unwrap();
+        assert!(phone.contains("Step 10:") && !phone.contains("Step 60:") && phone.ends_with("(The rest is in the Kitchen window, under Recipes. Say so rather than guess it.)"), "{phone}");
+        assert!(cloud.ends_with("Step 60: stir the pot and wait five minutes."), "{cloud}");
+        // Asked to save more than the app reads itself: the block form, for a cloud model only.
+        let phone = prompt_block_for(&pool, "u", "save both recipes", &[], false).await.unwrap();
+        let cloud = prompt_block_for(&pool, "u", "save both recipes", &[], true).await.unwrap();
+        assert!(!phone.contains("[kit:kitchen recipe") && cloud.contains(crate::recipes::BLOCK_FORM), "{cloud}");
+        assert!(!prompt_block_for(&pool, "u", "what can I make tonight?", &[], true).await.unwrap().contains("[kit:kitchen recipe"));
     }
 }

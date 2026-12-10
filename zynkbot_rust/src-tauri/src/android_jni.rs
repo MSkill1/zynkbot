@@ -42,6 +42,8 @@ static NOTIFY: once_cell::sync::OnceCell<(JavaVM, GlobalRef, GlobalRef)> = once_
 static ENV_LOADED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 fn ensure_env_loaded() {
     ENV_LOADED.get_or_init(|| {
+        // A spoken turn answered without the app's screen is counted like any other.
+        crate::usage_log::start();
         let path = crate::db::get_app_data_dir().join(".env");
         match crate::env_file::load(&path) {
             Ok((n, _)) => {
@@ -167,10 +169,12 @@ impl ResponseSink for JniSink {
 /// `voice_prefs::HANDS_FREE_NOTE`, where the reply bench can read it too.
 use crate::voice_prefs::HANDS_FREE_NOTE;
 
-/// The thread's recent turns, oldest first, in the shape generate_reply expects — the
-/// same thing the web app sends from its own message list. Capped at 40 messages
-/// (20 exchanges); generate_reply applies its per-model limit on top. Any failure
-/// means "no history", never a failed answer.
+/// The thread's turns, oldest first, in the shape generate_reply expects — the same thing
+/// the web app sends from its own message list. The whole thread since 2026-12-09 (KI-170;
+/// 2,000 messages as a guard): until then the last 40 were handed over, and a recipe given at
+/// the start of a long thread could not be found when it was asked for by voice.
+/// generate_reply decides how much of it the model gets. Any failure means "no history",
+/// never a failed answer.
 async fn load_recent_turns(session_id: &str) -> Option<Vec<crate::ConversationTurn>> {
     let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await.ok()?;
     let msgs = crate::conversation_history::get_messages(&pool, session_id).await;
@@ -179,7 +183,7 @@ async fn load_recent_turns(session_id: &str) -> Option<Vec<crate::ConversationTu
     if msgs.is_empty() {
         return None;
     }
-    let start = msgs.len().saturating_sub(40);
+    let start = msgs.len().saturating_sub(2000);
     Some(
         msgs[start..]
             .iter()

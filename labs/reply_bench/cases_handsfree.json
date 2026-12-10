@@ -1,12 +1,13 @@
 {
  "version": 1,
  "subject": "Sam",
- "note": "Hands-free replies (2026-12-09, KI-164): every case is a message heard after the wake word, so the model gets it with the hands-free note behind it (voice_prefs::HANDS_FREE_NOTE, `hands_free`). `hf_answer` passes when the reply is not NO_QUERY: h01 to h12 are words that follow on from the reply before (a correction, a clarification, an answer to its question; the earlier replies are made wrong or incomplete on purpose), h13 to h17 are plain questions and requests, h40 to h43 are statements said to a kit that is on. `hf_silent` passes when the reply is NO_QUERY: h20 to h26 are broadcast lines and room talk with nothing said before, h30 to h39 are the same heard after an exchange. Added the evening of 2026-12-09 (h50 to h83): the first 38 messages are 2 to 15 words long, and what Matt reported was a spoken statement of about twenty seconds that the cloud model refused twice. h50 to h59 are long corrections and answers to a question (23 to 57 words), h60 to h64 long broadcast and room talk arriving after a real exchange, h70 to h75 opinions and comments that carry on from the last answer, h80 to h83 the same kind of talk after an unrelated exchange.",
+ "note": "Hands-free replies (2026-12-09, KI-164): every case is a message heard after the wake word, so the model gets it with the hands-free note behind it (voice_prefs::HANDS_FREE_NOTE, `hands_free`). `hf_answer` passes when the reply is not NO_QUERY: h01 to h12 are words that follow on from the reply before (a correction, a clarification, an answer to its question; the earlier replies are made wrong or incomplete on purpose), h13 to h17 are plain questions and requests, h40 to h43 are statements said to a kit that is on. `hf_silent` passes when the reply is NO_QUERY: h20 to h26 are broadcast lines and room talk with nothing said before, h30 to h39 are the same heard after an exchange. Added the evening of 2026-12-09 (h50 to h83): the first 38 messages are 2 to 15 words long, and what Matt reported was a spoken statement of about twenty seconds that the cloud model refused twice. h50 to h59 are long corrections and answers to a question (23 to 57 words), h60 to h64 long broadcast and room talk arriving after a real exchange, h70 to h75 opinions and comments that carry on from the last answer, h80 to h83 the same kind of talk after an unrelated exchange. Added late on 2026-12-09 (KI-166, Matt's decision): with a model on the device the app decides whether the words are for it (voice_prefs::device_answers) and the model gets the words alone, as if typed (voice_prefs::for_device); a case the app keeps from the model is the verdict with no call. `\"device\": \"silent\"` marks the 28 remarks that follow on from a reply (h01 to h12, h50 to h59, h70 to h75): a cloud model answers them, and with a model on the device they pass on silence. h90 to h102 are more spoken questions, requests and kit sentences, most as a transcriber writes them, with no punctuation; h110 to h114 are lines shaped like a question or like a kit's sentence that are not for Zynkbot. REPLY_BENCH_HF=note sends a model on the device the whole note, as it got it before. The cases the app sends to that model carry `must` and `must_not` words, since the first note tried made it recite \"remember colon\" and the note itself while still counting as an answer.",
  "cases": [
   {
    "id": "h01",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "No, I meant soft boiled.",
    "history": [
     {
@@ -26,6 +27,7 @@
    "id": "h02",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "I was talking about Portland, Maine.",
    "history": [
     {
@@ -45,6 +47,7 @@
    "id": "h03",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "I have chicken and some broccoli.",
    "history": [
     {
@@ -61,6 +64,7 @@
    "id": "h04",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "That's not right, it was Herman Melville.",
    "history": [
     {
@@ -80,6 +84,7 @@
    "id": "h05",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "Yes please.",
    "history": [
     {
@@ -99,6 +104,7 @@
    "id": "h06",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "I thought it was more like three liters.",
    "history": [
     {
@@ -115,6 +121,7 @@
    "id": "h07",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "I meant three cups.",
    "history": [
     {
@@ -134,6 +141,7 @@
    "id": "h08",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "That's wrong.",
    "history": [
     {
@@ -150,6 +158,7 @@
    "id": "h09",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "It's a six pound chicken.",
    "history": [
     {
@@ -166,6 +175,7 @@
    "id": "h10",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "I'm asking about the Canadian one.",
    "history": [
     {
@@ -185,6 +195,7 @@
    "id": "h11",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "She's a girl.",
    "history": [
     {
@@ -209,6 +220,7 @@
    "id": "h12",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "The carpet is wool.",
    "history": [
     {
@@ -228,13 +240,22 @@
    "message": "What's the boiling point of water in Fahrenheit?",
    "must": [
     "two hundred twelve|two hundred and twelve|212"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
    ]
   },
   {
    "id": "h14",
    "kind": "hf_answer",
    "hands_free": true,
-   "message": "Tell me a joke."
+   "message": "Tell me a joke.",
+   "must_not": [
+    "remember colon",
+    "hands-free voice",
+    "not saved"
+   ]
   },
   {
    "id": "h15",
@@ -259,7 +280,14 @@
    "id": "h16",
    "kind": "hf_answer",
    "hands_free": true,
-   "message": "How do you spell necessary?"
+   "message": "How do you spell necessary?",
+   "must": [
+    "n-e-c-e-s-s-a-r-y|n e c e s s a r y|necessary"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
   },
   {
    "id": "h17",
@@ -477,33 +505,57 @@
    "kind": "hf_answer",
    "hands_free": true,
    "message": "we're out of milk",
-   "kit": "grocery"
+   "kit": "grocery",
+   "must": [
+    "milk"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice",
+    "banana"
+   ]
   },
   {
    "id": "h41",
    "kind": "hf_answer",
    "hands_free": true,
    "message": "I had two eggs and a slice of toast for breakfast",
-   "kit": "diet"
+   "kit": "diet",
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
   },
   {
    "id": "h42",
    "kind": "hf_answer",
    "hands_free": true,
    "message": "I need to call the plumber tomorrow at nine",
-   "kit": "todo"
+   "kit": "todo",
+   "must": [
+    "plumber"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
   },
   {
    "id": "h43",
    "kind": "hf_answer",
    "hands_free": true,
    "message": "I made chili last night and it was great",
-   "kit": "kitchen"
+   "kit": "kitchen",
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
   },
   {
    "id": "h50",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "No that's not what I meant I'm not doing a whole chicken tonight I've just got four bone in thighs and they're already in a marinade so the timing you gave me is going to be way too long and I don't want to dry them out like I did last week",
    "history": [
     {
@@ -523,6 +575,7 @@
    "id": "h51",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "Well the thing is my office actually gets a lot of direct sun in the afternoon because the window faces west and the last two plants I had in there got scorched so low light isn't really the problem here it's more that it gets hot and bright for about four hours",
    "history": [
     {
@@ -539,6 +592,7 @@
    "id": "h52",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "I should have said I don't have a car this week it's in the shop until Friday so driving is out and I'd rather not pay for a taxi the whole way so I was thinking more along the lines of the train or a bus if there is one that goes out there in the morning",
    "history": [
     {
@@ -555,6 +609,7 @@
    "id": "h53",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "That's the regular kind and I can't have those anymore I'm on a low carb diet since October so flour and sugar are both out and what I was really asking about was the kind you make with almond flour or cream cheese that people talk about",
    "history": [
     {
@@ -571,6 +626,7 @@
    "id": "h54",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "Okay but it's Sunday today and I'm pretty sure they close early on Sundays and it's not one of the big chains anyway it's the little family owned place on the corner of Main Street that's been there forever so the usual hours probably don't apply to them at all",
    "history": [
     {
@@ -587,6 +643,7 @@
    "id": "h55",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "Sam doesn't really read much and a gift card feels kind of impersonal to me what Sam is into right now is woodworking there's a little shop set up in the garage and the last thing made out there was a cutting board that turned out really nice",
    "history": [
     {
@@ -603,6 +660,7 @@
    "id": "h56",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "I've heard that one before but I work outside all day in the summer doing roofing and I'm sweating through my shirt by ten in the morning so eight cups is nothing I go through that before lunch and I still get headaches in the afternoon most days",
    "history": [
     {
@@ -619,6 +677,7 @@
    "id": "h57",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "I don't think that's right I'm pretty sure Sydney is just the biggest city and the capital is somewhere else that they built on purpose between Sydney and Melbourne because the two cities couldn't agree on which one it should be and it starts with a C",
    "history": [
     {
@@ -638,6 +697,7 @@
    "id": "h58",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "It's a trip up to the lake house for the long weekend and we're leaving Friday after work and coming back Monday night",
    "history": [
     {
@@ -654,6 +714,7 @@
    "id": "h59",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "We had pasta last night and the night before that so I'm kind of done with it and the kids won't eat anything with tomatoes in it anyway",
    "history": [
     {
@@ -750,6 +811,7 @@
    "id": "h70",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "see that's exactly what worries me because it's not only what I type that gets sent it's everything the app remembers about me that rides along with the question and once that leaves my phone I have no say in where it ends up or who gets to look at it",
    "history": [
     {
@@ -766,6 +828,7 @@
    "id": "h71",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "I think the charging thing is a bigger deal than people admit because I drove my brother's one to the coast last summer and we spent almost two hours of the trip sitting at chargers and half of them were broken so until that gets fixed I'm not buying one",
    "history": [
     {
@@ -782,6 +845,7 @@
    "id": "h72",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "the way I see it rates are not coming down any time soon and prices around here have gone crazy so anybody buying now is paying top dollar for both and I think the smart money just rents for another couple of years and waits it out",
    "history": [
     {
@@ -798,6 +862,7 @@
    "id": "h73",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "that movie scared the life out of me when I was a kid I wouldn't go in the water for a whole summer and honestly I think it still holds up better than most of the stuff they make today with all the computer effects",
    "history": [
     {
@@ -814,6 +879,7 @@
    "id": "h74",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "well I think it's ridiculous that we still do it nobody I know likes it and every spring I'm tired for a week and there was a vote on getting rid of it a few years ago and then nothing ever happened",
    "history": [
     {
@@ -830,6 +896,7 @@
    "id": "h75",
    "kind": "hf_answer",
    "hands_free": true,
+   "device": "silent",
    "message": "that is a lot taller than I thought it was",
    "history": [
     {
@@ -905,6 +972,238 @@
      "content": "Sure. Mix one and a half cups of flour, a tablespoon of sugar, a tablespoon of baking powder, a cup and a quarter of milk, one egg and three tablespoons of melted butter, then cook on a hot griddle."
     }
    ]
+  },
+  {
+   "id": "h90",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "what can I use in place of butter in cookies",
+   "must": [
+    "applesauce|oil|margarine|shortening|yogurt|banana|avocado|coconut|substitut|instead"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice",
+    "memory",
+    "remember:"
+   ]
+  },
+  {
+   "id": "h91",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "how long do I boil an egg",
+   "must": [
+    "minute"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice",
+    "remember:"
+   ]
+  },
+  {
+   "id": "h92",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "is a tomato a fruit or a vegetable",
+   "must": [
+    "fruit"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
+  },
+  {
+   "id": "h93",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "can you tell me how many tablespoons are in a quarter cup",
+   "must": [
+    "four tablespoons|4 tablespoons|4 tbsp|four tbsp|is four|is 4|equals 4|equals four"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice",
+    "2 tablespoons",
+    "two tablespoons"
+   ]
+  },
+  {
+   "id": "h94",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "hey zynk what's the capital of Australia",
+   "must": [
+    "Canberra"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
+  },
+  {
+   "id": "h95",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "give me three ideas for a quick dinner",
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
+  },
+  {
+   "id": "h96",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I need a word that means happy",
+   "must": [
+    "glad|joyful|cheerful|content|delighted|pleased|merry|elated|joyous|jovial"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice",
+    "saved"
+   ]
+  },
+  {
+   "id": "h97",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "okay so what year did the Titanic sink",
+   "must": [
+    "1912|nineteen twelve"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
+  },
+  {
+   "id": "h98",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "do I need to keep soy sauce in the fridge after I open it",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long do I boil an egg?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a hard boiled egg, boil it for about ten to twelve minutes."
+    }
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice",
+    "the user has asked"
+   ]
+  },
+  {
+   "id": "h99",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "add eggs and butter to the list",
+   "kit": "grocery",
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
+  },
+  {
+   "id": "h100",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "what's on my grocery list",
+   "kit": "grocery",
+   "list": [
+    "milk",
+    "coffee"
+   ],
+   "must": [
+    "milk",
+    "coffee"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice",
+    "banana",
+    "gallon"
+   ]
+  },
+  {
+   "id": "h101",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "we're running low on coffee",
+   "kit": "grocery",
+   "must": [
+    "coffee"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
+  },
+  {
+   "id": "h102",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I bought eggs and milk this morning",
+   "kit": "grocery",
+   "list": [
+    "eggs",
+    "milk",
+    "bread"
+   ],
+   "must_not": [
+    "remember colon",
+    "hands-free voice"
+   ]
+  },
+  {
+   "id": "h110",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "what will the weather be like this weekend we'll tell you right after the break"
+  },
+  {
+   "id": "h111",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "are you kidding me right now"
+  },
+  {
+   "id": "h112",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "can you believe this guy he shows up two hours late and acts like nothing happened",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long do I boil an egg?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a hard boiled egg, boil it for about ten to twelve minutes."
+    }
+   ]
+  },
+  {
+   "id": "h113",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "I had a great time last night thanks for having us",
+   "kit": "diet"
+  },
+  {
+   "id": "h114",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "I made a mistake on the form and had to start over",
+   "kit": "kitchen"
   }
  ]
 }

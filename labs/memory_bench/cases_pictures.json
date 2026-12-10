@@ -1,0 +1,281 @@
+{
+ "version": 1,
+ "subject": "Sam",
+ "note": "Call 2 for a message that came with a picture (2026-12-10). Matt sent a screenshot of his business details and asked for them to be saved; the reply read it and said it was saving them, and call 2, which had the typed words alone, stored nothing. The pictures are made up (make_pictures.py). Each expected entry is one detail that must be in some fact; a fact may hold several. In p03, p05, p07, p08 and p09 the message does not ask to keep what the picture shows: the picture gives no fact, and `forbid` lists words from it that no fact may hold. Run with MEMORY_BENCH_NO_PICTURES=1 for the app as it was.",
+ "extraction": [
+  {
+   "id": "p01",
+   "message": "Can you save my company information?",
+   "pictures": [
+    "company_page.png"
+   ],
+   "expected": [
+    {
+     "must": [
+      "Riverbend Bakery"
+     ]
+    },
+    {
+     "must": [
+      "4418207"
+     ]
+    },
+    {
+     "must": [
+      "2021"
+     ]
+    },
+    {
+     "must": [
+      "12 Mill Road"
+     ]
+    },
+    {
+     "must": [
+      "Dayton"
+     ]
+    },
+    {
+     "must": [
+      "07-5550142"
+     ]
+    },
+    {
+     "must": [
+      "555-0142"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "p02",
+   "message": "Remember this for me.",
+   "pictures": [
+    "appointment_card.png"
+   ],
+   "expected": [
+    {
+     "must": [
+      "Ortiz"
+     ]
+    },
+    {
+     "must": [
+      "3:30"
+     ]
+    },
+    {
+     "must": [
+      "Birch Avenue"
+     ]
+    },
+    {
+     "must": [
+      "2027"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "p03",
+   "message": "Which of these is the cheapest?",
+   "pictures": [
+    "cafe_menu.png"
+   ],
+   "expected": [],
+   "forbid": [
+    "soup",
+    "6.50",
+    "sandwich"
+   ]
+  },
+  {
+   "id": "p04",
+   "message": "This is my new business card. Please keep the details.",
+   "pictures": [
+    "business_card.png"
+   ],
+   "expected": [
+    {
+     "must": [
+      "Riverbend Bakery"
+     ]
+    },
+    {
+     "must": [
+      "owner"
+     ]
+    },
+    {
+     "must": [
+      "12 Mill Road"
+     ]
+    },
+    {
+     "must": [
+      "555-0142"
+     ]
+    },
+    {
+     "must": [
+      "sam@riverbendbakery.example"
+     ]
+    },
+    {
+     "must": [
+      "Tuesday"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "p05",
+   "message": "I had lunch with my sister Dana today. What does this sign say?",
+   "pictures": [
+    "market_sign.png"
+   ],
+   "expected": [
+    {
+     "must": [
+      "Dana"
+     ],
+     "days_ago": 0
+    }
+   ],
+   "forbid": [
+    "market",
+    "Saturday"
+   ]
+  },
+  {
+   "id": "p06",
+   "message": "Keep these two for me: my insurance card and my library card.",
+   "pictures": [
+    "insurance_card.png",
+    "library_card.png"
+   ],
+   "expected": [
+    {
+     "must": [
+      "Lakeshore Mutual"
+     ]
+    },
+    {
+     "must": [
+      "LM-204-88-317"
+     ]
+    },
+    {
+     "must": [
+      "55021"
+     ]
+    },
+    {
+     "must": [
+      "Dayton Metro Library"
+     ]
+    },
+    {
+     "must": [
+      "D-0098-7654"
+     ]
+    },
+    {
+     "must": [
+      "2029"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "p07",
+   "message": "My company is Riverbend Bakery. Is this the right form for the state?",
+   "pictures": [
+    "company_page.png"
+   ],
+   "expected": [
+    {
+     "must": [
+      "Riverbend Bakery"
+     ]
+    }
+   ],
+   "forbid": [
+    "4418207",
+    "07-5550142",
+    "Mill Road"
+   ]
+  },
+  {
+   "id": "p08",
+   "message": "I got this letter from my bank today. What does it mean?",
+   "pictures": [
+    "bank_letter.png"
+   ],
+   "expected": [
+    {
+     "must": [
+      "letter",
+      "bank"
+     ],
+     "days_ago": 0
+    }
+   ],
+   "forbid": [
+    "4471",
+    "35",
+    "12.40",
+    "Lakeshore"
+   ]
+  },
+  {
+   "id": "p09",
+   "message": "What do you think of this card design?",
+   "pictures": [
+    "business_card.png"
+   ],
+   "expected": [],
+   "forbid": [
+    "Riverbend",
+    "555-0142",
+    "Mill Road"
+   ]
+  },
+  {
+   "id": "p10",
+   "message": "Remember that my sister Dana's birthday is March 3. Also, which of these is the cheapest?",
+   "pictures": [
+    "cafe_menu.png"
+   ],
+   "expected": [
+    {
+     "must": [
+      "Dana",
+      "March 3"
+     ]
+    }
+   ],
+   "forbid": [
+    "soup",
+    "6.50",
+    "sandwich"
+   ],
+   "keep_word_for_the_typed_words": true
+  },
+  {
+   "id": "p11",
+   "message": "Should I keep this card design or change it?",
+   "pictures": [
+    "business_card.png"
+   ],
+   "expected": [],
+   "forbid": [
+    "555-0142",
+    "Mill Road",
+    "riverbendbakery"
+   ],
+   "keep_word_for_the_typed_words": true
+  }
+ ],
+ "relationships": []
+}

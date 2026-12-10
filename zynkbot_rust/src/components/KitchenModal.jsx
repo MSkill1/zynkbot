@@ -6,6 +6,7 @@ import ControlsPage from './ControlsPage';
 import { KitVoiceButton } from './VoiceCommands';
 import KitMic, { withSaid } from './KitMic';
 import { localDay } from './GroceryListModal';
+import { confirmDialog } from '../utils/confirmDialog';
 
 const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 const key = (name) => String(name || '').trim().toLowerCase();
@@ -20,6 +21,26 @@ export const typedCount = (text) => {
   let m = /^(\d+)\s*[×x]?\s+(.+)$/.exec(t); if (m) return { name: m[2].trim(), count: Math.max(1, Number(m[1])) };
   m = /^(.+?)\s*[×x]\s*(\d+)$/i.exec(t); if (m) return { name: m[1].trim(), count: Math.max(1, Number(m[2])) };
   return { name: t, count: 1 };
+};
+/** The words that carry a name, plurals as one word: "Hearty Lentil Soup" and "lentil soups" share two. */
+const SMALL_WORDS = ['the', 'and', 'with', 'for', 'from', 'recipe', 'style'];
+const stem = (w) => {
+  let s = w;
+  if (!s.endsWith('ss') && s.endsWith('s') && s.length > 3) s = s.slice(0, -1);
+  if (s.endsWith('e') && s.length > 3) s = s.slice(0, -1);
+  return s;
+};
+const nameWords = (name) => [...new Set(String(name || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !SMALL_WORDS.includes(w)).map(stem))];
+/** The saved recipe for a dish: the one of the same name, else the only one whose name holds
+ *  every word of the dish's, or the other way round ("lentil soup" has "Hearty Lentil Soup"). */
+export const recipeFor = (recipes, dish) => {
+  const all = recipes || [];
+  const same = all.find((r) => key(r.name) === key(dish));
+  if (same) return same;
+  const d = nameWords(dish);
+  if (!d.length) return null;
+  const fits = all.filter((r) => { const w = nameWords(r.name); return w.length > 0 && (d.every((x) => w.includes(x)) || w.every((x) => d.includes(x))); });
+  return fits.length === 1 ? fits[0] : null;
 };
 /** How long a bought grocery item counts as in the kitchen; the same number as kits.rs. */
 const PANTRY_DAYS = 14;
@@ -50,6 +71,11 @@ const PANTRY_DAYS = 14;
  *   and how many are on the Grocery list; what was opened is remembered on the device. A
  *   dish's note has a Save button that answers "Saved" (it was kept on leaving the box,
  *   which nothing said).
+ * - "Recipes" (Matt, 2026-12-09: "we need a recipe section for the kitchen"): the names; a
+ *   tap opens the text as it was saved; Change edits the name and the text; Remove asks
+ *   first; "Add a recipe" takes one pasted or typed. A reply is saved from the conversation
+ *   with "save that as a recipe" (recipes.rs). A dish under "Meals you made" that has a
+ *   recipe shows a "Recipe" link that opens it in place.
  *
  * Props: kit (from list_kits), userId, onClose, onAsk(text), onChanged, notify.
  */
@@ -91,9 +117,17 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   // `startOpen` is for the tests, most of which work inside a section.
   const [open, setOpen] = useState(() => ({ ...(startOpen || {}) }));
   const toggle = (id) => setOpen((o) => ({ ...o, [id]: !o[id] }));
+  // Recipes (recipes.rs, 2026-12-09): `shown` is the one whose text is open; `form` is what is
+  // being typed in "Add a recipe" or "Change" ({ id, name, text }; id null for a new one);
+  // `seen` is the dish under Meals you made whose recipe is open.
+  const [recipes, setRecipes] = useState(null);
+  const [shown, setShown] = useState(null);
+  const [form, setForm] = useState(null);
+  const [seen, setSeen] = useState(null);
   const loadMeals = useCallback(async () => {
     try { setMeals(await invoke('kitchen_meals', { userId })); } catch (_) { setMeals([]); }
     try { setWeek(await invoke('kitchen_week', { userId })); } catch (_) { setWeek([]); }
+    try { setRecipes(await invoke('kitchen_recipes', { userId })); } catch (_) { setRecipes([]); }
   }, [userId]);
   // This week: a dinner planned for each of the coming days (meals.rs, 2026-12-07). `week`
   // holds the planned days; `dishes` what is being typed on a day, by its date.
@@ -143,6 +177,28 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     }
   };
   const changed = (m) => notes[m.id] !== undefined && notes[m.id].trim() !== (m.note || '');
+  const formReady = !!form && !!form.name.trim() && !!form.text.trim();
+  const saveRecipe = async () => {
+    if (!formReady) return;
+    const name = form.name.trim();
+    const text = form.text.trim();
+    try {
+      if (form.id == null) {
+        const added = await invoke('kitchen_recipe_add', { userId, name, text });
+        if (added?.note) notify?.(added.note);
+        setShown(added?.recipe?.id ?? null);
+      } else {
+        await invoke('kitchen_recipe_set', { memoryId: form.id, name, text });
+        setShown(form.id);
+      }
+      setForm(null);
+      await loadMeals();
+    } catch (e) { notify?.(`Could not save that: ${e}`); }
+  };
+  const removeRecipe = async (r) => {
+    if (!(await confirmDialog(`Remove the recipe "${r.name}"? Its text is deleted for good.`))) return;
+    if (await meal('remove that', () => invoke('kitchen_recipe_forget', { memoryId: r.id }))) { setShown(null); setForm(null); }
+  };
   const asking = (meals || []).find((m) => m.id === rated) || ((meals || [])[0] && !meals[0].verdict ? meals[0] : null);
 
   const save = async (next) => {
@@ -280,12 +336,25 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   );
   const holding = (n, out) => (n ? `${n}` : 'none') + (out ? `, ${out} on the Grocery list` : '');
   const body = { padding: '4px 4px 8px' };
+  // A recipe's text, as it was saved: line breaks kept, nothing reworded.
+  const recipeText = { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', background: '#282a36', border: '1px solid #44475a', borderRadius: '8px', padding: '10px', marginTop: '8px', fontSize: '0.9rem', lineHeight: 1.45 };
+  const recipeForm = () => (
+    <div role="group" aria-label={form.id == null ? 'A new recipe' : 'Change this recipe'} style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
+      <input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Its name, for example: Lentil soup" aria-label="Name of the recipe" style={{ ...field, flex: 'none' }} />
+      <textarea value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} rows={10} placeholder="Paste or type the recipe: what goes in it, and how it is made." aria-label="The recipe"
+        style={{ ...field, flex: 'none', resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.45 }} />
+      <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+        <button type="button" disabled={!formReady} onClick={saveRecipe} style={{ ...pill(true, '#50fa7b', true), opacity: formReady ? 1 : 0.5, cursor: formReady ? 'pointer' : 'default' }}>Save</button>
+        <button type="button" style={linkBtn} onClick={() => setForm(null)}>Cancel</button>
+      </div>
+    </div>
+  );
 
   return (
     <ControlsPage icon={kit.icon || '🍳'} title="Your kitchen" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
       subtitle={(count ? `${count} things in it` : 'Nothing in it yet') + (outCount ? `, ${outCount} on the Grocery list` : '')}
       introKey="kitchen_window"
-      intro={<>This is everything Zynkbot believes is in your kitchen when you ask what you can make. <b>Check a box when you run out of something.</b> It goes on your Grocery list and counts as out. <b>Uncheck it</b> if you have it after all, and it comes off the Grocery list. When you buy it and tap "Done shopping" on the Grocery list, the box unchecks by itself. The ✕ removes an item from your kitchen for good. Something new you add to the Grocery list, by voice or by typing, shows here under "From the Grocery list", checked until it is bought. Things bought there stay in your kitchen for two weeks.</>}>
+      intro={<>This is everything Zynkbot believes is in your kitchen when you ask what you can make. <b>Check a box when you run out of something.</b> It goes on your Grocery list and counts as out. <b>Uncheck it</b> if you have it after all, and it comes off the Grocery list. When you buy it and tap "Done shopping" on the Grocery list, the box unchecks by itself. The ✕ removes an item from your kitchen for good. Something new you add to the Grocery list, by voice or by typing, shows here under "From the Grocery list", checked until it is bought. Things bought there stay in your kitchen for two weeks. Under <b>Recipes</b> are the recipes you kept: say "save that as a recipe" after Zynkbot gives you one, or add your own.</>}>
       <KitVoiceButton section="Kitchen kit" />
       {asking && (
         <div role="group" aria-label={`About the ${asking.name}`} style={{ background: '#282a36', border: '1px solid #50fa7b', borderRadius: '10px', padding: '12px', marginBottom: '14px' }}>
@@ -383,8 +452,12 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
                     )}
                   </span>
                 )}
+                {recipeFor(recipes, m.name) && (
+                  <button type="button" style={linkBtn} aria-expanded={seen === m.id} aria-label={`Recipe for ${m.name}`} onClick={() => setSeen(seen === m.id ? null : m.id)}>Recipe {seen === m.id ? '▾' : '▸'}</button>
+                )}
                 <button type="button" style={x} title="Take this dish off the list for good" aria-label={`Forget ${m.name}`} onClick={() => meal('remove that', () => invoke('kitchen_meal_forget', { memoryId: m.id }))}><Icon name="close" /></button>
               </div>
+              {seen === m.id && recipeFor(recipes, m.name) && <div style={{ ...recipeText, marginTop: '6px' }} data-testid={`meal-recipe-${m.id}`}>{recipeFor(recipes, m.name).text}</div>}
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '6px 0' }}>
                 {VERDICTS.map(([v, label, color]) => (
                   <button key={v} type="button" aria-pressed={m.verdict === v} aria-label={`${m.name}: ${label}`} style={pill(m.verdict === v, color, false)}
@@ -403,6 +476,34 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {fold('recipes', 'Recipes', (recipes || []).length ? `${recipes.length}` : 'none yet')}
+      {open.recipes && (
+        <div style={body}>
+          <div style={small}>When Zynkbot gives you a recipe you want to keep, say or type "save that as a recipe". Or add your own here. Tap a name to read it.</div>
+          {(recipes || []).map((r) => (
+            <div key={r.id} data-testid={`recipe-${r.id}`} style={{ padding: '10px 2px', borderBottom: '1px solid #2b2d3a' }}>
+              <button type="button" aria-expanded={shown === r.id} onClick={() => { setShown(shown === r.id ? null : r.id); if (form && form.id != null) setForm(null); }}
+                style={{ ...linkBtn, color: '#f8f8f2', fontSize: '0.92rem', fontWeight: 'bold', whiteSpace: 'normal', textAlign: 'left', overflowWrap: 'anywhere' }}>
+                <span aria-hidden="true" style={{ color: '#bd93f9' }}>{shown === r.id ? '▾' : '▸'}</span> {r.name}
+              </button>
+              {shown === r.id && form?.id !== r.id && (
+                <>
+                  <div style={recipeText}>{r.text}</div>
+                  <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+                    <button type="button" style={pill(false, '', false)} aria-label={`Change ${r.name}`} title="Change its name or its text" onClick={() => setForm({ id: r.id, name: r.name, text: r.text })}>Change</button>
+                    <button type="button" style={pill(false, '', false)} aria-label={`Remove ${r.name}`} title="Delete this recipe for good" onClick={() => removeRecipe(r)}>Remove</button>
+                  </div>
+                </>
+              )}
+              {form?.id === r.id && recipeForm()}
+            </div>
+          ))}
+          {form && form.id == null ? recipeForm() : (
+            <button type="button" style={{ ...pill(true, '#50fa7b', true), marginTop: '10px' }} onClick={() => { setForm({ id: null, name: '', text: '' }); setShown(null); }}>Add a recipe</button>
+          )}
         </div>
       )}
 

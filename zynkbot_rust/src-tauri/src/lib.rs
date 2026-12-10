@@ -72,6 +72,7 @@ mod dictation_guard_tests {
 }
 pub mod memory_prompts; // the memory pipeline's prompts in one place (2026-10-24)
 pub mod memory_jobs;    // the memory job queue: one worker, oldest first, nothing lost (2026-10-24)
+pub mod usage_log;      // what the cloud models cost: counts per day, provider and model (2026-12-09)
 #[cfg(test)]
 mod sync_outbox_tests; // the outbox triggers (migration 0013)
 pub mod memory_extras;      // event date / namespace / tags / tone / entities from the decision call
@@ -110,6 +111,7 @@ pub mod documents;  // a reply saved as a document, by button or by asking (2026
 pub mod scanner;  // the Scanner kit: names kept for barcodes the food database does not have (2026-12-06)
 pub mod meals;  // the Kitchen kit: dishes made, how each went, what to change next time (2026-12-06)
 pub mod freezer;  // the Kitchen kit's freezer: each thing with a count (2026-12-08)
+pub mod recipes;  // the Kitchen kit's recipes: a reply kept whole, by asking or in the window (2026-12-09)
 pub mod ensemble;
 pub mod todo;  // Ensemble mode: who answered, who declined, who writes the combined answer (2026-12-06)
 pub mod sync_outbox;  // the ZynkSync outbox: drain and receive (step 2)
@@ -1001,6 +1003,30 @@ pub(crate) async fn call_backend_with_prompt(prompt: &str, backend: &str) -> Res
     else if backend.contains("mistral") { call_mistral_for_memory_decision(prompt).await }
     else if backend == "custom" { call_custom_for_memory_decision(prompt).await }
     else { call_local_for_memory_decision(prompt, backend, None).await }
+}
+
+/// Does this backend read pictures? The four cloud providers do; a model on the device and
+/// a custom server do not (commands/chat.rs refuses a picture for them).
+pub(crate) fn reads_pictures(backend: &str) -> bool {
+    !commands::chat::is_local_backend(backend) && ["anthropic", "openai", "xai", "mistral"].iter().any(|p| backend.contains(p))
+}
+
+/// call_backend_with_prompt with pictures attached, for call 2 of the memory pipeline when
+/// the message came with them (2026-12-10). The provider's chosen model, as the reply used.
+pub(crate) async fn call_backend_with_pictures(prompt: &str, backend: &str, images: &[llm::ImageAttachment]) -> Result<String, String> {
+    if images.is_empty() || !reads_pictures(backend) { return call_backend_with_prompt(prompt, backend).await; }
+    let var = |name: &str| std::env::var(name).map_err(|_| format!("{} not set", name));
+    let model = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
+    let answer = if backend.contains("anthropic") {
+        llm::anthropic::send_vision_streaming(&var("ANTHROPIC_API_KEY")?, &model("ANTHROPIC_MODEL", "claude-sonnet-5"), prompt, images, None, Some(4096), |_| {}).await
+    } else if backend.contains("openai") {
+        llm::openai::send_vision_streaming(&var("OPENAI_API_KEY")?, &model("OPENAI_MODEL", "gpt-5.5"), prompt, images, "https://api.openai.com/v1/chat/completions", |_| {}).await
+    } else if backend.contains("xai") {
+        llm::openai::send_vision_streaming(&var("XAI_API_KEY")?, &model("XAI_MODEL", "grok-4.5"), prompt, images, "https://api.x.ai/v1/chat/completions", |_| {}).await
+    } else {
+        llm::openai::send_vision_streaming(&var("MISTRAL_API_KEY")?, &model("MISTRAL_MODEL", "mistral-small-latest"), prompt, images, "https://api.mistral.ai/v1/chat/completions", |_| {}).await
+    };
+    answer.map(|r| r.content).map_err(|e| format!("{} API error: {}", backend, e))
 }
 
 /// Like call_backend_with_prompt, but a local model is held to `schema` (constrained
@@ -2021,6 +2047,10 @@ pub fn run() {
             // first message does not wait for them.
             crate::kits::warm_routing();
 
+            // From here on what the cloud models are sent and send back is counted
+            // (usage_log.rs). Tests and benches never get here, so they count nothing.
+            crate::usage_log::start();
+
             // Auto-initialize system memories, KB docs, and conversation history tables
             std::thread::spawn(|| {
                 println!("[System] 🌱 Checking for system initialization...");
@@ -2265,6 +2295,7 @@ pub fn run() {
             commands::kits::todo_clear_time,
             commands::kits::todo_not_repeated_note,
             commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_freeze, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_meal_forget,
+            commands::kits::kitchen_recipes, commands::kits::kitchen_recipe_add, commands::kits::kitchen_recipe_set, commands::kits::kitchen_recipe_forget,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,
             commands::kits::diet_estimate, commands::kits::diet_estimate_model, commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_favorites, commands::kits::diet_favorite_keep, commands::kits::diet_favorite_forget, commands::kits::diet_favorite_log, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::save_reply_document,
@@ -2307,6 +2338,7 @@ pub fn run() {
             commands::conversation::get_conversation_messages,
             commands::conversation::thread_pictures,
             commands::conversation::search_conversations,
+            usage_log::get_cloud_usage,
             commands::conversation::delete_conversation_session,
             commands::conversation::set_session_pinned,
             commands::conversation::set_session_title, commands::conversation::name_thread_now,
