@@ -160,8 +160,16 @@ jobs:
   #
   # cargo check rather than a full APK build: it catches the compile errors this is
   # meant to catch, in a fraction of the time, without signing or Gradle.
+  #
+  # Only on a manual run since 2026-12-09. From 2026-11-09 this job failed on every push,
+  # not in our code: on GitHub's machine the build script of llama-cpp-sys-2, the library
+  # that runs the on-device model, stops at a file it cannot find (build.rs, "No such
+  # file or directory"), so every commit carried a red mark while the Rust tests and the
+  # lint passed. Every phone build is made, and so compile-checked, on the project's own
+  # machines. Start it from the Actions tab ("Run workflow") to try it again on GitHub.
   android-check:
     name: Android compile check
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -234,8 +242,12 @@ jobs:
   # this job builds an UNSIGNED DEBUG APK inside the runner and throws it away: no
   # artifact, no release, no signing key. It runs only when Kotlin or the manifest
   # changed (or on a manual run), so ordinary pushes are not slowed by it.
+  #
+  # Only on a manual run since 2026-12-09, for the same reason as the job above: the APK
+  # build stops inside llama-cpp-sys-2's build script on GitHub's machine.
   kotlin-check:
     name: Android Kotlin compile check
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

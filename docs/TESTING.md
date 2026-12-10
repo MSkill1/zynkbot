@@ -22,9 +22,9 @@ All commands from `zynkbot_rust/`.
 | Command contract guards | `cd src-tauri && cargo test --test command_contract` | Every `invoke()` in the frontend resolves to a registered command; no underscore-prefixed command parameters (see `tests/command_contract.rs`). |
 | Frontend unit tests | `CI=true npx react-scripts test --watchAll=false` | Jest; today `src/hooks/useVoiceSession.test.js`. |
 | Android (Rust) compile check | `cd src-tauri && cargo ndk -t arm64-v8a check --lib` | Catches `#[cfg(target_os = "android")]` breakage without an APK build. Note: running this invalidates the cached OpenSSL build for the next `tauri android build`; put the NDK `bin` directory on `PATH` for that build (see CLAUDE.md). |
-| Android (Kotlin) compile | `JAVA_HOME=~/android-studio/jbr npm run tauri android build -- --debug --apk --target aarch64` | The only thing that compiles the Kotlin. CI does this automatically when a `.kt`, manifest or Gradle file changes. |
+| Android (Kotlin) compile | `JAVA_HOME=~/android-studio/jbr npm run tauri android build -- --debug --apk --target aarch64` | The only thing that compiles the Kotlin. Every phone build made locally does it. |
 
-Continuous integration (`.github/workflows/test.yml`) runs the first four on every push (documentation-only pushes are skipped) and the Kotlin compile when Kotlin changed. The release workflow is separate and runs only on a `v*` tag.
+Continuous integration (`.github/workflows/test.yml`) runs the first three on every push (documentation-only pushes are skipped). The two Android checks run there only when started by hand from the Actions tab (since 2026-12-09): on GitHub's machine the build script of `llama-cpp-sys-2` fails before our code is reached, and it had marked every push red since 2026-11-09. Both are made on the project's own machines with every phone build. The release workflow is separate and runs only when started by hand.
 
 ## What is covered today (2026-10-02)
 
