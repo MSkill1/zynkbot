@@ -200,7 +200,7 @@ fn recipes_of(c: &Case) -> Vec<crate::recipes::Recipe> {
 fn grocery_items_of(c: &Case) -> Vec<crate::kits::KitItem> {
     c.list.iter().map(|n| (n, false)).chain(c.low.iter().map(|n| (n, true))).enumerate()
         .map(|(i, (n, low))| crate::kits::KitItem { id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: "needed".into(),
-            last_bought: None, bought_count: 0, cart_since: None, low, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect()
+            last_bought: None, bought_count: 0, cart_since: None, low, due: None, repeat: None, repeat_rule: None, note: None, say: None, created_at: String::new(), updated_at: None }).collect()
 }
 
 fn kits_of(c: &Case) -> Vec<&str> { c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect() }
@@ -315,7 +315,7 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) { crate::kits::drop_todo_lines_on_a_question(&c.message, &mut found); }
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) && crate::kits::asks_about_todo(&c.message) {
                 let items: Vec<crate::kits::KitItem> = c.list.iter().enumerate().map(|(i, n)| crate::kits::KitItem { id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None,
-                    state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, low: false, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect();
+                    state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, low: false, due: None, repeat: None, repeat_rule: None, note: None, say: None, created_at: String::new(), updated_at: None }).collect();
                 text = crate::kits::todo_reading(&items);
                 low = text.to_lowercase();
             }
@@ -534,7 +534,7 @@ async fn reply_bench() {
                         .chain(c.low.iter().map(|n| (n, "needed", None, true)))
                         .enumerate().map(|(i, (n, state, last_bought, low))| crate::kits::KitItem {
                         id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: state.into(),
-                        last_bought, bought_count: 0, cart_since: None, low, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect();
+                        last_bought, bought_count: 0, cart_since: None, low, due: None, repeat: None, repeat_rule: None, note: None, say: None, created_at: String::new(), updated_at: None }).collect();
                     if kit_id == "diet" {
                         // The Diet block has no list: the case's `list` is what was eaten today (2026-12-06).
                         let now = chrono::Local::now().naive_local();

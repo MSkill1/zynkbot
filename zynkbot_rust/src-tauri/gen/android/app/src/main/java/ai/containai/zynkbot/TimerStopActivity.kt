@@ -44,6 +44,11 @@ class TimerStopActivity : Activity() {
             addView(TextView(context).apply {
                 text = line; textSize = 26f; setTextColor(Color.parseColor("#F8F8F2")); gravity = Gravity.CENTER
             })
+            // The notes kept with a to-do reminder (2026-12-10).
+            val note = intent?.getStringExtra("note").orEmpty().trim()
+            if (note.isNotEmpty()) addView(TextView(context).apply {
+                text = note; textSize = 18f; setTextColor(Color.parseColor("#9AA5C4")); gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (16 * dp).toInt() })
             addView(Button(context).apply {
                 text = "Stop"; textSize = 22f; isAllCaps = false
                 setTextColor(Color.parseColor("#282A36")); setBackgroundColor(Color.parseColor("#50FA7B"))

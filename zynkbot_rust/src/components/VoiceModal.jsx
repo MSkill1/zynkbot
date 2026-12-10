@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { REPLY_VOICES, replyVoice, setReplyVoice, voiceLabel } from '../utils/replyVoice';
 import Icon from './Icon';
 import ControlsPage from './ControlsPage';
 import { VoiceCommandsModal } from './VoiceCommands';
@@ -109,11 +110,13 @@ export default function VoiceModal({
   onDownloadModels,
   ttsEnabled,
   onTtsEnabledChange,
+  onHearVoice,
   keepScreenAwake,
   onKeepScreenAwakeChange,
   ownModel = false,
 }) {
   const [showCommands, setShowCommands] = useState(false);
+  const [chosenVoice, setChosenVoice] = useState(replyVoice);
   const [exactAllowed, setExactAllowed] = useState(true);
   const [startOnBoot, setStartOnBoot] = useState(() => { try { return window.WakeWordBridge?.startOnBoot ? !!window.WakeWordBridge.startOnBoot() : true; } catch (_) { return true; } });
   useEffect(() => {
@@ -478,7 +481,7 @@ export default function VoiceModal({
               Hands-free "Hey Zynk" replies are always spoken, whether the screen is on
               or off and whether the app is open or not. Turn this on to also hear replies
               to messages you type or dictate in the app.
-              {ttsEnabled && ' Uses OpenAI TTS (alloy) — requires OPENAI_API_KEY. Say "stop" or use the Stop button to interrupt.'}
+              {ttsEnabled && ' Say "stop" or use the Stop button to interrupt.'}
             </div>
           </div>
           <Toggle
@@ -486,6 +489,35 @@ export default function VoiceModal({
             checked={ttsEnabled}
             onChange={onTtsEnabledChange}
           />
+        </div>
+        <div style={rowStyle}>
+          <div>
+            <label htmlFor="reply-voice" style={labelStyle}>Voice for reading aloud</label>
+            <div style={mutedStyle}>
+              The voice of the Read aloud button under a reply, and of replies spoken with
+              the switch above. It is OpenAI's voice service: it needs your OpenAI key, and
+              the text that is read goes to OpenAI. Hands-free replies use the phone's own voice.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0, marginLeft: '12px' }}>
+            <select
+              id="reply-voice"
+              value={chosenVoice}
+              onChange={(e) => setChosenVoice(setReplyVoice(e.target.value))}
+              style={{ background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '6px 8px', fontSize: '0.85rem', colorScheme: 'dark' }}
+            >
+              {REPLY_VOICES.map((v) => <option key={v} value={v}>{voiceLabel(v)}</option>)}
+            </select>
+            {onHearVoice && (
+              <button
+                type="button"
+                onClick={() => onHearVoice('This is how I sound when I read a reply to you.')}
+                style={{ background: 'transparent', color: '#8be9fd', border: '1px solid #44475a', borderRadius: '6px', padding: '6px 10px', fontSize: '0.85rem', cursor: 'pointer' }}
+              >
+                Hear it
+              </button>
+            )}
+          </div>
         </div>
 
 

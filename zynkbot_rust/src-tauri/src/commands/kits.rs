@@ -115,6 +115,17 @@ pub async fn todo_due() -> Result<Vec<crate::todo::DueTask>, String> {
     Ok(r)
 }
 
+/// The reminder form of the To-do window: a new task, or a change to one (`memory_id`).
+#[tauri::command]
+pub async fn todo_save_reminder(user_id: String, memory_id: Option<i32>, form: crate::kits::ReminderForm) -> Result<i32, String> {
+    let kit = crate::kits::get("todo").ok_or("unknown kit")?;
+    let pool = pool().await?;
+    let r = crate::kits::save_reminder(&pool, &user_id, kit, memory_id, &form, chrono::Utc::now().timestamp()).await;
+    crate::todo::push_reminders(&pool).await;
+    pool.close().await;
+    r
+}
+
 /// Take a task's time away, and its repeat when it has one; the task stays.
 #[tauri::command]
 pub async fn todo_clear_time(memory_id: i32) -> Result<(), String> {

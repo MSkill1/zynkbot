@@ -29,7 +29,7 @@ pub async fn verify_sync_code_info(code: String) -> Result<sync_codes::SyncCodeI
 
 #[tauri::command]
 pub async fn sync_with_code(code: String, device_ip: String) -> Result<serde_json::Value, String> {
-    println!("[SyncCode] Device B: Verifying code {} with remote device {}", code, device_ip);
+    println!("[SyncCode] Device B: Verifying a code with remote device {}", device_ip);
 
     // Step 1: Verify code on REMOTE device (Device A) via HTTPS (TOFU — cert not yet pinned).
     let client = reqwest::Client::builder()

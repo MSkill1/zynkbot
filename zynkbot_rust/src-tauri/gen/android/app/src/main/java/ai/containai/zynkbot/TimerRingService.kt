@@ -36,14 +36,18 @@ class TimerRingService : Service() {
         if (intent?.action == ZynkTimer.ACTION_STOP_RING) { ZynkTimer.stoppedByHand(this); finish(); return START_NOT_STICKY }
         if (intent?.action == ZynkTimer.ACTION_STOP_RING_QUIET) { finish(); return START_NOT_STICKY }
         val line = intent?.getStringExtra("line") ?: "Your timer is done."
+        // A reminder with a spoken line of its own still shows the task, and its notes under it.
+        val shown = intent?.getStringExtra("shown") ?: line
+        val note = intent?.getStringExtra("note").orEmpty().trim()
         ZynkTimer.ensureChannels(this)
         val stop = PendingIntent.getService(this, 21,
             Intent(this, TimerRingService::class.java).setAction(ZynkTimer.ACTION_STOP_RING),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(this, ZynkTimer.CHANNEL_RING)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(line)
-            .setContentText("Tap Stop")
+            .setContentTitle(shown)
+            .setContentText(note.ifEmpty { "Tap Stop" })
+            .setStyle(if (note.isEmpty()) null else NotificationCompat.BigTextStyle().bigText(note))
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             // Public: the whole notification, Stop button included, shows on the lock screen
@@ -58,7 +62,7 @@ class TimerRingService : Service() {
             // as the Clock app's alarm does. Unlocked and in use: a heads-up notice instead.
             // The lock screen had not shown the notification's Stop button (Matt's Pixel, 2026-12-03).
             .setFullScreenIntent(PendingIntent.getActivity(this, 22,
-                Intent(this, TimerStopActivity::class.java).putExtra("line", line).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                Intent(this, TimerStopActivity::class.java).putExtra("line", shown).putExtra("note", note).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE), true)
             .build()
         try {

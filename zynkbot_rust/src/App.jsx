@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
+import { goneDeviceModel, tellOnceThatItIsGone, DEVICE_MODEL_GONE } from './utils/modelChoice';
 import { v4 as uuidv4 } from 'uuid';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -901,10 +902,15 @@ export default function App() {
       // Migration: if localStorage somehow holds a raw GGUF path that doesn't match any
       // model in the list (e.g. path changed after reinstall), treat it as unset.
       let stored = localStorage.getItem('zynkbot_preferred_model');
-      if (stored && stored.endsWith('.gguf') && !models.find(m => m.id === stored)) {
+      const gone = goneDeviceModel(stored, models);
+      if (gone === 'another') {
         console.log('[Models] Stale GGUF path in localStorage, clearing:', stored);
         localStorage.removeItem('zynkbot_preferred_model');
         stored = null;
+      } else if (gone === 'none' && tellOnceThatItIsGone()) {
+        // The choice is kept as it is: a message then gets the same words from the
+        // backend, and nothing goes to a cloud model (KI-176).
+        showNotice(DEVICE_MODEL_GONE);
       }
       // DeepSeek's cloud service was offered from 7 to 9 December 2026 and taken out for its
       // data policy (CHANGELOG, "Removed"). A device that had it chosen goes back to the
@@ -3148,7 +3154,7 @@ export default function App() {
                   {/* A to-do reminder that has rung stays in sight until it is dismissed (2026-12-07). */}
                   {!ts.ringing && ts.reminder && (
                     <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '12px', background: '#1e1f29', border: '1px solid #ffb86c', color: '#f8f8f2', marginBottom: '6px' }}>
-                      <span style={{ overflowWrap: 'anywhere' }}><Icon name="bell" /> Reminder: {ts.reminder.name} <span style={{ color: '#9aa5c4', fontSize: '0.8rem' }}>· {dueWords(ts.reminder.at)}</span></span>
+                      <span style={{ overflowWrap: 'anywhere' }}><Icon name="bell" /> Reminder: {ts.reminder.name} <span style={{ color: '#9aa5c4', fontSize: '0.8rem' }}>· {dueWords(ts.reminder.at)}</span>{ts.reminder.note && <span style={{ display: 'block', color: '#9aa5c4', fontSize: '0.85rem' }}>{ts.reminder.note}</span>}</span>
                       <button style={{ ...btn, marginLeft: 'auto' }} onClick={voice.dismissReminder}>Dismiss</button>
                     </div>
                   )}
@@ -3853,6 +3859,7 @@ export default function App() {
         onDownloadModels={() => window.WakeWordBridge?.downloadModels()}
         ttsEnabled={voice.ttsEnabled}
         onTtsEnabledChange={voice.setTtsEnabled}
+        onHearVoice={voice.speakResponse}
         keepScreenAwake={voice.keepScreenAwake}
         onKeepScreenAwakeChange={voice.setKeepScreenAwake}
       />

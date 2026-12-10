@@ -7,6 +7,7 @@ import { KitVoiceButton } from './VoiceCommands';
 import KitMic, { withSaid } from './KitMic';
 import { localDay } from './GroceryListModal';
 import { dueWords } from '../utils/zynkTimer';
+import ReminderForm from './ReminderForm';
 
 /**
  * The To-do list's window (Matt, 2026-12-06: "a to-do list or a task list. That should go
@@ -31,12 +32,19 @@ import { dueWords } from '../utils/zynkTimer';
  * written: the window asks for the list again at that moment. It is kept out of "Done", so
  * "Clear done" cannot throw a weekly job away. "Stop repeating" leaves a plain task.
  *
+ * The reminder form (2026-12-10, ReminderForm.jsx; Matt: "Voice commands should be the
+ * secondary way of creating repeating reminders"): "New reminder" opens it empty, the pencil
+ * on a task opens it on that task. Day, time, how often it repeats, notes, and a line to
+ * say aloud when it rings. A task's notes show under it.
+ *
  * Props: kit (from list_kits), userId, onClose, notify.
  */
 export default function TodoModal({ kit, userId, onClose, notify }) {
   const [items, setItems] = useState(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // The reminder form: null closed, 'new' for a new one, or the task being changed.
+  const [form, setForm] = useState(null);
 
   const load = useCallback(async () => {
     try { setItems(await invoke('kit_items', { kitId: kit.id, userId })); }
@@ -116,7 +124,8 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
       introKey="todo_list"
       intro={<>This is your to-do list. Add a task in the box, or say it: "Hey Zynk, add call the dentist to my to-do list." <b>Tick a task when it is done.</b> It moves to "Done", where "Put back" returns it to the list. The ✕ takes a task off; "Taken off the list" keeps it for a week in case that was a mistake. Things to buy belong on the Grocery list. <b>Give a task a time and Zynkbot reminds you:</b> "walk at 1 pm today". Say how often and it comes back: "write the blog post every Friday at nine".</>}>
       <KitVoiceButton section="Your to-do list" />
-      <div style={{ display: 'flex', gap: '8px', marginBottom: '6px' }}>
+      {/* The quick box steps aside while the form is open: one place to type at a time. */}
+      <div style={{ display: form === null ? 'flex' : 'none', gap: '8px', marginBottom: '6px' }}>
         <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Something to do… (add a time to be reminded)" aria-label="Something to do"
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
           style={{ flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', fontSize: '0.95rem' }} />
@@ -124,7 +133,17 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
         <button type="button" onClick={add} disabled={busy || !text.trim()}
           style={{ background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '10px 14px', fontWeight: 'bold', cursor: 'pointer', opacity: text.trim() ? 1 : 0.5 }}>Add</button>
       </div>
-      <div style={small}>Or say it: "Hey Zynk, remind me to walk at 1 pm."</div>
+      {form === null && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => setForm('new')}
+            style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '8px', padding: '9px 14px', cursor: 'pointer' }}><Icon name="alarm" /> New reminder</button>
+          <span style={small}>Or say it: "Hey Zynk, remind me to walk at 1 pm."</span>
+        </div>
+      )}
+      {form !== null && (
+        <ReminderForm key={form === 'new' ? 'new' : form.id} userId={userId} item={form === 'new' ? null : form} notify={notify}
+          onCancel={() => setForm(null)} onSaved={async () => { setForm(null); await load(); }} />
+      )}
 
       {items === null && <div style={{ ...small, marginTop: '12px' }}>Loading…</div>}
       {items !== null && todo.length === 0 && <div style={{ ...small, marginTop: '16px' }}>{done.length || waiting.length ? 'Everything is done.' : 'The list is empty. Add something above, or tell Zynkbot what you have to do.'}</div>}
@@ -146,8 +165,10 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
                 <button type="button" style={{ ...link, marginLeft: '10px' }} aria-label={`Clear the time of "${i.name}"`} onClick={(e) => { e.preventDefault(); clearTime(i); }}>Clear time</button>
               </span>
             )}
+            {i.note && <span style={{ display: 'block', ...small }}>{i.note}</span>}
           </span>
-          <button type="button" style={x} title="Take it off the list" aria-label={`Take "${i.name}" off the list`} onClick={(e) => { e.preventDefault(); remove(i); }}><Icon name="close" /></button>
+          <button type="button" style={x} title="Change the time, the repeat or the notes" aria-label={`Change "${i.name}"`} onClick={(e) => { e.preventDefault(); setForm(i); }}><Icon name="edit" /></button>
+          <button type="button" style={{ ...x, marginLeft: 0 }} title="Take it off the list" aria-label={`Take "${i.name}" off the list`} onClick={(e) => { e.preventDefault(); remove(i); }}><Icon name="close" /></button>
         </label>
       ))}
 
@@ -159,7 +180,8 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
               <button type="button" title="Put it back on the list now" aria-label={`Put "${i.name}" back on the list`} onClick={() => setState(i, 'needed')}
                 style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '0 10px', height: '26px', cursor: 'pointer', flexShrink: 0 }}>Put back</button>
               <span style={{ overflowWrap: 'anywhere' }}>{i.name} <span style={small}>· {i.repeat}</span></span>
-              <button type="button" style={x} title="Take it off the list" aria-label={`Take "${i.name}" off the list`} onClick={() => remove(i)}><Icon name="close" /></button>
+              <button type="button" style={x} title="Change the time, the repeat or the notes" aria-label={`Change "${i.name}"`} onClick={() => setForm(i)}><Icon name="edit" /></button>
+              <button type="button" style={{ ...x, marginLeft: 0 }} title="Take it off the list" aria-label={`Take "${i.name}" off the list`} onClick={() => remove(i)}><Icon name="close" /></button>
             </div>
           ))}
         </div>

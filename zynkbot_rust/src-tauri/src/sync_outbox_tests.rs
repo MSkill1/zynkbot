@@ -188,7 +188,8 @@ async fn o05_a_message_queues_an_insert_an_update_and_a_delete() {
     assert_eq!(rows.len(), 2, "expected update then delete, got {:?}", rows);
     assert_eq!((rows[0].1.as_str(), rows[0].2.as_str()), ("update", sync_id.as_str()));
     assert_eq!((rows[1].1.as_str(), rows[1].2.as_str()), ("delete", sync_id.as_str()));
-    assert_eq!(rows[1].3.as_deref(), Some("Edited"));
+    // A deleted message's text is not kept in the queue (0032): its name is enough.
+    assert_eq!(rows[1].3.as_deref(), None);
 }
 
 #[tokio::test]

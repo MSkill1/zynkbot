@@ -35,6 +35,36 @@ Companies that meet the standard can display it. Companies that can't — or won
 
 ---
 
+## Badges for How a Work Was Made
+
+The certification above is for AI products. A second need has grown up beside it: people can no longer tell whether a video, an article or a picture was made by a person. The Foundation plans a small set of badges that a maker can put on their own work: a journalist, a writer, a video channel, a newsroom.
+
+**Three badges on one scale.** Every maker has an honest place to stand, and the middle one will be used most.
+
+- **Made without AI.** A person made all of it.
+- **AI clearly marked.** AI was used, and every part it made is marked where it appears.
+- **Made by AI.** The work is AI's, and says so.
+
+The badges say how a work was made. They do not say that it is true, and the Foundation does not judge that.
+
+**How they are kept honest.** The badges rest on trust and on reporting. That works on two conditions.
+
+- A badge belongs to a named, registered maker with a public page. A maker with no name has no reputation to lose.
+- A report is decided by a person, on evidence, never on a detector's score: detectors flag honest human work. The maker may show drafts and source files. The outcome is published, and a maker who misused a badge loses it in public.
+
+**Definitions come first.** "Made without AI" needs a plain line for spell-check, for search, and for the processing a phone camera does on its own. Marks of this kind exist already: the Authors Guild certifies books as "Human Authored", and "Not By AI" badges can be downloaded by anyone. Neither has a scale, and neither has consequences. Where the law requires its own mark on AI-made content, the "Made by AI" badge will match it.
+
+**Two badges about conduct.** These are for services, not works, and both can be checked.
+
+- **Never pretends to be a person.** Wherever a machine answers, it says so.
+- **Nothing about you is collected or sold.**
+
+**Children.** "Safe for children" is a different kind of claim. It is about what a work contains, not how it was made, and when it is wrong a child pays. No maker gives it to themselves. The Foundation would grant it only after its own review, and only for narrow claims that can be checked.
+
+*Status: an idea of December 2026. No badge is issued yet.*
+
+---
+
 ## Foundation Pillars
 
 ### 🛡️ Steward Public-Source Projects
@@ -63,6 +93,7 @@ Promote standards for consent-based, ethical AI development. Educate developers,
 - Educational resources
 - Industry partnerships
 - Certification program development
+- Badges for how a work was made
 
 ### 💚 Grant Programs
 

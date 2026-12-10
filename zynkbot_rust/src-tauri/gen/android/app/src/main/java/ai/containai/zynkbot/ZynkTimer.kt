@@ -175,13 +175,15 @@ object ZynkTimer {
     }
     fun reminders(ctx: Context): List<ReminderEntry> = try {
         val arr = org.json.JSONArray(prefs(ctx).getString("reminders", "[]"))
-        (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at"), it.optString("label"), longs(it, "then", 1L)) }
+        (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at"), it.optString("label"), longs(it, "then", 1L), it.optString("say"), it.optString("note")) }
     } catch (_: Exception) { emptyList() }
     private fun saveReminders(ctx: Context, list: List<ReminderEntry>) {
         val arr = org.json.JSONArray()
         list.forEach { r ->
             val o = JSONObject().put("id", r.id).put("at", r.atMs).put("label", r.label)
             if (r.then.isNotEmpty()) o.put("then", org.json.JSONArray().also { a -> r.then.forEach { a.put(it) } })
+            if (r.say.isNotEmpty()) o.put("say", r.say)
+            if (r.note.isNotEmpty()) o.put("note", r.note)
             arr.put(o)
         }
         prefs(ctx).edit().putString("reminders", arr.toString()).apply()
@@ -196,7 +198,7 @@ object ZynkTimer {
         val now = System.currentTimeMillis()
         val want = try {
             val arr = org.json.JSONArray(json)
-            val listed = (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at") * 1000L, it.optString("name"), longs(it, "then", 1000L)) }
+            val listed = (0 until arr.length()).map { arr.getJSONObject(it) }.map { ReminderEntry(it.getInt("id"), it.getLong("at") * 1000L, it.optString("name"), longs(it, "then", 1000L), it.optString("say"), it.optString("note")) }
             ReminderPlan.wanted(listed, synchronized(stoppedElsewhere) { stoppedElsewhere.toList() }, now)
         } catch (e: Exception) { Log.w(TAG, "reminders: unreadable list: ${e.message}"); return reminders(ctx).size }
         // What stays, what goes and what is set is worked out in ReminderPlan.plan: a reminder
@@ -273,7 +275,8 @@ object ZynkTimer {
         val n = NotificationCompat.Builder(ctx, CHANNEL_COUNTDOWN)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Reminder: ${r.label}")
-            .setContentText(clockWords(r.atMs))
+            .setContentText(if (r.note.isBlank()) clockWords(r.atMs) else "${clockWords(r.atMs)}. ${r.note}")
+            .setStyle(if (r.note.isBlank()) null else NotificationCompat.BigTextStyle().bigText("${clockWords(r.atMs)}. ${r.note}"))
             .setAutoCancel(true).setOnlyAlertOnce(true).setSilent(true)
             .setContentIntent(PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .build()
@@ -327,7 +330,7 @@ object ZynkTimer {
                 if (synchronized(stoppedElsewhere) { stoppedElsewhere.any { ReminderPlan.sameRing(it, r) } }) { Log.i(TAG, "reminder $id fired after it was stopped on another device: no ring"); return }
                 showReminderNotice(ctx, r)
                 rung = r
-                "Reminder: ${r.label.trimEnd('.', ' ')}."
+                ReminderPlan.spoken(r)
             }
             else -> {
                 val t = timers(ctx).firstOrNull { it.id == id }
@@ -338,6 +341,8 @@ object ZynkTimer {
         changed()
         ringingReminder = rung
         val i = Intent(ctx, TimerRingService::class.java).putExtra("line", line).putExtra(EXTRA_KIND, kind)
+        // A reminder shows its task and its notes, whatever line is spoken for it.
+        rung?.let { i.putExtra("shown", ReminderPlan.shown(it)).putExtra("note", it.note) }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
         } catch (e: Exception) { Log.e(TAG, "Could not start the ring service: ${e.message}") }

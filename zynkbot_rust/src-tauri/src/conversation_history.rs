@@ -107,9 +107,10 @@ pub async fn set_session_title(
     let title: String = title.trim().chars().take(120).collect();
     // A title the person typed is theirs: the app's own naming never writes over it (0030).
     let result = sqlx::query(
-        "UPDATE conversation_sessions SET title = ?, title_by_user = 1 WHERE session_id = ? AND user_id = ?",
+        "UPDATE conversation_sessions SET title = ?, title_by_user = 1, title_at = ? WHERE session_id = ? AND user_id = ?",
     )
     .bind(&title)
+    .bind(title_time())
     .bind(session_id)
     .bind(user_id)
     .execute(pool)
@@ -339,12 +340,28 @@ pub async fn list_sessions(
     .await
 }
 
+/// Delete every thread of this user. Each leaves its deletion record first, as deleting
+/// one thread does (`delete_session`). Without the records a device that was away, or was
+/// paired again later, sent every cleared thread back (database review, 2026-12-10).
+pub async fn clear_all(pool: &SqlitePool, user_id: &str) -> Result<u64, sqlx::Error> {
+    sqlx::query("INSERT OR IGNORE INTO deleted_sessions (session_id) SELECT session_id FROM conversation_sessions WHERE user_id = ?")
+        .bind(user_id).execute(pool).await?;
+    let result = sqlx::query("DELETE FROM conversation_sessions WHERE user_id = ?")
+        .bind(user_id).execute(pool).await?;
+    Ok(result.rows_affected())
+}
+
+/// When a title is set, in the one form the devices compare as text (0032).
+fn title_time() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
 /// The app's own title for a thread (thread_names.rs): written only while the person has
 /// not typed one. Returns whether it was written.
 pub async fn set_session_title_auto(pool: &SqlitePool, session_id: &str, user_id: &str, title: &str) -> Result<bool, sqlx::Error> {
     let title: String = title.trim().chars().take(120).collect();
-    let result = sqlx::query("UPDATE conversation_sessions SET title = ? WHERE session_id = ? AND user_id = ? AND title_by_user = 0")
-        .bind(&title).bind(session_id).bind(user_id).execute(pool).await?;
+    let result = sqlx::query("UPDATE conversation_sessions SET title = ?, title_at = ? WHERE session_id = ? AND user_id = ? AND title_by_user = 0")
+        .bind(&title).bind(title_time()).bind(session_id).bind(user_id).execute(pool).await?;
     Ok(result.rows_affected() > 0)
 }
 

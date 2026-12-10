@@ -228,6 +228,56 @@ pub fn content_hash(content: &str) -> String {
     format!("{:x}", Sha256::digest(content.as_bytes()))
 }
 
+/// The record that a kit's row was deleted is kept in `deleted_memory_hashes` under its
+/// sync_id, written this way (migration 0032 writes the same from its trigger).
+pub const KIT_TOMBSTONE_PREFIX: &str = "sync:";
+pub fn kit_tombstone_key(sync_id: &str) -> String { format!("{}{}", KIT_TOMBSTONE_PREFIX, sync_id) }
+
+/// A deleted memory's text in the queue, once sealed: "sha256:" and the hash of the text.
+const SEALED_PREFIX: &str = "sha256:";
+
+/// The hash a queued deletion travels with: taken from the sealed form, or worked out
+/// from the text when the row has not been sealed yet.
+fn deleted_text_hash(payload: &str) -> String {
+    match payload.strip_prefix(SEALED_PREFIX) {
+        Some(h) if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) => h.to_string(),
+        _ => content_hash(payload),
+    }
+}
+
+/// The queue keeps a deleted memory's text only until this runs (database review,
+/// 2026-12-10): the text is replaced by its hash, which is all the other devices are
+/// sent. Until then the text of everything deleted stayed in the database file for seven
+/// days with paired devices, and for good on a device with none. Run after a deletion,
+/// at start and before the queue is trimmed.
+pub async fn seal_deleted_text(pool: &SqlitePool) -> Result<u64, String> {
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, payload FROM sync_outbox
+         WHERE table_name = 'memories' AND op = 'delete' AND payload IS NOT NULL AND payload NOT LIKE 'sha256:%'")
+        .fetch_all(pool).await.map_err(|e| format!("outbox: read deleted text: {}", e))?;
+    let mut n = 0u64;
+    for (id, text) in rows {
+        n += sqlx::query("UPDATE sync_outbox SET payload = ? WHERE id = ?")
+            .bind(format!("{}{}", SEALED_PREFIX, content_hash(&text))).bind(id)
+            .execute(pool).await.map_err(|e| format!("outbox: seal deleted text: {}", e))?.rows_affected();
+    }
+    Ok(n)
+}
+
+/// A memory was deleted on this device: keep the record under the hash of its text, with
+/// the time of this deletion (a second deletion of text that was added again is the later
+/// one, and the earlier record's time would let an old copy return), and seal the text
+/// the queue kept. Needs no sync service: a deletion made with sync off is recorded too.
+pub async fn record_memory_tombstones(pool: &SqlitePool, hashes: &[String]) -> Result<(), String> {
+    for hash in hashes {
+        sqlx::query(
+            "INSERT INTO deleted_memory_hashes (content_hash) VALUES (?)
+             ON CONFLICT (content_hash) DO UPDATE SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+            .bind(hash).execute(pool).await.map_err(|e| format!("Failed to record tombstone: {}", e))?;
+    }
+    seal_deleted_text(pool).await.map(|_| ())
+}
+
 // ============================================================================ build
 
 /// Read the live memory rows for the given sync_ids and serialise every column.
@@ -292,7 +342,7 @@ async fn load_sessions(pool: &SqlitePool, sync_ids: &[String]) -> Result<Vec<Syn
     let in_clause = sync_ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
     let sql = format!(
         "SELECT session_id, user_id, title, started_at, last_active, message_count,
-                model_backend, containment_mode, sync_id, pinned, pinned_at, closed_at
+                model_backend, containment_mode, sync_id, pinned, pinned_at, closed_at, title_by_user, title_at
          FROM conversation_sessions WHERE sync_id IN ({})", in_clause);
     let mut q = sqlx::query(&sql);
     for s in sync_ids { q = q.bind(s); }
@@ -310,6 +360,8 @@ async fn load_sessions(pool: &SqlitePool, sync_ids: &[String]) -> Result<Vec<Syn
         pinned: row.try_get::<i64, _>("pinned").ok().map(|v| v != 0),
         pinned_at: row.try_get("pinned_at").ok().flatten(),
         closed_at: row.try_get("closed_at").ok().flatten(),
+        title_by_user: row.try_get::<i64, _>("title_by_user").ok().map(|v| v != 0),
+        title_at: row.try_get("title_at").ok().flatten(),
     }).collect())
 }
 
@@ -494,7 +546,7 @@ pub async fn build_batch(pool: &SqlitePool, after: i64) -> Result<Option<OutboxB
             let (row_sync_id, content_hash) = if table == "memories" {
                 match sync_id.strip_prefix("hash:") {
                     Some(h) => (String::new(), Some(h.to_string())),       // re-sent by 0020
-                    None => (sync_id, payload.as_deref().map(content_hash)),
+                    None => (sync_id, payload.as_deref().map(deleted_text_hash)),
                 }
             } else { (sync_id, None) };
             deletes.push(SyncTombstone { table_name: table, row_sync_id, content_hash, deleted_at });
@@ -585,8 +637,14 @@ pub async fn load_tombstones(pool: &SqlitePool) -> Result<Vec<SyncTombstone>, St
         "SELECT content_hash, deleted_at FROM deleted_memory_hashes ORDER BY deleted_at")
         .fetch_all(pool).await.map_err(|e| format!("outbox: read tombstones: {}", e))?;
     for (hash, at) in memories {
-        out.push(SyncTombstone { table_name: "memories".into(), row_sync_id: String::new(),
-            content_hash: Some(hash), deleted_at: at.parse::<DateTime<Utc>>().ok() });
+        let deleted_at = at.parse::<DateTime<Utc>>().ok();
+        match hash.strip_prefix(KIT_TOMBSTONE_PREFIX) {
+            // A kit's row: named by its sync_id, no text hash.
+            Some(sync_id) => out.push(SyncTombstone { table_name: "memories".into(), row_sync_id: sync_id.to_string(),
+                content_hash: None, deleted_at }),
+            None => out.push(SyncTombstone { table_name: "memories".into(), row_sync_id: String::new(),
+                content_hash: Some(hash), deleted_at }),
+        }
     }
     let sessions: Vec<(String, String)> = sqlx::query_as(
         "SELECT session_id, deleted_at FROM deleted_sessions ORDER BY deleted_at")
@@ -611,6 +669,41 @@ pub async fn load_tombstones(pool: &SqlitePool) -> Result<Vec<SyncTombstone>, St
 /// messages the laptop wrote during a 26-minute first contact (2026-10-06, D11).
 static FULL_SEND_OFFSET: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), (usize, i64)>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+/// `record_memory_tombstones` for a caller that found no sync service running: the record
+/// is written through a connection of its own. Until 2026-12-10 a deletion made while
+/// sync was not running left no record at all.
+pub async fn record_memory_tombstones_without_service(hashes: &[String]) -> Result<(), String> {
+    if hashes.is_empty() { return Ok(()); }
+    let pool = SqlitePool::connect(&crate::db::get_db_url()).await.map_err(|e| format!("outbox: open database: {}", e))?;
+    let r = record_memory_tombstones(&pool, hashes).await;
+    pool.close().await;
+    r
+}
+
+/// Keep the queue from holding more than it needs when no exchange with another device
+/// comes along to trim it (database review, 2026-12-10). A deleted memory's text is
+/// sealed; rows past the retention time go; and on a device with no paired device at all
+/// the queue is emptied, since nothing reads it and a device that joins later is sent the
+/// live tables and the deletion records. Run at start and when a device is removed.
+/// Before this the queue was trimmed only inside an exchange, so a device used alone
+/// kept a row for every change ever made, with the text of everything deleted.
+pub async fn tidy_queue(pool: &SqlitePool) -> Result<(), String> {
+    seal_deleted_text(pool).await?;
+    // Only a count that was read, and read as zero, empties the queue: a failed read must
+    // never throw away rows a paired device has yet to fetch.
+    let paired: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM zynk_devices WHERE sync_paired = 1")
+        .fetch_one(pool).await.map_err(|e| format!("outbox: count paired devices: {}", e))?;
+    if paired == 0 {
+        sqlx::query("DELETE FROM sync_outbox").execute(pool).await.map_err(|e| format!("outbox: empty queue: {}", e))?;
+    } else {
+        let cutoff = Utc::now() - Duration::days(OUTBOX_RETENTION_DAYS);
+        sqlx::query("DELETE FROM sync_outbox WHERE created_at < ?")
+            .bind(cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+            .execute(pool).await.map_err(|e| format!("outbox: tidy old: {}", e))?;
+    }
+    Ok(())
+}
 
 // ============================================================================ cursor
 
@@ -646,6 +739,7 @@ pub async fn set_cursor(pool: &SqlitePool, peer_device_id: &str, through: i64) -
 /// window. Returns the lowest outbox id still queued (None when the queue is empty), so a
 /// caller can tell whether a peer's cursor fell behind what remains.
 pub async fn prune_outbox(pool: &SqlitePool, paired_peer_ids: &[String]) -> Result<Option<i64>, String> {
+    seal_deleted_text(pool).await?;
     if !paired_peer_ids.is_empty() {
         let in_clause = paired_peer_ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
         // A paired peer with no cursor row yet has acknowledged nothing: min is 0.
@@ -808,12 +902,18 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
         "SELECT id, updated_at FROM memories WHERE sync_id = ?")
         .bind(sync_id).fetch_optional(&mut **tx).await.map_err(|e| format!("outbox: find memory: {}", e))?;
 
+    // A kit's row (a grocery item, a task, a food log entry) is one row by its sync_id and
+    // by nothing else (database review, 2026-12-10). Until then a second "1 cup coffee"
+    // logged on the phone took over the first one's row on the desktop, and the food log
+    // counted two on one device and one on the other.
+    let is_kit = m.source_type.as_deref() == Some("kit");
     let existing = match existing {
         Some(e) => Some(e),
+        None if is_kit => None,
         None => {
             // Reconcile by content and adopt the incoming name.
             let by_content: Option<(i32, Option<DateTime<Utc>>)> = sqlx::query_as(
-                "SELECT id, updated_at FROM memories WHERE content = ? ORDER BY id LIMIT 1")
+                "SELECT id, updated_at FROM memories WHERE content = ? AND COALESCE(source_type, '') != 'kit' ORDER BY id LIMIT 1")
                 .bind(&m.content).fetch_optional(&mut **tx).await.map_err(|e| format!("outbox: find by content: {}", e))?;
             if let Some((id, _)) = by_content {
                 sqlx::query("UPDATE memories SET sync_id = ? WHERE id = ?")
@@ -857,7 +957,7 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
             // Deleted here and not restored since: a stale copy does not bring it back.
             let tombstoned: Option<String> = sqlx::query_scalar(
                 "SELECT deleted_at FROM deleted_memory_hashes WHERE content_hash = ?")
-                .bind(content_hash(&m.content))
+                .bind(if is_kit { kit_tombstone_key(sync_id) } else { content_hash(&m.content) })
                 .fetch_optional(&mut **tx).await.map_err(|e| format!("outbox: tombstone check: {}", e))?;
             if let Some(deleted_at) = tombstoned {
                 let deleted_at = deleted_at.parse::<DateTime<Utc>>().ok();
@@ -895,11 +995,25 @@ async fn apply_session(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, s:
     if session_is_deleted(tx, &s.session_id).await? {
         return Ok(false); // deleted here (or told of the deletion); a stale copy must not revive it
     }
-    sqlx::query(
+    // Whose title stands (database review, 2026-12-10). A title the person typed is never
+    // replaced by one the app made, on any device; a typed one replaces the app's. Between
+    // two of the same kind the one set later stands. A title of no known time, from a
+    // peer on an older version or from before 0032, follows the old rule: the side whose
+    // thread was written to last. Until now only that old rule existed and the typed
+    // mark did not travel, so the phone's own naming at the third exchange replaced a
+    // title typed on the desktop.
+    const TAKE_TITLE: &str = "(CASE
+            WHEN conversation_sessions.title_by_user = 1 AND EXCLUDED.title_by_user = 0 THEN 0
+            WHEN EXCLUDED.title_by_user = 1 AND conversation_sessions.title_by_user = 0 THEN 1
+            WHEN EXCLUDED.title_at IS NOT NULL AND conversation_sessions.title_at IS NOT NULL
+                THEN EXCLUDED.title_at > conversation_sessions.title_at
+            WHEN EXCLUDED.title_at IS NOT NULL THEN 1
+            ELSE EXCLUDED.last_active >= conversation_sessions.last_active END)";
+    let sql = format!(
         "INSERT INTO conversation_sessions
              (session_id, user_id, title, started_at, last_active, message_count,
-              model_backend, containment_mode, sync_id, pinned, pinned_at, closed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              model_backend, containment_mode, sync_id, pinned, pinned_at, closed_at, title_by_user, title_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (session_id) DO UPDATE SET
              -- A close follows its newest press of New (0029), the same rule as a pin.
              closed_at        = CASE WHEN EXCLUDED.closed_at IS NOT NULL
@@ -913,16 +1027,21 @@ async fn apply_session(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, s:
              pinned_at        = CASE WHEN EXCLUDED.pinned_at IS NOT NULL
                                       AND (conversation_sessions.pinned_at IS NULL OR EXCLUDED.pinned_at > conversation_sessions.pinned_at)
                                      THEN EXCLUDED.pinned_at ELSE conversation_sessions.pinned_at END,
-             title            = CASE WHEN EXCLUDED.last_active >= conversation_sessions.last_active
-                                     THEN COALESCE(EXCLUDED.title, conversation_sessions.title)
+             title            = CASE WHEN {take} THEN COALESCE(EXCLUDED.title, conversation_sessions.title)
                                      ELSE conversation_sessions.title END,
+             title_by_user    = CASE WHEN {take} AND EXCLUDED.title IS NOT NULL THEN EXCLUDED.title_by_user
+                                     ELSE conversation_sessions.title_by_user END,
+             title_at         = CASE WHEN {take} AND EXCLUDED.title IS NOT NULL THEN EXCLUDED.title_at
+                                     ELSE conversation_sessions.title_at END,
              last_active      = MAX(EXCLUDED.last_active, conversation_sessions.last_active),
              model_backend    = COALESCE(EXCLUDED.model_backend, conversation_sessions.model_backend),
              containment_mode = COALESCE(EXCLUDED.containment_mode, conversation_sessions.containment_mode),
-             sync_id          = COALESCE(conversation_sessions.sync_id, EXCLUDED.sync_id)")
+             sync_id          = COALESCE(conversation_sessions.sync_id, EXCLUDED.sync_id)", take = TAKE_TITLE);
+    sqlx::query(&sql)
         .bind(&s.session_id).bind(local_user_id).bind(&s.title).bind(s.started_at).bind(s.last_active)
         .bind(s.message_count).bind(&s.model_backend).bind(&s.containment_mode).bind(&sync_id)
         .bind(s.pinned.unwrap_or(false) as i64).bind(&s.pinned_at).bind(&s.closed_at)
+        .bind(s.title_by_user.unwrap_or(false) as i64).bind(&s.title_at)
         .execute(&mut **tx).await.map_err(|e| format!("outbox: upsert session {}: {}", s.session_id, e))?;
     Ok(true)
 }
@@ -1118,9 +1237,11 @@ async fn session_is_deleted(tx: &mut Transaction<'_, Sqlite>, session_id: &str) 
     Ok(n > 0)
 }
 
-/// sha256 of every memory's content -> (id, updated_at), for deleting by text.
+/// sha256 of every memory's content -> (id, updated_at), for deleting by text. A kit's
+/// rows are left out: one of them is deleted by its sync_id alone.
 async fn memory_hash_index(tx: &mut Transaction<'_, Sqlite>) -> Result<HashMap<String, Vec<(i32, Option<DateTime<Utc>>)>>, String> {
-    let rows: Vec<(i32, String, Option<DateTime<Utc>>)> = sqlx::query_as("SELECT id, content, updated_at FROM memories")
+    let rows: Vec<(i32, String, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT id, content, updated_at FROM memories WHERE COALESCE(source_type, '') != 'kit'")
         .fetch_all(&mut **tx).await.map_err(|e| format!("outbox: hash index: {}", e))?;
     let mut index: HashMap<String, Vec<(i32, Option<DateTime<Utc>>)>> = HashMap::new();
     for (id, content, updated) in rows {
@@ -1153,6 +1274,22 @@ async fn apply_delete(
                 n += sqlx::query("DELETE FROM memories WHERE sync_id = ?")
                     .bind(&d.row_sync_id).execute(&mut **tx).await
                     .map_err(|e| format!("outbox: delete memory: {}", e))?.rows_affected();
+            }
+            // A deletion that names its row and carries no text is a kit's row. Its record
+            // is kept under the row's name, with the time the deletion was made: the
+            // trigger stamped this device's clock a moment ago if the row was here. With
+            // no row here, the later of two known deletions stands.
+            if d.content_hash.is_none() && !d.row_sync_id.is_empty() {
+                let sql = if n > 0 {
+                    "INSERT INTO deleted_memory_hashes (content_hash, deleted_at) VALUES (?, ?)
+                     ON CONFLICT (content_hash) DO UPDATE SET deleted_at = excluded.deleted_at"
+                } else {
+                    "INSERT INTO deleted_memory_hashes (content_hash, deleted_at) VALUES (?, ?)
+                     ON CONFLICT (content_hash) DO UPDATE SET deleted_at = MAX(deleted_at, excluded.deleted_at)"
+                };
+                sqlx::query(sql)
+                    .bind(kit_tombstone_key(&d.row_sync_id)).bind(deleted_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                    .execute(&mut **tx).await.map_err(|e| format!("outbox: record row tombstone: {}", e))?;
             }
             // The same text under another name, unless it was changed after the deletion.
             if let Some(h) = &d.content_hash {

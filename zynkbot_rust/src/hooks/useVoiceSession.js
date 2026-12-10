@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { replyVoice } from '../utils/replyVoice';
 import { invoke } from '@tauri-apps/api/core';
 import * as desktopTimer from '../utils/zynkTimer';
 
@@ -333,7 +334,7 @@ export function useVoiceSession({ setMessages }) {
       const res = await fetch('https://api.openai.com/v1/audio/speech', {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'tts-1', input: cleanForSpeech(text).slice(0, 4096), voice: 'alloy' }),
+        body: JSON.stringify({ model: 'tts-1', input: cleanForSpeech(text).slice(0, 4096), voice: replyVoice() }),
       });
       if (!res.ok) return false;
       const audioData = await res.arrayBuffer();

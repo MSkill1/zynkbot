@@ -268,13 +268,8 @@ pub async fn clear_conversation_history(user_id: String) -> Result<serde_json::V
         .await
         .map_err(|e| format!("Database connection failed: {}", e))?;
 
-    let result = sqlx::query("DELETE FROM conversation_sessions WHERE user_id = ?")
-        .bind(&user_id)
-        .execute(&pool)
-        .await
+    let deleted = crate::conversation_history::clear_all(&pool, &user_id).await
         .map_err(|e| format!("Failed to clear conversation history: {}", e))?;
-
-    let deleted = result.rows_affected();
     println!("[ConvHistory] Cleared {} sessions for user {}", deleted, &user_id[..8.min(user_id.len())]);
     // No thread is left to keep a picture for (thread_pictures.rs).
     crate::thread_pictures::tidy(&pool).await;

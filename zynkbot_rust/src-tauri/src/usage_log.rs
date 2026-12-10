@@ -22,7 +22,7 @@ pub fn start() {
 }
 
 /// The day the prices below were read from each provider's own price page.
-pub const PRICES_CHECKED: &str = "2026-12-09";
+pub const PRICES_CHECKED: &str = "2026-12-10";
 
 /// US dollars per million tokens: provider, model, input, written to the cache, read from
 /// the cache, output. A dated name ("…-20251101", "…-2026-03-05") takes the price of its
@@ -48,6 +48,16 @@ const PRICES: &[(&str, &str, f64, f64, f64, f64)] = &[
     ("anthropic", "claude-haiku-4-5", 1.0, 1.25, 0.10, 5.0),
     // developers.openai.com/api/docs/pricing (standard tier; OpenAI caches by itself and
     // has no price for writing, so that column repeats the input price and is never used)
+    ("openai", "gpt-6.2-astra", 8.0, 8.0, 0.40, 40.0),
+    ("openai", "gpt-6.2-sol", 2.0, 2.0, 0.10, 10.0),
+    ("openai", "gpt-6.1-sol", 2.0, 2.0, 0.10, 10.0),
+    ("openai", "gpt-6.1-terra", 1.0, 1.0, 0.05, 5.0),
+    ("openai", "gpt-6-astra", 10.0, 10.0, 1.0, 50.0),
+    ("openai", "gpt-6-sol", 2.0, 2.0, 0.20, 10.0),
+    ("openai", "gpt-6-luna", 0.10, 0.10, 0.01, 0.50),
+    ("openai", "gpt-5.6-sol", 5.0, 5.0, 0.50, 30.0),
+    ("openai", "gpt-5.6-terra", 2.0, 2.0, 0.20, 12.0),
+    ("openai", "gpt-5.6-luna", 0.20, 0.20, 0.02, 1.20),
     ("openai", "gpt-5.5", 5.0, 5.0, 0.50, 30.0),
     ("openai", "gpt-5.4", 2.5, 2.5, 0.25, 15.0),
     ("openai", "gpt-5.4-mini", 0.75, 0.75, 0.075, 4.5),
@@ -55,6 +65,8 @@ const PRICES: &[(&str, &str, f64, f64, f64, f64)] = &[
     ("openai", "gpt-5.2", 1.75, 1.75, 0.175, 14.0),
     ("openai", "gpt-5.1", 1.25, 1.25, 0.125, 10.0),
     ("openai", "gpt-5", 1.25, 1.25, 0.125, 10.0),
+    ("openai", "gpt-5-mini", 0.25, 0.25, 0.025, 2.0),
+    ("openai", "gpt-5-nano", 0.05, 0.05, 0.005, 0.40),
     ("openai", "gpt-4.1", 2.0, 2.0, 0.50, 8.0),
     ("openai", "gpt-4.1-mini", 0.40, 0.40, 0.10, 1.60),
     ("openai", "gpt-4o", 2.5, 2.5, 1.25, 10.0),
@@ -62,6 +74,8 @@ const PRICES: &[(&str, &str, f64, f64, f64, f64)] = &[
     ("openai", "o3", 2.0, 2.0, 0.50, 8.0),
     // docs.grok.com/docs/models (prompts under 200,000 tokens). xAI also sends its own
     // figure with every call, which is used in place of these when every call carried one.
+    ("xai", "grok-4.7", 2.0, 2.0, 0.50, 6.0),
+    ("xai", "grok-4.6", 2.0, 2.0, 0.50, 6.0),
     ("xai", "grok-4.5", 2.0, 2.0, 0.30, 6.0),
     ("xai", "grok-4.3", 1.25, 1.25, 0.20, 2.5),
     ("xai", "grok-4.20-0309-reasoning", 1.25, 1.25, 0.20, 2.5),

@@ -362,6 +362,12 @@ fn resolve_voice_backend() -> Option<String> {
         if usable {
             return Some(pref);
         }
+        // A model the person chose on this phone, whose file is gone (KI-176): the path
+        // goes on as it is, and generate_reply answers with another model on the phone or
+        // says that nothing was sent. It is never swapped for a cloud model here.
+        if crate::commands::chat::chose_a_model_on_this_device(&pref) {
+            return Some(pref);
+        }
         eprintln!("[ZynkCore JNI] preferred backend '{pref}' has no usable credentials here; falling back");
     }
 

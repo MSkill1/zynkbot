@@ -47,7 +47,7 @@ pub(crate) fn current_key() -> Option<[u8; 32]> {
 pub(crate) fn set_device_key(key: &[u8; 32], kind: &str) -> Result<(), String> {
     let hex_key = hex::encode(key);
     keep_previous_key(&hex_key);
-    std::fs::write(key_path(), &hex_key)
+    crate::env_file::write_private(&key_path(), hex_key.as_bytes())
         .map_err(|e| format!("Failed to save derived key: {}", e))?;
     std::fs::write(key_acknowledged_path(), b"1")
         .map_err(|e| format!("Failed to write acknowledged flag: {}", e))?;
@@ -71,7 +71,7 @@ fn load_or_create_key() -> Result<[u8; 32], String> {
     } else {
         let mut key = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut key);
-        std::fs::write(&path, hex::encode(&key))
+        crate::env_file::write_private(&path, hex::encode(&key).as_bytes())
             .map_err(|e| format!("Failed to write backup key: {}", e))?;
         Ok(key)
     }
@@ -104,7 +104,7 @@ pub fn install_pushed_backup_key(key_hex: &str) -> Result<(), String> {
     // The same key coming back from a paired device changes nothing, the note of how it
     // was made included; a different one was made somewhere this device cannot see.
     let same = std::fs::read_to_string(key_path()).map_or(false, |old| old.trim().eq_ignore_ascii_case(trimmed));
-    std::fs::write(key_path(), trimmed.to_ascii_lowercase())
+    crate::env_file::write_private(&key_path(), trimmed.to_ascii_lowercase().as_bytes())
         .map_err(|e| format!("Failed to write backup key: {}", e))?;
     std::fs::write(key_acknowledged_path(), b"1")
         .map_err(|e| format!("Failed to write acknowledged flag: {}", e))?;
@@ -118,7 +118,7 @@ pub fn install_pushed_backup_key(key_hex: &str) -> Result<(), String> {
 fn keep_previous_key(new_hex: &str) {
     if let Ok(old) = std::fs::read_to_string(key_path()) {
         if !old.trim().is_empty() && !old.trim().eq_ignore_ascii_case(new_hex.trim()) {
-            let _ = std::fs::write(crate::db::get_app_data_dir().join("backup.key.previous"), old.trim());
+            let _ = crate::env_file::write_private(&crate::db::get_app_data_dir().join("backup.key.previous"), old.trim().as_bytes());
         }
     }
 }
@@ -478,55 +478,85 @@ pub async fn get_r2_config_status() -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "configured": own || zynk, "zynk": zynk, "offered": svc.is_some() }))
 }
 
+/// The bundle's format. 3 (2026-12-10) carries every memory column, the thread marks and
+/// each row's sync_id; 2 and the bare list of version 1 are still read.
+pub(crate) const BUNDLE_VERSION: i64 = 3;
+
+/// One memory as the backup keeps it.
+fn memory_for_backup(r: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
+    use sqlx::Row;
+    let embedding_b64 = r.get::<Option<Vec<u8>>, _>("embedding").as_ref().map(|b| BASE64.encode(b));
+    serde_json::json!({
+        "title": r.get::<Option<String>, _>("title"),
+        "content": r.get::<String, _>("content"),
+        "source_type": r.get::<Option<String>, _>("source_type"),
+        "session_id": r.get::<Option<String>, _>("session_id"),
+        "user_id": r.get::<Option<String>, _>("user_id"),
+        "namespace": r.get::<String, _>("namespace"),
+        "is_syncable": r.get::<bool, _>("is_syncable"),
+        "is_shareable": r.get::<bool, _>("is_shareable"),
+        "is_ephemeral": r.get::<bool, _>("is_ephemeral"),
+        "entities_detected": r.get::<Option<String>, _>("entities_detected"),
+        "event_type": r.get::<Option<String>, _>("event_type"),
+        "original_text": r.get::<Option<String>, _>("original_text"),
+        "created_at": r.get::<String, _>("created_at"),
+        "updated_at": r.get::<Option<String>, _>("updated_at"),
+        "embedding_b64": embedding_b64,
+        "tags": r.get::<Option<String>, _>("tags"),
+        "expires_at": r.get::<Option<String>, _>("expires_at"),
+        "event_date": r.get::<Option<String>, _>("event_date"),
+        "temporal_status": r.get::<Option<String>, _>("temporal_status"),
+        "checkin_asked_at": r.get::<Option<String>, _>("checkin_asked_at"),
+        "checkin_answer": r.get::<Option<String>, _>("checkin_answer"),
+        "provenance_json": r.get::<Option<String>, _>("provenance_json"),
+        "sync_id": r.get::<Option<String>, _>("sync_id"),
+        "sentiment_score": r.get::<Option<f64>, _>("sentiment_score"),
+        "sentiment_label": r.get::<Option<String>, _>("sentiment_label"),
+        "chunk_index": r.get::<Option<i64>, _>("chunk_index"),
+    })
+}
+
+/// Every memory of this user, with every column it needs to come back as it was
+/// (database review, 2026-12-10). Until bundle version 3 the list stopped at the columns
+/// of October: a restored row had no tags, so nothing a kit holds (groceries, tasks and
+/// their reminders, the food log, the kitchen, recipes) could be found again, and it had
+/// no expiry, date or sync_id.
+pub(crate) async fn memories_for_backup(pool: &sqlx::SqlitePool, user_id: &str) -> Result<Vec<serde_json::Value>, String> {
+    let rows = sqlx::query(
+        "SELECT title, content, source_type, session_id, user_id, namespace,
+                is_syncable, is_shareable, is_ephemeral, entities_detected,
+                event_type, original_text, CAST(created_at AS TEXT) AS created_at,
+                CAST(updated_at AS TEXT) AS updated_at, embedding,
+                tags, CAST(expires_at AS TEXT) AS expires_at, CAST(event_date AS TEXT) AS event_date,
+                temporal_status, checkin_asked_at, checkin_answer, provenance_json, sync_id,
+                sentiment_score, sentiment_label, chunk_index
+         FROM memories
+         WHERE user_id = ? AND namespace != '_zynkbot'
+         ORDER BY created_at, id"
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Query failed: {}", e))?;
+    Ok(rows.iter().map(memory_for_backup).collect())
+}
+
 #[tauri::command]
 pub async fn backup_memories_to_r2(user_id: String) -> Result<serde_json::Value, String> {
+    use sqlx::Row;
     let key = load_or_create_key()?;
     let dest = destination()?;
 
     let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await
         .map_err(|e| format!("DB connect failed: {}", e))?;
 
-    let rows: Vec<(
-        Option<String>, String, Option<String>, Option<String>, Option<String>, String,
-        bool, bool, bool, Option<String>, Option<String>, Option<String>, String,
-        Option<Vec<u8>>,
-    )> = sqlx::query_as(
-        "SELECT title, content, source_type, session_id, user_id, namespace,
-                is_syncable, is_shareable, is_ephemeral, entities_detected,
-                event_type, original_text, CAST(created_at AS TEXT), embedding
-         FROM memories
-         WHERE user_id = ? AND namespace != '_zynkbot'
-         ORDER BY created_at"
-    )
-    .bind(&user_id)
-    .fetch_all(&pool)
-    .await
-    .map_err(|e| format!("Query failed: {}", e))?;
+    let memories_json = memories_for_backup(&pool, &user_id).await?;
+    let count = memories_json.len();
 
-    let count = rows.len();
-    let memories_json: Vec<serde_json::Value> = rows.into_iter().map(|r| {
-        let embedding_b64 = r.13.as_ref().map(|b| BASE64.encode(b));
-        serde_json::json!({
-            "title": r.0,
-            "content": r.1,
-            "source_type": r.2,
-            "session_id": r.3,
-            "user_id": r.4,
-            "namespace": r.5,
-            "is_syncable": r.6,
-            "is_shareable": r.7,
-            "is_ephemeral": r.8,
-            "entities_detected": r.9,
-            "event_type": r.10,
-            "original_text": r.11,
-            "created_at": r.12,
-            "embedding_b64": embedding_b64,
-        })
-    }).collect();
-
-    let session_rows: Vec<(String, String, Option<String>, String, String, i64, Option<String>, Option<String>, i64)> = sqlx::query_as(
-        "SELECT session_id, user_id, title, CAST(started_at AS TEXT), CAST(last_active AS TEXT),
-                message_count, model_backend, containment_mode, pinned
+    let session_rows = sqlx::query(
+        "SELECT session_id, user_id, title, CAST(started_at AS TEXT) AS started_at, CAST(last_active AS TEXT) AS last_active,
+                message_count, model_backend, containment_mode, pinned,
+                CAST(pinned_at AS TEXT) AS pinned_at, CAST(closed_at AS TEXT) AS closed_at, title_by_user, title_at
          FROM conversation_sessions
          WHERE user_id = ?
          ORDER BY started_at"
@@ -536,23 +566,27 @@ pub async fn backup_memories_to_r2(user_id: String) -> Result<serde_json::Value,
     .await
     .map_err(|e| format!("Session query failed: {}", e))?;
 
-    let sessions_json: Vec<serde_json::Value> = session_rows.into_iter().map(|r| {
+    let sessions_json: Vec<serde_json::Value> = session_rows.iter().map(|r| {
         serde_json::json!({
-            "session_id": r.0,
-            "user_id": r.1,
-            "title": r.2,
-            "started_at": r.3,
-            "last_active": r.4,
-            "message_count": r.5,
-            "model_backend": r.6,
-            "containment_mode": r.7,
-            "pinned": r.8,
+            "session_id": r.get::<String, _>("session_id"),
+            "user_id": r.get::<String, _>("user_id"),
+            "title": r.get::<Option<String>, _>("title"),
+            "started_at": r.get::<String, _>("started_at"),
+            "last_active": r.get::<String, _>("last_active"),
+            "message_count": r.get::<i64, _>("message_count"),
+            "model_backend": r.get::<Option<String>, _>("model_backend"),
+            "containment_mode": r.get::<Option<String>, _>("containment_mode"),
+            "pinned": r.get::<i64, _>("pinned"),
+            "pinned_at": r.get::<Option<String>, _>("pinned_at"),
+            "closed_at": r.get::<Option<String>, _>("closed_at"),
+            "title_by_user": r.get::<i64, _>("title_by_user"),
+            "title_at": r.get::<Option<String>, _>("title_at"),
         })
     }).collect();
 
-    let message_rows: Vec<(String, String, String, String, String, Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT session_id, user_id, role, content, CAST(created_at AS TEXT),
-                model_backend, containment_mode, entry_hash, prev_hash
+    let message_rows = sqlx::query(
+        "SELECT session_id, user_id, role, content, CAST(created_at AS TEXT) AS created_at,
+                model_backend, containment_mode, entry_hash, prev_hash, input_mode, sources_json, sync_id
          FROM conversation_messages
          WHERE user_id = ?
          ORDER BY session_id, created_at"
@@ -564,17 +598,20 @@ pub async fn backup_memories_to_r2(user_id: String) -> Result<serde_json::Value,
 
     let session_count = sessions_json.len();
     let message_count = message_rows.len();
-    let messages_json: Vec<serde_json::Value> = message_rows.into_iter().map(|r| {
+    let messages_json: Vec<serde_json::Value> = message_rows.iter().map(|r| {
         serde_json::json!({
-            "session_id": r.0,
-            "user_id": r.1,
-            "role": r.2,
-            "content": r.3,
-            "created_at": r.4,
-            "model_backend": r.5,
-            "containment_mode": r.6,
-            "entry_hash": r.7,
-            "prev_hash": r.8,
+            "session_id": r.get::<String, _>("session_id"),
+            "user_id": r.get::<String, _>("user_id"),
+            "role": r.get::<String, _>("role"),
+            "content": r.get::<String, _>("content"),
+            "created_at": r.get::<String, _>("created_at"),
+            "model_backend": r.get::<Option<String>, _>("model_backend"),
+            "containment_mode": r.get::<Option<String>, _>("containment_mode"),
+            "entry_hash": r.get::<Option<String>, _>("entry_hash"),
+            "prev_hash": r.get::<Option<String>, _>("prev_hash"),
+            "input_mode": r.get::<Option<String>, _>("input_mode"),
+            "sources_json": r.get::<Option<String>, _>("sources_json"),
+            "sync_id": r.get::<Option<String>, _>("sync_id"),
         })
     }).collect();
 
@@ -625,7 +662,7 @@ pub async fn backup_memories_to_r2(user_id: String) -> Result<serde_json::Value,
     let key_count = keys_json.len();
 
     let bundle = serde_json::json!({
-        "version": 2,
+        "version": BUNDLE_VERSION,
         "memories": memories_json,
         "links": links_json,
         "keys": keys_json,
@@ -760,7 +797,7 @@ pub async fn restore_memories_from_r2(user_id: String) -> Result<serde_json::Val
     let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await
         .map_err(|e| format!("DB connect failed: {}", e))?;
 
-    let RestoredMemories { inserted, skipped, deleted_since } = restore_memories_into(&pool, &user_id, &memories).await;
+    let RestoredMemories { inserted, skipped, deleted_since, kit_rows_without_details } = restore_memories_into(&pool, &user_id, &memories).await;
     let links_back = restore_links_into(&pool, &user_id, &links).await;
     let mut sessions_inserted = 0usize;
     let mut sessions_skipped = 0usize;
@@ -787,8 +824,9 @@ pub async fn restore_memories_from_r2(user_id: String) -> Result<serde_json::Val
         let result = sqlx::query(
             "INSERT INTO conversation_sessions (
                 session_id, user_id, title, started_at, last_active,
-                message_count, model_backend, containment_mode, pinned
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                message_count, model_backend, containment_mode, pinned,
+                pinned_at, closed_at, title_by_user, title_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(session_id)
         .bind(&user_id)
@@ -799,6 +837,10 @@ pub async fn restore_memories_from_r2(user_id: String) -> Result<serde_json::Val
         .bind(sess["model_backend"].as_str())
         .bind(sess["containment_mode"].as_str())
         .bind(sess["pinned"].as_i64().unwrap_or(0))   // older backups: not pinned
+        .bind(sess["pinned_at"].as_str())             // absent before bundle version 3
+        .bind(sess["closed_at"].as_str())
+        .bind(sess["title_by_user"].as_i64().unwrap_or(0))
+        .bind(sess["title_at"].as_str())
         .execute(&pool)
         .await;
 
@@ -827,13 +869,17 @@ pub async fn restore_memories_from_r2(user_id: String) -> Result<serde_json::Val
             _ => { messages_skipped += 1; continue; }
         };
 
+        // The same message by its name (bundle version 3), or by thread, time and role.
+        let msg_sync_id = msg["sync_id"].as_str().filter(|s| !s.is_empty());
         let exists: bool = sqlx::query_scalar(
             "SELECT COUNT(*) > 0 FROM conversation_messages
-             WHERE session_id = ? AND created_at = ? AND role = ?"
+             WHERE (session_id = ? AND created_at = ? AND role = ?) OR (? IS NOT NULL AND sync_id = ?)"
         )
         .bind(session_id)
         .bind(created_at)
         .bind(role)
+        .bind(msg_sync_id)
+        .bind(msg_sync_id)
         .fetch_one(&pool)
         .await
         .unwrap_or(false);
@@ -843,8 +889,9 @@ pub async fn restore_memories_from_r2(user_id: String) -> Result<serde_json::Val
         let result = sqlx::query(
             "INSERT OR IGNORE INTO conversation_messages (
                 session_id, user_id, role, content, created_at,
-                model_backend, containment_mode, entry_hash, prev_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                model_backend, containment_mode, entry_hash, prev_hash,
+                input_mode, sources_json, sync_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(session_id)
         .bind(&user_id)
@@ -855,6 +902,9 @@ pub async fn restore_memories_from_r2(user_id: String) -> Result<serde_json::Val
         .bind(msg["containment_mode"].as_str())
         .bind(msg["entry_hash"].as_str())
         .bind(msg["prev_hash"].as_str())
+        .bind(msg["input_mode"].as_str().unwrap_or("typed"))   // NOT NULL; absent before version 3
+        .bind(msg["sources_json"].as_str())
+        .bind(msg_sync_id)
         .execute(&pool)
         .await;
 
@@ -924,14 +974,18 @@ pub async fn restore_memories_from_r2(user_id: String) -> Result<serde_json::Val
         "[Backup] Restored {} memories ({} skipped, {} deleted since the backup), {} links ({} already here, {} to memories not here), {} sessions ({} skipped), {} messages ({} skipped) for user {}",
         inserted, skipped, deleted_since, links_back.inserted, links_back.skipped, links_back.unmatched, sessions_inserted, sessions_skipped, messages_inserted, messages_skipped, user_id
     );
-    let deleted_note = if deleted_since > 0 {
+    let mut deleted_note = if deleted_since > 0 {
         format!(", {} deleted since the backup stayed deleted", deleted_since)
     } else { String::new() };
+    if kit_rows_without_details > 0 {
+        deleted_note.push_str(&format!(", {} list and log entries left out: this backup was made by an older version that did not save their details", kit_rows_without_details));
+    }
     Ok(serde_json::json!({
         "success": true,
         "inserted": inserted,
         "skipped": skipped,
         "deleted_since_backup": deleted_since,
+        "kit_rows_without_details": kit_rows_without_details,
         "links_inserted": links_back.inserted,
         "sessions_inserted": sessions_inserted,
         "sessions_skipped": sessions_skipped,
@@ -963,6 +1017,9 @@ pub struct RestoredMemories {
     pub skipped: usize,
     /// In the backup, but deleted on this device after it was taken: left deleted.
     pub deleted_since: usize,
+    /// A kit's rows saved by a version before bundle 3, without their tags: the words
+    /// are there and nothing says which list, day or amount they belong to. Left out.
+    pub kit_rows_without_details: usize,
 }
 
 /// Put a backup's memories into the database. The restore brings back what the backup
@@ -982,31 +1039,50 @@ pub async fn restore_memories_into(pool: &sqlx::SqlitePool, user_id: &str, memor
             _ => { out.skipped += 1; continue; }
         };
 
-        let exists: bool = sqlx::query_scalar(
-            "SELECT COUNT(*) > 0 FROM memories WHERE content = ? AND user_id = ?"
-        )
-        .bind(&content)
-        .bind(user_id)
-        .fetch_one(pool)
-        .await
-        .unwrap_or(false);
-        if exists { out.skipped += 1; continue; }
+        // A kit's row (a grocery item, a task, a food log entry) is one row by its
+        // sync_id, never by its words: "1 cup coffee" twice in a morning is two entries.
+        // Every other memory is the same memory when it reads the same.
+        let is_kit = mem["source_type"].as_str() == Some("kit");
+        let sync_id = mem["sync_id"].as_str().filter(|s| !s.is_empty());
+        if let Some(sid) = sync_id {
+            let here: bool = sqlx::query_scalar("SELECT COUNT(*) > 0 FROM memories WHERE sync_id = ?")
+                .bind(sid).fetch_one(pool).await.unwrap_or(false);
+            if here { out.skipped += 1; continue; }
+        }
+        if is_kit {
+            if mem["tags"].as_str().is_none() { out.kit_rows_without_details += 1; continue; }
+            if let Some(sid) = sync_id {
+                let gone: bool = sqlx::query_scalar("SELECT COUNT(*) > 0 FROM deleted_memory_hashes WHERE content_hash = ?")
+                    .bind(format!("sync:{}", sid)).fetch_one(pool).await.unwrap_or(false);
+                if gone { out.deleted_since += 1; continue; }
+            }
+        } else {
+            let exists: bool = sqlx::query_scalar(
+                "SELECT COUNT(*) > 0 FROM memories WHERE content = ? AND user_id = ? AND COALESCE(source_type, '') != 'kit'"
+            )
+            .bind(&content)
+            .bind(user_id)
+            .fetch_one(pool)
+            .await
+            .unwrap_or(false);
+            if exists { out.skipped += 1; continue; }
 
-        // Deleted here after it was made: stays deleted. A memory made again after the
-        // deletion (same text, later created_at) is not the one that was deleted.
-        let hash = format!("{:x}", Sha256::digest(content.as_bytes()));
-        let deleted_at: Option<String> = sqlx::query_scalar(
-            "SELECT deleted_at FROM deleted_memory_hashes WHERE content_hash = ?"
-        )
-        .bind(&hash)
-        .fetch_optional(pool)
-        .await
-        .unwrap_or(None);
-        if let Some(deleted_at) = deleted_at {
-            let made = mem["created_at"].as_str().and_then(|t| t.parse::<chrono::DateTime<Utc>>().ok());
-            let deleted = deleted_at.parse::<chrono::DateTime<Utc>>().ok();
-            let made_after = matches!((made, deleted), (Some(m), Some(d)) if m > d);
-            if !made_after { out.deleted_since += 1; continue; }
+            // Deleted here after it was made: stays deleted. A memory made again after the
+            // deletion (same text, later created_at) is not the one that was deleted.
+            let hash = format!("{:x}", Sha256::digest(content.as_bytes()));
+            let deleted_at: Option<String> = sqlx::query_scalar(
+                "SELECT deleted_at FROM deleted_memory_hashes WHERE content_hash = ?"
+            )
+            .bind(&hash)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(None);
+            if let Some(deleted_at) = deleted_at {
+                let made = mem["created_at"].as_str().and_then(|t| t.parse::<chrono::DateTime<Utc>>().ok());
+                let deleted = deleted_at.parse::<chrono::DateTime<Utc>>().ok();
+                let made_after = matches!((made, deleted), (Some(m), Some(d)) if m > d);
+                if !made_after { out.deleted_since += 1; continue; }
+            }
         }
 
         // Resolve embedding: use the backup's embedding_b64 if present; otherwise
@@ -1026,12 +1102,17 @@ pub async fn restore_memories_into(pool: &sqlx::SqlitePool, user_id: &str, memor
 
         let now = Utc::now().to_rfc3339();
         let created_at = mem["created_at"].as_str().map(String::from).unwrap_or_else(|| now.clone());
+        // The row's own last change when the backup has it (version 3), else when it was
+        // made. Either is no later than the backup, so a later deletion still outranks it.
+        let updated_at = mem["updated_at"].as_str().map(String::from).unwrap_or_else(|| created_at.clone());
         let result = sqlx::query(
             "INSERT INTO memories (
                 title, content, source_type, session_id, user_id, namespace,
                 is_syncable, is_shareable, is_ephemeral, entities_detected,
-                event_type, original_text, created_at, updated_at, embedding
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                event_type, original_text, created_at, updated_at, embedding,
+                tags, expires_at, event_date, temporal_status, checkin_asked_at, checkin_answer,
+                provenance_json, sync_id, sentiment_score, sentiment_label, chunk_index
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(mem["title"].as_str())
         .bind(&content)
@@ -1046,8 +1127,19 @@ pub async fn restore_memories_into(pool: &sqlx::SqlitePool, user_id: &str, memor
         .bind(mem["event_type"].as_str())
         .bind(mem["original_text"].as_str())
         .bind(&created_at)
-        .bind(&created_at)
+        .bind(&updated_at)
         .bind(&embedding_bytes)
+        .bind(mem["tags"].as_str().unwrap_or("[]"))            // NOT NULL; absent before version 3
+        .bind(mem["expires_at"].as_str())
+        .bind(mem["event_date"].as_str())
+        .bind(mem["temporal_status"].as_str())
+        .bind(mem["checkin_asked_at"].as_str())
+        .bind(mem["checkin_answer"].as_str())
+        .bind(mem["provenance_json"].as_str())
+        .bind(sync_id)
+        .bind(mem["sentiment_score"].as_f64().unwrap_or(0.0))
+        .bind(mem["sentiment_label"].as_str().unwrap_or("neutral"))
+        .bind(mem["chunk_index"].as_i64())
         .execute(pool)
         .await;
 
@@ -1131,6 +1223,65 @@ mod restore_tests {
         })
     }
 
+    /// What a kit holds comes back whole (database review, 2026-12-10): its tags, so the
+    /// kit finds it again; its sync_id, so the other devices know it as the same row; and
+    /// two entries with the same words stay two.
+    #[tokio::test]
+    async fn a_restore_brings_back_what_the_kits_hold() {
+        let old = pool().await;
+        let add = |title: &'static str, content: &'static str, tags: &'static str, kind: &'static str| {
+            let old = old.clone();
+            async move {
+                sqlx::query("INSERT INTO memories (title, content, source_type, user_id, namespace, tags, expires_at, event_date, temporal_status)
+                             VALUES (?, ?, ?, 'u1', ?, ?, '2027-01-01T00:00:00+00:00', '2026-12-10T00:00:00+00:00', 'current')")
+                    .bind(title).bind(content).bind(kind).bind(if kind == "kit" { "diet" } else { "personal" }).bind(tags)
+                    .execute(&old).await.unwrap();
+            }
+        };
+        let coffee = "Ate 1 cup coffee (breakfast, 2026-12-10): 2 kcal, 0 g carbs, 0.3 g protein, 0 g fat.";
+        add("coffee", coffee, r#"["kit:diet","meal:breakfast","day:2026-12-10","amt:1 cup"]"#, "kit").await;
+        add("coffee", coffee, r#"["kit:diet","meal:breakfast","day:2026-12-10","amt:1 cup"]"#, "kit").await;
+        add("Sam's dentist", "Sam's dentist is on Elm Street", r#"["health"]"#, "conversation").await;
+        let bundle = memories_for_backup(&old, "u1").await.unwrap();
+        assert_eq!(bundle.len(), 3);
+
+        let new = pool().await;
+        let r = restore_memories_into(&new, "u2", &bundle).await;
+        assert_eq!((r.inserted, r.skipped, r.deleted_since, r.kit_rows_without_details), (3, 0, 0, 0));
+        let was: Vec<(String, String, Option<String>, Option<String>, Option<String>, String)> = sqlx::query_as(
+            "SELECT tags, sync_id, CAST(expires_at AS TEXT), CAST(event_date AS TEXT), temporal_status, CAST(updated_at AS TEXT) FROM memories ORDER BY id")
+            .fetch_all(&old).await.unwrap();
+        let is: Vec<(String, String, Option<String>, Option<String>, Option<String>, String)> = sqlx::query_as(
+            "SELECT tags, sync_id, CAST(expires_at AS TEXT), CAST(event_date AS TEXT), temporal_status, CAST(updated_at AS TEXT) FROM memories ORDER BY id")
+            .fetch_all(&new).await.unwrap();
+        assert_eq!(was, is);
+        // The kit finds its rows the way it always does: by tag.
+        let found: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM memories WHERE user_id = 'u2' AND namespace = 'diet' AND tags LIKE '%"kit:diet"%'"#)
+            .fetch_one(&new).await.unwrap();
+        assert_eq!(found, 2, "both coffees, though they read the same");
+
+        // The same backup a second time adds nothing.
+        let again = restore_memories_into(&new, "u2", &bundle).await;
+        assert_eq!((again.inserted, again.skipped), (0, 3));
+
+        // One coffee deleted after the backup stays deleted; the other is not touched by it.
+        let gone: String = sqlx::query_scalar("SELECT sync_id FROM memories WHERE namespace = 'diet' ORDER BY id LIMIT 1").fetch_one(&new).await.unwrap();
+        sqlx::query("DELETE FROM memories WHERE sync_id = ?").bind(&gone).execute(&new).await.unwrap();
+        let third = restore_memories_into(&new, "u2", &bundle).await;
+        assert_eq!((third.inserted, third.skipped, third.deleted_since), (0, 2, 1));
+    }
+
+    /// A backup made before bundle version 3 holds a kit's rows as words alone. They are
+    /// left out and counted, and everything else in it comes back as before.
+    #[tokio::test]
+    async fn a_kit_row_from_an_older_backup_is_left_out_and_counted() {
+        let new = pool().await;
+        let mut milk = backed_up("milk — dairy");
+        milk["source_type"] = serde_json::json!("kit");
+        let r = restore_memories_into(&new, "u1", &[milk, backed_up("Sam likes tea")]).await;
+        assert_eq!((r.inserted, r.kit_rows_without_details), (1, 1));
+    }
+
     /// A memory deleted after the backup was taken stays deleted; the rest come back
     /// with the backup's time, not now.
     #[tokio::test]
@@ -1142,7 +1293,7 @@ mod restore_tests {
         let backup = vec![backed_up("The spare key is with the neighbour"), backed_up(deleted), backed_up("")];
 
         let r = restore_memories_into(&pool, "u1", &backup).await;
-        assert_eq!(r, RestoredMemories { inserted: 1, skipped: 1, deleted_since: 1 });
+        assert_eq!(r, RestoredMemories { inserted: 1, skipped: 1, deleted_since: 1, kit_rows_without_details: 0 });
 
         let rows: Vec<(String, String)> = sqlx::query_as("SELECT content, updated_at FROM memories").fetch_all(&pool).await.unwrap();
         assert_eq!(rows.len(), 1);
@@ -1150,13 +1301,13 @@ mod restore_tests {
         assert!(rows[0].1.starts_with("2026-10-01T12:00:00"), "restored row must keep the backup's time, got {}", rows[0].1);
         // The tombstone is untouched: a second restore skips it again.
         let again = restore_memories_into(&pool, "u1", &backup).await;
-        assert_eq!(again, RestoredMemories { inserted: 0, skipped: 2, deleted_since: 1 });
+        assert_eq!(again, RestoredMemories { inserted: 0, skipped: 2, deleted_since: 1, kit_rows_without_details: 0 });
 
         // The same text made again after the deletion is a new memory and comes back.
         let mut remade = backed_up(deleted);
         remade["created_at"] = serde_json::json!("2099-01-01T00:00:00+00:00");
         let r = restore_memories_into(&pool, "u1", &[remade]).await;
-        assert_eq!(r, RestoredMemories { inserted: 1, skipped: 0, deleted_since: 0 });
+        assert_eq!(r, RestoredMemories { inserted: 1, skipped: 0, deleted_since: 0, kit_rows_without_details: 0 });
     }
 
     /// Links come back between the memories they joined, matched by text, once each; a

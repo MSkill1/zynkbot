@@ -59,8 +59,8 @@ pub async fn generate_sync_code(
     // Clean up expired codes
     cleanup_expired_codes(pool).await?;
 
-    println!("[SyncCode] Generated code {} for user {}... (expires in 5 min)",
-             code, &user_id[..8.min(user_id.len())]);
+    println!("[SyncCode] Generated a code for user {}... (expires in 5 min)",
+             &user_id[..8.min(user_id.len())]);
 
     Ok(code)
 }
@@ -119,8 +119,8 @@ pub async fn verify_sync_code(
     .await
     .map_err(|e| format!("Failed to mark code as used: {}", e))?;
 
-    println!("[SyncCode] Verified and consumed code {} for user {}...",
-             code, &user_id[..8.min(user_id.len())]);
+    println!("[SyncCode] Verified and consumed a code for user {}...",
+             &user_id[..8.min(user_id.len())]);
 
     Ok(user_id)
 }
@@ -177,7 +177,7 @@ pub async fn get_code_info(
 /// Replaces the PostgreSQL `cleanup_expired_sync_codes()` stored function that does not
 /// exist in SQLite. Plain DELETE — same semantics, just inlined.
 pub async fn cleanup_expired_codes(pool: &SqlitePool) -> Result<(), String> {
-    sqlx::query("DELETE FROM user_sync_codes WHERE expires_at < datetime('now')")
+    sqlx::query("DELETE FROM user_sync_codes WHERE datetime(expires_at) < datetime('now')")
         .execute(pool)
         .await
         .map_err(|e| format!("Failed to cleanup expired codes: {}", e))?;
@@ -193,7 +193,7 @@ pub async fn get_active_codes_count(pool: &SqlitePool) -> Result<i64, String> {
     let row = sqlx::query(
         "SELECT COUNT(*) as count
          FROM user_sync_codes
-         WHERE NOT used AND expires_at > datetime('now')"
+         WHERE NOT used AND datetime(expires_at) > datetime('now')"
     )
     .fetch_one(pool)
     .await

@@ -367,19 +367,19 @@ async fn search_with(engine: &Engine, query: &str, max_results: usize, on_token:
     match engine {
         Engine::Anthropic => {
             let key = std::env::var("ANTHROPIC_API_KEY").map_err(|_| "No Anthropic key".to_string())?;
-            let model = std::env::var("ANTHROPIC_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| "claude-sonnet-5".to_string());
+            let model = std::env::var("ANTHROPIC_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::llm::DEFAULT_ANTHROPIC_MODEL.to_string());
             let a = crate::llm::anthropic::search_and_answer(&key, &model, query, 3, on_token).await.map_err(|e| format!("Anthropic web search: {}", e))?;
             Ok(from_answer(query, a, "anthropic"))
         }
         Engine::OpenAI => {
             let key = std::env::var("OPENAI_API_KEY").map_err(|_| "No OpenAI key".to_string())?;
-            let model = std::env::var("OPENAI_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| "gpt-5.5".to_string());
+            let model = std::env::var("OPENAI_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::llm::DEFAULT_OPENAI_MODEL.to_string());
             let a = crate::llm::openai::search_and_answer(&key, &model, query, on_token).await.map_err(|e| format!("OpenAI web search: {}", e))?;
             Ok(from_answer(query, a, "openai"))
         }
         Engine::XAI => {
             let key = std::env::var("XAI_API_KEY").map_err(|_| "No xAI key".to_string())?;
-            let model = std::env::var("XAI_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| "grok-4.5".to_string());
+            let model = std::env::var("XAI_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::llm::DEFAULT_XAI_MODEL.to_string());
             let a = crate::llm::xai::search_and_answer(&key, &model, query, on_token).await.map_err(|e| format!("xAI web search: {}", e))?;
             Ok(from_answer(query, a, "xai"))
         }
@@ -594,5 +594,24 @@ mod engine_tests {
         let left = ddg_wait_from(Some(t0), Some(t0 + DDG_BLOCK), t0 + std::time::Duration::from_secs(60)).unwrap_err();
         assert_eq!(left, DDG_BLOCK - std::time::Duration::from_secs(60));
         assert!(ddg_wait_from(Some(t0), Some(t0 + DDG_BLOCK), t0 + DDG_BLOCK + std::time::Duration::from_secs(1)).is_ok());
+    }
+
+    /// Live, with real keys: each provider's own search answers on the model a new install
+    /// starts with (llm::DEFAULT_*). Run after a default is moved (2026-12-10):
+    ///   SEARCH_LIVE=anthropic,openai,xai cargo test --lib live_each_provider_s_own_search -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn live_each_provider_s_own_search_answers_on_its_default_model() {
+        crate::memory_bench::load_desktop_env();
+        for name in std::env::var("SEARCH_LIVE").unwrap_or_else(|_| "anthropic,openai,xai".into()).split(',') {
+            let (engine, var) = match name.trim() { "anthropic" => (Engine::Anthropic, "ANTHROPIC_MODEL"), "openai" => (Engine::OpenAI, "OPENAI_MODEL"), "xai" => (Engine::XAI, "XAI_MODEL"), other => panic!("unknown provider {other}") };
+            // The default, not the model the desktop's own settings name.
+            std::env::remove_var(var);
+            let r = search_with(&engine, "weather forecast for Burlington, Vermont tomorrow", 5, &|_: &str| {}).await.unwrap_or_else(|e| panic!("{name}: {e}"));
+            let answer = r.answer.clone().unwrap_or_default();
+            println!("{name}: {} sources, answer of {} characters", r.results.len(), answer.chars().count());
+            assert!(answer.to_lowercase().contains("burlington"), "{name}: {answer:.200}");
+            assert!(!r.results.is_empty(), "{name}: no sources");
+        }
     }
 }

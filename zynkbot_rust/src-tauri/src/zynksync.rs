@@ -147,6 +147,12 @@ pub struct SyncConversationSession {
     /// When New was last pressed on the thread (0029); closed while at or after last_active.
     #[serde(default)]
     pub closed_at: Option<String>,
+    /// The person typed this title (0030), and when the title was last set (0032). Absent
+    /// from an older peer: its title is taken as the app's own, of no known time.
+    #[serde(default)]
+    pub title_by_user: Option<bool>,
+    #[serde(default)]
+    pub title_at: Option<String>,
 }
 
 /// Conversation message payload for cross-device sync
@@ -310,7 +316,8 @@ impl ZynkSyncService {
         .await
         .map_err(|e| format!("Failed to store pairing code: {}", e))?;
 
-        println!("[ZynkSync] Generated pairing code: {} (expires in 10 minutes)", code);
+        self.transport.guesses_start_again("pairing").await;
+        println!("[ZynkSync] Generated a pairing code (expires in 10 minutes)");
         Ok(code)
     }
 
@@ -814,20 +821,14 @@ impl ZynkSyncService {
             map.remove(device_id);
         }
 
-        // If no sync peers remain, tombstones serve no purpose — clear them so stale
-        // test-session tombstones don't interfere with the next fresh pairing.
-        let remaining_peers: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM zynk_devices WHERE sync_paired = 1"
-        )
-        .fetch_one(&self.db_pool)
-        .await
-        .unwrap_or(0);
-
-        if remaining_peers == 0 {
-            println!("[ZynkSync] No peers remain — clearing all tombstones for clean slate");
-            let _ = sqlx::query("DELETE FROM deleted_memory_hashes")
-                .execute(&self.db_pool)
-                .await;
+        // The records of what was deleted stay (database review, 2026-12-10). They were
+        // cleared here when the last device left, "for a clean slate", and so a device
+        // unpaired and paired again brought back every memory deleted while it was away:
+        // its first send carries all it holds, and nothing here said no. The queue for
+        // the other devices is another matter: with no device left it has no reader, and
+        // a device that joins later is sent the live tables.
+        if let Err(e) = crate::sync_outbox::tidy_queue(&self.db_pool).await {
+            eprintln!("[ZynkSync] could not tidy the queue after removing a device: {}", e);
         }
 
         println!("[ZynkSync] ✓ Cleared sync data for device {}", &device_id[..device_id.len().min(8)]);
@@ -1111,14 +1112,7 @@ impl ZynkSyncService {
 
     /// Record content hashes as tombstones so they are never resurrected by sync.
     pub async fn record_tombstones(&self, hashes: &[String]) -> Result<(), String> {
-        for hash in hashes {
-            sqlx::query("INSERT OR IGNORE INTO deleted_memory_hashes (content_hash) VALUES (?)")
-                .bind(hash)
-                .execute(&self.db_pool)
-                .await
-                .map_err(|e| format!("Failed to record tombstone: {}", e))?;
-        }
-        Ok(())
+        crate::sync_outbox::record_memory_tombstones(&self.db_pool, hashes).await
     }
 
     /// Start background task for periodic message delivery retry
@@ -1548,7 +1542,7 @@ impl ZynkSyncService {
             let mut peers_map = self.transport.peers.write().await;
             if let Some(peer) = peers_map.get_mut(peer_id) {
                 peer.pairing_code = Some(pairing_code.clone());
-                println!("[ZynkSync] Generated pairing code {} for {}", pairing_code, peer.device_name);
+                println!("[ZynkSync] Generated a pairing code for {}", peer.device_name);
             } else {
                 return Err(format!("Peer {} not found", peer_id));
             }
@@ -1717,30 +1711,13 @@ async fn verify_pairing_inner(
         println!("[ZynkSync] ⚠ Warning: Client did not provide user_id (security validation disabled)");
     }
 
-    // Rate limit: invalidate the pairing code after 5 failed attempts from the same IP.
-    // Collapses attacker odds from "a million tries in ten minutes" to "5 tries, ever."
-    {
-        let attempts = service.transport.failed_pairing_attempts.read().await;
-        if attempts.get(&client_ip).copied().unwrap_or(0) >= 5 {
-            drop(attempts);
-            sqlx::query(
-                "UPDATE zynk_devices SET pairing_code = NULL, pairing_code_expires_at = NULL WHERE device_id = ?"
-            )
-            .bind(&service.device_id)
-            .execute(&service.db_pool)
-            .await.ok();
-            println!("[ZynkSync] ⛔ Pairing code invalidated after 5 failed attempts from {}", client_ip);
-            return Err("Too many failed attempts — pairing code invalidated. Generate a new code.".to_string());
-        }
-    }
-
     // Query database to verify the pairing code
     // Note: We check against THIS device's pairing code (the host)
     let result = sqlx::query(
         "SELECT device_id, device_name, pairing_code_expires_at
          FROM zynk_devices
          WHERE pairing_code = ?
-           AND pairing_code_expires_at > datetime('now')
+           AND datetime(pairing_code_expires_at) > datetime('now')
            AND device_id = ?"  // Make sure it's OUR pairing code
     )
     .bind(pairing_code)
@@ -1751,8 +1728,13 @@ async fn verify_pairing_inner(
 
     match result {
         Some(_record) => {
-            // Success — clear the failed attempt counter for this IP
-            service.transport.failed_pairing_attempts.write().await.remove(&client_ip);
+            // A code pairs one device, once (security review 2026-12-10, S6: the code was
+            // never cleared here, and its ten minutes were compared as text against a
+            // time written another way, so it went on working until midnight UTC).
+            service.transport.guesses_start_again("pairing").await;
+            *service.transport.pairing_code.write().await = None;
+            sqlx::query("UPDATE zynk_devices SET pairing_code = NULL, pairing_code_expires_at = NULL WHERE device_id = ?")
+                .bind(&service.device_id).execute(&service.db_pool).await.ok();
             println!("[ZynkSync] ✓ Pairing code verified! Auto-adding client: {} ({})",
                 client_device_name, client_device_id);
 
@@ -2126,11 +2108,16 @@ async fn verify_pairing_inner(
             Ok(Json(response))
         }
         None => {
-            // Wrong code — increment failed attempt counter for this IP
-            let mut attempts = service.transport.failed_pairing_attempts.write().await;
-            let count = attempts.entry(client_ip.clone()).or_insert(0);
-            *count += 1;
-            println!("[ZynkSync] ✗ Invalid pairing code from {} ({}/5 attempts)", client_ip, count);
+            // A wrong code. Guesses are counted for the code, whoever sends them: the
+            // fifth cancels it (S2: counted per address, many addresses had four each).
+            if service.transport.wrong_guess("pairing").await {
+                *service.transport.pairing_code.write().await = None;
+                sqlx::query("UPDATE zynk_devices SET pairing_code = NULL, pairing_code_expires_at = NULL WHERE device_id = ?")
+                    .bind(&service.device_id).execute(&service.db_pool).await.ok();
+                println!("[ZynkSync] ⛔ Pairing code cancelled after {} wrong guesses (the last from {})", crate::transport::CODE_GUESSES, client_ip);
+                return Err(crate::transport::TOO_MANY_GUESSES.to_string());
+            }
+            println!("[ZynkSync] ✗ Invalid pairing code from {}", client_ip);
             Err("Invalid or expired pairing code".to_string())
         }
     }
@@ -2472,11 +2459,9 @@ async fn handle_verify_sync_code(
         .and_then(|c| c.as_str())
         .ok_or("Missing code parameter")?;
 
-    println!("[SyncCode] Verifying code: {}", code);
-
-    // Query database to verify the sync code
+    // Query database to verify the sync code: live, and not yet used.
     let result = sqlx::query_as::<_, (String, String)>(
-        "SELECT user_id, device_id FROM user_sync_codes WHERE code = ? AND expires_at > datetime('now')"
+        "SELECT user_id, device_id FROM user_sync_codes WHERE code = ? AND NOT used AND datetime(expires_at) > datetime('now')"
     )
     .bind(code)
     .fetch_optional(&service.db_pool)
@@ -2492,9 +2477,19 @@ async fn handle_verify_sync_code(
             })))
         }
         None => {
+            if service.transport.wrong_guess("sync").await {
+                cancel_sync_codes(&service.db_pool).await;
+                return Err(crate::transport::TOO_MANY_GUESSES.to_string());
+            }
             Err("Invalid or expired sync code".to_string())
         }
     }
+}
+
+/// Every sync code not yet used stops working: the last wrong guess was spent.
+async fn cancel_sync_codes(pool: &SqlitePool) {
+    let _ = sqlx::query("DELETE FROM user_sync_codes WHERE NOT used").execute(pool).await;
+    println!("[SyncCode] ⛔ Sync codes cancelled after {} wrong guesses", crate::transport::CODE_GUESSES);
 }
 
 /// Axum handler for consuming sync codes (Device B notifies Device A of successful pairing)
@@ -2510,15 +2505,26 @@ async fn handle_consume_sync_code(
         .and_then(|v| v.as_str())
         .ok_or("Missing remote_device_id parameter")?;
 
-    // Mark the code as used so it cannot be reused
-    sqlx::query(
+    // The code must be a live one, and it is spent here. Until 2026-12-10 nothing was
+    // checked: any device on the network could call this with any text and be written
+    // into the device list as paired, or move a real device's stored address to its own
+    // (security review, S4).
+    let spent = sqlx::query(
         "UPDATE user_sync_codes SET used = 1, used_at = datetime('now')
-         WHERE code = ? AND used = 0"
+         WHERE code = ? AND used = 0 AND datetime(expires_at) > datetime('now')"
     )
     .bind(code)
     .execute(&service.db_pool)
     .await
     .map_err(|e| format!("Failed to consume sync code: {}", e))?;
+    if spent.rows_affected() != 1 {
+        if service.transport.wrong_guess("sync").await {
+            cancel_sync_codes(&service.db_pool).await;
+            return Err(crate::transport::TOO_MANY_GUESSES.to_string());
+        }
+        return Err("Invalid or expired sync code".to_string());
+    }
+    service.transport.guesses_start_again("sync").await;
 
     // Record the remote device as paired (IP comes from TCP connection, not request body)
     let client_ip = addr.ip().to_string();

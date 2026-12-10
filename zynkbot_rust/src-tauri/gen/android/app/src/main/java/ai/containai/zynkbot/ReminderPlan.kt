@@ -16,7 +16,15 @@ object ReminderPlan {
     /** A ring that has just come due may not have been delivered yet: this long it is left alone. */
     const val LATE_MS = 120_000L
 
-    data class Entry(val id: Int, val atMs: Long, val label: String, val then: List<Long> = emptyList())
+    /** [say]: what is spoken when it rings, when the person wrote a line of their own in the
+     *  reminder form; [note]: the notes kept with the task, shown on the alarm (2026-12-10). */
+    data class Entry(val id: Int, val atMs: Long, val label: String, val then: List<Long> = emptyList(), val say: String = "", val note: String = "")
+
+    /** What the screen shows for a ring: the task. */
+    fun shown(r: Entry) = "Reminder: ${r.label.trimEnd('.', ' ')}."
+
+    /** What is said aloud for a ring: the person's own line when there is one, else the task. */
+    fun spoken(r: Entry) = r.say.trim().ifEmpty { shown(r) }
 
     /** What a hand-over comes to: alarms to cancel, alarms to set, the list to keep, and
      *  whether that list differs from the one kept before. */
@@ -26,14 +34,14 @@ object ReminderPlan {
     fun sameRing(a: Entry, b: Entry) = a.id == b.id && a.atMs == b.atMs
 
     /** The same alarm with the same words: nothing to set again. */
-    private fun sameAlarm(a: Entry, b: Entry) = sameRing(a, b) && a.label == b.label
+    private fun sameAlarm(a: Entry, b: Entry) = sameRing(a, b) && a.label == b.label && a.say == b.say && a.note == b.note
 
     /** The ring after this one for a task that repeats: the first of [Entry.then] later than
      *  [afterMs], with the rest behind it. Null for a task that does not repeat, and when the
      *  rings it was told of have run out. */
     fun following(r: Entry, afterMs: Long): Entry? {
         val rest = r.then.dropWhile { it <= afterMs }
-        return if (rest.isEmpty()) null else Entry(r.id, rest.first(), r.label, rest.drop(1))
+        return if (rest.isEmpty()) null else r.copy(atMs = rest.first(), then = rest.drop(1))
     }
 
     /** What Rust lists, as the phone wants it: times still ahead, without the rings that were

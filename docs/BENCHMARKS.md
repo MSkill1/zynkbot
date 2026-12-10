@@ -833,8 +833,9 @@ in a question that is not about memory.
 
 Grok, one run: 26 of 26 and nothing unasked. Mistral's large model, three runs, once the
 fault of KI-173 was fixed: 25, 18 and 25 of 26, nothing unasked; before that fix the app
-read 7 of 26 from the same answers. Its misses are calls in which it spent its whole
-allowance thinking and wrote no answer, 4 of 27.
+read 7 of 26 from the same answers. Its misses were calls in which it spent its whole
+allowance thinking and wrote no answer, 4 of 27; asked for little thinking, as GPT and
+Grok are, it kept 27 of 27 on the eleven cases in two runs with no such call.
 
 **What was tried on the way.** Handing the picture to the call and leaving the judgement to
 its wording kept all 26 details at once, and also kept what nobody asked for: a registry
@@ -855,6 +856,45 @@ offered to leave the tax number out while the app kept it.
 
 Not measured: a real photograph, handwriting, a page too dense for three facts.
 
+## 5h. The newest cloud models as the defaults (2026-12-10)
+
+Matt: "the default should always be the newest models." Before the defaults were moved,
+each new model was run beside the one it replaces on the same cases, the same morning:
+the general reply set (31 cases), To-do (59), Grocery (53) and Kitchen (22), one run a
+case, the cases' subject renamed; and the memory cases (88 messages, 72 expected facts)
+with the eleven picture cases of 5g (27 details).
+
+| Model | Reply cases, of 165 | Facts found, of 72 | Picture details, of 27 | Seconds a reply, list sets |
+|---|---|---|---|---|
+| Claude Sonnet 5 (was the default) | 164 | 70 | 27 | 1.3 |
+| Claude Sonnet 5.5 (default now) | 165 | 72 | 27 | 1.4 |
+| GPT-5.5 (was the default) | 165 | 72 | 27 | 2.1 |
+| GPT-6.2 Sol (default now) | 163 | 72 | 27 | 2.1 |
+| Grok 4.5 (was the default) | 164 | not run | not run | 6.6 |
+| Grok 4.7 (default now), little thinking asked for | 163 | 70 | 27 | 6.5 |
+
+**The misses of the new models are not faults.** GPT-6.2 Sol and Grok 4.7 both "failed"
+the weather case, which expects a request for a web search: with no town in memory they
+ask which city, where the older models searched for "weather tomorrow for your location".
+With a memory that says where the person lives, GPT-6.2 Sol asked for the right search in
+3 runs of 3, for the weather and for a local price. Grok 4.7's other miss said correctly
+that an amount was not in memory, in words the check does not list. On the memory cases
+GPT-6.2 Sol wrote three facts where the others wrote one for a long rambling message,
+all three true to it.
+
+**Grok's speed (KI-174).** As first measured, Grok 4.7 took 12.8 seconds a reply on the
+list sets against 6.6 for Grok 4.5. The call the bench uses, which the app also uses for
+the memory decision, did not ask for little thinking. With that sent: 4.8 seconds against
+4.0 on the same 14 cases at the same moment. The row above is Grok 4.7 with it; Grok 4.5's
+row is from before.
+
+**Their own web search** answers on all three new defaults (one live call each,
+`web_search::live_each_provider_s_own_search_answers_on_its_default_model`).
+
+**Cautions.** One run a case, so a difference of one or two cases between two rows is
+within what a second run would move. Mistral is unchanged: its default is the name
+`mistral-large-latest`, which follows Mistral's newest by itself.
+
 ## 6. Limits, stated plainly
 
 - The memory and relationship cases are synthetic: written to cover the kinds of thing
@@ -869,7 +909,7 @@ Not measured: a real photograph, handwriting, a page too dense for three facts.
   written and noted.
 - The fine-tuned model's held-out test is the bench above; it has not been scored on a
   second, independent case set, and it has not been used in daily life yet.
-- The project is open source. The benches, the cases and the scripts are in the repository
+- The code is public. The benches, the cases and the scripts are in the repository
   under the project licence so that anyone can run them, extend the cases, or dispute a
   number. The one thing not in the repository is the recall bench's database copy, which
   is a real person's memories.

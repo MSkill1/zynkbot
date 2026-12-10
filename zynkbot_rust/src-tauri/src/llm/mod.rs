@@ -121,3 +121,30 @@ pub async fn read_sse(
     }
     Ok(())
 }
+
+/// The cloud model each provider starts with when none was chosen (Matt, 2026-12-10: "the
+/// default should always be the newest models"). One place: the monthly check
+/// (~/Documents/Zynk_related/model_check) says when a newer one is offered, and after a
+/// measuring round the name is changed here and in APIKeyModal.jsx, which a test below
+/// holds to these. A choice a person saved is never changed by this.
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-5-5";
+pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6.2-sol";
+pub const DEFAULT_XAI_MODEL: &str = "grok-4.7";
+
+#[cfg(test)]
+mod default_model_tests {
+    /// The page where a key is saved offers the same defaults the core falls back to, and
+    /// each default is in that page's own list.
+    #[test]
+    fn the_key_page_and_the_core_start_with_the_same_models() {
+        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/components/APIKeyModal.jsx")).expect("APIKeyModal.jsx");
+        for (key, model) in [("ANTHROPIC_API_KEY", super::DEFAULT_ANTHROPIC_MODEL), ("OPENAI_API_KEY", super::DEFAULT_OPENAI_MODEL), ("XAI_API_KEY", super::DEFAULT_XAI_MODEL)] {
+            let from = page.find(&format!("key: \"{key}\"")).unwrap_or_else(|| panic!("{key} is not on the page"));
+            let block = &page[from..];
+            let end = block.find("defaultModel:").expect("a default");
+            let default_line = block[end..].lines().next().unwrap();
+            assert!(default_line.contains(&format!("\"{model}\"")), "{key}: the page says {default_line}, the core {model}");
+            assert!(block[..end].contains(&format!("id: \"{model}\"")), "{key}: {model} is not in the page's list");
+        }
+    }
+}

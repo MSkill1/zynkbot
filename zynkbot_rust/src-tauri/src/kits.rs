@@ -1689,6 +1689,77 @@ pub async fn set_due(pool: &SqlitePool, memory_id: i32, at: Option<i64>, only_if
     write_tags(pool, memory_id, &tags).await
 }
 
+/// What the reminder form in the To-do window hands over (Matt, 2026-12-10: "You should be
+/// able to go in and create a reminder and select, like you do in a scheduling app, how often
+/// you want it to repeat, some notes to go along with it, what you want the reminder to say
+/// when it's spoken"). `at`: the day and time chosen, seconds since 1970; for a task that
+/// repeats, the first day it may ring. `repeat`: a rule as its tag keeps it, or nothing.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct ReminderForm {
+    pub name: String,
+    #[serde(default)] pub at: Option<i64>,
+    #[serde(default)] pub repeat: Option<String>,
+    #[serde(default)] pub note: Option<String>,
+    #[serde(default)] pub say: Option<String>,
+}
+
+/// The longest note and the longest spoken line kept: a note is read, a line is listened to.
+pub const NOTE_MAX: usize = 500;
+pub const SAY_MAX: usize = 200;
+
+fn one_line(text: Option<&str>, max: usize) -> Option<String> {
+    let t: String = text.unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.is_empty() { None } else { Some(t.chars().take(max).collect()) }
+}
+
+/// Save what the reminder form holds: a new task (`memory_id` None) or a change to one.
+/// The name is kept as typed, never read for a time: the form's own fields say when. A rule
+/// starts with its first ring at or after the chosen day and time, or after now when that
+/// has gone by. With neither a time nor a rule the task is a plain one, which may still
+/// carry notes. Returns the task's row.
+pub async fn save_reminder(pool: &SqlitePool, user_id: &str, kit: &Kit, memory_id: Option<i32>, form: &ReminderForm, now: i64) -> Result<i32, String> {
+    let name = clean_name(&form.name);
+    if name.is_empty() { return Err("Give the reminder a name.".into()); }
+    let rule = match form.repeat.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(tag) => Some(crate::todo::Repeat::from_tag(tag).ok_or_else(|| format!("unknown way of repeating: {tag}"))?),
+        None => None,
+    };
+    let id = match memory_id {
+        None => add_item(pool, user_id, kit, &name, None, None, None).await?,
+        Some(id) => {
+            let row: Option<(Option<String>, String)> = sqlx::query_as("SELECT title, tags FROM memories WHERE id = ?").bind(id).fetch_optional(pool).await.map_err(|e| e.to_string())?;
+            let Some((title, raw)) = row else { return Err("no such item".into()) };
+            let tags = parse_tags(&raw);
+            if !tags.iter().any(|t| *t == kit_tag(kit)) { return Err("not a task of this list".into()); }
+            if title.as_deref().map(str::trim) != Some(name.as_str()) {
+                let section = tag_value(&tags, "section:").unwrap_or("other").to_string();
+                sqlx::query("UPDATE memories SET title = ?, content = ? WHERE id = ?").bind(&name).bind(format!("{} — {}", name, section)).bind(id)
+                    .execute(pool).await.map_err(|e| e.to_string())?;
+            }
+            id
+        }
+    };
+    let raw: Option<String> = sqlx::query_scalar("SELECT tags FROM memories WHERE id = ?").bind(id).fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    let mut tags = parse_tags(&raw.ok_or("no such item")?);
+    let (due, rule) = match rule {
+        Some(rule) => {
+            let from = form.at.filter(|a| *a > now).map_or(now, |a| a - 1);
+            let rule = crate::todo::starting(&rule, from);
+            (crate::todo::ring_after(&rule, from), Some(rule))
+        }
+        None => (form.at, None),
+    };
+    replace_tag(&mut tags, "due:", due.map(|d| d.to_string()).as_deref());
+    replace_tag(&mut tags, "repeat:", rule.map(|r| r.tag()).as_deref());
+    replace_tag(&mut tags, "note:", one_line(form.note.as_deref(), NOTE_MAX).as_deref());
+    replace_tag(&mut tags, "say:", one_line(form.say.as_deref(), SAY_MAX).as_deref());
+    // A new time or rule for a task that was ticked and waiting to come back: it waits for
+    // the new ring. Any other ticked or removed task that is given a time is to do again.
+    if due.map_or(false, |d| d > now) && rule.is_none() && !tags.iter().any(|t| t == "needed") { set_state_tags(&mut tags, "needed"); }
+    write_tags(pool, id, &tags).await?;
+    Ok(id)
+}
+
 /// What the app says after a reply that set reminders: "I'll remind you at 1:00 PM today.",
 /// "I'll remind you every Friday at 9:00 AM."
 pub fn reminder_note(set: &[Reminder]) -> Option<String> {
@@ -1969,6 +2040,14 @@ pub struct KitItem {
     /// the `repeat:` tag, todo.rs, 2026-12-09). Such a task that was ticked has the state
     /// `bought` while it waits and `needed` again from its next ring on, with nothing written.
     #[serde(default)] pub repeat: Option<String>,
+    /// The rule itself, as its tag keeps it ("fri@09:00", "monthly-15@09:00"): what the
+    /// reminder form in the To-do window shows again when a task is changed (2026-12-10).
+    #[serde(default)] pub repeat_rule: Option<String>,
+    /// Notes kept with a to-do task (the `note:` tag): shown under it and on its alarm.
+    #[serde(default)] pub note: Option<String>,
+    /// What is said aloud when the task's reminder rings, in place of "Reminder:" and the
+    /// task's words (the `say:` tag).
+    #[serde(default)] pub say: Option<String>,
     pub created_at: String,
     pub updated_at: Option<String>,
 }
@@ -2003,6 +2082,9 @@ fn item_from_row(id: i32, title: Option<String>, tags: &[String], created_at: St
         bought_count: tag_value(tags, "bought_count:").and_then(|v| v.parse().ok()).unwrap_or(0),
         due,
         repeat: rule.map(|r| crate::todo::rule_words(&r, due)),
+        repeat_rule: rule.map(|r| r.tag()),
+        note: tag_value(tags, "note:").map(str::to_string),
+        say: tag_value(tags, "say:").map(str::to_string),
         created_at,
         updated_at,
     }
@@ -2311,21 +2393,22 @@ pub fn shown_as_memory(namespace: &str, source_type: Option<&str>) -> bool {
 }
 
 pub(crate) async fn delete_rows(pool: &SqlitePool, ids: &[i32]) -> Result<usize, String> {
-    use sha2::{Digest, Sha256};
+    // A kit's row is deleted by its sync_id alone, and the deletion leaves its own record
+    // under that id (migration 0032's trigger), with or without sync running. No record is
+    // kept by the row's words: another entry may read the same, and until 2026-12-10
+    // deleting one "1 cup coffee" deleted the other on the next device and refused it
+    // from then on.
+    // A row given here that is not a kit's own keeps the ordinary record, by its text.
     let mut hashes = Vec::new();
     let mut n = 0usize;
     for id in ids {
-        let content: Option<String> = sqlx::query_scalar("SELECT content FROM memories WHERE id = ?").bind(id)
+        let row: Option<(String, Option<String>)> = sqlx::query_as("SELECT content, source_type FROM memories WHERE id = ?").bind(id)
             .fetch_optional(pool).await.map_err(|e| e.to_string())?;
-        let Some(content) = content else { continue };
-        hashes.push(format!("{:x}", Sha256::digest(content.as_bytes())));
+        let Some((content, source_type)) = row else { continue };
+        if source_type.as_deref() != Some("kit") { hashes.push(crate::sync_outbox::content_hash(&content)); }
         n += sqlx::query("DELETE FROM memories WHERE id = ?").bind(id).execute(pool).await.map_err(|e| e.to_string())?.rows_affected() as usize;
     }
-    if !hashes.is_empty() {
-        if let Some(service) = crate::ZYNKSYNC_SERVICE.lock().await.as_ref() {
-            let _ = service.record_tombstones(&hashes).await;
-        }
-    }
+    if !hashes.is_empty() { let _ = crate::sync_outbox::record_memory_tombstones(pool, &hashes).await; }
     Ok(n)
 }
 
@@ -2418,7 +2501,7 @@ mod tests {
     fn the_grocery_list_is_read_in_the_stores_order_with_amounts_and_the_cart_apart() {
         let item = |id: i32, name: &str, section: &str, quantity: Option<&str>, state: &str, cart: bool| KitItem { id, name: name.into(), section: section.into(),
             quantity: quantity.map(String::from), price: None, state: state.into(), last_bought: None, bought_count: 0,
-            cart_since: if cart { Some("2026-12-09".into()) } else { None }, low: false, due: None, repeat: None, created_at: String::new(), updated_at: None };
+            cart_since: if cart { Some("2026-12-09".into()) } else { None }, low: false, due: None, repeat: None, repeat_rule: None, note: None, say: None, created_at: String::new(), updated_at: None };
         assert_eq!(grocery_reading(&[]), "Your grocery list is empty.");
         assert_eq!(grocery_reading(&[item(1, "Rice", "pantry", None, "bought", false)]), "Your grocery list is empty.", "what was bought is not on the list");
         assert_eq!(grocery_reading(&[item(1, "Coffee", "drinks", None, "needed", false)]), "One thing on your grocery list: Coffee.");
@@ -2806,6 +2889,64 @@ mod tests {
     }
 
     /// A task that comes back (todo.rs, 2026-12-09): made by words, ticked, put back, stopped.
+    #[tokio::test]
+    async fn the_reminder_form_saves_a_time_a_rule_notes_and_a_spoken_line() {
+        let pool = pool().await;
+        let kit = get("todo").unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let tags_of = |id: i32| { let pool = pool.clone(); async move { parse_tags(&sqlx::query_scalar::<_, String>("SELECT tags FROM memories WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap()) } };
+        let item = |id: i32| { let pool = pool.clone(); async move { list_items(&pool, "u", "todo").await.into_iter().find(|i| i.id == id).unwrap() } };
+
+        // Once, at a chosen moment, with notes and its own spoken line. The name is kept as
+        // typed: "at 5" in it is part of the name, since the form's fields say when.
+        let form = ReminderForm { name: "meet Ana at 5".into(), at: Some(now + 7200), repeat: None, note: Some("  Bring the\nblue folder ".into()), say: Some("Time to leave for Ana".into()) };
+        let id = save_reminder(&pool, "u", kit, None, &form, now).await.unwrap();
+        let i = item(id).await;
+        assert_eq!((i.name.as_str(), i.due, i.repeat.as_deref(), i.state.as_str()), ("Meet Ana at 5", Some(now + 7200), None, "needed"));
+        assert_eq!((i.note.as_deref(), i.say.as_deref()), (Some("Bring the blue folder"), Some("Time to leave for Ana")));
+        let due = crate::todo::due_tasks(&pool).await;
+        assert_eq!((due[0].name.as_str(), due[0].at, due[0].note.as_deref(), due[0].say.as_deref()), ("Meet Ana at 5", now + 7200, Some("Bring the blue folder"), Some("Time to leave for Ana")));
+
+        // Changed: another name, every day from now on, the notes gone. The row is the same.
+        let form = ReminderForm { name: "Meet Ana".into(), at: Some(now + 7200), repeat: Some("daily@09:00".into()), note: Some(" ".into()), say: Some("Time to leave for Ana".into()) };
+        assert_eq!(save_reminder(&pool, "u", kit, Some(id), &form, now).await.unwrap(), id);
+        let i = item(id).await;
+        assert_eq!((i.name.as_str(), i.repeat_rule.as_deref(), i.note.as_deref(), i.say.as_deref()), ("Meet Ana", Some("daily@09:00"), None, Some("Time to leave for Ana")));
+        assert_eq!(i.repeat.as_deref(), Some("every day at 9:00 AM"));
+        // The first ring is the first nine o'clock after the chosen moment, not one before it.
+        let first = i.due.unwrap();
+        assert!(first >= now + 7200 && first < now + 7200 + 86400 + 3700, "{first}");
+        let content: String = sqlx::query_scalar("SELECT content FROM memories WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap();
+        assert!(content.starts_with("Meet Ana — "), "{content}");
+
+        // A start day a month ahead: nothing rings before it.
+        let form = ReminderForm { name: "Meet Ana".into(), at: Some(now + 30 * 86400), repeat: Some("daily@09:00".into()), ..Default::default() };
+        save_reminder(&pool, "u", kit, Some(id), &form, now).await.unwrap();
+        assert!(item(id).await.due.unwrap() >= now + 30 * 86400 - 1);
+
+        // Does not repeat, no time: a plain task that keeps a note.
+        let form = ReminderForm { name: "Meet Ana".into(), note: Some("Ask about the lease".into()), ..Default::default() };
+        save_reminder(&pool, "u", kit, Some(id), &form, now).await.unwrap();
+        let t = tags_of(id).await;
+        assert!(!t.iter().any(|x| x.starts_with("due:") || x.starts_with("repeat:") || x.starts_with("say:")) && t.contains(&"note:Ask about the lease".to_string()), "{t:?}");
+        assert!(crate::todo::due_tasks(&pool).await.is_empty());
+
+        // Said afterwards with a time, the task keeps its note: the voice way and the form agree.
+        add_task(&pool, "u", kit, "meet Ana in 3 hours", &[], None).await.unwrap();
+        let i = item(id).await;
+        assert!(i.due.is_some() && i.note.as_deref() == Some("Ask about the lease"));
+
+        // Refused: no name, a rule that is none, a row of another list.
+        assert!(save_reminder(&pool, "u", kit, None, &ReminderForm { name: " ".into(), ..Default::default() }, now).await.is_err());
+        assert!(save_reminder(&pool, "u", kit, None, &ReminderForm { name: "x".into(), repeat: Some("hourly".into()), ..Default::default() }, now).await.is_err());
+        let milk = add_item(&pool, "u", get("grocery").unwrap(), "milk", None, None, None).await.unwrap();
+        assert!(save_reminder(&pool, "u", kit, Some(milk), &ReminderForm { name: "milk".into(), ..Default::default() }, now).await.is_err());
+        // Long text is cut, not refused.
+        let long = save_reminder(&pool, "u", kit, None, &ReminderForm { name: "long".into(), note: Some("n".repeat(900)), say: Some("s".repeat(900)), ..Default::default() }, now).await.unwrap();
+        let i = item(long).await;
+        assert_eq!((i.note.unwrap().len(), i.say.unwrap().len()), (NOTE_MAX, SAY_MAX));
+    }
+
     #[tokio::test]
     async fn a_task_that_repeats_comes_back_after_it_is_ticked() {
         use chrono::Timelike;

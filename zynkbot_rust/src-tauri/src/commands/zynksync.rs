@@ -67,8 +67,8 @@ pub async fn start_zynksync() -> Result<String, String> {
 
     println!("[ZynkSync] Generating pairing code...");
     match service.generate_pairing_code().await {
-        Ok(code) => {
-            println!("[ZynkSync] ✅ Pairing code: {} (expires in 10 minutes)", code);
+        Ok(_) => {
+            println!("[ZynkSync] ✅ Pairing code made (expires in 10 minutes)");
         }
         Err(e) => {
             println!("[ZynkSync] ⚠️ Failed to generate pairing code: {}", e);
@@ -401,6 +401,8 @@ pub async fn clear_all_memories(user_id: String, propagate: Option<bool>) -> Res
             let _ = service.record_tombstones(&content_hashes).await;
             println!("[Memory] ✓ {} tombstone(s) recorded; peers learn of the deletions on their next sync", content_hashes.len());
         } else {
+            // No sync service: the records are written all the same.
+            let _ = crate::sync_outbox::record_memory_tombstones_without_service(&content_hashes).await;
             println!("[Memory] ⚠️ ZynkSync not initialized - deletions not propagated");
         }
     }

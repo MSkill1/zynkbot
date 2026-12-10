@@ -651,7 +651,7 @@ mod tests {
     async fn live_a_thread_s_beginning_is_read_from_the_cache() {
         use crate::conversation_engine::{ConversationEngine, ConversationTurn, CACHE_CUT};
         let key = std::env::var("ANTHROPIC_API_KEY").expect("ANTHROPIC_API_KEY");
-        let model = std::env::var("ANTHROPIC_MODEL").unwrap_or_else(|_| "claude-sonnet-5".to_string());
+        let model = std::env::var("ANTHROPIC_MODEL").unwrap_or_else(|_| crate::llm::DEFAULT_ANTHROPIC_MODEL.to_string());
         // A different thread every run, so the first request cannot find an earlier run's entry.
         let run = chrono::Utc::now().timestamp_millis();
         let turns: Vec<ConversationTurn> = (0..44).map(|i| ConversationTurn {

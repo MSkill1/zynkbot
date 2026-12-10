@@ -80,3 +80,16 @@ test('a time is written with its day', () => {
   expect(dueWords(at(2026, 12, 11, 12, 0), now)).toMatch(/Friday$/);
   expect(dueWords(at(2027, 1, 3, 14, 0), now)).toMatch(/January 3$/);
 });
+
+// The reminder form (2026-12-10): a line of the person's own is what is said, and the
+// notes stay with the task that rang.
+test('a reminder with its own line says that line, and carries its notes', () => {
+  const t = require('./zynkTimer');
+  const said = [];
+  t.setOnDone((line) => said.push(line));
+  const now = Math.floor(Date.now() / 1000);
+  t.setReminders([{ id: 3, name: 'Take the pills', at: now + 60, say: ' Time for your evening pills ', note: 'Two of the white ones' }]);
+  jest.advanceTimersByTime(61 * 1000);
+  expect(said).toEqual(['Time for your evening pills']);
+  expect(t.getState().reminder).toEqual({ id: 3, name: 'Take the pills', at: now + 60, note: 'Two of the white ones' });
+});

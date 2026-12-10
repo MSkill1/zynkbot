@@ -122,6 +122,19 @@ pub async fn pending_count(pool: &SqlitePool) -> i64 {
         .fetch_one(pool).await.unwrap_or(0)
 }
 
+/// Wait until no memory job is waiting or running, or until `longest` has gone by. True
+/// when the queue is clear. For work on the device's own processor that can wait its turn
+/// (thread_names, 2026-12-10): on the Pixel a thread's new title, written by the phone's own
+/// model, started in the same moment as a memory job and held the memory back 20 seconds.
+pub async fn wait_until_clear(pool: &SqlitePool, longest: std::time::Duration) -> bool {
+    let began = std::time::Instant::now();
+    loop {
+        if pending_count(pool).await == 0 { return true; }
+        if began.elapsed() >= longest { return false; }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+}
+
 /// Start the worker if none is running in this process. The sink carries the Memory
 /// Manager's progress events and the contradiction card; the first caller's sink is kept.
 pub fn ensure_worker(sink: Arc<dyn crate::response_sink::ResponseSink>) {
@@ -296,6 +309,22 @@ mod tests {
         assert_eq!(pending_count(&p).await, 1);
         let again = take_next(&p).await.unwrap().unwrap();
         assert_eq!(again.id, b.id, "a row put back to pending is picked up again");
+    }
+    #[tokio::test]
+    async fn waiting_for_the_queue_ends_when_the_job_is_done_or_the_time_is_up() {
+        let p = pool().await;
+        assert!(wait_until_clear(&p, std::time::Duration::from_millis(50)).await, "an empty queue is clear at once");
+        enqueue(&p, &job("a fact")).await.unwrap();
+        let t = std::time::Instant::now();
+        assert!(!wait_until_clear(&p, std::time::Duration::from_millis(400)).await, "a waiting job is not clear");
+        assert!(t.elapsed() >= std::time::Duration::from_millis(400));
+        // Done a moment later: the wait ends then, well before its limit.
+        let running = take_next(&p).await.unwrap().unwrap();
+        let (p2, id) = (p.clone(), running.id);
+        tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(200)).await; mark(&p2, id, "done", None, true).await; });
+        let t = std::time::Instant::now();
+        assert!(wait_until_clear(&p, std::time::Duration::from_secs(20)).await);
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
     }
     /// 2026-12-10: a message's pictures wait for its job, under the thread and the words.
     #[test]

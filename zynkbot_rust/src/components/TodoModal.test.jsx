@@ -15,6 +15,13 @@ const bridge = async (cmd, args) => {
   if (cmd === 'kit_remove_item') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, state: 'removed', updated_at: new Date().toISOString().slice(0, 19).replace('T', ' ') } : i)); return null; }
   if (cmd === 'todo_clear_time') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, due: null, repeat: null } : i)); return null; }
   if (cmd === 'todo_not_repeated_note') return /every three months/.test(args.name) ? 'I can repeat a reminder every day, on days of the week, every other week, on a day of every month or on a date every year, at one time of day. This one is on the list with no reminder.' : null;
+  if (cmd === 'todo_save_reminder') {
+    const f = args.form;
+    const row = { name: f.name, due: f.at, repeat: f.repeat ? `rule ${f.repeat}` : null, repeat_rule: f.repeat, note: f.note, say: f.say };
+    if (args.memoryId) store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, ...row } : i));
+    else store.items = [{ id: 50 + store.items.length, state: 'needed', section: 'other', bought_count: 0, created_at: '2026-12-10 10:00:00', ...row }, ...store.items];
+    return args.memoryId || 50;
+  }
   if (cmd === 'kit_forget_item') { store.items = store.items.filter((i) => i.id !== args.memoryId); return null; }
   throw new Error('unexpected ' + cmd);
 };
@@ -149,4 +156,49 @@ test('a task typed with a repeat the app does not do is added, and the window sa
   await screen.findByText('Renew my passport');
   await waitFor(() => expect(store.calls.filter(([c]) => c === 'todo_not_repeated_note').length).toBe(2));
   expect(said.length).toBe(1);
+});
+
+test('"New reminder" opens the form: a day, a time, every week on chosen days, notes and a spoken line are handed over', async () => {
+  render(<TodoModal kit={kit} userId="u" onClose={() => {}} />);
+  await screen.findByText(/The list is empty/);
+  fireEvent.click(screen.getByRole('button', { name: /New reminder/ }));
+  // Saved with no name: the form says so and nothing is sent.
+  fireEvent.click(screen.getByRole('button', { name: 'Save reminder' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Give the reminder a name.');
+  fireEvent.change(screen.getByLabelText('What to be reminded of'), { target: { value: 'Take the bins out' } });
+  fireEvent.change(screen.getByLabelText('Day'), { target: { value: '2031-03-05' } });   // a Wednesday
+  fireEvent.change(screen.getByLabelText('Time'), { target: { value: '18:30' } });
+  fireEvent.change(screen.getByLabelText('Repeat'), { target: { value: 'weekly' } });
+  // The day of the date is chosen to begin with; Sunday is added.
+  expect(screen.getByRole('button', { name: 'Wednesday' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Sunday' }));
+  fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Green bin this week' } });
+  fireEvent.change(screen.getByLabelText('What it says aloud when it rings'), { target: { value: 'Bins, before the truck comes' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save reminder' }));
+  await screen.findByText('Take the bins out');
+  const sent = store.calls.find(([c]) => c === 'todo_save_reminder')[1];
+  expect(sent).toEqual({ userId: 'u', memoryId: null, form: { name: 'Take the bins out', at: Math.floor(new Date('2031-03-05T18:30').getTime() / 1000), repeat: 'wed+sun@18:30', note: 'Green bin this week', say: 'Bins, before the truck comes' } });
+  // The form is closed, and the notes show under the task.
+  expect(screen.queryByLabelText('What to be reminded of')).toBeNull();
+  expect(screen.getByText('Green bin this week')).toBeInTheDocument();
+});
+
+test('the pencil opens the form on a task with what it holds, and a repeat can be set again after it was stopped', async () => {
+  const at = Math.floor(new Date('2031-03-07T09:00').getTime() / 1000);
+  store.items = [task({ id: 4, name: 'Write the blog post', due: at, note: 'Draft is in the folder' })];
+  render(<TodoModal kit={kit} userId="u" onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Change "Write the blog post"' }));
+  expect(screen.getByLabelText('What to be reminded of')).toHaveValue('Write the blog post');
+  expect(screen.getByLabelText('Day')).toHaveValue('2031-03-07');
+  expect(screen.getByLabelText('Time')).toHaveValue('09:00');
+  expect(screen.getByLabelText('Notes')).toHaveValue('Draft is in the folder');
+  fireEvent.change(screen.getByLabelText('Repeat'), { target: { value: 'monthly' } });
+  expect(screen.getByText('On day 7 of every month.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(store.calls.some(([c]) => c === 'todo_save_reminder')).toBe(true));
+  expect(store.calls.find(([c]) => c === 'todo_save_reminder')[1]).toEqual({ userId: 'u', memoryId: 4, form: { name: 'Write the blog post', at, repeat: 'monthly-7@09:00', note: 'Draft is in the folder', say: null } });
+  // Cancel sends nothing.
+  fireEvent.click(await screen.findByRole('button', { name: 'Change "Write the blog post"' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(store.calls.filter(([c]) => c === 'todo_save_reminder')).toHaveLength(1);
 });

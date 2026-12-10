@@ -520,7 +520,6 @@ pub async fn generate_zynklink_code(
         }
     };
 
-    println!("[ZynkLink] Generated code: {}", code);
     println!("[ZynkLink] Inserting into database...");
 
     // Insert into database (expires in 5 minutes, matching ZynkSync)
@@ -554,7 +553,7 @@ pub async fn accept_zynklink_code(
     let code_record = sqlx::query_as::<_, (String, String, String, bool, Option<String>)>(
         "SELECT creator_user_id, creator_device_id, code, is_active, accepted_by_user_id
          FROM zynklink_codes
-         WHERE code = ? AND (expires_at IS NULL OR expires_at > datetime('now'))"
+         WHERE code = ? AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))"
     )
     .bind(code)
     .fetch_optional(pool)
@@ -780,7 +779,7 @@ pub async fn revoke_zynklink_pairing(
     match sqlx::query(
         "DELETE FROM zynklink_codes
          WHERE is_active = 0
-            OR (expires_at IS NOT NULL AND expires_at < datetime('now'))"
+            OR (expires_at IS NOT NULL AND datetime(expires_at) < datetime('now'))"
     )
     .execute(pool)
     .await {
@@ -962,14 +961,13 @@ async fn handle_zynklink_verify_code(
         .and_then(|c| c.as_str())
         .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing code parameter".to_string()))?;
 
-    println!("[ZynkLink] Verifying code: {}", code);
 
     // Query database to verify the ZynkLink code, also fetch device_name via join
     let result = sqlx::query_as::<_, (String, String, Option<String>)>(
         "SELECT lc.creator_user_id, lc.creator_device_id, zd.device_name
          FROM zynklink_codes lc
          LEFT JOIN zynk_devices zd ON zd.device_id = lc.creator_device_id
-         WHERE lc.code = ? AND lc.expires_at > datetime('now') AND lc.is_active = 1"
+         WHERE lc.code = ? AND datetime(lc.expires_at) > datetime('now') AND lc.is_active = 1"
     )
     .bind(code)
     .fetch_optional(&transport.db_pool)
@@ -985,11 +983,28 @@ async fn handle_zynklink_verify_code(
                 "device_name": record.2
             })))
         }
-        None => {
-            println!("[ZynkLink] Code not found or expired: {}", code);
-            Err((StatusCode::NOT_FOUND, "Invalid or expired ZynkLink code".to_string()))
-        }
+        None => Err(wrong_link_code(&transport).await),
     }
+}
+
+/// A wrong file-sharing code was sent. Guesses are counted for the whole device, and the
+/// fifth cancels every code still waiting (security review 2026-12-10, S3: there was no
+/// limit, so a million codes could be tried while one was live).
+async fn wrong_link_code(transport: &Transport) -> (StatusCode, String) {
+    if transport.wrong_guess("link").await {
+        let _ = sqlx::query("UPDATE zynklink_codes SET is_active = 0 WHERE is_active = 1").execute(&transport.db_pool).await;
+        println!("[ZynkLink] ⛔ File-sharing codes cancelled after {} wrong guesses", crate::transport::CODE_GUESSES);
+        return (StatusCode::TOO_MANY_REQUESTS, crate::transport::TOO_MANY_GUESSES.to_string());
+    }
+    (StatusCode::NOT_FOUND, "Invalid or expired ZynkLink code".to_string())
+}
+
+/// Whether `code` is a file-sharing code that can still be accepted.
+async fn link_code_is_live(pool: &SqlitePool, code: &str) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM zynklink_codes WHERE code = ? AND is_active = 1 AND accepted_by_user_id IS NULL
+           AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))")
+        .bind(code).fetch_one(pool).await.unwrap_or(0) > 0
 }
 
 /// Accept a ZynkLink code and create pairing
@@ -1018,8 +1033,15 @@ async fn handle_zynklink_accept_code(
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("Remote Device {}", &acceptor_device_id[..8.min(acceptor_device_id.len())]));
 
-    println!("[ZynkLink] Accept code request: {} from user: {}..., IP: {:?}, name: {}",
-             code, &acceptor_user_id[..8], acceptor_device_ip, acceptor_device_name);
+    println!("[ZynkLink] Accept code request from user: {}..., IP: {:?}, name: {}",
+             &acceptor_user_id[..8.min(acceptor_user_id.len())], acceptor_device_ip, acceptor_device_name);
+
+    // The code first. Until 2026-12-10 the caller's device was written into the device
+    // list before the code was looked at, so any text got a device listed (S4).
+    if !link_code_is_live(&transport.db_pool, code).await {
+        return Err(wrong_link_code(&transport).await);
+    }
+    transport.guesses_start_again("link").await;
 
     // Ensure acceptor's device exists in zynk_devices (required for foreign key constraint)
     println!("[ZynkLink] Device A: Ensuring acceptor's device is registered...");

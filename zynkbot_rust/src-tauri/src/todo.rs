@@ -987,7 +987,14 @@ pub fn when_words(at: NaiveDateTime, now: NaiveDateTime) -> String {
 /// A task that will ring: its row on this device, its words, when; and for a task that
 /// repeats, the rings after that one (`then`, seconds, soonest first).
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
-pub struct DueTask { pub id: i32, pub name: String, pub at: i64, #[serde(skip_serializing_if = "Vec::is_empty")] pub then: Vec<i64> }
+pub struct DueTask {
+    pub id: i32, pub name: String, pub at: i64,
+    #[serde(skip_serializing_if = "Vec::is_empty")] pub then: Vec<i64>,
+    /// Notes kept with the task, shown on its alarm (the `note:` tag, 2026-12-10).
+    #[serde(skip_serializing_if = "Option::is_none")] pub note: Option<String>,
+    /// What is said when it rings, in place of "Reminder:" and the task's words (`say:`).
+    #[serde(skip_serializing_if = "Option::is_none")] pub say: Option<String>,
+}
 
 /// The tasks still to do whose time is ahead, soonest first. Not by person: a device's
 /// reminders are for whoever holds it, and the list on it is theirs.
@@ -1001,16 +1008,18 @@ pub async fn due_tasks(pool: &sqlx::SqlitePool) -> Vec<DueTask> {
         if !tags.iter().any(|t| t == "kit:todo") { return None; }
         let due: Option<i64> = tags.iter().find_map(|t| t.strip_prefix("due:")).and_then(|v| v.parse().ok());
         let name = title.unwrap_or_default();
+        let kept = |prefix: &str| tags.iter().find_map(|t| t.strip_prefix(prefix)).map(str::to_string);
+        let (note, say) = (kept("note:"), kept("say:"));
         // A task that repeats rings whether it is on the list or ticked and waiting to come
         // back; taken off the list, it does not.
         if let Some(rule) = repeat_of(&tags) {
             if tags.iter().any(|t| t == "removed") { return None; }
             let at = next_ring(&rule, due, now)?;
-            return Some(DueTask { id, name, at, then: rings_after(&rule, at) });
+            return Some(DueTask { id, name, at, then: rings_after(&rule, at), note, say });
         }
         if !tags.iter().any(|t| t == "needed") { return None; }
         let at = due?;
-        (at > now).then(|| DueTask { id, name, at, then: Vec::new() })
+        (at > now).then(|| DueTask { id, name, at, then: Vec::new(), note, say })
     }).collect();
     out.sort_by_key(|d| d.at);
     out

@@ -827,7 +827,7 @@ async fn call_anthropic_for_memory_decision(prompt: &str) -> Result<String, Stri
     let api_key = std::env::var("ANTHROPIC_API_KEY")
         .map_err(|_| "ANTHROPIC_API_KEY not set".to_string())?;
     let model = std::env::var("ANTHROPIC_MODEL")
-        .unwrap_or_else(|_| "claude-sonnet-5".to_string());
+        .unwrap_or_else(|_| crate::llm::DEFAULT_ANTHROPIC_MODEL.to_string());
 
     let messages = vec![Message {
         role: "user".to_string(),
@@ -861,7 +861,7 @@ async fn call_openai_for_memory_decision(prompt: &str) -> Result<String, String>
     }];
 
     let model = std::env::var("OPENAI_MODEL")
-        .unwrap_or_else(|_| "gpt-5.5".to_string());
+        .unwrap_or_else(|_| crate::llm::DEFAULT_OPENAI_MODEL.to_string());
 
     match openai::send_message(
         &api_key,
@@ -889,7 +889,7 @@ async fn call_xai_for_memory_decision(prompt: &str) -> Result<String, String> {
     }];
 
     let model = std::env::var("XAI_MODEL")
-        .unwrap_or_else(|_| "grok-4.5".to_string());
+        .unwrap_or_else(|_| crate::llm::DEFAULT_XAI_MODEL.to_string());
 
     match xai::send_message(
         &api_key,
@@ -1018,11 +1018,11 @@ pub(crate) async fn call_backend_with_pictures(prompt: &str, backend: &str, imag
     let var = |name: &str| std::env::var(name).map_err(|_| format!("{} not set", name));
     let model = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
     let answer = if backend.contains("anthropic") {
-        llm::anthropic::send_vision_streaming(&var("ANTHROPIC_API_KEY")?, &model("ANTHROPIC_MODEL", "claude-sonnet-5"), prompt, images, None, Some(4096), |_| {}).await
+        llm::anthropic::send_vision_streaming(&var("ANTHROPIC_API_KEY")?, &model("ANTHROPIC_MODEL", crate::llm::DEFAULT_ANTHROPIC_MODEL), prompt, images, None, Some(4096), |_| {}).await
     } else if backend.contains("openai") {
-        llm::openai::send_vision_streaming(&var("OPENAI_API_KEY")?, &model("OPENAI_MODEL", "gpt-5.5"), prompt, images, "https://api.openai.com/v1/chat/completions", |_| {}).await
+        llm::openai::send_vision_streaming(&var("OPENAI_API_KEY")?, &model("OPENAI_MODEL", crate::llm::DEFAULT_OPENAI_MODEL), prompt, images, "https://api.openai.com/v1/chat/completions", |_| {}).await
     } else if backend.contains("xai") {
-        llm::openai::send_vision_streaming(&var("XAI_API_KEY")?, &model("XAI_MODEL", "grok-4.5"), prompt, images, "https://api.x.ai/v1/chat/completions", |_| {}).await
+        llm::openai::send_vision_streaming(&var("XAI_API_KEY")?, &model("XAI_MODEL", crate::llm::DEFAULT_XAI_MODEL), prompt, images, "https://api.x.ai/v1/chat/completions", |_| {}).await
     } else {
         llm::openai::send_vision_streaming(&var("MISTRAL_API_KEY")?, &model("MISTRAL_MODEL", "mistral-small-latest"), prompt, images, "https://api.mistral.ai/v1/chat/completions", |_| {}).await
     };
@@ -1920,6 +1920,9 @@ pub fn run() {
             std::fs::create_dir_all(models_dir.join("models/system")).ok();
             std::fs::create_dir_all(models_dir.join("models/user")).ok();
 
+            // The data folder and the key files in it are this user's alone (KI-176).
+            crate::env_file::close_data_folder(&crate::db::get_app_data_dir());
+
             // Load .env — check user data dir first (installed binary), then dev paths
             let data_dir_env = crate::db::get_app_data_dir().join(".env");
             if data_dir_env.exists() {
@@ -2069,6 +2072,11 @@ pub fn run() {
                             // Pictures are kept for the five threads last written to; other
                             // devices may have written to newer ones since this one last ran.
                             crate::thread_pictures::tidy(&pool).await;
+                            // The queue for the other devices is trimmed here too, not
+                            // only inside an exchange with one (sync_outbox::tidy_queue).
+                            if let Err(e) = crate::sync_outbox::tidy_queue(&pool).await {
+                                eprintln!("[System] ⚠️ Could not tidy the sync queue: {}", e);
+                            }
                         }
                         Err(e) => eprintln!("[System] ⚠️ DB migration error: {}", e),
                     }
@@ -2293,6 +2301,7 @@ pub fn run() {
             commands::kits::todo_due,
             commands::kits::todo_ring_stopped,
             commands::kits::todo_clear_time,
+            commands::kits::todo_save_reminder,
             commands::kits::todo_not_repeated_note,
             commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_freeze, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_meal_forget,
             commands::kits::kitchen_recipes, commands::kits::kitchen_recipe_add, commands::kits::kitchen_recipe_set, commands::kits::kitchen_recipe_forget,

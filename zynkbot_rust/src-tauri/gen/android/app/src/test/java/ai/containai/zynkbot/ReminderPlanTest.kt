@@ -146,4 +146,23 @@ class ReminderPlanTest {
             listOf(walk(now + 500), Entry(5, now - 10 + week, "Write the blog post", listOf(now - 10 + 2 * week, now - 10 + 3 * week, now - 10 + 4 * week)), blog(now + 300)),
             ReminderPlan.afterRestart(saved, now))
     }
+
+    @Test
+    fun a_reminder_says_its_own_line_and_keeps_it_and_its_notes_through_the_rings() {
+        val now = 1_800_000_000_000L
+        val pills = Entry(9, now, "Take the pills", listOf(now + week), say = " Time for your evening pills ", note = "Two of the white ones")
+        assertEquals("Time for your evening pills", ReminderPlan.spoken(pills))
+        assertEquals("Reminder: Take the pills.", ReminderPlan.shown(pills))
+        assertEquals("Reminder: Walk.", ReminderPlan.spoken(walk(now)))
+        // The ring after this one says and shows the same.
+        val next = ReminderPlan.following(pills, now)!!
+        assertEquals(now + week, next.atMs)
+        assertEquals(pills.say, next.say)
+        assertEquals(pills.note, next.note)
+        // A line or a note changed by hand is a change to keep, at the same time of ring.
+        val held = listOf(pills.copy(atMs = now + 60_000))
+        val reworded = listOf(pills.copy(atMs = now + 60_000, say = "Pills"))
+        assertTrue(ReminderPlan.plan(held, reworded, now, false).changed)
+        assertEquals(reworded, ReminderPlan.plan(held, reworded, now, false).save)
+    }
 }

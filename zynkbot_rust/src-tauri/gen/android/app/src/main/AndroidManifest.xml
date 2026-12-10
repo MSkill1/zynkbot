@@ -121,7 +121,13 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- allowBackup and the two rules files (2026-12-10, KI-176): Android's own backup
+         and its phone-to-phone transfer take nothing from this app. Left unsaid, Android
+         takes the answer to be yes. -->
     <application
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.app"

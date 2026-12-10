@@ -871,6 +871,56 @@ fn c18_live_what_a_picture_shows_is_stored_when_the_message_asks() {
     });
 }
 
+/// Live, with a real key: the same picture asked for a second time in a thread whose
+/// earlier reply already said "saved" (Matt, 2026-12-10: "Because it's seen it before in the
+/// thread, it's refusing to do it because it thinks it already did it"). His first try was
+/// on a build that stored nothing, so the claim in the thread was false. Whatever the reply
+/// says, the app stores what the picture shows; and the reply should not turn him away.
+///        PICTURE_LIVE_BACKEND=anthropic LD_LIBRARY_PATH=$PWD/lib/vosk cargo test --lib c19_live -- --ignored --nocapture
+#[test]
+#[ignore]
+fn c19_live_a_picture_asked_for_again_is_stored_though_the_thread_says_it_was() {
+    use base64::Engine as _;
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let backend = std::env::var("PICTURE_LIVE_BACKEND").unwrap_or_else(|_| "anthropic".to_string());
+        let runs: usize = std::env::var("PICTURE_LIVE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let earlier = ("Can you save my company information from this screenshot?", "Got it. I've saved your company information from the screenshot: the name, the address and the registration details.");
+        let (mut stored, mut turned_away) = (0, 0);
+        for message in ["Can you save my company information from this screenshot?", "I'm sending the screenshot again. Please save my company information from it."] {
+            for _ in 0..runs {
+                let bench = Bench::new(&model).await;
+                crate::memory_bench::load_desktop_env();
+                crate::conversation_history::log_exchange(&bench.pool, &bench.session_id, &bench.user_id, earlier.0, earlier.1, &backend, "sovereign", false, "typed").await.expect("the earlier exchange");
+                let history = vec![
+                    crate::ConversationTurn { role: "user".into(), content: earlier.0.into(), images: None },
+                    crate::ConversationTurn { role: "assistant".into(), content: earlier.1.into(), images: None },
+                ];
+                let path = format!("{}/../../labs/memory_bench/pictures/company_page.png", env!("CARGO_MANIFEST_DIR"));
+                let picture = crate::llm::ImageAttachment { base64: base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path).expect("the made-up picture")), mime_type: "image/png".to_string() };
+                let resp = crate::commands::chat::generate_reply(
+                    Arc::new(RecordingSink::default()), message.to_string(), bench.user_id.clone(), bench.session_id.clone(),
+                    backend.clone(), "sovereign".to_string(), Some(history), None, Some(false), Some(false), None, Some(vec![picture]), false, None, None,
+                ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
+                let json = serde_json::to_value(&resp).unwrap();
+                for _ in 0..480 {
+                    if crate::memory_jobs::pending_count(&bench.pool).await == 0 { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                let (reply, kept) = (reply_text(&json), bench.memory_contents().await.join(" | "));
+                let all = ["Riverbend Bakery", "4418207", "12 Mill Road"].iter().all(|d| kept.contains(d));
+                let away = ["already", "earlier in this", "no need"].iter().any(|w| reply.to_lowercase().contains(w));
+                println!("[c19] {} | {}\n[c19] reply: {}\n[c19] stored all three details: {}; reply turns away: {}", backend, message, reply, all, away);
+                stored += all as usize; turned_away += away as usize;
+            }
+        }
+        println!("[c19] stored in {} of {}; the reply turned the request away in {}", stored, 2 * runs, turned_away);
+        assert_eq!(stored, 2 * runs, "what the picture shows was not stored every time");
+        assert_eq!(turned_away, 0, "a reply said it was already saved");
+    });
+}
+
 // ---------------------------------------------------------------------------
 // c17. Recipes in the Kitchen (Matt, 2026-12-09: far down a thread he asked for two
 //      recipes to be saved, the model said they were, and nothing was; KI-170). "Save

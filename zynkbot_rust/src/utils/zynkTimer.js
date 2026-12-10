@@ -93,8 +93,10 @@ export function setReminders(list) {
     if (wait <= 0 || wait > FAR || stoppedElsewhere.has(r.at)) return;
     reminderHandles.set(r.id, { r, h: setTimeout(() => {
       reminderHandles.delete(r.id);
-      state.reminder = { id: r.id, name: r.name, at: r.at };
-      startRing(`Reminder: ${String(r.name).replace(/[. ]+$/, '')}.`, state.reminder);
+      // `say`: the person's own line for this reminder, when the form holds one; `note`: its
+      // notes, shown with it (2026-12-10).
+      state.reminder = { id: r.id, name: r.name, at: r.at, ...(r.note ? { note: r.note } : {}) };
+      startRing(String(r.say || '').trim() || `Reminder: ${String(r.name).replace(/[. ]+$/, '')}.`, state.reminder);
       save();
     }, wait) });
   });
@@ -108,7 +110,7 @@ export function reminderStoppedElsewhere(at) {
   for (const [id, { h, r }] of reminderHandles) {
     if (r.at !== at || Math.abs(r.at * 1000 - Date.now()) > 120000) continue;
     clearTimeout(h); reminderHandles.delete(id); stoppedElsewhere.add(at);
-    state.reminder = { id: r.id, name: r.name, at: r.at };
+    state.reminder = { id: r.id, name: r.name, at: r.at, ...(r.note ? { note: r.note } : {}) };
     save();
     return true;
   }

@@ -127,6 +127,45 @@ fn sibling(path: &Path, suffix: &str) -> std::path::PathBuf {
     path.with_file_name(format!("{}{}", name, suffix))
 }
 
+/// Readable and writable by this user only (KI-176, 2026-12-10). The keys file, its spare
+/// copy and the backup key were written with the account's default mode, which on most
+/// Linux desktops lets every other account on the computer read them. Unix only: Windows
+/// keeps the folder under the user's own profile, Android in the app's private storage.
+pub fn make_private(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            let mode = if meta.is_dir() { 0o700 } else { 0o600 };
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+        }
+    }
+    #[cfg(not(unix))]
+    { let _ = path; }
+}
+
+/// A new file that is private from its first byte, then the content.
+pub fn write_private(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); }
+    let mut f = o.open(path)?;
+    make_private(path); // an older file keeps its mode through open(): close it too
+    f.write_all(content)?;
+    f.sync_all()
+}
+
+/// The app's data folder and the key files in it, closed to other accounts. Run at start,
+/// so files written before 2026-12-10 are closed as well.
+pub fn close_data_folder(dir: &Path) {
+    make_private(dir);
+    for name in [".env", ".env.bak", ".env.tmp", "backup.key", "backup.key.previous"] {
+        make_private(&dir.join(name));
+    }
+}
+
 /// Write the whole file at once: the new content goes to a sibling temp file and is
 /// renamed over the old one, so a kill mid-write leaves the old file, not a cut one. The
 /// previous content, when there was any, is kept beside it as `.env.bak`.
@@ -134,7 +173,7 @@ fn write_atomic(path: &Path, lines: &[String]) -> Result<(), String> {
     if let Ok(old) = std::fs::read_to_string(path) {
         if !old.trim().is_empty() {
             let bak = sibling(path, ".bak");
-            if let Err(e) = std::fs::write(&bak, &old) {
+            if let Err(e) = write_private(&bak, old.as_bytes()) {
                 eprintln!("[Dotenv] could not keep a backup at {:?}: {}", bak, e);
             }
         }
@@ -142,7 +181,7 @@ fn write_atomic(path: &Path, lines: &[String]) -> Result<(), String> {
     let tmp = sibling(path, ".tmp");
     let mut content = lines.join("\n");
     content.push('\n');
-    std::fs::write(&tmp, content).map_err(|e| format!("Failed to write .env file at {:?}: {}", tmp, e))?;
+    write_private(&tmp, content.as_bytes()).map_err(|e| format!("Failed to write .env file at {:?}: {}", tmp, e))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("Failed to replace .env file at {:?}: {}", path, e))
 }
 
@@ -256,6 +295,29 @@ mod tests {
 #[cfg(test)]
 mod rewrite_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_keys_file_its_spare_copy_and_the_folder_are_this_user_s_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let d = tmp_dir("private");
+        let p = d.join(".env");
+        // A file left by an earlier version, readable by everyone.
+        std::fs::write(&p, "A=1\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o664)).unwrap();
+        std::fs::write(d.join("backup.key"), "00").unwrap();
+        std::fs::set_permissions(&d.join("backup.key"), std::fs::Permissions::from_mode(0o664)).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o775)).unwrap();
+        close_data_folder(&d);
+        assert_eq!((mode(&d), mode(&p), mode(&d.join("backup.key"))), (0o700, 0o600, 0o600));
+        // A rewrite keeps it so, and the spare copy is private too.
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o664)).unwrap();
+        upsert(&p, "B", "two").unwrap();
+        assert_eq!((mode(&p), mode(&d.join(".env.bak"))), (0o600, 0o600));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "A=1\nB=two\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn tmp_dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("zynk_envfile_{}_{}", name, std::process::id()));

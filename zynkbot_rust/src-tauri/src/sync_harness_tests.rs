@@ -1331,3 +1331,289 @@ fn b36_an_older_builds_pull_is_still_served_by_a_drain_back() {
         assert!(b.memory_contents().await.iter().any(|c| c == "the plumber comes Tuesday"), "the drain back did not arrive");
     });
 }
+
+// ---------------------------------------------------------------------------
+// Security review, 10 December 2026: what a device that was never paired can do
+// with the routes that have to be open to it.
+// ---------------------------------------------------------------------------
+
+/// A caller that was never paired: it accepts any certificate and shows none.
+fn stranger() -> reqwest::Client {
+    reqwest::Client::builder().danger_accept_invalid_certs(true).timeout(std::time::Duration::from_secs(5)).build().unwrap()
+}
+fn not_this(code: &str) -> &'static str { if code == "111111" { "222222" } else { "111111" } }
+async fn try_pairing(host: &Peer, code: &str) -> (u16, String) {
+    let r = stranger().post(format!("https://127.0.0.1:{}/api/zynksync/verify-pairing", host.port))
+        .json(&serde_json::json!({ "pairing_code": code, "client_device_id": "stranger-device", "client_device_name": "Stranger" }))
+        .send().await.expect("the open route answers");
+    (r.status().as_u16(), r.text().await.unwrap_or_default())
+}
+
+/// S2: guesses are counted for the code, not per caller's address. The fifth wrong one
+/// cancels the code, and a new code works again (before, an address with five wrong
+/// guesses was turned away for good, new code or not).
+#[test]
+fn s2_the_fifth_wrong_guess_cancels_a_pairing_code_and_a_new_code_works() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let code = a.svc.generate_pairing_code().await.unwrap();
+        for n in 1..=5 {
+            let (status, body) = try_pairing(&a, not_this(&code)).await;
+            assert_eq!(status, 400, "wrong guess {n}: {body}");
+            assert_eq!(body.contains("Too many failed attempts"), n == 5, "wrong guess {n}: {body}");
+        }
+        let (status, body) = try_pairing(&a, &code).await;
+        assert_eq!(status, 400, "the right code after five wrong ones must be dead: {body}");
+        assert!(!a.device_rows().await.iter().any(|r| r.0 == "stranger-device"), "the stranger was listed");
+        let b = Peer::spawn("phone").await;
+        b.pair_with(&a).await;
+    });
+}
+
+/// S6: a pairing code pairs one device and then stops, and stops at its time. It was
+/// never cleared after use, and its time was compared as text ("…T16:05…" against
+/// "… 16:10…"), so it went on working until midnight UTC.
+#[test]
+fn s6_a_pairing_code_works_once_and_not_after_its_time() {
+    rt_test(async {
+        let (a, b) = (Peer::spawn("desktop").await, Peer::spawn("phone").await);
+        let code = a.svc.generate_pairing_code().await.unwrap();
+        b.svc.add_device(&a.addr(), &code).await.expect("the first use pairs");
+        let (status, body) = try_pairing(&a, &code).await;
+        assert_eq!(status, 400, "a used code paired a second device: {body}");
+
+        let code = a.svc.generate_pairing_code().await.unwrap();
+        sqlx::query("UPDATE zynk_devices SET pairing_code_expires_at = ? WHERE device_id = ?")
+            .bind(chrono::Utc::now() - chrono::Duration::seconds(30)).bind(a.device_id())
+            .execute(&a.svc.get_db_pool()).await.unwrap();
+        let (status, body) = try_pairing(&a, &code).await;
+        assert_eq!(status, 400, "a code past its time still paired: {body}");
+        assert!(!a.device_rows().await.iter().any(|r| r.0 == "stranger-device"), "the stranger was listed");
+    });
+}
+
+/// S4: the route that finishes a sync-code pairing checks its code. With any text it used
+/// to write the caller's device into the list as paired.
+#[test]
+fn s4_finishing_a_pairing_needs_a_live_code() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let _ = stranger().post(format!("https://127.0.0.1:{}/api/identity/consume-sync-code", a.port))
+            .json(&serde_json::json!({ "code": "123456", "remote_device_id": "ghost-device" }))
+            .send().await.expect("the open route answers");
+        assert!(!a.device_rows().await.iter().any(|r| r.0 == "ghost-device"), "a device was listed on a made-up code");
+        // A real code still does it, once.
+        let pool = a.svc.get_db_pool();
+        let code = crate::sync_codes::generate_sync_code(&a.user_id(), &a.device_id(), &pool).await.unwrap();
+        for _ in 0..2 {
+            let _ = stranger().post(format!("https://127.0.0.1:{}/api/identity/consume-sync-code", a.port))
+                .json(&serde_json::json!({ "code": code, "remote_device_id": "second-device" }))
+                .send().await.expect("the open route answers");
+        }
+        assert_eq!(a.device_rows().await.iter().filter(|r| r.0 == "second-device").count(), 1);
+    });
+}
+
+/// S3: file-sharing codes have a guess limit too, and a wrong code lists no device.
+#[test]
+fn s3_the_fifth_wrong_file_sharing_code_cancels_the_live_one() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let pool = a.svc.get_db_pool();
+        let code = crate::zynklink::generate_zynklink_code(&pool, &a.user_id(), &a.device_id()).await.unwrap();
+        let url = |path: &str| format!("https://127.0.0.1:{}/api/zynklink/{}", a.port, path);
+        let r = stranger().post(url("accept-code"))
+            .json(&serde_json::json!({ "code": not_this(&code), "acceptor_user_id": "stranger-user", "acceptor_device_id": "stranger-device" }))
+            .send().await.unwrap();
+        assert_eq!(r.status().as_u16(), 404);
+        assert!(!a.device_rows().await.iter().any(|r| r.0 == "stranger-device"), "a wrong code listed a device");
+        for n in 2..=5 {
+            let r = stranger().post(url("verify-code")).json(&serde_json::json!({ "code": not_this(&code) })).send().await.unwrap();
+            assert_eq!(r.status().as_u16(), if n == 5 { 429 } else { 404 }, "wrong guess {n}");
+        }
+        let r = stranger().post(url("verify-code")).json(&serde_json::json!({ "code": code })).send().await.unwrap();
+        assert_ne!(r.status().as_u16(), 200, "the right code after five wrong ones must be dead");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Database review, 2026-12-10.
+// ---------------------------------------------------------------------------
+
+/// A kit's row as the kits write one: source "kit", found by its tags.
+async fn add_kit_row(p: &Peer, namespace: &str, title: &str, content: &str, tags: &[&str]) -> i32 {
+    let id = crate::memory::insert_memory(
+        &p.pool, Some(title), content, Some("kit"), None, None, None, None,
+        Some(&p.user_id()), namespace, true, false, Some(serde_json::json!([])), None, None, None,
+    ).await.expect("insert kit row");
+    let tags: Vec<String> = tags.iter().map(|t| t.to_string()).collect();
+    crate::kits::write_tags(&p.pool, id, &tags).await.expect("write tags");
+    id
+}
+
+async fn kit_rows(p: &Peer, namespace: &str) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE user_id = ? AND namespace = ? AND source_type = 'kit'")
+        .bind(p.user_id()).bind(namespace).fetch_one(&p.pool).await.unwrap()
+}
+
+#[test]
+fn d1_two_entries_with_the_same_words_stay_two_and_deleting_one_leaves_the_other() {
+    rt_test(async {
+        let a = Peer::spawn("phone").await;
+        let b = Peer::spawn("desktop").await;
+        b.pair_with(&a).await;
+        let coffee = "Ate 1 cup coffee (breakfast, 2026-12-10): 2 kcal, 0 g carbs, 0.3 g protein, 0 g fat.";
+        let tags = ["kit:diet", "meal:breakfast", "day:2026-12-10", "amt:1 cup"];
+        let first = add_kit_row(&a, "diet", "coffee", coffee, &tags).await;
+        a.sync_with(&b).await;
+        add_kit_row(&a, "diet", "coffee", coffee, &tags).await;
+        a.sync_with(&b).await;
+        assert_eq!(kit_rows(&b, "diet").await, 2, "the second coffee took the first one's place on the desktop");
+
+        // The same words in another kit are another row too.
+        add_kit_row(&a, "grocery", "batteries", "batteries — other", &["kit:grocery", "section:other"]).await;
+        add_kit_row(&b, "todo", "batteries", "batteries — other", &["kit:todo", "section:other"]).await;
+        a.sync_with(&b).await;
+        b.sync_with(&a).await;
+        for p in [&a, &b] {
+            assert_eq!((kit_rows(p, "grocery").await, kit_rows(p, "todo").await), (1, 1), "{}: a grocery item and a task of one name became one row", p.name);
+        }
+
+        // One coffee is deleted: the other stays, on both devices, and stays through later rounds.
+        crate::kits::delete_rows(&a.pool, &[first]).await.unwrap();
+        a.sync_with(&b).await;
+        b.sync_with(&a).await;
+        a.sync_with(&b).await;
+        assert_eq!((kit_rows(&a, "diet").await, kit_rows(&b, "diet").await), (1, 1));
+        // The deletion is recorded under the row's name on both, never under its words.
+        for p in [&a, &b] {
+            let by_name: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM deleted_memory_hashes WHERE content_hash LIKE 'sync:%'").fetch_one(&p.pool).await.unwrap();
+            let by_words: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM deleted_memory_hashes WHERE content_hash = ?")
+                .bind(crate::sync_outbox::content_hash(coffee)).fetch_one(&p.pool).await.unwrap();
+            assert_eq!((by_name, by_words), (1, 0), "{}", p.name);
+        }
+        // A third coffee, the same words again, is not refused by the first one's deletion.
+        add_kit_row(&b, "diet", "coffee", coffee, &tags).await;
+        b.sync_with(&a).await;
+        assert_eq!((kit_rows(&a, "diet").await, kit_rows(&b, "diet").await), (2, 2));
+    });
+}
+
+async fn title_of(p: &Peer, session: &str) -> (String, i64) {
+    sqlx::query_as("SELECT COALESCE(title, ''), title_by_user FROM conversation_sessions WHERE session_id = ?")
+        .bind(session).fetch_one(&p.pool).await.unwrap()
+}
+
+#[test]
+fn d2_a_title_the_person_typed_is_never_replaced_by_the_app_s_own_from_another_device() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        b.pair_with(&a).await;
+        let uid = a.user_id();
+        crate::conversation_history::log_exchange(&a.pool, "thread-t", &uid, "q", "a", "anthropic", "sovereign", true, "typed").await.unwrap();
+        a.sync_with(&b).await;
+
+        // Typed on the desktop. The phone, not yet told, goes on with the thread and names it itself.
+        crate::conversation_history::set_session_title(&a.pool, "thread-t", &uid, "Trip to the coast").await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        crate::conversation_history::log_exchange(&b.pool, "thread-t", &uid, "q2", "a2", "anthropic", "sovereign", false, "typed").await.unwrap();
+        assert!(crate::conversation_history::set_session_title_auto(&b.pool, "thread-t", &uid, "Questions and answers").await.unwrap());
+        b.sync_with(&a).await;
+        a.sync_with(&b).await;
+        for p in [&a, &b] {
+            assert_eq!(title_of(p, "thread-t").await, ("Trip to the coast".to_string(), 1), "{}", p.name);
+        }
+        // The mark travelled: the phone's own naming leaves the thread alone from now on.
+        assert!(!crate::conversation_history::set_session_title_auto(&b.pool, "thread-t", &uid, "Another try").await.unwrap());
+
+        // A later typed title, on either device, replaces the earlier typed one.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        crate::conversation_history::set_session_title(&b.pool, "thread-t", &uid, "Coast, second week of June").await.unwrap();
+        b.sync_with(&a).await;
+        assert_eq!(title_of(&a, "thread-t").await.0, "Coast, second week of June");
+        // And an older typed title arriving late does not undo it.
+        a.sync_with(&b).await;
+        assert_eq!(title_of(&b, "thread-t").await.0, "Coast, second week of June");
+    });
+}
+
+#[test]
+fn d3_a_deletion_holds_when_a_device_is_removed_and_paired_again() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        b.pair_with(&a).await;
+        let uid = a.user_id();
+        let id = a.add_memory("The old door code is 4471").await;
+        a.add_memory("The bins go out on Thursday").await;
+        crate::conversation_history::log_exchange(&a.pool, "thread-old", &uid, "q", "a", "anthropic", "sovereign", true, "typed").await.unwrap();
+        a.sync_with(&b).await;
+        assert_eq!(b.memory_contents().await.len(), 2);
+
+        // The phone is removed. While it is away the desktop deletes a memory and clears its history.
+        b.svc.leave_sync_network().await.expect("phone leaves");
+        for _ in 0..60 {
+            if !a.svc.get_peers().await.iter().any(|p| p.device_id == b.device_id()) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        a.svc.record_tombstones(&[crate::sync_outbox::content_hash("The old door code is 4471")]).await.unwrap();
+        sqlx::query("DELETE FROM memories WHERE id = ?").bind(id).execute(&a.pool).await.unwrap();
+        assert_eq!(crate::conversation_history::clear_all(&a.pool, &uid).await.unwrap(), 1);
+
+        // Paired again: the phone's first send carries all it holds. Neither comes back,
+        // and the phone is told of both deletions.
+        b.pair_with(&a).await;
+        b.sync_with(&a).await;
+        a.sync_with(&b).await;
+        b.sync_with(&a).await;
+        for p in [&a, &b] {
+            assert_eq!(p.memory_contents().await, vec!["The bins go out on Thursday".to_string()], "{}", p.name);
+            assert_eq!(thread_counts(p, "thread-old").await, (0, 0), "{}: the cleared thread is back", p.name);
+        }
+    });
+}
+
+#[test]
+fn d4_the_queue_keeps_no_deleted_text_and_is_trimmed_on_a_device_used_alone() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let uid = a.user_id();
+        let id = a.add_memory("The combination is left 12 right 31").await;
+        crate::conversation_history::log_exchange(&a.pool, "thread-x", &uid, "where did I park the blue van", "on Harbour Street", "anthropic", "sovereign", true, "typed").await.unwrap();
+
+        a.svc.record_tombstones(&[crate::sync_outbox::content_hash("The combination is left 12 right 31")]).await.unwrap();
+        sqlx::query("DELETE FROM memories WHERE id = ?").bind(id).execute(&a.pool).await.unwrap();
+        crate::conversation_history::delete_session(&a.pool, "thread-x", &uid).await.unwrap();
+        crate::sync_outbox::seal_deleted_text(&a.pool).await.unwrap();
+        let kept: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sync_outbox WHERE payload LIKE '%combination%' OR payload LIKE '%blue van%' OR payload LIKE '%Harbour%'")
+            .fetch_one(&a.pool).await.unwrap();
+        assert_eq!(kept, 0, "the queue still holds deleted text");
+        // The deletion still travels: by the hash of the text.
+        let sealed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_outbox WHERE table_name = 'memories' AND op = 'delete' AND payload = ?")
+            .bind(format!("sha256:{}", crate::sync_outbox::content_hash("The combination is left 12 right 31"))).fetch_one(&a.pool).await.unwrap();
+        assert_eq!(sealed, 1);
+
+        // No paired device: nothing reads the queue, and it is emptied.
+        crate::sync_outbox::tidy_queue(&a.pool).await.unwrap();
+        let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_outbox").fetch_one(&a.pool).await.unwrap();
+        assert_eq!(queued, 0);
+
+        // A device that pairs afterwards gets what is live from the tables, queue or no queue.
+        // (A copy it held from before the deletion is d3's case.)
+        a.add_memory("The van is blue").await;
+        let b = Peer::spawn("phone").await;
+        b.pair_with(&a).await;
+        a.sync_with(&b).await;
+        b.sync_with(&a).await;
+        for p in [&a, &b] {
+            assert_eq!(p.memory_contents().await, vec!["The van is blue".to_string()], "{}", p.name);
+        }
+        // With a paired device the tidy keeps what that device has yet to fetch.
+        a.add_memory("The spare tyre is flat").await;
+        crate::sync_outbox::tidy_queue(&a.pool).await.unwrap();
+        let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_outbox").fetch_one(&a.pool).await.unwrap();
+        assert!(waiting > 0, "the tidy threw away a row a paired device had not fetched");
+    });
+}

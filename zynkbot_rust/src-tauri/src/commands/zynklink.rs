@@ -47,7 +47,7 @@ pub async fn generate_zynklink_code() -> Result<serde_json::Value, String> {
     let code = zynklink::generate_zynklink_code(&pool, &user_id, &device_id).await
         .map_err(|e| { println!("[ZynkLink] Code generation failed: {}", e); e })?;
 
-    println!("[ZynkLink] Code generated successfully: {}", code);
+    println!("[ZynkLink] Code generated successfully");
 
     Ok(serde_json::json!({
         "success": true,
@@ -58,7 +58,7 @@ pub async fn generate_zynklink_code() -> Result<serde_json::Value, String> {
 /// Link with remote device using ZynkLink code
 #[tauri::command]
 pub async fn link_with_zynklink_code(app: tauri::AppHandle, code: String, device_ip: String) -> Result<serde_json::Value, String> {
-    println!("[ZynkLink] Device B: Linking with code {} to remote device {}", code, device_ip);
+    println!("[ZynkLink] Device B: Linking with a code to remote device {}", device_ip);
 
     let user_id = crate::user_identity::get_user_id()?;
     let device_id = crate::user_identity::get_device_id()?;

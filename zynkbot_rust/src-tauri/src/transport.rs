@@ -167,8 +167,11 @@ pub struct Transport {
     /// Per peer: the last candidate address (host:port) that did not answer as that peer,
     /// and when it was tried; the same candidate is not probed again for ten minutes (KI-105).
     pub(crate) address_probe_failed: Arc<RwLock<HashMap<String, (String, DateTime<Utc>)>>>,
-    /// Failed pairing attempts per client IP — the code is invalidated after 5.
-    pub(crate) failed_pairing_attempts: Arc<RwLock<HashMap<String, u32>>>,
+    /// Wrong guesses of a code, per kind of code ("pairing", "sync", "link") and for the
+    /// whole device. Until 2026-12-10 pairing guesses were counted per caller's address,
+    /// so four guesses each from many addresses never cancelled the code, and the other
+    /// two kinds were not counted at all (security review, S2 and S3).
+    pub(crate) code_guesses: Arc<RwLock<HashMap<&'static str, u32>>>,
     /// The pairing code currently on offer.
     pub(crate) pairing_code: Arc<RwLock<Option<String>>>,
     /// The port the listener actually got (differs from `port` only when it was 0).
@@ -210,7 +213,7 @@ impl Transport {
             last_conn_error_logged: Arc::new(RwLock::new(HashMap::new())),
             peer_backoff: Arc::new(RwLock::new(HashMap::new())),
             address_probe_failed: Arc::new(RwLock::new(HashMap::new())),
-            failed_pairing_attempts: Arc::new(RwLock::new(HashMap::new())),
+            code_guesses: Arc::new(RwLock::new(HashMap::new())),
             pairing_code: Arc::new(RwLock::new(None)),
             server_port: Arc::new(RwLock::new(None)),
             shutdown_tx: Arc::new(RwLock::new(None)),
@@ -258,6 +261,20 @@ impl Transport {
 
     pub fn identity(&self) -> SyncIdentity { self.identity.read().unwrap().clone() }
     pub fn device_id(&self) -> String { self.identity.read().unwrap().device_id.clone() }
+
+    /// One more wrong guess of a code of this kind. True when it was the last one allowed:
+    /// the caller then cancels every live code of the kind, and the count starts again.
+    pub async fn wrong_guess(&self, kind: &'static str) -> bool {
+        let mut g = self.code_guesses.write().await;
+        let n = g.entry(kind).or_insert(0);
+        *n += 1;
+        if *n >= CODE_GUESSES { g.remove(kind); true } else { false }
+    }
+
+    /// A new code of this kind was made, or one was used rightly: its guesses start at none.
+    pub async fn guesses_start_again(&self, kind: &'static str) {
+        self.code_guesses.write().await.remove(kind);
+    }
     pub fn device_name(&self) -> String { self.identity.read().unwrap().device_name.clone() }
 
     /// This device's user id. Err when the identity has no user id (never in practice).
@@ -636,6 +653,11 @@ pub async fn inject_verified_device(
     }
     next.run(req).await
 }
+
+/// Wrong guesses a six-digit code survives. The fifth cancels it.
+pub const CODE_GUESSES: u32 = 5;
+/// What a caller is told when the last guess is spent.
+pub const TOO_MANY_GUESSES: &str = "Too many failed attempts — the code was cancelled. Generate a new code.";
 
 /// Middleware: rejects requests that lack a VerifiedDevice extension (i.e. the peer did not
 /// present a cert that matches a paired device). Used on sensitive routes like push-api-key.

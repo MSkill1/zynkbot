@@ -65,6 +65,27 @@ fn local_backend_usable(backend: &str) -> bool {
     crate::llm::local_models::resolve_default_model_path().is_ok()
 }
 
+/// Said when the model the person chose on this device cannot be loaded and no other model
+/// on the device can stand in (KI-176).
+pub(crate) const CHOSEN_MODEL_GONE: &str = "The model on this device that you chose could not be loaded: its file is not there. Nothing was sent to a cloud model in its place. Choose a model under System Controls → Current Model.";
+
+/// Did the person choose a model on this device? Its backend string is then the model's
+/// file path. The bare word "local" is the placeholder of a fresh install, not a choice.
+pub(crate) fn chose_a_model_on_this_device(backend: &str) -> bool {
+    backend.to_lowercase().ends_with(".gguf")
+}
+
+/// What stands in for a chosen on-device model whose file is gone (KI-176, 2026-12-10):
+/// another model on this device, or nothing. Never a cloud model: until this date the
+/// message, with the memories recalled for it, went to the first provider that had a key,
+/// and the only sign was the waiting line.
+fn stand_in_on_this_device(other: Result<String, String>) -> Result<String, String> {
+    match other {
+        Ok(p) if std::path::Path::new(&p).is_file() => Ok(p),
+        _ => Err(CHOSEN_MODEL_GONE.to_string()),
+    }
+}
+
 /// Order: custom endpoint, a downloaded local model, then any API provider with a key
 /// (same provider order as the hands-free path). None only when nothing can answer.
 fn get_best_available_backend() -> Option<String> {
@@ -102,6 +123,28 @@ fn get_best_available_backend() -> Option<String> {
 #[cfg(test)]
 mod backend_fallback_tests {
     use super::local_backend_usable;
+
+    #[test]
+    fn a_chosen_model_on_the_device_that_is_gone_never_becomes_a_cloud_model() {
+        use super::{chose_a_model_on_this_device, stand_in_on_this_device, CHOSEN_MODEL_GONE};
+        // A file path is a choice; the fresh install's placeholder and a provider are not.
+        assert!(chose_a_model_on_this_device("/home/sam/models/user/Sophro.gguf"));
+        assert!(chose_a_model_on_this_device("C:\\models\\claude-notes.GGUF"));
+        assert!(!chose_a_model_on_this_device("local"));
+        assert!(!chose_a_model_on_this_device("anthropic"));
+        assert!(!chose_a_model_on_this_device("custom"));
+        // No other model on the device: nothing is sent, and the person is told.
+        assert_eq!(stand_in_on_this_device(Err("none".into())), Err(CHOSEN_MODEL_GONE.to_string()));
+        assert_eq!(stand_in_on_this_device(Ok("/definitely/not/here/other.gguf".into())), Err(CHOSEN_MODEL_GONE.to_string()));
+        assert!(CHOSEN_MODEL_GONE.contains("Nothing was sent to a cloud model"));
+        // Another model on the device may stand in: it is as private.
+        let dir = std::env::temp_dir().join(format!("zynk_standin_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("other.gguf");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(stand_in_on_this_device(Ok(file.to_string_lossy().to_string())), Ok(file.to_string_lossy().to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_gguf_path_that_does_not_exist_is_not_usable() {
@@ -331,7 +374,11 @@ pub async fn generate_reply(
 
         if !has_key {
             println!("[RUST] ⚠️ No API key for '{}' — checking fallbacks", forced_backend);
-            if let Some(fallback) = get_best_available_backend() {
+            if chose_a_model_on_this_device(&forced_backend) {
+                let other = crate::llm::local_models::resolve_default_model_path().map_err(|e| e.to_string());
+                forced_backend = stand_in_on_this_device(other)?;
+                println!("[RUST] 🔄 The chosen model's file is gone; another model on this device answers");
+            } else if let Some(fallback) = get_best_available_backend() {
                 println!("[RUST] 🔄 Falling back to: {}", fallback);
                 forced_backend = fallback;
             } else {
@@ -1481,7 +1528,7 @@ pub async fn generate_reply(
             .map_err(|_| "ANTHROPIC_API_KEY not set".to_string())?;
 
         let model_name_owned = std::env::var("ANTHROPIC_MODEL")
-            .unwrap_or_else(|_| "claude-sonnet-5".to_string());
+            .unwrap_or_else(|_| crate::llm::DEFAULT_ANTHROPIC_MODEL.to_string());
         let model_name = model_name_owned.as_str();
 
         let sink_c = sink.clone();
@@ -1534,7 +1581,7 @@ pub async fn generate_reply(
             .map_err(|_| "OPENAI_API_KEY not set".to_string())?;
 
         let openai_model_owned = std::env::var("OPENAI_MODEL")
-            .unwrap_or_else(|_| "gpt-5.5".to_string());
+            .unwrap_or_else(|_| crate::llm::DEFAULT_OPENAI_MODEL.to_string());
         let model_name = openai_model_owned.as_str();
 
         let sink_c = sink.clone();
@@ -1583,7 +1630,7 @@ pub async fn generate_reply(
             .map_err(|_| "XAI_API_KEY not set. Get your API key from https://console.x.ai/".to_string())?;
 
         let xai_model_owned = std::env::var("XAI_MODEL")
-            .unwrap_or_else(|_| "grok-4.5".to_string());
+            .unwrap_or_else(|_| crate::llm::DEFAULT_XAI_MODEL.to_string());
         let xai_model = xai_model_owned.as_str();
         let sink_c = sink.clone();
 
@@ -2673,11 +2720,11 @@ pub async fn run_ensemble(
 
     // Model names read from user preferences (set in API Settings)
     let anthropic_model = std::env::var("ANTHROPIC_MODEL")
-        .unwrap_or_else(|_| "claude-sonnet-5".to_string());
+        .unwrap_or_else(|_| crate::llm::DEFAULT_ANTHROPIC_MODEL.to_string());
     let openai_model = std::env::var("OPENAI_MODEL")
-        .unwrap_or_else(|_| "gpt-5.5".to_string());
+        .unwrap_or_else(|_| crate::llm::DEFAULT_OPENAI_MODEL.to_string());
     let xai_model = std::env::var("XAI_MODEL")
-        .unwrap_or_else(|_| "grok-4.5".to_string());
+        .unwrap_or_else(|_| crate::llm::DEFAULT_XAI_MODEL.to_string());
     let mistral_model = std::env::var("MISTRAL_MODEL")
         .unwrap_or_else(|_| "mistral-large-latest".to_string());
 

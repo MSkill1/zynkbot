@@ -50,12 +50,24 @@ fn stream_options_for(api_url: &str) -> Option<serde_json::Value> {
 /// and the o-series on api.openai.com, and for Grok 4.5 and later on api.x.ai (xAI's
 /// reasoning guide: grok-4.5, 4.6 and 4.7 take low, medium or high and cannot switch
 /// reasoning off). On the Pixel (2026-11-16) gpt-5.4 took 67 s to its first word with
-/// no level set. Nothing is sent for gpt-4.1, gpt-4o, older Grok ids, Mistral or a
-/// custom endpoint, which may reject the field. ZYNK_CLOUD_EFFORT overrides the level.
+/// no level set. Since 2026-12-10 also for Mistral Large on api.mistral.ai. Nothing is
+/// sent for gpt-4.1, gpt-4o, older Grok ids, Mistral's other models or a custom endpoint,
+/// which may reject the field. ZYNK_CLOUD_EFFORT overrides the level.
 pub(crate) fn reasoning_effort_for(model: &str, api_url: &str) -> Option<String> {
     let m = model.to_lowercase();
     let supported = if api_url.starts_with("https://api.openai.com/") {
-        m.starts_with("gpt-5") || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()))
+        // gpt-5 and every later number (gpt-5.6, gpt-6.2-sol: tried 2026-12-10), and the o-series.
+        m.strip_prefix("gpt-")
+            .and_then(|v| v.split(|c: char| !c.is_ascii_digit()).next())
+            .and_then(|v| v.parse::<u32>().ok())
+            .map_or(false, |v| v >= 5)
+            || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()))
+    } else if api_url.starts_with("https://api.mistral.ai/") {
+        // Mistral Large 4 thinks at "high" when nothing is said, cannot switch thinking off,
+        // and takes low, medium or high (its reasoning guide, read 2026-12-10). Left at high
+        // it spent a whole allowance of 4,096 tokens thinking on 4 of 27 memory calls and
+        // wrote no answer (KI-173). Small and Medium are sent nothing, as before.
+        m.starts_with("mistral-large")
     } else if api_url.starts_with("https://api.x.ai/") {
         m.strip_prefix("grok-")
             .and_then(|v| v.split(|c: char| !(c.is_ascii_digit() || c == '.')).next())
@@ -496,11 +508,14 @@ mod tests {
     fn reasoning_effort_goes_to_the_models_that_take_it() {
         let oa = "https://api.openai.com/v1/chat/completions";
         let xai = "https://api.x.ai/v1/chat/completions";
-        for m in ["gpt-5.5", "gpt-5.4-mini", "gpt-5", "o3", "o4-mini", "o1"] { assert_eq!(reasoning_effort_for(m, oa).as_deref(), Some("low"), "{m}"); }
+        for m in ["gpt-5.5", "gpt-5.4-mini", "gpt-5", "gpt-5.6-luna", "gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-10", "o3", "o4-mini", "o1"] { assert_eq!(reasoning_effort_for(m, oa).as_deref(), Some("low"), "{m}"); }
         for m in ["gpt-4.1", "gpt-4o", "gpt-4o-mini"] { assert_eq!(reasoning_effort_for(m, oa), None, "{m}"); }
         for m in ["grok-4.5", "grok-4.6", "grok-4.7", "grok-5"] { assert_eq!(reasoning_effort_for(m, xai).as_deref(), Some("low"), "{m}"); }
         for m in ["grok-4.3", "grok-4.20-0309-reasoning", "grok-3-mini"] { assert_eq!(reasoning_effort_for(m, xai), None, "{m}"); }
-        assert_eq!(reasoning_effort_for("gpt-5.5", "https://api.mistral.ai/v1/chat/completions"), None);
+        let mi = "https://api.mistral.ai/v1/chat/completions";
+        assert_eq!(reasoning_effort_for("gpt-5.5", mi), None);
+        for m in ["mistral-large-latest", "mistral-large-4"] { assert_eq!(reasoning_effort_for(m, mi).as_deref(), Some("low"), "{m}"); }
+        for m in ["mistral-small-latest", "mistral-medium-latest", "codestral-latest", "ministral-8b-latest"] { assert_eq!(reasoning_effort_for(m, mi), None, "{m}"); }
         assert_eq!(reasoning_effort_for("gpt-5.5", "http://localhost:11434/v1/chat/completions"), None);
     }
 

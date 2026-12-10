@@ -15,6 +15,11 @@ struct XAIRequest {
     max_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
+    /// "low" for the Grok models that think (openai::reasoning_effort_for), as the app's
+    /// streamed chat call has sent since KI-173. This plain call sent nothing until
+    /// 2026-12-10, and Grok 4.7 then took twice as long as Grok 4.5 over the app's prompts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<String>,
 }
 
 /// xAI API response structure (OpenAI-compatible)
@@ -59,6 +64,7 @@ pub async fn send_message(
         messages,
         max_tokens,
         temperature,
+        reasoning_effort: crate::llm::openai::reasoning_effort_for(model, XAI_API_URL),
     };
 
     println!("[Rust xAI] Sending request to Grok: {}", model);
@@ -124,10 +130,14 @@ mod tests {
             messages,
             max_tokens: Some(100),
             temperature: None,
+            reasoning_effort: crate::llm::openai::reasoning_effort_for("grok-3", XAI_API_URL),
         };
 
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("grok-3"));
+        // A model that does not think is sent no thinking setting; one that does is sent "low".
+        assert!(!json.contains("reasoning_effort"));
+        assert_eq!(crate::llm::openai::reasoning_effort_for("grok-4.7", XAI_API_URL).as_deref(), Some("low"));
     }
 }
 

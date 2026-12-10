@@ -11,6 +11,8 @@
 //! few turns, so the title follows the subject. "Name this thread" in the conversation header
 //! does it on demand. A title the person typed is never written over (title_by_user). With no
 //! local model on the device nothing happens, and the first-message title stays.
+//! Since 2026-12-10 a title that is due waits until the memory jobs are done (at most two
+//! minutes): both use the device's processor, and the memory matters more.
 
 use sqlx::SqlitePool;
 
@@ -26,6 +28,8 @@ const TURN_CHARS: usize = 500;
 /// Of a long thread, how many of the turns given come from its start.
 const OPENING: usize = 4;
 const MAX_CHARS: usize = 80;
+/// How long a title that is due waits for the memory jobs to end before it is written anyway.
+const MEMORY_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The first way of asking, and Matt's own (2026-12-08: "it sends a prompt with the thread, or
 /// as much as it can hold, and says, summarize and give a title for this thread in 10 words or
@@ -180,6 +184,15 @@ pub async fn name_thread(pool: &SqlitePool, session_id: &str, user_id: &str, for
 pub fn after_exchange(session_id: String, user_id: String) {
     tokio::spawn(async move {
         let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await else { return };
+        // The memory first (Matt, 2026-12-10: "make the change so the title waits until the
+        // memory is stored"). A title written in the same moment took the phone's processor
+        // and a memory that was ready in 3 seconds showed after 29. The job is queued just
+        // before the exchange is logged; a title that is not due waits for nothing.
+        let turns = crate::conversation_history::get_messages(&pool, &session_id).await.map(|m| m.iter().filter(|m| m.role == "user").count()).unwrap_or(0);
+        if due(turns) {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if !crate::memory_jobs::wait_until_clear(&pool, MEMORY_WAIT).await { println!("[Thread names] memory jobs still running after {} s; naming now", MEMORY_WAIT.as_secs()); }
+        }
         match name_thread(&pool, &session_id, &user_id, false).await {
             Ok(Some(title)) => tell_page(&session_id, &title),
             Ok(None) => {}
@@ -223,6 +236,8 @@ mod tests {
                 Ok(r) => {
                     let first = r.content.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
                     let shape: String = first.chars().take(140).map(|c| if c.is_alphabetic() { 'x' } else if c.is_numeric() { '9' } else { c }).collect();
+                    // A made-up thread may show its title: THREAD_NAME_SHOW=1.
+                    if std::env::var("THREAD_NAME_SHOW").is_ok() { println!("THREAD wording {} said: {}", n + 1, first); }
                     println!("THREAD wording {}: prompt {} chars, answer {} chars in {} lines, first line {} words; a title: {}; cut to {:?} words; shape: {}", n + 1, p.chars().count(), r.content.chars().count(), r.content.lines().count(), first.split_whitespace().count(), clean(&r.content).is_some(), cut(&r.content).map(|c| c.split_whitespace().count()), shape);
                 }
                 Err(e) => println!("THREAD wording {}: error {}", n + 1, e),

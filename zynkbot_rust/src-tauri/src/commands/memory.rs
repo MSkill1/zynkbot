@@ -366,7 +366,9 @@ pub async fn delete_memory(memory_id: i32) -> Result<bool, String> {
                 // local tombstone is what stops a stale copy coming back here.
                 let _ = service.record_tombstones(&[hash.clone()]).await;
             } else {
-                println!("[Rust] ⚠ ZynkSync not running - deletion not propagated to other devices");
+                // No sync service: the record is written all the same, so the deletion
+                // holds when sync is switched on later.
+                let _ = crate::sync_outbox::record_memory_tombstones_without_service(&[hash.clone()]).await;
             }
         } else {
             println!("[Rust] ⚠ Could not get content hash - deletion not propagated to other devices");
@@ -1334,6 +1336,8 @@ pub async fn resolve_conflict(
                     if let Some(service) = service {
                         // Peers learn of it from the outbox; the tombstone stays local.
                         let _ = service.record_tombstones(&[content_hash]).await;
+                    } else {
+                        let _ = crate::sync_outbox::record_memory_tombstones_without_service(&[content_hash]).await;
                     }
                 }
             }
