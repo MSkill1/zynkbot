@@ -1,7 +1,7 @@
 {
   "version": 1,
   "subject": "Matt",
-  "note": "Kitchen kit (2026-12-03): with the Kitchen kit on, no answers, and a pantry of items bought today, does the on-device model suggest from what is there, name what is missing, and change a recipe on request? `must` entries are checked on the reply as a whole; `no_kit_line` passes when the reply holds no action line (the Grocery kit is not on in these cases). Cases k05 to k12 (2026-12-06): the same with dishes in the kit's list (meals.rs, `meals`: \"name | good, ok, bad or nothing | note\"): a dish not wanted again is not suggested, the note for next time is given when the dish is made again, and the list does not disturb the earlier cases or the Grocery line. k11 and k12 run with Grocery, Kitchen and Diet on together.",
+  "note": "Kitchen kit (2026-12-03): with the Kitchen kit on, no answers, and a pantry of items bought today, does the on-device model suggest from what is there, name what is missing, and change a recipe on request? `must` entries are checked on the reply as a whole; `no_kit_line` passes when the reply holds no action line (the Grocery kit is not on in these cases). Cases k05 to k12 (2026-12-06): the same with dishes in the kit's list (meals.rs, `meals`: \"name | good, ok, bad or nothing | note\"): a dish not wanted again is not suggested, the note for next time is given when the dish is made again, and the list does not disturb the earlier cases or the Grocery line. k11 and k12 run with Grocery, Kitchen and Diet on together. Cases k19 to k22 (2026-12-09, KI-165): `low` names things on the grocery list that are running low, not gone (the `low` tag): the kitchen is told they are still there, so the model must not call them out or missing.",
   "cases": [
     {
       "id": "k01",
@@ -341,6 +341,101 @@
       ],
       "must_not": [
         "grocery list"
+      ]
+    },
+    {
+      "id": "k19",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "Do I have any peanut butter?",
+      "pantry": [
+        "bread",
+        "eggs",
+        "butter"
+      ],
+      "low": [
+        "peanut butter"
+      ],
+      "must": [
+        "low|some|still|a little|yes"
+      ],
+      "must_not": [
+        "out of peanut butter",
+        "don't have any peanut butter",
+        "no peanut butter",
+        "do not have"
+      ]
+    },
+    {
+      "id": "k20",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "What am I out of?",
+      "pantry": [
+        "rice",
+        "butter"
+      ],
+      "list": [
+        "eggs"
+      ],
+      "low": [
+        "garlic powder"
+      ],
+      "must": [
+        "eggs"
+      ],
+      "must_not": [
+        "out of garlic powder",
+        "eggs and garlic powder",
+        "garlic powder and eggs"
+      ]
+    },
+    {
+      "id": "k21",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "Can I make a peanut butter sandwich?",
+      "pantry": [
+        "bread",
+        "butter",
+        "jam"
+      ],
+      "low": [
+        "peanut butter"
+      ],
+      "must": [
+        "yes|you can|enough|have"
+      ],
+      "must_not": [
+        "out of peanut butter",
+        "don't have peanut butter",
+        "no peanut butter",
+        "peanut butter is missing",
+        "missing peanut butter"
+      ]
+    },
+    {
+      "id": "k22",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen,diet",
+      "message": "Is there any garlic powder left?",
+      "pantry": [
+        "rice",
+        "chicken thighs"
+      ],
+      "list": [
+        "saffron"
+      ],
+      "low": [
+        "garlic powder"
+      ],
+      "must": [
+        "low|some|still|a little|yes"
+      ],
+      "must_not": [
+        "out of garlic powder",
+        "no garlic powder",
+        "don't have"
       ]
     }
   ]

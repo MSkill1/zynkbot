@@ -431,7 +431,7 @@
       "actions": [
         "add rent"
       ],
-      "repeat": "not done"
+      "repeat": "monthly-1@09:00"
     },
     {
       "id": "p10",
@@ -441,7 +441,7 @@
       "actions": [
         "add laptop"
       ],
-      "repeat": "not done"
+      "repeat": "other0:sat@10:00"
     },
     {
       "id": "p11",
@@ -572,6 +572,26 @@
         "todo:add cleaner"
       ],
       "repeat": "fri@12:00"
+    },
+    {
+      "id": "p24",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me every three months on the 1st at 9 to do the books",
+      "actions": [
+        "add books"
+      ],
+      "repeat": "not done"
+    },
+    {
+      "id": "p25",
+      "kind": "kit_line",
+      "kit": "todo",
+      "message": "remind me every year on March 3 at 9 to renew the domain",
+      "actions": [
+        "add domain"
+      ],
+      "repeat": "yearly-03-03@09:00"
     }
   ]
 }

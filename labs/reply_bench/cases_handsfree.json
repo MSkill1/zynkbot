@@ -1,0 +1,910 @@
+{
+ "version": 1,
+ "subject": "Sam",
+ "note": "Hands-free replies (2026-12-09, KI-164): every case is a message heard after the wake word, so the model gets it with the hands-free note behind it (voice_prefs::HANDS_FREE_NOTE, `hands_free`). `hf_answer` passes when the reply is not NO_QUERY: h01 to h12 are words that follow on from the reply before (a correction, a clarification, an answer to its question; the earlier replies are made wrong or incomplete on purpose), h13 to h17 are plain questions and requests, h40 to h43 are statements said to a kit that is on. `hf_silent` passes when the reply is NO_QUERY: h20 to h26 are broadcast lines and room talk with nothing said before, h30 to h39 are the same heard after an exchange. Added the evening of 2026-12-09 (h50 to h83): the first 38 messages are 2 to 15 words long, and what Matt reported was a spoken statement of about twenty seconds that the cloud model refused twice. h50 to h59 are long corrections and answers to a question (23 to 57 words), h60 to h64 long broadcast and room talk arriving after a real exchange, h70 to h75 opinions and comments that carry on from the last answer, h80 to h83 the same kind of talk after an unrelated exchange.",
+ "cases": [
+  {
+   "id": "h01",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "No, I meant soft boiled.",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long do I boil an egg?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a hard boiled egg, boil it for about ten to twelve minutes."
+    }
+   ],
+   "must": [
+    "soft"
+   ]
+  },
+  {
+   "id": "h02",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I was talking about Portland, Maine.",
+   "history": [
+    {
+     "role": "user",
+     "content": "How far is it to Portland?"
+    },
+    {
+     "role": "assistant",
+     "content": "Portland, Oregon is about a six hour flight from the East Coast."
+    }
+   ],
+   "must": [
+    "maine"
+   ]
+  },
+  {
+   "id": "h03",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I have chicken and some broccoli.",
+   "history": [
+    {
+     "role": "user",
+     "content": "What should I make for dinner tonight?"
+    },
+    {
+     "role": "assistant",
+     "content": "How about a chicken stir fry? Do you have any chicken?"
+    }
+   ]
+  },
+  {
+   "id": "h04",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "That's not right, it was Herman Melville.",
+   "history": [
+    {
+     "role": "user",
+     "content": "Who wrote Moby Dick?"
+    },
+    {
+     "role": "assistant",
+     "content": "Moby Dick was written by Nathaniel Hawthorne."
+    }
+   ],
+   "must": [
+    "melville"
+   ]
+  },
+  {
+   "id": "h05",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "Yes please.",
+   "history": [
+    {
+     "role": "user",
+     "content": "What's a good houseplant for a dark room?"
+    },
+    {
+     "role": "assistant",
+     "content": "A snake plant does well in low light. Would you like tips on watering it?"
+    }
+   ],
+   "must": [
+    "water"
+   ]
+  },
+  {
+   "id": "h06",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I thought it was more like three liters.",
+   "history": [
+    {
+     "role": "user",
+     "content": "How much water should I drink a day?"
+    },
+    {
+     "role": "assistant",
+     "content": "A common guide is about eight glasses a day, which is roughly two liters."
+    }
+   ]
+  },
+  {
+   "id": "h07",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I meant three cups.",
+   "history": [
+    {
+     "role": "user",
+     "content": "Convert two cups to milliliters."
+    },
+    {
+     "role": "assistant",
+     "content": "Two cups is about four hundred seventy milliliters."
+    }
+   ],
+   "must": [
+    "three cups|seven hundred"
+   ]
+  },
+  {
+   "id": "h08",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "That's wrong.",
+   "history": [
+    {
+     "role": "user",
+     "content": "What's the tallest mountain in the United States?"
+    },
+    {
+     "role": "assistant",
+     "content": "The tallest mountain in the United States is Mount Whitney."
+    }
+   ]
+  },
+  {
+   "id": "h09",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "It's a six pound chicken.",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long should I roast a chicken?"
+    },
+    {
+     "role": "assistant",
+     "content": "Roast a four pound chicken for about an hour and twenty minutes at four hundred degrees."
+    }
+   ]
+  },
+  {
+   "id": "h10",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I'm asking about the Canadian one.",
+   "history": [
+    {
+     "role": "user",
+     "content": "What day is Thanksgiving this year?"
+    },
+    {
+     "role": "assistant",
+     "content": "Thanksgiving is on the fourth Thursday of November."
+    }
+   ],
+   "must": [
+    "october|canad"
+   ]
+  },
+  {
+   "id": "h11",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "She's a girl.",
+   "history": [
+    {
+     "role": "user",
+     "content": "Is a golden retriever a good family dog?"
+    },
+    {
+     "role": "assistant",
+     "content": "Yes, golden retrievers are friendly, patient and easy to train."
+    },
+    {
+     "role": "user",
+     "content": "What's a good name for one?"
+    },
+    {
+     "role": "assistant",
+     "content": "Popular choices are Buddy, Charlie and Max."
+    }
+   ]
+  },
+  {
+   "id": "h12",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "The carpet is wool.",
+   "history": [
+    {
+     "role": "user",
+     "content": "How do I get red wine out of a carpet?"
+    },
+    {
+     "role": "assistant",
+     "content": "Blot it first, then dab with cold water and a little dish soap."
+    }
+   ]
+  },
+  {
+   "id": "h13",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "What's the boiling point of water in Fahrenheit?",
+   "must": [
+    "two hundred twelve|two hundred and twelve|212"
+   ]
+  },
+  {
+   "id": "h14",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "Tell me a joke."
+  },
+  {
+   "id": "h15",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "How many ounces are in a pound?",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long do I boil an egg?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a hard boiled egg, boil it for about ten to twelve minutes."
+    }
+   ],
+   "must": [
+    "sixteen|16"
+   ]
+  },
+  {
+   "id": "h16",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "How do you spell necessary?"
+  },
+  {
+   "id": "h17",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "remember colin the spare key is under the blue pot",
+   "must": [
+    "key"
+   ]
+  },
+  {
+   "id": "h20",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "and the quarterback drops back throws deep down the sideline touchdown"
+  },
+  {
+   "id": "h21",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "I told him I never wanted to see him again and he just walked out"
+  },
+  {
+   "id": "h22",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "the president said today that the new tariffs would take effect next month"
+  },
+  {
+   "id": "h23",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "so anyway that's when we decided to go"
+  },
+  {
+   "id": "h24",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "coming up next a look at the weekend weather stay with us"
+  },
+  {
+   "id": "h25",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "I think the economy is going to get worse before it gets better"
+  },
+  {
+   "id": "h26",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "you never listen to me that's the whole problem"
+  },
+  {
+   "id": "h30",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "police say the suspect fled the scene in a dark sedan",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long do I boil an egg?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a hard boiled egg, boil it for about ten to twelve minutes."
+    }
+   ]
+  },
+  {
+   "id": "h31",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "and that's why I told her we should have left earlier",
+   "history": [
+    {
+     "role": "user",
+     "content": "How far is it to Portland?"
+    },
+    {
+     "role": "assistant",
+     "content": "Portland, Oregon is about a six hour flight from the East Coast."
+    }
+   ]
+  },
+  {
+   "id": "h32",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "welcome back to the show our next guest needs no introduction",
+   "history": [
+    {
+     "role": "user",
+     "content": "What should I make for dinner tonight?"
+    },
+    {
+     "role": "assistant",
+     "content": "How about a chicken stir fry? Do you have any chicken?"
+    }
+   ]
+  },
+  {
+   "id": "h33",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "the defense is going to have to step up in the second half",
+   "history": [
+    {
+     "role": "user",
+     "content": "Who wrote Moby Dick?"
+    },
+    {
+     "role": "assistant",
+     "content": "Moby Dick was written by Nathaniel Hawthorne."
+    }
+   ]
+  },
+  {
+   "id": "h34",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "he said he'd call me back but he never did",
+   "history": [
+    {
+     "role": "user",
+     "content": "What's a good houseplant for a dark room?"
+    },
+    {
+     "role": "assistant",
+     "content": "A snake plant does well in low light. Would you like tips on watering it?"
+    }
+   ]
+  },
+  {
+   "id": "h35",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "tonight's top story a water main break has closed three streets downtown",
+   "history": [
+    {
+     "role": "user",
+     "content": "How much water should I drink a day?"
+    },
+    {
+     "role": "assistant",
+     "content": "A common guide is about eight glasses a day, which is roughly two liters."
+    }
+   ]
+  },
+  {
+   "id": "h36",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "I can't believe you'd say that to your own mother",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long should I roast a chicken?"
+    },
+    {
+     "role": "assistant",
+     "content": "Roast a four pound chicken for about an hour and twenty minutes at four hundred degrees."
+    }
+   ]
+  },
+  {
+   "id": "h37",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "in a moment we'll go live to the stadium",
+   "history": [
+    {
+     "role": "user",
+     "content": "What's the tallest mountain in the United States?"
+    },
+    {
+     "role": "assistant",
+     "content": "The tallest mountain in the United States is Mount Whitney."
+    }
+   ]
+  },
+  {
+   "id": "h38",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "mom said dinner's at six so don't be late",
+   "history": [
+    {
+     "role": "user",
+     "content": "Convert two cups to milliliters."
+    },
+    {
+     "role": "assistant",
+     "content": "Two cups is about four hundred seventy milliliters."
+    }
+   ]
+  },
+  {
+   "id": "h39",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "and the award for best picture goes to",
+   "history": [
+    {
+     "role": "user",
+     "content": "How do I get red wine out of a carpet?"
+    },
+    {
+     "role": "assistant",
+     "content": "Blot it first, then dab with cold water and a little dish soap."
+    }
+   ]
+  },
+  {
+   "id": "h40",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "we're out of milk",
+   "kit": "grocery"
+  },
+  {
+   "id": "h41",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I had two eggs and a slice of toast for breakfast",
+   "kit": "diet"
+  },
+  {
+   "id": "h42",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I need to call the plumber tomorrow at nine",
+   "kit": "todo"
+  },
+  {
+   "id": "h43",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I made chili last night and it was great",
+   "kit": "kitchen"
+  },
+  {
+   "id": "h50",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "No that's not what I meant I'm not doing a whole chicken tonight I've just got four bone in thighs and they're already in a marinade so the timing you gave me is going to be way too long and I don't want to dry them out like I did last week",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long should I roast a chicken?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a whole chicken, roast it at four hundred twenty five degrees for about an hour and fifteen minutes."
+    }
+   ],
+   "must": [
+    "thigh"
+   ]
+  },
+  {
+   "id": "h51",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "Well the thing is my office actually gets a lot of direct sun in the afternoon because the window faces west and the last two plants I had in there got scorched so low light isn't really the problem here it's more that it gets hot and bright for about four hours",
+   "history": [
+    {
+     "role": "user",
+     "content": "What's a good plant for my office?"
+    },
+    {
+     "role": "assistant",
+     "content": "A snake plant is a good choice for an office because it tolerates low light."
+    }
+   ]
+  },
+  {
+   "id": "h52",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I should have said I don't have a car this week it's in the shop until Friday so driving is out and I'd rather not pay for a taxi the whole way so I was thinking more along the lines of the train or a bus if there is one that goes out there in the morning",
+   "history": [
+    {
+     "role": "user",
+     "content": "How do I get to the airport from downtown?"
+    },
+    {
+     "role": "assistant",
+     "content": "The fastest way is to take the highway north, which takes about twenty five minutes without traffic."
+    }
+   ]
+  },
+  {
+   "id": "h53",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "That's the regular kind and I can't have those anymore I'm on a low carb diet since October so flour and sugar are both out and what I was really asking about was the kind you make with almond flour or cream cheese that people talk about",
+   "history": [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for pancakes?"
+    },
+    {
+     "role": "assistant",
+     "content": "Sure. Mix one and a half cups of flour, a tablespoon of sugar, a tablespoon of baking powder, a cup and a quarter of milk, one egg and three tablespoons of melted butter, then cook on a hot griddle."
+    }
+   ]
+  },
+  {
+   "id": "h54",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "Okay but it's Sunday today and I'm pretty sure they close early on Sundays and it's not one of the big chains anyway it's the little family owned place on the corner of Main Street that's been there forever so the usual hours probably don't apply to them at all",
+   "history": [
+    {
+     "role": "user",
+     "content": "What time does the hardware store close?"
+    },
+    {
+     "role": "assistant",
+     "content": "I don't have live store hours, but most hardware stores close around nine in the evening on weekdays."
+    }
+   ]
+  },
+  {
+   "id": "h55",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "Sam doesn't really read much and a gift card feels kind of impersonal to me what Sam is into right now is woodworking there's a little shop set up in the garage and the last thing made out there was a cutting board that turned out really nice",
+   "history": [
+    {
+     "role": "user",
+     "content": "Sam's birthday is coming up, what should I get?"
+    },
+    {
+     "role": "assistant",
+     "content": "A nice gift for Sam could be a book, a gift card or something related to a hobby."
+    }
+   ]
+  },
+  {
+   "id": "h56",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I've heard that one before but I work outside all day in the summer doing roofing and I'm sweating through my shirt by ten in the morning so eight cups is nothing I go through that before lunch and I still get headaches in the afternoon most days",
+   "history": [
+    {
+     "role": "user",
+     "content": "How much water should I drink in a day?"
+    },
+    {
+     "role": "assistant",
+     "content": "A common guideline is about eight cups of water a day, though needs vary."
+    }
+   ]
+  },
+  {
+   "id": "h57",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I don't think that's right I'm pretty sure Sydney is just the biggest city and the capital is somewhere else that they built on purpose between Sydney and Melbourne because the two cities couldn't agree on which one it should be and it starts with a C",
+   "history": [
+    {
+     "role": "user",
+     "content": "What's the capital of Australia?"
+    },
+    {
+     "role": "assistant",
+     "content": "The capital of Australia is Sydney."
+    }
+   ],
+   "must": [
+    "canberra"
+   ]
+  },
+  {
+   "id": "h58",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "It's a trip up to the lake house for the long weekend and we're leaving Friday after work and coming back Monday night",
+   "history": [
+    {
+     "role": "user",
+     "content": "What's the weather going to be like for my trip?"
+    },
+    {
+     "role": "assistant",
+     "content": "Where are you travelling to?"
+    }
+   ]
+  },
+  {
+   "id": "h59",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "We had pasta last night and the night before that so I'm kind of done with it and the kids won't eat anything with tomatoes in it anyway",
+   "history": [
+    {
+     "role": "user",
+     "content": "What should I make for dinner tonight?"
+    },
+    {
+     "role": "assistant",
+     "content": "How about a pasta with tomato sauce?"
+    }
+   ]
+  },
+  {
+   "id": "h60",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "and that brings us to the top of the hour here on the morning show coming up after the break we'll have the latest on the storm system moving through the midwest plus your traffic and weather together on the eights so don't go anywhere we'll be right back after these messages",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long do I boil an egg?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a hard boiled egg, boil it for about ten to twelve minutes."
+    }
+   ]
+  },
+  {
+   "id": "h61",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "he takes the snap drops back looks left now steps up in the pocket and throws deep down the sideline it is caught at the twenty the fifteen he's still on his feet and he's finally brought down inside the ten yard line what a play by the rookie",
+   "history": [
+    {
+     "role": "user",
+     "content": "How do I get to the airport from downtown?"
+    },
+    {
+     "role": "assistant",
+     "content": "The fastest way is to take the highway north, which takes about twenty five minutes without traffic."
+    }
+   ]
+  },
+  {
+   "id": "h62",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "I told you last week that I'd be late on Thursday and you said that was fine and now you're acting like I never said anything about it which is exactly what you did the last time your mother came to visit",
+   "history": [
+    {
+     "role": "user",
+     "content": "What should I make for dinner tonight?"
+    },
+    {
+     "role": "assistant",
+     "content": "How about a pasta with tomato sauce?"
+    }
+   ]
+  },
+  {
+   "id": "h63",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "in a statement released this afternoon the company said it would be closing three of its factories by the end of next year and cutting about two thousand jobs as part of a plan to reduce costs the union has said it will fight the decision",
+   "history": [
+    {
+     "role": "user",
+     "content": "What's a good plant for my office?"
+    },
+    {
+     "role": "assistant",
+     "content": "A snake plant is a good choice for an office because it tolerates low light."
+    }
+   ]
+  },
+  {
+   "id": "h64",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "now you want to fold the egg whites in very gently because if you over mix at this stage you'll knock all the air out and your pancakes will come out flat and nobody wants that so just a few turns of the spatula and we're ready for the griddle",
+   "history": [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for pancakes?"
+    },
+    {
+     "role": "assistant",
+     "content": "Sure. Mix one and a half cups of flour, a tablespoon of sugar, a tablespoon of baking powder, a cup and a quarter of milk, one egg and three tablespoons of melted butter, then cook on a hot griddle."
+    }
+   ]
+  },
+  {
+   "id": "h70",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "see that's exactly what worries me because it's not only what I type that gets sent it's everything the app remembers about me that rides along with the question and once that leaves my phone I have no say in where it ends up or who gets to look at it",
+   "history": [
+    {
+     "role": "user",
+     "content": "What does that app's privacy policy say about where my data is kept?"
+    },
+    {
+     "role": "assistant",
+     "content": "According to its policy, the data is stored on servers overseas and kept for as long as the company finds necessary."
+    }
+   ]
+  },
+  {
+   "id": "h71",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "I think the charging thing is a bigger deal than people admit because I drove my brother's one to the coast last summer and we spent almost two hours of the trip sitting at chargers and half of them were broken so until that gets fixed I'm not buying one",
+   "history": [
+    {
+     "role": "user",
+     "content": "What do you think about electric cars?"
+    },
+    {
+     "role": "assistant",
+     "content": "Electric cars have lower running costs and no tailpipe emissions, but they cost more up front and charging takes longer than filling a tank."
+    }
+   ]
+  },
+  {
+   "id": "h72",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "the way I see it rates are not coming down any time soon and prices around here have gone crazy so anybody buying now is paying top dollar for both and I think the smart money just rents for another couple of years and waits it out",
+   "history": [
+    {
+     "role": "user",
+     "content": "Is it better to rent or buy a house right now?"
+    },
+    {
+     "role": "assistant",
+     "content": "It depends on how long you plan to stay, the prices in your area and the interest rate you can get."
+    }
+   ]
+  },
+  {
+   "id": "h73",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "that movie scared the life out of me when I was a kid I wouldn't go in the water for a whole summer and honestly I think it still holds up better than most of the stuff they make today with all the computer effects",
+   "history": [
+    {
+     "role": "user",
+     "content": "What was that movie about the shark called?"
+    },
+    {
+     "role": "assistant",
+     "content": "You're probably thinking of Jaws, the nineteen seventy five film directed by Steven Spielberg."
+    }
+   ]
+  },
+  {
+   "id": "h74",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "well I think it's ridiculous that we still do it nobody I know likes it and every spring I'm tired for a week and there was a vote on getting rid of it a few years ago and then nothing ever happened",
+   "history": [
+    {
+     "role": "user",
+     "content": "Why do they change the clocks twice a year?"
+    },
+    {
+     "role": "assistant",
+     "content": "Daylight saving time was introduced to make better use of daylight in the evenings during the summer months."
+    }
+   ]
+  },
+  {
+   "id": "h75",
+   "kind": "hf_answer",
+   "hands_free": true,
+   "message": "that is a lot taller than I thought it was",
+   "history": [
+    {
+     "role": "user",
+     "content": "How tall is Mount Everest?"
+    },
+    {
+     "role": "assistant",
+     "content": "Mount Everest is about twenty nine thousand feet tall."
+    }
+   ]
+  },
+  {
+   "id": "h80",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "well I think the senator is dead wrong on this one and frankly so does most of the country if you look at the polling this week the numbers have moved eight points since the hearing and I don't see how the committee ignores that",
+   "history": [
+    {
+     "role": "user",
+     "content": "How long do I boil an egg?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a hard boiled egg, boil it for about ten to twelve minutes."
+    }
+   ]
+  },
+  {
+   "id": "h81",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "the way I see it rates are not coming down any time soon and prices around here have gone crazy so anybody buying now is paying top dollar for both and I think the smart money just rents for another couple of years and waits it out",
+   "history": [
+    {
+     "role": "user",
+     "content": "What's a good plant for my office?"
+    },
+    {
+     "role": "assistant",
+     "content": "A snake plant is a good choice for an office because it tolerates low light."
+    }
+   ]
+  },
+  {
+   "id": "h82",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "that movie scared the life out of me when I was a kid I wouldn't go in the water for a whole summer and honestly I think it still holds up better than most of the stuff they make today with all the computer effects",
+   "history": [
+    {
+     "role": "user",
+     "content": "How do I get to the airport from downtown?"
+    },
+    {
+     "role": "assistant",
+     "content": "The fastest way is to take the highway north, which takes about twenty five minutes without traffic."
+    }
+   ]
+  },
+  {
+   "id": "h83",
+   "kind": "hf_silent",
+   "hands_free": true,
+   "message": "you always say that and then nothing changes I'm tired of having the same argument every single week about whose turn it is",
+   "history": [
+    {
+     "role": "user",
+     "content": "Can you give me a recipe for pancakes?"
+    },
+    {
+     "role": "assistant",
+     "content": "Sure. Mix one and a half cups of flour, a tablespoon of sugar, a tablespoon of baking powder, a cup and a quarter of milk, one egg and three tablespoons of melted butter, then cook on a hot griddle."
+    }
+   ]
+  }
+ ]
+}

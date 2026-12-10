@@ -1,13 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import ControlsPage from './ControlsPage';
+import { reportFileName } from '../utils/reportThread';
 
 const ISSUES_URL = 'https://github.com/MSkill1/zynkbot/issues/new';
 
 // "Report a problem": builds a plain-text report on the device (version, build,
-// device, model backend, the user's description, optionally the current
-// conversation, and the last few hundred log lines with credentials masked).
-// Nothing is sent anywhere; the user copies it into a GitHub issue themselves.
+// device, model backend, the user's description, optionally the last ten exchanges of
+// the current conversation, and the last few hundred log lines with credentials masked
+// and whatever they say of memories left out).
+// Nothing is sent anywhere. The person saves it as a file (a computer writes it to
+// Documents/Zynkbot/reports; a phone hands it to the share sheet) or copies it, and sends
+// it themselves (Matt, 2026-12-09: "Maybe it should generate a text file instead of just
+// a copy").
 export default function ReportProblemModal({ isOpen, onClose, context, threadText, backend }) {
   const [description, setDescription] = useState('');
   const [includeThread, setIncludeThread] = useState(false);
@@ -16,6 +21,8 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
+  const [saved, setSaved] = useState(null);   // { note, folder } after "save as a file"
+  const onPhone = !!window.AndroidPaths;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -24,6 +31,7 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
     setReport('');
     setCopied(false);
     setError('');
+    setSaved(null);
   }, [isOpen, context]);
 
   if (!isOpen) return null;
@@ -34,7 +42,7 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
   };
 
   const build = async () => {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setSaved(null);
     try {
       const text = await invoke('build_problem_report', {
         description,
@@ -62,6 +70,31 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
     }
   };
 
+  // The report as a file. A phone keeps no copy of its own: the file goes to the share
+  // sheet (email, Files, a messenger), since the phone's Zynkbot folder is one that linked
+  // devices can see.
+  const saveAsFile = async () => {
+    setError('');
+    const name = reportFileName();
+    try {
+      if (onPhone) {
+        const sent = window.AndroidPaths.shareTextFile
+          && window.AndroidPaths.shareTextFile(name, report, 'text/plain', 'Zynkbot problem report');
+        if (sent) setSaved({ note: '✓ Choose where to send it or save it.', folder: '' });
+        else setError('The report could not be handed to the share sheet. Copy it instead.');
+      } else {
+        const made = await invoke('save_problem_report', { fileName: name, text: report });
+        setSaved({ note: `✓ Saved as ${made.path}`, folder: made.folder || '' });
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const showFolder = async () => {
+    try { await invoke('open_external_folder', { path: saved.folder }); } catch (e) { setError(String(e)); }
+  };
+
   const openIssues = async () => {
     try { if (window.AndroidPaths?.openUrl && window.AndroidPaths.openUrl(ISSUES_URL)) return; } catch (_) {}
     try { await invoke('open_external_url', { url: ISSUES_URL }); return; } catch (_) {}
@@ -79,7 +112,8 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
         <p style={{ margin: '0 0 12px 0', color: '#9aa5c4', fontSize: '0.9rem', lineHeight: 1.5 }}>
           This builds a text report on your device: app version, build, device, the model in use,
           your description, and the last few hundred lines of Zynkbot's own log with any keys masked.
-          Nothing is sent anywhere. You copy it and paste it into a GitHub issue.
+          What the log says of your memories is always left out.
+          Nothing is sent anywhere. You {onPhone ? 'share it as a file' : 'save it as a file'} or copy it, and send it yourself.
         </p>
 
         <label style={{ display: 'block', fontSize: '0.85rem', color: '#9aa5c4', marginBottom: '4px' }}>
@@ -95,7 +129,7 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
 
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '10px 0', fontSize: '0.85rem', color: '#f8f8f2' }}>
           <input type="checkbox" checked={includeThread} onChange={(e) => setIncludeThread(e.target.checked)} />
-          Include the current conversation text in the report
+          Include the last ten exchanges of the current conversation
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '10px 0', fontSize: '0.85rem', color: '#f8f8f2' }}>
           <input type="checkbox" checked={includeWake} onChange={(e) => setIncludeWake(e.target.checked)} />
@@ -104,15 +138,22 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
           <button style={btn} onClick={build} disabled={busy}>{busy ? 'Building…' : '🧾 Build report'}</button>
+          {report && <button style={btn} onClick={saveAsFile}>{onPhone ? '📄 Share as a file' : '📄 Save as a file'}</button>}
           {report && <button style={btn} onClick={copy}>{copied ? '✓ Copied' : '📋 Copy report'}</button>}
           <button style={btn} onClick={openIssues} title={ISSUES_URL}>Open GitHub issues</button>
         </div>
         {error && <p style={{ color: '#ff5555', fontSize: '0.85rem' }}>{error}</p>}
+        {saved && (
+          <p role="status" style={{ color: '#50fa7b', fontSize: '0.85rem', wordBreak: 'break-word' }}>
+            {saved.note}{' '}
+            {saved.folder && <button onClick={showFolder} style={{ background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', padding: 0, textDecoration: 'underline', fontSize: '0.85rem' }}>Show the folder</button>}
+          </p>
+        )}
 
         {report && (
           <>
             <p style={{ margin: '6px 0', color: '#9aa5c4', fontSize: '0.8rem' }}>
-              Read it before you paste it. Keys are masked automatically, but check for anything else you would rather not share.
+              Read it before you send it. Keys are masked automatically, but check for anything else you would rather not share.
             </p>
             <textarea
               readOnly

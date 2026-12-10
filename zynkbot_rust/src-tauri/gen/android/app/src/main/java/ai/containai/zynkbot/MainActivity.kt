@@ -376,6 +376,30 @@ class MainActivity : TauriActivity() {
             return true
         }
 
+        /** A problem report or a sealed copy of a conversation, as a file through the system
+         *  share sheet (2026-12-09): the person chooses where it goes (email, Files, a
+         *  messenger). The file is written into the app's cache, never into the Zynkbot
+         *  folder, which linked devices can list. Returns false if it could not be made. */
+        @JavascriptInterface
+        fun shareTextFile(name: String, text: String, mime: String, subject: String): Boolean {
+            return try {
+                val f = SharedTextFile.write(cacheDir, name, text)
+                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", f)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = if (mime.isBlank()) "text/plain" else mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                    clipData = android.content.ClipData.newRawUri(f.name, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runOnUiThread { startActivity(Intent.createChooser(send, subject)) }
+                true
+            } catch (e: Exception) {
+                Log.w("ZynkShare", "a text file could not be shared: ${e.javaClass.simpleName}")
+                false
+            }
+        }
+
         /** Current Model page "Move to…": open the system save-as picker for this model
          *  file; the page waits on window.__zmvResolve / __zmvReject. */
         @JavascriptInterface

@@ -156,7 +156,7 @@ impl Bench {
         std::env::set_var("CUSTOM_API_URL", &model.base_url);
         std::env::set_var("CUSTOM_MODEL", "fake-model");
         for k in ["CUSTOM_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY",
-                  "MISTRAL_API_KEY", "DEEPSEEK_API_KEY", "LOCAL_MODEL_PATH", "ZYNK_MODEL_BACKEND"] {
+                  "MISTRAL_API_KEY", "LOCAL_MODEL_PATH", "ZYNK_MODEL_BACKEND"] {
             std::env::remove_var(k);
         }
         assert_eq!(crate::db::get_app_data_dir(), dir.join("zynkbot"), "the app is not using the test data dir");
@@ -581,8 +581,9 @@ fn c06_an_update_replaces_the_older_memory_and_keeps_it_as_history() {
 // ---------------------------------------------------------------------------
 // c13. "Remind me every Friday at nine to write the blog post" (Matt, 2026-12-09). The app
 //      adds the task itself with its repeat and says so, and the model is not asked. Asked
-//      for again, it is still one task. A way of repeating the app does not do goes on the
-//      list with its words and no reminder, and the reply says that.
+//      for again, it is still one task. Every month on a day, every other week and every
+//      year on a date come back too. A way of repeating the app does not do goes on the list
+//      with its words and no reminder, and the reply says that.
 // ---------------------------------------------------------------------------
 #[test]
 fn c13_a_reminder_that_repeats_is_added_by_the_app_and_said_back() {
@@ -608,14 +609,184 @@ fn c13_a_reminder_that_repeats_is_added_by_the_app_and_said_back() {
         assert_eq!(reply_text(&again), "Added write the blog post to your to-do list. I'll remind you every Friday at 9:00 AM.");
         assert_eq!(tasks().await.len(), 1);
 
-        // Every month is not done: the words are kept, nothing rings, and the reply says so.
+        // Every month on a day comes back too (2026-12-09).
         let monthly = bench.ask(Arc::new(RecordingSink::default()), "custom", "remind me every month on the 1st at 9 to pay the rent", false).await;
-        assert_eq!(reply_text(&monthly), "Added pay the rent every month on the 1st at 9 to your to-do list. I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.");
+        assert_eq!(reply_text(&monthly), "Added pay the rent to your to-do list. I'll remind you every month on the 1st at 9:00 AM.");
         let rows = tasks().await;
         assert_eq!(rows.len(), 2, "{:?}", rows);
-        assert_eq!(rows[1].0, "Pay the rent every month on the 1st at 9");
-        assert!(!rows[1].1.contains("due:") && !rows[1].1.contains("repeat:"), "{}", rows[1].1);
+        assert_eq!(rows[1].0, "Pay the rent");
+        assert!(rows[1].1.contains("repeat:monthly-1@09:00") && rows[1].1.contains("due:") && rows[1].1.contains("needed"), "{}", rows[1].1);
+
+        // Every other week: the reply says which Friday comes first.
+        let other = reply_text(&bench.ask(Arc::new(RecordingSink::default()), "custom", "remind me every other Friday at nine to water the ferns", false).await);
+        assert!(other.starts_with("Added water the ferns to your to-do list. I'll remind you every other Friday at 9:00 AM, next on "), "{other}");
+        let rows = tasks().await;
+        assert!(rows[2].1.contains("repeat:other") && rows[2].1.contains(":fri@09:00") && rows[2].1.contains("due:"), "{}", rows[2].1);
+
+        // Every year on a date.
+        let yearly = reply_text(&bench.ask(Arc::new(RecordingSink::default()), "custom", "remind me every year on March 3 at 9 to renew the domain", false).await);
+        assert_eq!(yearly, "Added renew the domain to your to-do list. I'll remind you every year on March 3 at 9:00 AM.");
+        assert!(tasks().await[3].1.contains("repeat:yearly-03-03@09:00"));
+
+        // Every three months is not done: the words are kept, nothing rings, and the reply says so.
+        let quarterly = bench.ask(Arc::new(RecordingSink::default()), "custom", "remind me every three months on the 1st at 9 to do the books", false).await;
+        assert_eq!(reply_text(&quarterly), "Added do the books every three months on the 1st at 9 to your to-do list. I can repeat a reminder every day, on days of the week, every other week, on a day of every month or on a date every year, at one time of day. This one is on the list with no reminder.");
+        let rows = tasks().await;
+        assert_eq!(rows.len(), 5, "{:?}", rows);
+        assert_eq!(rows[4].0, "Do the books every three months on the 1st at 9");
+        assert!(!rows[4].1.contains("due:") && !rows[4].1.contains("repeat:"), "{}", rows[4].1);
 
         assert!(model.chat_requests().is_empty(), "the model was asked: {:?}", model.chat_requests());
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c14. "What time is it?" and "What's the date?" (Matt, 2026-12-09, after KI-160: three
+//      spoken answers in a row gave the minute before). The app reads the device's clock
+//      itself and the model is not asked. A hands-free answer writes its numbers as they
+//      are said. A question with a place in it still goes to the model.
+// ---------------------------------------------------------------------------
+#[test]
+fn c14_the_time_and_the_date_are_answered_by_the_app() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+
+        let before = chrono::Local::now().naive_local();
+        let said = bench.ask(Arc::new(RecordingSink::default()), "custom", "What time is it?", false).await;
+        let after = chrono::Local::now().naive_local();
+        let text = reply_text(&said);
+        let fits = [before, after].iter().any(|t| text == format!("It's {}.", t.format("%-I:%M %p")));
+        assert!(fits, "{} (asked between {} and {})", text, before, after);
+        assert_eq!(said["model_backend"].as_str(), Some("clock"));
+
+        let date = reply_text(&bench.ask(Arc::new(RecordingSink::default()), "custom", "What's the date?", false).await);
+        let fits = [before, chrono::Local::now().naive_local()].iter().any(|t| date == format!("Today is {}.", t.format("%A, %B %-d, %Y")));
+        assert!(fits, "{}", date);
+        assert!(model.chat_requests().is_empty(), "the model was asked: {:?}", model.chat_requests());
+
+        // Hands-free, as the phone sends it: the clean words travel as the question, and the
+        // answer has no figures in it for a speech engine to trip on.
+        let resp = crate::commands::chat::generate_reply(
+            Arc::new(RecordingSink::default()), "What is the date and time?\n\n[Hands-free voice input: a note for the model]".to_string(),
+            bench.user_id.clone(), bench.session_id.clone(), "custom".to_string(), "sovereign".to_string(),
+            None, None, Some(true), Some(false), Some("What is the date and time?".to_string()), None, true, None, None,
+        ).await.unwrap();
+        assert!(resp.reply_text.starts_with("It's ") && resp.reply_text.contains(" on ") && !resp.reply_text.contains(char::is_numeric), "{}", resp.reply_text);
+        assert!(model.chat_requests().is_empty(), "the model was asked: {:?}", model.chat_requests());
+
+        // The exchange is in the thread's history like any other.
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversation_messages WHERE session_id = ? AND content LIKE 'It''s %'")
+            .bind(&bench.session_id).fetch_one(&bench.pool).await.unwrap();
+        assert!(kept >= 2, "{} clock answers in the thread's history", kept);
+
+        // Somewhere else's time is a question for the model.
+        let _ = bench.ask(Arc::new(RecordingSink::default()), "custom", "What time is it in Tokyo?", false).await;
+        assert_eq!(model.chat_requests().len(), 1, "{:?}", model.chat_requests());
+    });
+}
+
+/// 2026-12-09 (Matt: "implement keeping the pictures from the last 5 threads"): a picture
+/// sent with a message is kept on the device with the thread, under the stored message, and
+/// handed back for the page (thread_pictures.rs). A deleted thread takes its pictures along.
+/// The pretend model takes no pictures (a custom endpoint refuses them), so this does what
+/// the chat command does once a reply is in: store the exchange, then keep the pictures.
+#[test]
+fn c15_a_picture_sent_with_a_message_is_kept_with_the_thread() {
+    use base64::Engine as _;
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        let root = bench.dir.join("zynkbot").join("thread_pictures");
+        assert_eq!(crate::thread_pictures::root(), root, "pictures would not go into this installation's own folder");
+
+        let sent = crate::llm::ImageAttachment {
+            base64: base64::engine::general_purpose::STANDARD.encode(b"stands in for a jpeg"),
+            mime_type: "image/jpeg".to_string(),
+        };
+        let stored = "What plant is this?\n[Picture: A fern in a clay pot on a windowsill.]";
+        crate::conversation_history::log_exchange_with_sources(&bench.pool, &bench.session_id, &bench.user_id, stored,
+            "That is a Boston fern.", "custom", "sovereign", true, "typed", None).await.unwrap();
+        crate::thread_pictures::keep(&bench.pool, &bench.session_id, stored, &[sent.clone()]).await;
+
+        let kept = crate::commands::conversation::thread_pictures(bench.session_id.clone()).await.unwrap();
+        let row: i64 = sqlx::query_scalar("SELECT id FROM conversation_messages WHERE session_id = ? AND role = 'user'")
+            .bind(&bench.session_id).fetch_one(&bench.pool).await.unwrap();
+        assert_eq!(kept.len(), 1, "no picture was kept under {}", root.display());
+        assert_eq!((kept[0].message_id, kept[0].images.len()), (row, 1));
+        assert_eq!((kept[0].images[0].base64.as_str(), kept[0].images[0].mime_type.as_str()), (sent.base64.as_str(), "image/jpeg"));
+        // What the page is handed has the names the page uses.
+        let json = serde_json::to_value(&kept).unwrap();
+        assert_eq!(json[0]["images"][0]["mimeType"].as_str(), Some("image/jpeg"), "{}", json);
+        assert_eq!(json[0]["message_id"].as_i64(), Some(row));
+
+        // A later message with no picture, answered by the model, keeps nothing more and
+        // leaves the first one where it is.
+        model.will_say("Water it when the top of the soil is dry.");
+        let _ = bench.ask(Arc::new(RecordingSink::default()), "custom", "How often should I water it?", false).await;
+        for _ in 0..200 {
+            let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversation_messages WHERE session_id = ?").bind(&bench.session_id).fetch_one(&bench.pool).await.unwrap();
+            if n >= 4 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let kept = crate::commands::conversation::thread_pictures(bench.session_id.clone()).await.unwrap();
+        assert_eq!((kept.len(), kept[0].message_id), (1, row));
+
+        // Deleting the thread removes its pictures from the device.
+        assert!(crate::commands::conversation::delete_conversation_session(bench.session_id.clone(), bench.user_id.clone()).await.unwrap());
+        assert!(!root.join(&bench.session_id).exists(), "the deleted thread's pictures are still on the device");
+        assert!(crate::commands::conversation::thread_pictures(bench.session_id.clone()).await.unwrap().is_empty());
+    });
+}
+
+/// 2026-12-09 (Matt: "go ahead and remove DeepSeek"). Its cloud service was offered for two
+/// days and worked. A device that still has it chosen is told it is gone; the message goes
+/// to no other provider in its place, the model list no longer offers it, and a key saved in
+/// those days is taken out of the key file and out of the run at start-up.
+#[test]
+fn c16_deepseek_is_gone_and_a_device_that_had_it_chosen_is_told_so() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+
+        // A key file as those two days left it, loaded as the app loads it.
+        let env_path = bench.dir.join("zynkbot").join(".env");
+        std::fs::write(&env_path, "CUSTOM_MODEL=fake-model\nDEEPSEEK_API_KEY=sk-not-a-real-key\nDEEPSEEK_MODEL=deepseek-chat\nBRAVE_SEARCH_API_KEY=kept\n").unwrap();
+        std::env::set_var("DEEPSEEK_API_KEY", "sk-not-a-real-key");
+        std::env::set_var("DEEPSEEK_MODEL", "deepseek-chat");
+
+        // Even before the tidy, nothing offers it and nothing calls it.
+        let offered = crate::commands::models::get_models().await.unwrap();
+        assert!(offered.iter().all(|m| !m.id.contains("deepseek") && !m.name.contains("DeepSeek")), "the model list still offers it");
+        let keys = crate::commands::models::get_api_keys().await.unwrap().to_string();
+        assert!(!keys.contains("DEEPSEEK"), "the key page is still handed its key");
+        assert!(crate::commands::models::PROPAGATABLE_KEYS.iter().all(|k| !k.contains("DEEPSEEK")), "its key would still ride in a backup or a key push");
+
+        let said = crate::commands::chat::generate_reply(
+            Arc::new(RecordingSink::default()), "Hello there".to_string(), bench.user_id.clone(), bench.session_id.clone(),
+            "deepseek".to_string(), "sovereign".to_string(),
+            None, None, Some(true), Some(false), None, None, false, None, None,
+        ).await;
+        match said {
+            Err(e) => assert_eq!(e, crate::commands::chat::DEEPSEEK_REMOVED),
+            Ok(r) => panic!("a reply came back for a removed service: {}", r.reply_text),
+        }
+        assert!(model.chat_requests().is_empty(), "the message went to another model without a word: {:?}", model.chat_requests());
+
+        // The start-up tidy: the two settings leave the file and the run; the rest stays.
+        assert_eq!(crate::commands::models::forget_removed_keys(&env_path), 2);
+        let left = std::fs::read_to_string(&env_path).unwrap();
+        assert!(!left.contains("DEEPSEEK"), "{}", left);
+        assert!(left.contains("CUSTOM_MODEL=") && left.contains("BRAVE_SEARCH_API_KEY="), "{}", left);
+        assert!(std::env::var("DEEPSEEK_API_KEY").is_err() && std::env::var("DEEPSEEK_MODEL").is_err());
+        // A second start finds nothing to do and leaves the file alone.
+        assert_eq!(crate::commands::models::forget_removed_keys(&env_path), 0);
+        assert_eq!(std::fs::read_to_string(&env_path).unwrap(), left);
+
+        // A DeepSeek model file run on the device is a local model, not the service.
+        assert!(crate::commands::chat::is_local_backend("/models/user/DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf"));
     });
 }

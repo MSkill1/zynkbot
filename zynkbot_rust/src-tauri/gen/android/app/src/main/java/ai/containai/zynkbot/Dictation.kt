@@ -84,14 +84,27 @@ class Dictation(
      *  -1 until any words arrive): what the mic button's timers watch, for both engines. */
     @Volatile private var lastEmitted = ""
     @Volatile private var textChangedAt = -1L
-    private val endpointer = if (engine == Engine.WHISPER) OpenAiDictation.Endpointer(timers) else null
+    // After "Hey Zynk" (timers), where the speech started and why listening ended go into the
+    // file a problem report carries: on the Pixel that file is the only record that outlives
+    // the turn, and without these lines a turn that came to nothing could not be told from
+    // one the owner tapped away (2026-12-09). No words are in them. The level lines, one
+    // every two seconds, stay in logcat.
+    private val endpointer = if (engine == Engine.WHISPER) OpenAiDictation.Endpointer(timers) { line ->
+        if (timers && !line.startsWith("level ")) WakeLog.i(TAG, line) else Log.i(TAG, line)
+    } else null
+    /** The live stream's own speech detector, for a turn the endpointer did not hear start
+     *  (a voice across the room; see [OpenAiDictation.Endpointer.startNow]). Under [lock].
+     *  Declared ahead of the session below, whose callbacks use it. */
+    private val ear = OpenAiDictation.ServiceEar()
+    /** The same, for reading outside the lock. */
+    @Volatile private var startedByStream = false
     /** The live OpenAI session, connecting from the moment the dictation exists so the
      *  socket is usually up by the first word. Null for Vosk, without a key, or with
      *  DICTATION_STREAM=0; then the clip is uploaded on stop as before. */
     private val live: OpenAiRealtime? =
         if (engine == Engine.WHISPER && apiKey != null && stream) {
             try {
-                OpenAiRealtime(apiKey, RATE) { text -> emit(text) }.also { it.open() }
+                OpenAiRealtime(apiKey, RATE, onSpeech = { started -> streamHeard(started) }) { text -> emit(text) }.also { it.open() }
             } catch (e: Exception) { Log.w(TAG, "Live stream not started: ${e.javaClass.simpleName}: ${e.message}"); null }
         } else null
     @Volatile private var done = false
@@ -116,14 +129,33 @@ class Dictation(
             val byEngine = when (engine) {
                 Engine.VOSK -> feedVosk(pcm, n)
                 Engine.WHISPER -> {
+                    // A stream that has died cannot say when the speech is over: the endpointer decides again.
+                    if (startedByStream && live?.hasFailed == true) endpointer!!.endsOutside = false
                     val ended = endpointer!!.feed(pcm, n)
                     live?.feed(pcm, n)
-                    if (ended) "speech ended" else null
+                    if (ended) "speech ended" else if (ear.nothingSaid(elapsed())) "the service heard no words" else null
                 }
             }
             byEngine ?: if (timers) null else buttonTimeout()
         }
         if (finished != null) finish(finished)
+    }
+
+    /** The live stream's own speech detector, on an OkHttp thread. A start the endpointer
+     *  missed starts it on the stream's word, and then the stream also says when the speech
+     *  is over ([OpenAiDictation.ServiceEar]: once it has words for it); a start the
+     *  endpointer heard for itself changes nothing. */
+    private fun streamHeard(started: Boolean) {
+        var over = false
+        synchronized(lock) {
+            if (done) return
+            val ep = endpointer ?: return
+            if (started) {
+                ear.speechStarted(ep.startNow())
+                startedByStream = ear.started
+            } else over = ear.speechStopped(elapsed())
+        }
+        if (over) finish("speech ended")
     }
 
     /** The mic button's timers (no hands-free timers): the reason to end, or null. With
@@ -212,17 +244,19 @@ class Dictation(
         }
         onDone?.invoke()
         if (failed) {
-            Log.e(TAG, "Dictation failed: $reason")
+            if (timers) WakeLog.e(TAG, "Dictation failed: $reason") else Log.e(TAG, "Dictation failed: $reason")
             main.post { listener.onFinal(null) }
             return
         }
         when (engine) {
             Engine.VOSK -> {
                 Log.i(TAG, "Vosk dictation ended ($reason) after ${elapsed()} ms: \"$full\" (chunks: $chunks, partials with text: $partialsWithText)")
+                if (timers) WakeLog.i(TAG, "Vosk dictation ended ($reason) after ${elapsed()} ms: ${full.split(Regex("\\s+")).count { it.isNotBlank() }} words")
                 main.post { listener.onFinal(full) }
             }
             Engine.WHISPER -> {
-                Log.i(TAG, "Whisper dictation ended ($reason) after ${elapsed()} ms: ${pcm.size / 1024} KB${if (live != null) ", live stream" else ""}")
+                val ended = "Whisper dictation ended ($reason) after ${elapsed()} ms: ${pcm.size / 1024} KB${if (live != null) ", live stream" else ""}${if (startedByStream) ", speech heard by the service first" else ""}"
+                if (timers) WakeLog.i(TAG, ended) else Log.i(TAG, ended)
                 if (pcm.isEmpty()) { live?.abort(); main.post { listener.onFinal("") }; return }
                 val key = apiKey
                 if (key == null) { live?.abort(); Log.w(TAG, "No OpenAI key"); main.post { listener.onFinal(null) }; return }
@@ -230,8 +264,14 @@ class Dictation(
                     // The live session's text when it has any; otherwise (no stream, it
                     // failed, or it heard nothing) the upload-after-stop call as before.
                     val streamed = live?.finish()
-                    val text = if (!streamed.isNullOrEmpty()) OpenAiDictation.guardSilence(streamed, pcm.size)
-                               else OpenAiDictation.transcribe(key, OpenAiDictation.toWav(pcm))
+                    val text = when {
+                        !streamed.isNullOrEmpty() -> OpenAiDictation.guardSilence(streamed, pcm.size)
+                        // Only the service heard speech, and it has no words for it: nothing was
+                        // said. The clip does not go up for a second opinion, which on room noise
+                        // comes back as made-up words.
+                        startedByStream && live?.hasFailed != true -> { Log.i(TAG, "The service heard speech the phone did not, and gave no words for it: nothing said"); "" }
+                        else -> OpenAiDictation.transcribe(key, OpenAiDictation.toWav(pcm))
+                    }
                     main.post { if (!isCancelled) listener.onFinal(text) }
                 }, "WhisperUpload").start()
             }
@@ -244,6 +284,13 @@ class Dictation(
             if (live.isNotBlank()) textChangedAt = System.currentTimeMillis()
         }
         main.post { listener.onPartial(live) }
+        // A turn the service started is over once it has said the speech stopped and has
+        // words for it. Only the OpenAI engine has such an ear, and its words arrive on an
+        // OkHttp thread with no lock held.
+        if (engine == Engine.WHISPER && live.isNotBlank()) {
+            val over = synchronized(lock) { !done && ear.wordsArrived() }
+            if (over) finish("speech ended")
+        }
     }
     private fun closeVosk() { try { rec?.close() } catch (_: Exception) {}; rec = null }
     private fun elapsed() = System.currentTimeMillis() - startedAt

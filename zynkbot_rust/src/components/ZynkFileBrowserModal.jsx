@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { save, open } from '@tauri-apps/plugin-dialog';
 import ControlsPage from './ControlsPage';
+import { OWN_FILES } from '../utils/shareNames';
 import '../styles/ZynkFileBrowserModal.css';
 
 /** Format seconds as "1h 23m 45s", "2m 15s", or "8s". */
@@ -160,7 +161,7 @@ function FolderNode({ node, name, level, expandedFolders, onToggle, onKB, onSave
                     {isOwnShare && (
                       <>
                         <button className="zfb-btn-save" onClick={() => onMove(shareId, file.relative_path)} title="Move this file somewhere else on this device">Move…</button>
-                        <button className="zfb-btn-danger" onClick={() => onRemove(shareId, file.relative_path, file.file_size)} title="Remove this file from the share folder">Remove</button>
+                        <button className="zfb-btn-danger" onClick={() => onRemove(shareId, file.relative_path, file.file_size)} title="Remove this file from this device's folder">Remove</button>
                       </>
                     )}
                     {!isOwnShare && isKBCompatible(filename) && (
@@ -471,12 +472,12 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
           if (wantsGallery) {
             const err = window.AndroidPaths.saveToGallery(savedPath);
             if (err) { setMessage(`✓ Saved, but could not add to the gallery: ${err}`); setTimeout(() => setMessage(''), 8000); return; }
-            setMessage(`✓ Saved to the Zynkbot share folder on your phone and to your photo gallery`);
+            setMessage(`✓ Saved to ${OWN_FILES}, the Zynkbot folder in your Files app, and to your photo gallery`);
             setTimeout(() => setMessage(''), 8000);
             return;
           }
         }
-        setMessage(`✓ Saved to the Zynkbot share folder on your phone (open it in the Files app)`);
+        setMessage(`✓ Saved to ${OWN_FILES}, the Zynkbot folder in your Files app`);
         setTimeout(() => setMessage(''), 8000);
         return;
       }
@@ -492,7 +493,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
   // the models folder, but not remove or move anything.
   const handleRemoveOwn = async (shareId, relativePath, size) => {
     const filename = relativePath.replace(/\\/g, '/').split('/').pop();
-    if (!window.confirm(`Remove ${filename}${size > 0 ? ' (' + formatBytes(size) + ')' : ''} from the share folder? This cannot be undone.`)) return;
+    if (!window.confirm(`Remove ${filename}${size > 0 ? ' (' + formatBytes(size) + ')' : ''} from ${OWN_FILES}? This cannot be undone.`)) return;
     try {
       await invoke('remove_shared_file', { shareId, relativePath });
       setFiles(prev => prev.filter(f => f.relative_path !== relativePath));
@@ -619,7 +620,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
   };
   const removeSelected = async () => {
     const paths = pickedPaths(); if (paths.length === 0) return;
-    if (!window.confirm(`Remove ${paths.length} file${paths.length > 1 ? 's' : ''} from the share folder? This cannot be undone.`)) return;
+    if (!window.confirm(`Remove ${paths.length} file${paths.length > 1 ? 's' : ''} from ${OWN_FILES}? This cannot be undone.`)) return;
     setBusy(true);
     try {
       let done = 0;
@@ -634,7 +635,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
   const topFolderKeys = Object.keys(tree.children);
 
   return ReactDOM.createPortal(
-    <ControlsPage icon="📁" title={shareName || 'Shared Files'} closeLabel="Close" zIndex={3000} accent="#f1fa8c" onClose={onClose}>
+    <ControlsPage icon="📁" title={shareName || 'Files'} closeLabel="Close" zIndex={3000} accent="#f1fa8c" onClose={onClose}>
       {/* The shared page shell (ui-redo, 2026-11-18). */}
       {/* The list scrolls inside the card: .zfb-page is a bounded flex column. */}
       <div className="zfb-page">
@@ -705,7 +706,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
                         {isOwnShare && (
                           <>
                             <button className="zfb-btn-save" onClick={() => handleMoveOwn(shareId, file.relative_path)} title="Move this file somewhere else on this device">Move…</button>
-                            <button className="zfb-btn-danger" onClick={() => handleRemoveOwn(shareId, file.relative_path, file.file_size)} title="Remove this file from the share folder">Remove</button>
+                            <button className="zfb-btn-danger" onClick={() => handleRemoveOwn(shareId, file.relative_path, file.file_size)} title="Remove this file from this device's folder">Remove</button>
                           </>
                         )}
                       </div>

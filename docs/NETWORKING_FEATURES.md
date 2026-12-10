@@ -87,15 +87,15 @@ Memory entities (`memory_entities`, the per-memory named things) and the knowled
 
 ### Key Features
 
-- ✅ **Share Directories**: Make local folders accessible to other devices
+- ✅ **Show a folder to your linked devices**: each device lets the others look into a folder of its files. The pages name a folder by whose files are in it: **Files from this device**, and **Files from** a linked device's name, for example "Files from Dad's phone" (2026-12-09; "share folder" had been read as one folder that two people both held)
 - ✅ **Browse Files**: See files from paired devices in real-time
 - ✅ **Download to Custom Location**: Pull files from remote devices to any local path
 - ✅ **Download to Knowledge Base**: Instantly integrate shared documents into your AI's context
-- ✅ **Your own folder is yours to tidy**: in "Browse shared files on this device" each file has **Move…** (desktop: choose where it goes; Android: the system picker) and **Remove**, which asks first and cannot be undone. On Android the same view has **+ Add Files**.
-- ✅ **Other devices' shares are read-only**: from another device you can **Save…** a file to a place of your choosing or send a document straight to the knowledge base (**→ KB**); a model file offers "Add to my models". Nothing you do there changes the other device.
+- ✅ **Your own folder is yours to tidy**: in "Open Files from this device" each file has **Move…** (desktop: choose where it goes; Android: the system picker) and **Remove**, which asks first and cannot be undone. On Android the same view has **+ Add Files**.
+- ✅ **Another device's files are read-only**: from another device you can **Save…** a file to a place of your choosing or send a document straight to the knowledge base (**→ KB**); a model file offers "Add to my models". Nothing you do there changes the other device.
 - ✅ **Sort**: Name, Size or Newest, shown when a folder has more than one file; the choice is kept on that device.
 - ✅ **Security**: Path traversal protection, SHA256 file hashing
-- ✅ **Refresh**: the Refresh button shows "Refreshing..." and then "✓ Refreshed". A file added to a shared folder appears on the other devices at their next Refresh
+- ✅ **Refresh**: the Refresh button shows "Refreshing..." and then "✓ Refreshed". A file added to a folder that is shown appears on the other devices at their next Refresh
 
 ### Knowledge Base Integration
 
@@ -132,7 +132,7 @@ Zynkbot networking requires only a shared local network — and a mobile hotspot
 3. Device B taps "➕ Enter Code from Another Device" (or "➕ Enter IP:Code") and enters Device A's address and the 6-digit pairing code; a wrong or expired code is refused with "Invalid or expired pairing code"
 4. Paired — file sharing and ZChat work immediately
 
-The 6-digit code (10-minute expiry) handles security so no additional setup is needed.
+The 6-digit code (5-minute expiry for ZynkLink, 10 minutes for ZynkSync) handles security so no additional setup is needed.
 
 **Current platform support:** Desktop (Windows and Linux) and Android (Phase 1 beta). All three features — ZynkSync, ZynkLink, and ZChat — are functional on Android. iOS is planned. Two phones can pair over a hotspot with no other hardware required.
 
@@ -147,9 +147,9 @@ The 6-digit code (10-minute expiry) handles security so no additional setup is n
 
 ### Setup
 
-1. **On sharing device**: System Controls → ZynkLink → "Share a Directory"
-2. Select folder to share and set permissions
-3. **On receiving device**: Browse shared directories from paired devices
+1. **On the device that has the files**: System Controls → ZynkLink → "Show a folder to your linked devices" (a phone has one folder already: "Files from this device")
+2. Name the folder, pick it and tap Show
+3. **On the other device**: open "Files from" the first device's name under "Files from linked devices"
 4. Download files to custom location OR directly to knowledge base
 
 ### Security
@@ -256,7 +256,7 @@ Cloud backup is opened from Memory Manager and writes to an S3-compatible bucket
 
 **The reminder.** Once a week, when backup storage is set up and memories have changed since the last backup, one line appears over the conversation ("Your memories were last backed up 9 days ago") with Back up now and Later. The date comes from the bucket, so a backup made on any device counts; Later quiets it for a week; a device without backup storage sees nothing.
 
-**The encryption key.** The bundle is encrypted with AES-256-GCM under a 32-byte key kept as `backup.key` in the app's data directory. The key is generated at random the first time it is needed, and the UI asks you to confirm you have saved a copy; without the key a backup cannot be decrypted. Instead of a random key you can enter a **passphrase**: it is run through Argon2id with a fixed salt, so the same passphrase produces the same key on any device, which is how a backup is recovered on a fresh install. To use one: Memory Manager, Storage, **Show the key**, **Use passphrase instead**, type it twice, **Set Passphrase**. That replaces the key on this device, the paired devices receive the new key at the next sync, and a backup made before it stays locked with the earlier key, so press Backup again. On a new device with no other device left to pair with: set up Storage, open the same window, type the same passphrase, then Restore. If you stored the long key instead (in a password manager or on paper), the same window takes it back: **I have a saved key**, paste or type the 64 characters, **Use this key**, then Restore (2026-12-09, KI-157). A key that either way replaces is kept once beside the new one as `backup.key.previous`, in case it was replaced by mistake on a device that already had backups. The key also travels with **Push to all devices** (below), so a paired device that receives your API keys receives the backup key too. <!-- added by Claude 2026-09-09, review -->
+**The encryption key.** The bundle is encrypted with AES-256-GCM under a 32-byte key kept as `backup.key` in the app's data directory. The key is generated at random the first time it is needed, and the UI asks you to confirm you have saved a copy; without the key a backup cannot be decrypted. Instead of a random key you can enter a **passphrase**: it is run through Argon2id with a fixed salt, so the same passphrase produces the same key on any device, which is how a backup is recovered on a fresh install. To use one: Memory Manager, Storage, **Show the key**, **Use passphrase instead**, type it twice, **Set Passphrase**. **Suggest one** under the first box (2026-12-09) offers five everyday words in plain text, since the boxes hide what is typed, with **Use it** to put them in both boxes and **Another** for five new ones. They come from the EFF's short word list (1,296 words; eleven are passed over, two look-alike pairs among them), picked with the system's random source: one passphrase in about 3.5 × 10^15. They are new words, so on a device being set up again the passphrase you already have is the one to type, and the window says so. That replaces the key on this device, the paired devices receive the new key at the next sync, and a backup made before it stays locked with the earlier key, so press Backup again. On a new device with no other device left to pair with: set up Storage, open the same window, type the same passphrase, then Restore. If you stored the long key instead (in a password manager or on paper), the same window takes it back: **I have a saved key**, paste or type the 64 characters, **Use this key**, then Restore (2026-12-09, KI-157). A key that either way replaces is kept once beside the new one as `backup.key.previous`, in case it was replaced by mistake on a device that already had backups. The key also travels with **Push to all devices** (below), so a paired device that receives your API keys receives the backup key too. <!-- added by Claude 2026-09-09, review -->
 
 ---
 

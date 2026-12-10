@@ -91,6 +91,7 @@ mod zchat;  // Device-to-device messaging
 mod zynklink;  // Device-to-device file sharing
 mod web_search;  // DuckDuckGo web search
 mod weather;     // weather questions answered from Open-Meteo before any model call (2026-10-25)
+mod clock;       // the time and the date answered from the device's clock before any model call (2026-12-09)
 mod knowledge_base;  // External reference document system
 mod kb_rag;  // Knowledge Base RAG: Document chunking, indexing, semantic search
 mod kb_prompt;  // Wording of the KB prompt block by search outcome (found / weak / nothing)
@@ -102,6 +103,7 @@ mod chat_modes;  // a mode's block in front of the prompt (2026-10-28)
 pub mod kits;
 // opt-in kits: a block in front of the prompt, items as memories (2026-11-27)
 pub mod thread_names;  // a thread names itself, by the local model (2026-12-07)
+pub mod thread_pictures; // pictures kept on this device for the five threads last written to (2026-12-09)
 pub mod diet;  // the Diet snap-in's engine: food table lookup and the dated food log (2026-12-06)
 pub mod diet_online;  // packaged foods from Open Food Facts, only with the snap-in's tick box on (2026-12-06)
 pub mod documents;  // a reply saved as a document, by button or by asking (2026-12-06)
@@ -772,8 +774,6 @@ Return ONLY valid JSON starting with {{:
         call_xai_for_memory_decision(&prompt).await?
     } else if backend.contains("mistral") {
         call_mistral_for_memory_decision(&prompt).await?
-    } else if backend.contains("deepseek") {
-        call_deepseek_for_memory_decision(&prompt).await?
     } else if backend == "custom" {
         call_custom_for_memory_decision(&prompt).await?
     } else {
@@ -931,22 +931,6 @@ async fn call_mistral_for_memory_decision(prompt: &str) -> Result<String, String
     }
 }
 
-/// Call DeepSeek for memory decision (OpenAI-compatible, 2026-12-07)
-async fn call_deepseek_for_memory_decision(prompt: &str) -> Result<String, String> {
-    use crate::llm::openai;
-    use crate::llm::Message;
-    let api_key = std::env::var("DEEPSEEK_API_KEY")
-        .map_err(|_| "DEEPSEEK_API_KEY not set".to_string())?;
-    let model = std::env::var("DEEPSEEK_MODEL")
-        .unwrap_or_else(|_| "deepseek-chat".to_string());
-    let messages = vec![Message { role: "user".to_string(), content: prompt.to_string() }];
-    match openai::send_message_streaming(&api_key, &model, messages, Some(4096), None,
-        "https://api.deepseek.com/v1/chat/completions", openai::default_client(false), |_| {}).await {
-        Ok(response) => Ok(response.content),
-        Err(e) => Err(format!("DeepSeek API error: {}", e))
-    }
-}
-
 /// Call a custom OpenAI-compatible endpoint (Ollama, llama-server, etc.) for memory decision
 async fn call_custom_for_memory_decision(prompt: &str) -> Result<String, String> {
     let base_url = std::env::var("CUSTOM_API_URL")
@@ -1015,7 +999,6 @@ pub(crate) async fn call_backend_with_prompt(prompt: &str, backend: &str) -> Res
     else if backend.contains("openai") { call_openai_for_memory_decision(prompt).await }
     else if backend.contains("xai") { call_xai_for_memory_decision(prompt).await }
     else if backend.contains("mistral") { call_mistral_for_memory_decision(prompt).await }
-    else if backend.contains("deepseek") { call_deepseek_for_memory_decision(prompt).await }
     else if backend == "custom" { call_custom_for_memory_decision(prompt).await }
     else { call_local_for_memory_decision(prompt, backend, None).await }
 }
@@ -1111,8 +1094,9 @@ const RELATIONSHIP_SCHEMA: &str = r#"{
 // ENHANCED MEMORY DECISION WITH RELATIONSHIP CLASSIFICATION
 // ============================================================================
 
-/// Deserialize memory_id from either an integer or a string (DeepSeek returns "none" as a string
-/// when there is no relationship, instead of omitting the field or using null/0).
+/// Deserialize memory_id from either an integer or a string (a model can return "none" as a
+/// string when there is no relationship, instead of omitting the field or using null/0; seen
+/// with DeepSeek's cloud service while it was offered, 2026-12-07 to 2026-12-09).
 fn deserialize_memory_id<'de, D>(deserializer: D) -> Result<i32, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -1165,8 +1149,6 @@ Respond with ONLY valid JSON, no markdown, starting with {{:
         call_xai_for_memory_decision(&prompt).await?
     } else if backend.contains("mistral") {
         call_mistral_for_memory_decision(&prompt).await?
-    } else if backend.contains("deepseek") {
-        call_deepseek_for_memory_decision(&prompt).await?
     } else if backend == "custom" {
         call_custom_for_memory_decision(&prompt).await?
     } else {
@@ -1917,6 +1899,7 @@ pub fn run() {
             if data_dir_env.exists() {
                 println!("[Dotenv] Loading .env from: {}", data_dir_env.display());
                 load_env_file(&data_dir_env);
+                crate::commands::models::forget_removed_keys(&data_dir_env);
             } else {
                 // Dev mode fallbacks
                 let env_paths = [
@@ -2053,6 +2036,9 @@ pub fn run() {
                                 Ok(_) => println!("[System] ✅ Conversation history tables ready"),
                                 Err(e) => eprintln!("[System] ⚠️ Conversation history table setup error: {}", e),
                             }
+                            // Pictures are kept for the five threads last written to; other
+                            // devices may have written to newer ones since this one last ran.
+                            crate::thread_pictures::tidy(&pool).await;
                         }
                         Err(e) => eprintln!("[System] ⚠️ DB migration error: {}", e),
                     }
@@ -2109,6 +2095,7 @@ pub fn run() {
             commands::backup::get_backup_key_status,
             commands::backup::acknowledge_backup_key,
             commands::report::build_problem_report,
+            commands::report::save_problem_report,
             commands::report::app_version,
             commands::memory_report::get_memory_report,
             commands::memory_report::enrich_memory_backlog,
@@ -2280,7 +2267,7 @@ pub fn run() {
             commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_freeze, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_meal_forget,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,
-            commands::kits::diet_estimate, commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_favorites, commands::kits::diet_favorite_keep, commands::kits::diet_favorite_forget, commands::kits::diet_favorite_log, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::save_reply_document,
+            commands::kits::diet_estimate, commands::kits::diet_estimate_model, commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_favorites, commands::kits::diet_favorite_keep, commands::kits::diet_favorite_forget, commands::kits::diet_favorite_log, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::save_reply_document,
             commands::kits::forget_kit,
             commands::checkin::set_checkin_enabled,
             commands::zynklink::get_linked_devices,
@@ -2315,8 +2302,10 @@ pub fn run() {
             commands::conversation::log_web_search_answer,
             commands::conversation::add_ensemble_to_thread,
             commands::conversation::verify_seal_file,
+            commands::conversation::verify_seal_text,
             commands::conversation::seal_signer_key,
             commands::conversation::get_conversation_messages,
+            commands::conversation::thread_pictures,
             commands::conversation::search_conversations,
             commands::conversation::delete_conversation_session,
             commands::conversation::set_session_pinned,

@@ -27,10 +27,9 @@ object NativeVoiceAnswerer {
     private const val ERROR_LINE = "Zynkbot couldn't get an answer. Check the A I key in settings."
     private const val SEARCHING_LINE = "Let me check that."
 
-    /** The model's fixed reply when a hands-free transcript is not a request (see the
-     *  hands-free note in android_jni.rs). Handled as "nothing to say": close tone, no
-     *  speech, no chat turn, no history entry. */
-    private const val NO_QUERY = "NO_QUERY"
+    // The model's fixed reply when a hands-free transcript is not a request is NO_QUERY
+    // (voice_prefs::HANDS_FREE_NOTE). It is handled as "nothing to say": no speech after the
+    // "sent" tone, no chat turn, no history entry. The rule is in SpokenReply.
 
     @Volatile private var tts: TextToSpeech? = null
 
@@ -173,6 +172,7 @@ object NativeVoiceAnswerer {
         val engine = engine(context) ?: return false
         val speaker = SentenceSpeaker(engine, leadInMs(context))
         currentSpeaker = speaker
+        val outputBefore = outputState(context)
         var failure: String? = null
         var sessionId = ""
         var noQuery = false
@@ -227,7 +227,7 @@ object NativeVoiceAnswerer {
                         val preAnswer = parsed?.optString("pre_search_reply", "") ?: ""
                         val sources = parsed?.optJSONObject("web_search_results")?.toString() ?: ""
                         Log.i(TAG, "Native reply: \"${replyText.take(80)}\"")
-                        if (replyText.trim().startsWith(NO_QUERY)) {
+                        if (SpokenReply.isVerdict(replyText)) {
                             Log.i(TAG, "Model judged the transcript not a request — staying silent")
                             noQuery = true
                             WakeWordService.reportOutcome(false)
@@ -241,7 +241,17 @@ object NativeVoiceAnswerer {
                         // Not reported as a real interaction: a fluent TV line the model
                         // chose to answer ("Lindsey Clancy", 2026-09-08) would otherwise
                         // reset the back-off. Only clock commands do (ZynkAssistantSession.answerAndFinish).
-                        speaker.finish(replyText)
+                        // The verdict is never handed over: until 2026-12-09 finish() took the
+                        // dropped reply back and the phone said "no query" (KI-166).
+                        speaker.finish(if (noQuery) "" else replyText)
+                        // The record of what was said, in the file a problem report carries. No
+                        // words in it. It is written for the "not for me" verdict too, where
+                        // nothing is handed to the engine at all.
+                        val what = if (noQuery) "After the verdict that the words were not for it" else "Spoken answer"
+                        WakeLog.i(TAG, "$what: ${speaker.record.summary()}. Sound before: $outputBefore. Sound after: ${outputState(context)}.")
+                        if (!noQuery && replyText.isNotBlank() && speaker.record.silent()) {
+                            WakeLog.w(TAG, "An answer was shown and the speech engine made no sound for it")
+                        }
                         // The clip's label is decided here and nowhere else: a spoken answer
                         // is a real wake; NO_QUERY stays false (labelled above). Until
                         // 2026-10-20 the callers labelled the clip real whenever this
@@ -376,25 +386,73 @@ object NativeVoiceAnswerer {
         if (bluetooth) 400L else 0L
     } catch (_: Exception) { 0L }
 
+    /** What the sound has to pass through on its way out: the media volume the speech plays
+     *  at, where the phone is sending media sound, and whether something else is playing.
+     *  Logged with every spoken answer since an answer was shown and not heard twice on the
+     *  Pixel (2026-12-09, KI-163), with nothing on record to say why. */
+    internal fun outputState(context: Context): String = try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val stream = android.media.AudioManager.STREAM_MUSIC
+        val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+        val to = (if (android.os.Build.VERSION.SDK_INT >= 33) am.getAudioDevicesForAttributes(media) else am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).toList())
+            .map { outputName(it.type) }.distinct().joinToString(" and ").ifEmpty { "nowhere" }
+        val mode = when (am.mode) {
+            android.media.AudioManager.MODE_NORMAL -> "normal"
+            android.media.AudioManager.MODE_RINGTONE -> "ringing"
+            android.media.AudioManager.MODE_IN_CALL -> "in a call"
+            android.media.AudioManager.MODE_IN_COMMUNICATION -> "in a voice call or chat"
+            else -> "mode ${am.mode}"
+        }
+        "media volume ${am.getStreamVolume(stream)} of ${am.getStreamMaxVolume(stream)}${if (am.isStreamMute(stream)) " (muted)" else ""}, going to $to, " +
+            "audio $mode${if (am.isMusicActive) ", other sound playing" else ""}"
+    } catch (e: Exception) { "not known (${e.javaClass.simpleName})" }
+
+    private fun outputName(type: Int): String = when (type) {
+        android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "the phone's speaker"
+        android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "the earpiece"
+        android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_BLE_HEADSET, android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        android.media.AudioDeviceInfo.TYPE_BLE_BROADCAST -> "Bluetooth"
+        android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth call audio"
+        android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired headphones"
+        android.media.AudioDeviceInfo.TYPE_USB_HEADSET, android.media.AudioDeviceInfo.TYPE_USB_DEVICE, android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB audio"
+        android.media.AudioDeviceInfo.TYPE_HEARING_AID -> "a hearing aid"
+        android.media.AudioDeviceInfo.TYPE_HDMI, android.media.AudioDeviceInfo.TYPE_HDMI_ARC, android.media.AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI"
+        android.media.AudioDeviceInfo.TYPE_TELEPHONY -> "the phone line"
+        android.media.AudioDeviceInfo.TYPE_REMOTE_SUBMIX -> "a cast or a recording"
+        else -> "output type $type"
+    }
+
     private class SentenceSpeaker(private val engine: TextToSpeech, private val leadInMs: Long = 0) {
+        /** What the engine did with this answer, for the log (KI-163). */
+        val record = SpeechRecord()
         private val buffer = StringBuilder()
         private val pending = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         private val allDone = Object()
         private var utterances = 0
         private var stopped = false   // a marker was seen; ignore everything after it
+        private var dropped = false   // discard() ran, or the reply opened with the verdict: finish() takes nothing back
         private var spokeSomething = false
 
         init {
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) { settle(utteranceId) }
+                /** A sentence of the answer, not the silent lead-in ahead of it. */
+                private fun ours(id: String?) = id != null && id != LEAD_IN
+                override fun onStart(utteranceId: String?) { if (ours(utteranceId)) record.begun() }
+                override fun onDone(utteranceId: String?) { if (ours(utteranceId)) record.finished(); settle(utteranceId) }
                 @Deprecated("required override") override fun onError(utteranceId: String?) { settle(utteranceId) }
-                override fun onError(utteranceId: String?, errorCode: Int) { settle(utteranceId) }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    if (ours(utteranceId)) { record.error(errorCode); WakeLog.w(TAG, "The speech engine failed on a sentence: error code $errorCode") }
+                    settle(utteranceId)
+                }
+                override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
+                    if (ours(utteranceId)) record.format(sampleRateInHz, audioFormat == android.media.AudioFormat.ENCODING_PCM_16BIT, channelCount)
+                }
+                override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) { if (ours(utteranceId) && audio != null) record.audio(audio) }
                 // An utterance cut by tts.stop() ends with onStop, not onDone. Without
                 // this, Stop left the sentence "pending" and finish() waited the full
                 // 60 s with `speaking` still true — every mic re-arm refused meanwhile,
                 // so the wake word was deaf for a minute (OnePlus, 2026-09-04 13:55).
-                override fun onStop(utteranceId: String?, interrupted: Boolean) { settle(utteranceId) }
+                override fun onStop(utteranceId: String?, interrupted: Boolean) { if (ours(utteranceId)) record.cut(); settle(utteranceId) }
                 private fun settle(id: String?) {
                     if (id != null) pending.remove(id)
                     if (pending.isEmpty()) synchronized(allDone) { allDone.notifyAll() }
@@ -405,6 +463,13 @@ object NativeVoiceAnswerer {
         @Synchronized fun feed(token: String) {
             if (stopped || abortRequested) return
             buffer.append(token)
+            // A reply that opens with the verdict is not for the ear, whatever follows it
+            // ("NO_QUERY. This reads like a broadcast." was long enough to be taken for a
+            // sentence and spoken before the reply was complete).
+            if (utterances == 0 && SpokenReply.isVerdict(buffer.toString())) {
+                buffer.setLength(0); stopped = true; dropped = true
+                return
+            }
             val cut = MARKERS.map { buffer.indexOf(it) }.filter { it >= 0 }.minOrNull()
             if (cut != null) {
                 buffer.setLength(cut)
@@ -415,8 +480,9 @@ object NativeVoiceAnswerer {
 
         @Synchronized fun finish(fullReply: String) {
             if (utterances == 0 && buffer.isBlank()) {
-                // Nothing streamed (non-streaming backend): speak the final text.
-                buffer.append(fullReply)
+                // Nothing streamed (non-streaming backend): speak the final text. Not after
+                // discard(), and never the verdict (SpokenReply, KI-166).
+                buffer.append(SpokenReply.atFinish(fullReply, nothingStreamed = true, dropped = dropped))
             }
             drainSentences(force = true)
             awaitIdle(60_000)
@@ -427,7 +493,7 @@ object NativeVoiceAnswerer {
          *  the buffer is dropped: the app has decided the message deserves an answer. */
         @Synchronized fun note(text: String) {
             if (abortRequested) return
-            if (buffer.trim().startsWith("NO_QUERY")) buffer.setLength(0)
+            if (SpokenReply.isVerdict(buffer.toString())) buffer.setLength(0)
             drainSentences(force = true)
             enqueue(text, flush = utterances == 0)
             stopped = true
@@ -441,13 +507,14 @@ object NativeVoiceAnswerer {
         fun spokeAnything() = spokeSomething
 
         /** Nothing to say: drop unspoken text before finish() would voice it. */
-        @Synchronized fun discard() { buffer.setLength(0); stopped = true }
+        @Synchronized fun discard() { buffer.setLength(0); stopped = true; dropped = true }
 
         /** A new reply is replacing the current one mid-turn (web search): drop what
          *  has not been spoken yet, cut what is being spoken, and accept new tokens. */
         @Synchronized fun reset() {
             buffer.setLength(0)
             stopped = false
+            dropped = false
             try { engine.stop() } catch (_: Exception) {}
             pending.clear()
             synchronized(allDone) { allDone.notifyAll() }
@@ -501,8 +568,9 @@ object NativeVoiceAnswerer {
             val id = "zynk-${System.nanoTime()}"
             pending.add(id)
             var mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            if (utterances == 0 && leadInMs > 0 && engine.playSilentUtterance(leadInMs, mode, "zynk-leadin") == TextToSpeech.SUCCESS) mode = TextToSpeech.QUEUE_ADD
+            if (utterances == 0 && leadInMs > 0 && engine.playSilentUtterance(leadInMs, mode, LEAD_IN) == TextToSpeech.SUCCESS) mode = TextToSpeech.QUEUE_ADD
             val r = engine.speak(spoken, mode, null, id)
+            record.handed(r == TextToSpeech.SUCCESS)
             if (r == TextToSpeech.SUCCESS) { utterances++; spokeSomething = true } else pending.remove(id)
         }
 
@@ -511,7 +579,7 @@ object NativeVoiceAnswerer {
             synchronized(allDone) {
                 while (pending.isNotEmpty() && !abortRequested) {
                     val left = deadline - System.currentTimeMillis()
-                    if (left <= 0) { Log.w(TAG, "TTS wait timed out with ${pending.size} pending"); break }
+                    if (left <= 0) { WakeLog.w(TAG, "The wait for the speech engine ran out with ${pending.size} ${if (pending.size == 1) "sentence" else "sentences"} still unsaid"); break }
                     try { allDone.wait(left) } catch (_: InterruptedException) { break }
                 }
             }
@@ -519,6 +587,8 @@ object NativeVoiceAnswerer {
 
         companion object {
             private val MARKERS = listOf("MEMORY_EXTRACT", "WEB_SEARCH_NEEDED", "[kit:")   // a kit's action lines end the spoken part (2026-11-27)
+            /** The short silence ahead of the first sentence on Bluetooth; not counted as speech. */
+            private const val LEAD_IN = "zynk-leadin"
         }
     }
 }

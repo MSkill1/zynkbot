@@ -364,7 +364,6 @@ You can connect to any of these cloud providers. Your memory database stays loca
   > **Note:** Even if you primarily use another provider, an OpenAI key is recommended — it also enables Whisper voice transcription and TTS response dictation.
 - **xAI** (Grok models) — [Get API key](https://console.x.ai/)
 - **Mistral** (Mistral and Codestral models) — [Get API key](https://console.mistral.ai/api-keys)
-- **DeepSeek** (DeepSeek Chat and Reasoner, from China) — [Get API key](https://platform.deepseek.com/api_keys)
 
 Wondering what API keys actually cost? → [Honest cost estimates](API_COSTS.md)
 

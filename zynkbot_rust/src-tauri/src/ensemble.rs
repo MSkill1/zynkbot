@@ -77,7 +77,6 @@ pub fn shown(model: &str) -> String {
         "openai" => "OpenAI".into(),
         "xai" => "Grok".into(),
         "mistral" => "Mistral".into(),
-        "deepseek" => "DeepSeek".into(),
         "custom" => "the custom endpoint".into(),
         _ => model.to_string(),
     }

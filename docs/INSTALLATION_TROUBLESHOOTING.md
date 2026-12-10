@@ -381,7 +381,7 @@ kill -9 <PID>
    START_ZYNKBOT.bat
    ```
 
-4. Every line the app prints is also written to `logs/zynkbot.log` in the app data folder (`~/.local/share/zynkbot/logs/zynkbot.log` on Linux, `%LOCALAPPDATA%\zynkbot\logs\zynkbot.log` on Windows). **Report a problem** (in the sidebar, or the ⚑ button on a reply) includes the last 300 lines of that log with credentials masked, and has a box to include the Hey Zynk log (the wakes it heard and why it ignored any).
+4. Every line the app prints is also written to `logs/zynkbot.log` in the app data folder (`~/.local/share/zynkbot/logs/zynkbot.log` on Linux, `%LOCALAPPDATA%\zynkbot\logs\zynkbot.log` on Windows). **Report a problem** (in the sidebar, or the ⚑ button on a reply) includes the last 300 lines of that log with credentials masked and whatever they say of your memories left out, and has a box to include the Hey Zynk log (the wakes it heard and why it ignored any). "Save as a file" writes the report to `Documents/Zynkbot/reports` on a computer; a phone hands the file to the share sheet.
 
 ---
 
@@ -456,9 +456,9 @@ sudo firewall-cmd --reload
 
 ### Android: files placed in ZynkbotShare don't appear on other devices
 
-**Problem:** You put a file in the Zynkbot share folder with another app and it is not listed for your linked devices.
+**Problem:** You put a file in the phone's Zynkbot folder (the app calls it "Files from this device") with another app and it is not listed for your linked devices.
 
-**Cause:** Until 2026-09-19 the share folder was `Downloads/ZynkbotShare/`, and Android's scoped storage hid every file another app put there from Zynkbot. Since then Zynkbot is a location in the phone's Files app, beside Downloads and Drive, and a target in every app's Share menu. The old Downloads folder is no longer used; files Zynkbot owned there are moved over once.
+**Cause:** Until 2026-09-19 that folder was `Downloads/ZynkbotShare/`, and Android's scoped storage hid every file another app put there from Zynkbot. Since then Zynkbot is a location in the phone's Files app, beside Downloads and Drive, and a target in every app's Share menu. The old Downloads folder is no longer used; files Zynkbot owned there are moved over once.
 
 **Solution:** put the file in the Zynkbot location. Use the Share button in any app and pick Zynkbot, or move the file into the Zynkbot location in the Files app, or open ZynkLink → **Browse shared files on this device** → **Add Files**. Files you save from a linked device land there too. The Knowledge Base still uses **Add files** in the KB Manager rather than copying into a folder.
 

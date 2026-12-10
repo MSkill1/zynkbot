@@ -191,9 +191,9 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
               <div className="feature-icon"><Icon name="link" /></div>
               <h3>ZynkLink — File Sharing</h3>
               <p>
-                <strong><Icon name="done" /> Available:</strong> Share directories between paired devices without cloud
-                storage. Download shared files directly into your bot's knowledge base with one click.
-                Large file sharing supported - share AI models without the internet.
+                <strong><Icon name="done" /> Available:</strong> Each linked device shows the other a folder of its files, with no cloud
+                storage in between. Download a file from another device straight into your bot's knowledge base with one click.
+                Large files are fine: send an AI model across without the internet.
               </p>
             </div>
 

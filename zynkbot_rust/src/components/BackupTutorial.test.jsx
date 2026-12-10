@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { BackupIntro, BackupSteps, INTRO_SCREENS, screenMs } from './BackupTutorial';
+import { BackupIntro, BackupSteps, INTRO_SCREENS, INTRO_SCREENS_HOSTED, screenMs } from './BackupTutorial';
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { jest.useRealTimers(); });
@@ -38,16 +38,57 @@ test('pause holds a screen, the arrows step, and it can be played again', () => 
   expect(words()).toBe(INTRO_SCREENS[0]);
 });
 
+// Zynk Backup (2026-12-09): where it can be bought, the introduction is about it alone.
+// It first named storage of one's own as "the free way"; Matt, the same day: "I don't
+// want any reference to any kind of free way to do this."
+test('where Zynk Backup can be bought the introduction speaks of it alone, and ends on it', () => {
+  const onSteps = jest.fn();
+  const onClose = jest.fn();
+  render(<BackupIntro hosted onClose={onClose} onSteps={onSteps} />);
+  fireEvent.click(screen.getByLabelText('Pause'));
+  const seen = [];
+  for (let i = 0; i < INTRO_SCREENS_HOSTED.length; i += 1) { seen.push(words()); fireEvent.click(screen.getByLabelText('Next screen')); }
+  expect(seen).toEqual(INTRO_SCREENS_HOSTED);
+  // The same opening, so nothing jumps when the answer about the service arrives late.
+  expect(seen.slice(0, 5)).toEqual(INTRO_SCREENS.slice(0, 5));
+  expect(seen.join(' ')).toMatch(/With Zynk Backup we store it for you, for \$2\.99 a month or \$29 a year\. Nothing to set up\./);
+  expect(seen.join(' ')).not.toMatch(/two ways|free|Cloudflare|of your own|fiddly|Either way/i);
+  // Who stores it is no longer only "the company": that screen is reworded.
+  expect(seen).not.toContain('The company that stores it cannot read it. Neither can we.');
+  expect(screen.queryByText('Set up storage of my own')).toBeNull();
+  expect(screen.queryByText('Show me the steps')).toBeNull();
+  fireEvent.click(screen.getByText('Use Zynk Backup'));
+  expect(onClose).toHaveBeenCalled();
+  expect(onSteps).not.toHaveBeenCalled();
+});
+
 test('no screen of the introduction is long, and each stays up long enough to read', () => {
-  for (const s of INTRO_SCREENS) {
+  for (const s of [...INTRO_SCREENS, ...INTRO_SCREENS_HOSTED]) {
     expect(s.split(/\s+/).length).toBeLessThanOrEqual(24);
     expect(screenMs(s)).toBeGreaterThanOrEqual(3500);
   }
 });
 
 const steps = (props = {}) => render(
-  <BackupSteps bucketName="my-backups" onOpen={props.onOpen || (() => {})} fields={<div>the boxes</div>} saved={false} onShowKey={() => {}} onClose={props.onClose || (() => {})} />
+  <BackupSteps hosted={Boolean(props.hosted)} bucketName="my-backups" onOpen={props.onOpen || (() => {})} fields={<div>the boxes</div>} saved={false} onShowKey={() => {}} onClose={props.onClose || (() => {})} />
 );
+
+// Matt, 2026-12-09: where Zynk Backup is offered, nothing names a free way, and that
+// includes the set-up steps behind "Advanced: other storage".
+test('where Zynk Backup is offered, the set-up steps do not say what is free', () => {
+  localStorage.clear();
+  const { container, unmount } = steps({ hosted: true });
+  expect(screen.getByText(/The account is yours, not ours\./)).toBeInTheDocument();
+  expect(container.textContent).not.toMatch(/free/i);
+  fireEvent.click(screen.getByText('Next'));
+  expect(screen.getByText(/may ask for a payment method\./)).toBeInTheDocument();
+  expect(container.textContent).not.toMatch(/free/i);
+  unmount();
+  localStorage.clear();
+  steps();
+  expect(screen.getByText(/The account is free, and it is yours, not ours\./)).toBeInTheDocument();
+  localStorage.clear();
+});
 
 test('the steps go one at a time, open the Cloudflare pages, and copy the bucket name', async () => {
   const onOpen = jest.fn();

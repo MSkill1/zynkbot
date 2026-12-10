@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import ZChatModal from './ZChatModal';
 import ZynkFileBrowserModal from './ZynkFileBrowserModal';
+import { OWN_FILES, OWN_FILES_NOTE, filesFrom, fileListTitle } from '../utils/shareNames';
 
 export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }) {
   const [sharedDirs, setSharedDirs] = useState([]);
@@ -273,7 +274,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
       });
 
       if (data.success && data.share_id) {
-        setMessage(`✓ Directory shared successfully`);
+        setMessage(`✓ Your linked devices can now see this folder`);
         setNewDirPath('');
         setNewShareName('');
         fetchSharedDirectories();
@@ -281,7 +282,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
         // Automatically scan the new share
         await invoke('scan_shared_directory', { shareId: data.share_id, maxFiles: 1000 });
       } else {
-        setMessage('✗ Failed to share directory: ' + (data.error || 'Unknown error'));
+        setMessage('✗ Could not show the folder to your linked devices: ' + (data.error || 'Unknown error'));
       }
     } catch (error) {
       setMessage('✗ Error: ' + error);
@@ -295,7 +296,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
     setMessage('');
     try {
       await invoke('unshare_directory', { shareId });
-      setMessage(`✓ Directory unshared`);
+      setMessage(`✓ Your linked devices no longer see this folder`);
       fetchSharedDirectories();
     } catch (error) {
       setMessage('✗ Error: ' + error);
@@ -306,15 +307,15 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
 
   const handleRescanDirectory = async (shareId, shareName) => {
     setLoading(true);
-    setMessage(`Rescanning ${shareName || 'directory'}...`);
+    setMessage(`Looking for new files in ${shareName || 'the folder'}...`);
     try {
       const result = await invoke('scan_shared_directory', { shareId, maxFiles: 1000 });
       const filesIndexed = result?.files_indexed || 0;
-      setMessage(`✓ Rescan complete - ${filesIndexed} file(s) indexed`);
+      setMessage(`✓ Done: ${filesIndexed} file(s) listed`);
       setTimeout(() => setMessage(''), 3000);
     } catch (error) {
       console.error('[ZynkLink] Rescan error:', error);
-      setMessage(`✗ Rescan failed: ${error}`);
+      setMessage(`✗ Could not look for new files: ${error}`);
       setTimeout(() => setMessage(''), 5000);
     } finally {
       setLoading(false);
@@ -351,7 +352,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
           <ol style={{ marginTop: '4px', marginBottom: '0', paddingLeft: '18px' }}>
             <li>On <em>this</em> device: click <strong>Generate Code</strong> and share the code with the other device</li>
             <li>On the <em>other</em> device: open ZynkLink, click <strong>Link to Device</strong>, and enter the code</li>
-            <li>Both devices will appear in each other's linked device list and can browse shared directories</li>
+            <li>Both devices will appear in each other's linked device list, and each can see the files the other shows it</li>
           </ol>
         </div>
       </div>}
@@ -710,11 +711,12 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
         </div>
       )}
 
-      {/* Android: unified Zynkbot Share Folder section */}
+      {/* Android: the phone's own Zynkbot folder. Named for where its files come from
+          (shareNames.js; "share folder" was read as one folder two people share). */}
       {isAndroid && (
         <div style={{ marginBottom: '20px' }}>
           <div style={{ color: '#f8f8f2', fontWeight: 'bold', fontSize: '0.9rem', marginBottom: '8px' }}>
-            <Icon name="folderShut" /> My shared folder
+            <Icon name="folderShut" /> {OWN_FILES} <span style={{ color: '#9aa5c4', fontWeight: 'normal' }}>({OWN_FILES_NOTE})</span>
           </div>
           <div style={{
             background: '#1e1f29',
@@ -726,7 +728,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
             color: '#9aa5c4',
             lineHeight: '1.6'
           }}>
-            This phone now has a shared drive named Zynkbot. You can see it in your file manager, and anything you put in it can be seen by your linked devices: use the Share button in any app and pick Zynkbot, or Browse shared files on this device → Add Files. Files you save from a linked device land here too.
+            This phone has a folder of its own named Zynkbot. Your linked devices can see what is in it, and a file you save from one of them lands in it. Your Files app shows it as Zynkbot. To put a file in it, use the Share button in any app and pick Zynkbot, or tap Open below and then Add Files.
 
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -737,7 +739,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
               <button
                 onClick={() => {
                   const own = sharedDirs.find(d => d.share_name === 'ZynkbotShare') || sharedDirs[0];
-                  setBrowserShare({ shareId: own.id, deviceId: own.device_id, shareName: 'My shared folder' });
+                  setBrowserShare({ shareId: own.id, deviceId: own.device_id, shareName: OWN_FILES });
                 }}
                 style={{
                   flex: 1,
@@ -751,24 +753,24 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                   cursor: 'pointer'
                 }}
               >
-                <Icon name="copy" /> Browse shared files on this device
+                <Icon name="copy" /> Open {OWN_FILES}
               </button>
             )}
           </div>
         </div>
       )}
 
-      {/* Share a Directory (desktop only) */}
+      {/* Show a folder to the linked devices (desktop only) */}
       {!isAndroid && (
         <div style={{ marginBottom: '20px' }}>
           <label style={{ display: 'block', color: '#f8f8f2', fontSize: '0.9rem', marginBottom: '5px' }}>
-            <strong><Icon name="folderShut" /> Share a Directory:</strong> <span style={{ color: '#9aa5c4', fontWeight: 'normal' }}>name it, pick the folder, tap Share.</span>
+            <strong><Icon name="folderShut" /> Show a folder to your linked devices:</strong> <span style={{ color: '#9aa5c4', fontWeight: 'normal' }}>name it, pick the folder, tap Show.</span>
           </label>
           <input
             type="text"
             value={newShareName}
             onChange={(e) => setNewShareName(e.target.value)}
-            placeholder="Share name (e.g., MyDocuments)"
+            placeholder="A name for the folder (e.g., MyDocuments)"
             style={{
               width: '100%',
               padding: '8px',
@@ -812,20 +814,20 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                 opacity: (!newDirPath.trim() || !newShareName.trim() || loading) ? 0.5 : 1
               }}
             >
-              Share
+              Show
             </button>
           </div>
         </div>
       )}
 
-      {/* My Shared Directories (desktop only — Android shows unified section above) */}
+      {/* This device's folders (desktop only — Android shows its one folder above) */}
       {!isAndroid && <div style={{ marginBottom: '15px' }}>
         <div style={{ color: '#f8f8f2', fontWeight: 'bold', marginBottom: '8px', fontSize: '0.9rem' }}>
-          <Icon name="folder" /> My Shared Directories ({sharedDirs.length})
+          <Icon name="folder" /> {OWN_FILES} ({sharedDirs.length} {sharedDirs.length === 1 ? 'folder' : 'folders'})
         </div>
         {sharedDirs.length === 0 ? (
           <div style={{ color: '#9aa5c4', fontSize: '0.85rem', padding: '10px' }}>
-            No directories shared. Use a paired desktop to share directories — they'll appear here automatically.
+            No folder of this device is shown to your linked devices yet. Name one above and tap Show.
           </div>
         ) : (
           <div>
@@ -851,11 +853,11 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                       </div>
                     )}
                     <div style={{ color: '#9aa5c4', fontSize: '0.8rem', marginBottom: '8px' }}>
-                      Shared: {new Date(dir.created_at).toLocaleDateString()}
+                      Shown since {new Date(dir.created_at).toLocaleDateString()}
                     </div>
                     <div style={{ display: 'flex', gap: '6px' }}>
                       <button
-                        onClick={() => setBrowserShare({ shareId: dir.id, deviceId: dir.device_id, shareName: dir.share_name || dir.local_path })}
+                        onClick={() => setBrowserShare({ shareId: dir.id, deviceId: dir.device_id, shareName: fileListTitle(OWN_FILES, dir.share_name || dir.local_path) })}
                         style={{
                           padding: '4px 10px',
                           background: '#8be9fd',
@@ -883,7 +885,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                           fontWeight: 'bold',
                           opacity: loading ? 0.5 : 1
                         }}
-                        title="Rescan directory for new files"
+                        title="Look in the folder for new files"
                       >
                         <Icon name="sync" /> Rescan
                       </button>
@@ -901,7 +903,7 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                             fontSize: '0.8rem'
                           }}
                         >
-                          Unshare
+                          Stop showing
                         </button>
                       )}
                     </div>
@@ -913,14 +915,14 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
         )}
       </div>}
 
-      {/* Shared With Me (Remote Directories) */}
+      {/* The linked devices' folders */}
       <div style={{ marginBottom: '15px' }}>
         <div style={{ color: '#f8f8f2', fontWeight: 'bold', marginBottom: '8px', fontSize: '0.9rem' }}>
-          <Icon name="folder" /> Shared With Me ({remoteDirs.length})
+          <Icon name="folder" /> Files from linked devices ({remoteDirs.length})
         </div>
         {remoteDirs.length === 0 ? (
           <div style={{ color: '#9aa5c4', fontSize: '0.85rem', padding: '10px' }}>
-            No directories shared from other devices yet. Pair with other devices to see their shares.
+            Nothing from a linked device yet. Link a device above and its files appear here.
           </div>
         ) : (
           <div>
@@ -939,16 +941,16 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                 >
                   <div style={{ marginBottom: '8px' }}>
                     <div style={{ color: '#bd93f9', fontWeight: 'bold', marginBottom: '2px' }}>
-                      Shared from {linkedUsers.find(u => u.device_id === dir.device_id)?.device_name || dir.device_id.substring(0, 8)}
+                      {filesFrom(linkedUsers.find(u => u.device_id === dir.device_id)?.device_name || dir.device_id.substring(0, 8))}
                     </div>
                     <div style={{ color: '#9aa5c4', fontSize: '0.8rem' }}>
                       {dir.share_name || dir.local_path}
                     </div>
                     <div style={{ color: '#9aa5c4', fontSize: '0.8rem', marginBottom: '8px' }}>
-                      Shared: {new Date(dir.created_at).toLocaleDateString()}
+                      Shown since {new Date(dir.created_at).toLocaleDateString()}
                     </div>
                     <button
-                      onClick={() => setBrowserShare({ shareId: dir.id, deviceId: dir.device_id, shareName: dir.share_name || dir.local_path })}
+                      onClick={() => setBrowserShare({ shareId: dir.id, deviceId: dir.device_id, shareName: fileListTitle(filesFrom(linkedUsers.find(u => u.device_id === dir.device_id)?.device_name || dir.device_id.substring(0, 8)), dir.share_name || dir.local_path) })}
                       style={{
                         padding: '4px 12px',
                         background: '#8be9fd',

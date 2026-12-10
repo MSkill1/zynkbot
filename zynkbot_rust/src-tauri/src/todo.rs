@@ -18,6 +18,11 @@
 //! How often is read here from the same words as the time, and kept on the task's row as the
 //! tag `repeat:<days>@<HH:MM>`: days of the week and a local clock time, so nine o'clock
 //! stays nine o'clock when the clocks change. See `Repeat` and `next_ring` below.
+//!
+//! Since 2026-12-09 (Matt: "go ahead and add monthly, yearly, and every other week repeats")
+//! a task can also come back every other week ("every other Friday at nine"), every month on
+//! a day ("on the 1st of every month at nine") and every year on a date ("every year on
+//! March 3 at nine"). See `Period`.
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Weekday};
 
@@ -276,6 +281,13 @@ fn date_ahead(today: NaiveDate, month: u32, day: u32) -> Option<NaiveDate> {
 // `repeat:<days>@<HH:MM>` ("repeat:fri@09:00", "repeat:mon+thu@18:30", "repeat:daily@07:00");
 // the `due:` tag beside it is the first ring that still counts.
 //
+// Also read: every other week ("every other Friday", "every two weeks on Friday", "biweekly
+// on Fridays"; tag "repeat:other0:fri@09:00"), every month on a day ("every month on the
+// 1st", "on the 15th of every month", "monthly on the last day"; "repeat:monthly-1@09:00"),
+// and every year on a date ("every year on March 3", "yearly on the 3rd of March", "every
+// March 3rd"; "repeat:yearly-03-03@09:00"). A build from before these reads such a tag as no
+// rule at all and keeps the task with the one time in `due:`.
+//
 // Nothing is written when a ring goes by. Every device works the next ring out from the row
 // and its own clock (`next_ring`): the moment in `due:` while that is ahead, and once it has
 // gone by, the next time the days and the hour come round. So two devices cannot roll a task
@@ -285,16 +297,54 @@ fn date_ahead(today: NaiveDate, month: u32, day: u32) -> Option<NaiveDate> {
 // the row waits as done until then (kits::set_state); from that moment every device shows
 // it on the list again (kits::item_from_row), with no write.
 //
-// A way of repeating the app does not do ("every month on the 1st at 9", "every other
-// Friday at nine", "every week at 9" with no day, "every day at 9 am and 9 pm") is never
-// read as a one-time reminder: the task is added with its words and no time, and the reply
-// says so. How often with no clock time ("every Friday") is like a day with no time: there
+// A way of repeating the app does not do ("every three months on the 1st at 9", "the first
+// Monday of every month at nine", "every week at 9" or "every month at 9" with no day,
+// "every day at 9 am and 9 pm") is never read as a one-time reminder: the task is added
+// with its words and no time, and the reply says so. How often with no clock time ("every Friday") is like a day with no time: there
 // is nothing to ring at, and the task keeps its words.
 
-/// When a repeating task rings: the days of the week (bit 0 Monday to bit 6 Sunday) and the
-/// local clock time.
+/// How a task that repeats comes round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Repeat { pub days: u8, pub hour: u32, pub minute: u32 }
+pub enum Period {
+    /// Every week, on the days of `Repeat::days`.
+    Week,
+    /// Every other week, on the days of `Repeat::days`: in the weeks whose number, counted
+    /// from the week of Monday 5 January 1970, is even (0) or odd (1). Which of the two is
+    /// settled when the task is added (`starting`): the week of the first ring still ahead.
+    /// A number of the week and not a date, so every device works the same weeks out from
+    /// the row, whatever day it reads it on.
+    OtherWeek(u8),
+    /// Every month on this day, 1 to 31. A month too short for it rings on its last day, so
+    /// 31 is the last day of every month.
+    Month(u32),
+    /// Every year on this month and day. 29 February rings on the 28th in a year without one.
+    Year(u32, u32),
+}
+
+/// When a repeating task rings: how it comes round, the days of the week for the two ways
+/// that go by the week (bit 0 Monday to bit 6 Sunday; none for the others), and the local
+/// clock time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Repeat { pub days: u8, pub hour: u32, pub minute: u32, pub period: Period }
+
+const MONTH_NAMES: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/// How many days the month has.
+fn days_in(year: i32, month: u32) -> u32 {
+    let next = if month >= 12 { NaiveDate::from_ymd_opt(year + 1, 1, 1) } else { NaiveDate::from_ymd_opt(year, month + 1, 1) };
+    next.and_then(|d| d.pred_opt()).map_or(28, |d| d.day())
+}
+
+/// A week's number, counted from the week of Monday 5 January 1970. Weeks start on Monday.
+fn week_no(d: NaiveDate) -> i64 {
+    NaiveDate::from_ymd_opt(1970, 1, 5).map_or(0, |first| (d - first).num_days().div_euclid(7))
+}
+
+/// "1st", "2nd", "3rd", "11th", "22nd".
+fn nth(d: u32) -> String {
+    let end = match (d % 100, d % 10) { (11..=13, _) => "th", (_, 1) => "st", (_, 2) => "nd", (_, 3) => "rd", _ => "th" };
+    format!("{d}{end}")
+}
 
 const DAY_NAMES: [(&str, &str); 7] = [("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"), ("thu", "Thursday"), ("fri", "Friday"), ("sat", "Saturday"), ("sun", "Sunday")];
 const EVERY_DAY: u8 = 0b111_1111;
@@ -306,52 +356,122 @@ const WEEKEND: u8 = 0b110_0000;
 const RINGS_AHEAD: usize = 30;
 
 impl Repeat {
-    /// The tag's value: "daily@09:00", "fri@09:00", "mon+thu@18:30".
+    /// A rule that comes round every week: these days at this time.
+    pub fn weekly(days: u8, hour: u32, minute: u32) -> Repeat { Repeat { days, hour, minute, period: Period::Week } }
+
+    /// The tag's value: "daily@09:00", "fri@09:00", "mon+thu@18:30"; every other week
+    /// "other0:fri@09:00"; every month "monthly-15@09:00"; every year "yearly-03-03@09:00".
     pub fn tag(&self) -> String {
-        let days = if self.days == EVERY_DAY { "daily".to_string() } else {
+        let days = || if self.days == EVERY_DAY { "daily".to_string() } else {
             DAY_NAMES.iter().enumerate().filter(|(i, _)| self.days & (1 << i) != 0).map(|(_, d)| d.0).collect::<Vec<_>>().join("+")
         };
-        format!("{}@{:02}:{:02}", days, self.hour, self.minute)
+        let when = match self.period {
+            Period::Week => days(),
+            Period::OtherWeek(p) => format!("other{}:{}", p & 1, days()),
+            Period::Month(d) => format!("monthly-{d}"),
+            Period::Year(m, d) => format!("yearly-{m:02}-{d:02}"),
+        };
+        format!("{}@{:02}:{:02}", when, self.hour, self.minute)
     }
 
     pub fn from_tag(v: &str) -> Option<Repeat> {
-        let (days, clock) = v.trim().split_once('@')?;
+        let (when, clock) = v.trim().split_once('@')?;
         let (h, m) = clock.split_once(':')?;
         let (hour, minute): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
         if hour > 23 || minute > 59 { return None; }
-        let days = if days == "daily" { EVERY_DAY } else {
+        let week_days = |days: &str| -> Option<u8> {
+            if days == "daily" { return Some(EVERY_DAY); }
             let mut bits = 0u8;
             for d in days.split('+') { bits |= 1 << DAY_NAMES.iter().position(|x| x.0 == d)?; }
-            bits
+            (bits != 0).then_some(bits)
         };
-        (days != 0).then_some(Repeat { days, hour, minute })
+        let (days, period) = if let Some(d) = when.strip_prefix("monthly-") {
+            (0, Period::Month(d.parse().ok().filter(|d| (1..=31).contains(d))?))
+        } else if let Some(date) = when.strip_prefix("yearly-") {
+            let (m, d) = date.split_once('-')?;
+            let (m, d): (u32, u32) = (m.parse().ok()?, d.parse().ok()?);
+            // A day some year has: 2024 has a 29 February.
+            NaiveDate::from_ymd_opt(2024, m, d)?;
+            (0, Period::Year(m, d))
+        } else if let Some(rest) = when.strip_prefix("other") {
+            let (weeks, days) = rest.split_once(':')?;
+            (week_days(days)?, Period::OtherWeek(match weeks { "0" => 0, "1" => 1, _ => return None }))
+        } else {
+            (week_days(when)?, Period::Week)
+        };
+        Some(Repeat { days, hour, minute, period })
     }
 
-    fn on(&self, d: NaiveDate) -> bool { self.days & (1 << d.weekday().num_days_from_monday()) != 0 }
+    fn on(&self, d: NaiveDate) -> bool {
+        let named = self.days & (1 << d.weekday().num_days_from_monday()) != 0;
+        match self.period {
+            Period::Week => named,
+            Period::OtherWeek(p) => named && week_no(d).rem_euclid(2) == i64::from(p & 1),
+            Period::Month(day) => d.day() == day.min(days_in(d.year(), d.month())),
+            Period::Year(month, day) => d.month() == month && d.day() == day.min(days_in(d.year(), month)),
+        }
+    }
 
     /// The first time it comes round after `after`, on the local clock.
     pub fn next_after(&self, after: NaiveDateTime) -> Option<NaiveDateTime> {
-        (0..8).map(|k| after.date() + Duration::days(k)).filter(|d| self.on(*d))
-            .filter_map(|d| d.and_hms_opt(self.hour, self.minute, 0)).find(|w| *w > after)
+        let from = after.date();
+        let at = |d: NaiveDate| d.and_hms_opt(self.hour, self.minute, 0).filter(|w| *w > after);
+        match self.period {
+            Period::Week | Period::OtherWeek(_) => (0..15).map(|k| from + Duration::days(k)).filter(|d| self.on(*d)).find_map(at),
+            // This month and the two after it; this year and the two after it.
+            Period::Month(day) => (0..3).filter_map(|k| {
+                let months = from.year() * 12 + from.month0() as i32 + k;
+                let (y, m) = (months.div_euclid(12), months.rem_euclid(12) as u32 + 1);
+                NaiveDate::from_ymd_opt(y, m, day.min(days_in(y, m)))
+            }).find_map(at),
+            Period::Year(month, day) => (0..3).filter_map(|k| NaiveDate::from_ymd_opt(from.year() + k, month, day.min(days_in(from.year() + k, month)))).find_map(at),
+        }
+    }
+
+    /// Whether the two are the same rule but for which weeks an every-other-week one rings in.
+    pub fn same_but_for_weeks(&self, other: &Repeat) -> bool {
+        matches!((self.period, other.period), (Period::OtherWeek(_), Period::OtherWeek(_))) && (self.days, self.hour, self.minute) == (other.days, other.hour, other.minute)
     }
 
     /// Whether it rings at this local moment.
     pub fn hits(&self, at: NaiveDateTime) -> bool { self.on(at.date()) && at.hour() == self.hour && at.minute() == self.minute }
 
     /// "every day at 9:00 AM", "every Friday at 9:00 AM", "every weekday at 7:30 AM",
-    /// "every Monday and Thursday at 6:30 PM": how the list and the reply say it.
+    /// "every Monday and Thursday at 6:30 PM", "every other Friday at 9:00 AM", "every month
+    /// on the 1st at 9:00 AM", "on the last day of every month at 9:00 AM", "every year on
+    /// March 3 at 9:00 AM": how the list and the reply say it.
     pub fn words(&self) -> String {
         let clock = NaiveTime::from_hms_opt(self.hour, self.minute, 0).map(|t| t.format("%-I:%M %p").to_string()).unwrap_or_default();
-        let days = match self.days {
-            EVERY_DAY => "day".to_string(),
-            WEEKDAYS => "weekday".to_string(),
-            d => {
-                let names: Vec<&str> = DAY_NAMES.iter().enumerate().filter(|(i, _)| d & (1 << i) != 0).map(|(_, n)| n.1).collect();
-                match names.len() { 0 => String::new(), 1 => names[0].to_string(), n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]) }
-            }
-        };
-        format!("every {days} at {clock}")
+        let names: Vec<&str> = DAY_NAMES.iter().enumerate().filter(|(i, _)| self.days & (1 << i) != 0).map(|(_, n)| n.1).collect();
+        let listed = match names.len() { 0 => String::new(), 1 => names[0].to_string(), n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]) };
+        match self.period {
+            Period::Week => format!("every {} at {clock}", match self.days { EVERY_DAY => "day".to_string(), WEEKDAYS => "weekday".to_string(), _ => listed }),
+            Period::OtherWeek(_) if names.len() == 1 => format!("every other {listed} at {clock}"),
+            Period::OtherWeek(_) => format!("every other week on {listed} at {clock}"),
+            Period::Month(31) => format!("on the last day of every month at {clock}"),
+            Period::Month(d) => format!("every month on the {} at {clock}", nth(d)),
+            Period::Year(m, d) => format!("every year on {} {d} at {clock}", (m as usize).checked_sub(1).and_then(|i| MONTH_NAMES.get(i)).copied().unwrap_or("")),
+        }
     }
+}
+
+/// A rule as the list and the reply say it: its words, and for every other week the day it
+/// rings next ("every other Friday at 9:00 AM, next on December 11"), because the words
+/// alone do not say which weeks.
+pub fn rule_words(rule: &Repeat, next: Option<i64>) -> String {
+    match (rule.period, next.and_then(local)) {
+        (Period::OtherWeek(_), Some(at)) => format!("{}, next on {}", rule.words(), at.format("%B %-d")),
+        _ => rule.words(),
+    }
+}
+
+/// The rule as a task added at this moment keeps it. Every other week starts with the week
+/// of the first of its days still ahead ("every other Friday", said on a Wednesday, is this
+/// Friday and then the one two weeks after it); any other rule is the same whenever it starts.
+pub fn starting(rule: &Repeat, now: i64) -> Repeat {
+    if !matches!(rule.period, Period::OtherWeek(_)) { return *rule; }
+    let first = ring_after(&Repeat { period: Period::Week, ..*rule }, now).and_then(local);
+    Repeat { period: Period::OtherWeek(first.map_or(0, |at| week_no(at.date()).rem_euclid(2) as u8)), ..*rule }
 }
 
 /// The rule on a task's row, if it has one.
@@ -437,43 +557,142 @@ fn days_from(t: &[Tok], i: usize) -> Option<(u8, Option<u8>, usize)> {
     Some((days, part, if part.is_some() { end + 1 } else { end }))
 }
 
-/// Words that say how often, starting at word `i`: the days they name (Some(0) when the day
-/// is said elsewhere, "every week on Friday"; None for a way the app does not do, "every
-/// month"), the part of the day when said with them, and the word after. None when the
-/// word says nothing of the kind ("every client").
-fn how_often_at(t: &[Tok], i: usize) -> Option<(Option<u8>, Option<u8>, usize)> {
+/// "first" to "thirty-first".
+fn ordinal_word(w: &str) -> Option<u32> {
+    const UNITS: [&str; 9] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"];
+    const TEENS: [&str; 10] = ["tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth"];
+    if let Some(i) = UNITS.iter().position(|x| *x == w) { return Some(i as u32 + 1); }
+    if let Some(i) = TEENS.iter().position(|x| *x == w) { return Some(i as u32 + 10); }
+    match w { "twentieth" => return Some(20), "thirtieth" => return Some(30), "thirty-first" => return Some(31), _ => {} }
+    w.strip_prefix("twenty-").and_then(|u| UNITS.iter().position(|x| *x == u)).map(|i| i as u32 + 21)
+}
+
+/// A day's number at word `k` as it is said of a date: "1st", "first", "twenty first"
+/// (which the reading has as "20 first"), and a bare "3" where `bare` allows it ("March 3").
+/// The number and the word after.
+fn day_said_at(t: &[Tok], k: usize, bare: bool) -> Option<(u32, usize)> {
+    let n = |x: usize| t.get(x).map(|v| v.n.as_str()).unwrap_or("");
+    let w = n(k);
+    if w.ends_with(|c: char| c.is_alphabetic()) && day_number(w).is_some() { return day_number(w).map(|d| (d, k + 1)); }
+    if let Some(d) = ordinal_word(w) { return Some((d, k + 1)); }
+    if let (Some(tens), Some(unit)) = (num(w, 30).filter(|v| *v == 20 || *v == 30), ordinal_word(n(k + 1)).filter(|u| *u <= 9)) {
+        if tens + unit <= 31 { return Some((tens + unit, k + 2)); }
+    }
+    if bare { return num(w, 31).filter(|v| *v >= 1).map(|d| (d, k + 1)); }
+    None
+}
+
+/// A day of the month at word `k`: "1st", "first", "last day" (which is 31: a shorter month
+/// rings on its last day), with the "day" that may follow ("the first day"). The day and the
+/// word after.
+fn month_day_at(t: &[Tok], k: usize) -> Option<(u32, usize)> {
+    let n = |x: usize| t.get(x).map(|v| v.n.as_str()).unwrap_or("");
+    if n(k) == "last" && n(k + 1) == "day" { return Some((31, k + 2)); }
+    let (d, end) = day_said_at(t, k, false)?;
+    Some((d, if n(end) == "day" { end + 1 } else { end }))
+}
+
+/// Whether the word at `k` may follow a day of the month ("the 1st at 9", "the 1st of every
+/// month", "the 1st to pay the rent", "the 1st every month") and not make it something
+/// else ("the 2nd installment", "the first thing").
+fn follows_a_day(t: &[Tok], k: usize) -> bool {
+    let w = t.get(k).map(|x| x.n.as_str()).unwrap_or("");
+    let stopped = k > 0 && t.get(k - 1).map_or(false, |x| x.raw.ends_with([',', ';', '.', '!', '?']));
+    stopped || matches!(w, "" | "of" | "at" | "by" | "around" | "@" | "to" | "in" | "every" | "each" | "monthly" | "please") || clock_at(t, k).map_or(false, |c| c.3)
+}
+
+/// "of the month", "of each month", "of every month" at word `k`: the word after.
+fn of_the_month(t: &[Tok], k: usize) -> Option<usize> {
+    let n = |x: usize| t.get(x).map(|v| v.n.as_str()).unwrap_or("");
+    (n(k) == "of" && matches!(n(k + 1), "the" | "each" | "every") && n(k + 2) == "month").then_some(k + 3)
+}
+
+/// A day of the year at word `k`: "March 3", "March 3rd", "March third", "3rd of March",
+/// "third of March". The month, the day and the word after; None for a day no year has.
+fn date_at(t: &[Tok], k: usize) -> Option<(u32, u32, usize)> {
+    let n = |x: usize| t.get(x).map(|v| v.n.as_str()).unwrap_or("");
+    let (m, d, end) = match month(n(k)) {
+        Some(m) => { let (d, end) = day_said_at(t, k + 1, true)?; (m, d, end) }
+        None => {
+            let (d, end) = day_said_at(t, k, false)?;
+            if n(end) != "of" { return None; }
+            (month(n(end + 1))?, d, end + 2)
+        }
+    };
+    // 2024 has a 29 February.
+    NaiveDate::from_ymd_opt(2024, m, d)?;
+    Some((m, d, end))
+}
+
+/// What words that say how often name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Often {
+    /// Days of the week, every week. None: the day is said elsewhere ("every week on Friday").
+    Days(u8),
+    /// The same every other week ("every other Friday", "every two weeks").
+    OtherWeek(u8),
+    /// Every month, with the day when it is said in the same breath ("every 1st of the month").
+    Month(Option<u32>),
+    /// Every year, with the date when it is said in the same breath ("every March 3rd").
+    Year(Option<(u32, u32)>),
+    /// A way the app does not do ("every three months", "every first Monday").
+    NotDone,
+}
+
+/// Words that say how often, starting at word `i`: what they name, the part of the day when
+/// said with them, and the word after. None when the word says nothing of the kind ("every
+/// client").
+fn how_often_at(t: &[Tok], i: usize) -> Option<(Often, Option<u8>, usize)> {
     let n = |k: usize| t.get(k).map(|x| x.n.as_str()).unwrap_or("");
     // The part of the day right after: "every weekday morning", "daily in the..." is not read.
-    let with_part = |days: u8, end: usize| match part_of_day(n(end)) { Some(p) => Some((Some(days), Some(p), end + 1)), None => Some((Some(days), None, end)) };
+    let with_part = |days: u8, end: usize| match part_of_day(n(end)) { Some(p) => Some((Often::Days(days), Some(p), end + 1)), None => Some((Often::Days(days), None, end)) };
     let w = n(i);
     if w == "every" || w == "each" {
         let j = if n(i + 1) == "single" { i + 2 } else { i + 1 };
         let u = n(j);
+        // "Every other week", "every two weeks", "every second week"; "every other Friday".
+        // ("Every second Friday" is left as not done: it is also said of the second Friday
+        // of a month.)
+        if matches!(u, "other" | "2" | "second" | "2nd") && matches!(n(j + 1), "week" | "weeks") { return Some((Often::OtherWeek(0), None, j + 2)); }
+        if u == "other" && day_index(n(j + 1)).is_some() { return days_from(t, j + 1).map(|(d, part, end)| (Often::OtherWeek(d), part, end)); }
         return match u {
             "day" => with_part(EVERY_DAY, j + 1),
-            "morning" | "afternoon" | "evening" | "night" => Some((Some(EVERY_DAY), part_of_day(u), j + 1)),
+            "morning" | "afternoon" | "evening" | "night" => Some((Often::Days(EVERY_DAY), part_of_day(u), j + 1)),
             "weekday" | "weekdays" => with_part(WEEKDAYS, j + 1),
             "weekend" | "weekends" => with_part(WEEKEND, j + 1),
-            "week" => Some((Some(0), None, j + 1)),
-            _ if day_index(u).is_some() => days_from(t, j).map(|(d, part, end)| (Some(d), part, end)),
-            // "Every month", "every other Friday", "every 2 weeks", "every first Monday",
-            // "every couple of days": a length of time, in a way that is not done.
+            "week" => Some((Often::Days(0), None, j + 1)),
+            "fortnight" => Some((Often::OtherWeek(0), None, j + 1)),
+            "month" => Some((Often::Month(None), None, j + 1)),
+            "year" => Some((Often::Year(None), None, j + 1)),
+            _ if day_index(u).is_some() => days_from(t, j).map(|(d, part, end)| (Often::Days(d), part, end)),
+            // "Every March 3rd", "every 3rd of March".
+            _ if date_at(t, j).is_some() => date_at(t, j).map(|(m, d, end)| (Often::Year(Some((m, d))), None, end)),
+            // "Every 1st of the month", "every first of the month", "every last day of the month".
+            _ if month_day_at(t, j).and_then(|(_, end)| of_the_month(t, end)).is_some() => month_day_at(t, j).and_then(|(d, end)| of_the_month(t, end).map(|after| (Often::Month(Some(d)), None, after))),
+            // "Every 15th": the day of the month by its number. Not "every 1st Monday" or
+            // "every 3rd day", which fall to the ways that are not done, below.
+            _ if u.ends_with(|c: char| c.is_alphabetic()) && day_number(u).is_some() && !length_of_time(n(j + 1)) && follows_a_day(t, j + 1) => day_number(u).map(|d| (Often::Month(Some(d)), None, j + 1)),
+            // "Every three months", "every other month", "every first Monday", "every couple
+            // of days": a length of time, in a way that is not done.
             _ => {
                 let between = |w: &str| matches!(w, "other" | "second" | "third" | "fourth" | "fifth" | "first" | "last" | "few" | "couple" | "of" | "alternate" | "working" | "business")
                     || (!w.is_empty() && w.len() <= 3 && w.chars().all(|c| c.is_ascii_digit())) || (day_number(w).is_some() && w.ends_with(|c: char| c.is_alphabetic()));
-                (j..j + 3).find(|k| length_of_time(n(*k))).filter(|k| (j..*k).all(|m| between(n(m)))).map(|k| (None, None, k + 1))
+                (j..j + 3).find(|k| length_of_time(n(*k))).filter(|k| (j..*k).all(|m| between(n(m)))).map(|k| (Often::NotDone, None, k + 1))
             }
         };
     }
     match w {
         "daily" | "everyday" if stands_alone(t, i) => with_part(EVERY_DAY, i + 1),
-        "nightly" if stands_alone(t, i) => Some((Some(EVERY_DAY), Some(2), i + 1)),
-        "weekly" if stands_alone(t, i) => Some((Some(0), None, i + 1)),
-        "monthly" | "yearly" | "annually" | "hourly" | "fortnightly" | "biweekly" | "bi-weekly" | "quarterly" if stands_alone(t, i) => Some((None, None, i + 1)),
+        "nightly" if stands_alone(t, i) => Some((Often::Days(EVERY_DAY), Some(2), i + 1)),
+        "weekly" if stands_alone(t, i) => Some((Often::Days(0), None, i + 1)),
+        "fortnightly" | "biweekly" | "bi-weekly" if stands_alone(t, i) => Some((Often::OtherWeek(0), None, i + 1)),
+        "monthly" if stands_alone(t, i) => Some((Often::Month(None), None, i + 1)),
+        "yearly" | "annually" if stands_alone(t, i) => Some((Often::Year(None), None, i + 1)),
+        "hourly" | "quarterly" if stands_alone(t, i) => Some((Often::NotDone, None, i + 1)),
         "weekdays" => with_part(WEEKDAYS, i + 1),
         "weekends" => with_part(WEEKEND, i + 1),
         // "Fridays at nine", "on Mondays and Thursdays"; not a place of that name ("dinner at Fridays").
-        _ if w.ends_with('s') && day_index(w).is_some() && !(i > 0 && matches!(n(i - 1), "tgi" | "at" | "to")) => days_from(t, i).map(|(d, part, end)| (Some(d), part, end)),
+        _ if w.ends_with('s') && day_index(w).is_some() && !(i > 0 && matches!(n(i - 1), "tgi" | "at" | "to")) => days_from(t, i).map(|(d, part, end)| (Often::Days(d), part, end)),
         _ => None,
     }
 }
@@ -521,13 +740,21 @@ enum HowOften {
 fn read_repeat(t: &[Tok], used: &mut [bool]) -> HowOften {
     let n = |k: usize| t.get(k).map(|x| x.n.as_str()).unwrap_or("");
     let mut mine = vec![false; t.len()];
-    let (mut days, mut part, mut said, mut not_done, mut week) = (0u8, None::<u8>, false, false, false);
+    let (mut days, mut part, mut said, mut not_done, mut week, mut other) = (0u8, None::<u8>, false, false, false, false);
+    let (mut monthly, mut yearly, mut month_day, mut year_date) = (false, false, None::<u32>, None::<(u32, u32)>);
     let mut i = 0;
     while i < t.len() {
-        let Some((d, p, end)) = how_often_at(t, i) else { i += 1; continue };
+        let Some((what, p, end)) = how_often_at(t, i) else { i += 1; continue };
         said = true;
         // "Every Monday and every Thursday" is both days.
-        match d { None => not_done = true, Some(0) => week = true, Some(b) => days |= b }
+        match what {
+            Often::NotDone => not_done = true,
+            Often::Days(0) => week = true,
+            Often::Days(b) => days |= b,
+            Often::OtherWeek(b) => { other = true; days |= b; }
+            Often::Month(d) => { monthly = true; month_day = month_day.or(d); }
+            Often::Year(d) => { yearly = true; year_date = year_date.or(d); }
+        }
         part = part.or(p);
         for u in mine.iter_mut().take(end).skip(i) { *u = true; }
         // "on Fridays", "on every weekday".
@@ -535,8 +762,13 @@ fn read_repeat(t: &[Tok], used: &mut [bool]) -> HowOften {
         i = end.max(i + 1);
     }
     if !said { return HowOften::No; }
-    // "every week on Friday", "weekly on Fridays": the day is said apart.
-    if week && days == 0 && !not_done {
+    // Two ways at once ("every month on Fridays", "every year on the 1st of every month") is
+    // more than is read.
+    if [week || other || days != 0, monthly, yearly].iter().filter(|x| **x).count() > 1 { not_done = true; }
+    // The words before a day or a date that belong to it: "on the 1st", "on March 3".
+    let lead = |mine: &mut [bool], k: usize| { let mut a = k; while a > 0 && !mine[a - 1] && matches!(n(a - 1), "on" | "the") { a -= 1; mine[a] = true; } };
+    // "every week on Friday", "weekly on Fridays", "every two weeks on Friday": the day is said apart.
+    if (week || other) && days == 0 && !not_done {
         let mut k = 0;
         while k < t.len() {
             if mine[k] { k += 1; continue; }
@@ -546,6 +778,46 @@ fn read_repeat(t: &[Tok], used: &mut [bool]) -> HowOften {
             for u in mine.iter_mut().take(e).skip(k) { *u = true; }
             if k > 0 && n(k - 1) == "on" { mine[k - 1] = true; }
             k = e;
+        }
+    }
+    // "every month on the 1st", "on the first of every month", "monthly on the last day":
+    // the day of the month is said apart.
+    if monthly && month_day.is_none() && !not_done {
+        for k in 0..t.len() {
+            if mine[k] { continue; }
+            let led = k > 0 && matches!(n(k - 1), "the" | "on");
+            // "on the 15": a bare number is a day only right after "on the".
+            let bare = if k > 1 && n(k - 1) == "the" && n(k - 2) == "on" { num(n(k), 31).filter(|v| *v >= 1).map(|d| (d, k + 1)) } else { None };
+            let Some((d, end)) = month_day_at(t, k).or(bare) else { continue };
+            // A day by its number ("1st") is a day wherever it stands; a word ("first",
+            // "second", "last day") only after "the" or "on".
+            if !(led || day_number(n(k)).is_some()) { continue; }
+            // "The first Monday of every month" and "the 1st and the 15th" are ways that are
+            // not done.
+            if day_index(n(end)).is_some() || (n(end) == "and" && (end + 1..end + 3).any(|x| month_day_at(t, x).is_some())) { not_done = true; break; }
+            // "The 2nd installment" is not a day.
+            if !(mine.get(end).copied().unwrap_or(false) || follows_a_day(t, end)) { continue; }
+            month_day = Some(d);
+            for u in mine.iter_mut().take(end).skip(k) { *u = true; }
+            lead(&mut mine, k);
+            // "the 1st of every month", "the 1st of the month".
+            if n(end) == "of" {
+                if let Some(after) = of_the_month(t, end) { for u in mine.iter_mut().take(after).skip(end) { *u = true; } }
+                else if n(end + 1) == "month" { mine[end] = true; mine[end + 1] = true; }
+            }
+            break;
+        }
+    }
+    // "every year on March 3", "yearly on the 3rd of March": the date is said apart.
+    if yearly && year_date.is_none() && !not_done {
+        for k in 0..t.len() {
+            if mine[k] { continue; }
+            let Some((m, d, end)) = date_at(t, k) else { continue };
+            if (k..end).any(|x| mine[x]) { continue; }
+            year_date = Some((m, d));
+            for u in mine.iter_mut().take(end).skip(k) { *u = true; }
+            lead(&mut mine, k);
+            break;
         }
     }
     let before = mine.clone();
@@ -579,8 +851,17 @@ fn read_repeat(t: &[Tok], used: &mut [bool]) -> HowOften {
     // on Saturday morning.
     if part == Some(2) && hour < 6 { days = ((days << 1) | (days >> 6)) & EVERY_DAY; }
     for (u, mk) in used.iter_mut().zip(&mine) { *u |= *mk; }
-    if not_done || days == 0 || second { return HowOften::NotDone(hour, m); }
-    HowOften::Every(Repeat { days, hour, minute: m })
+    if not_done || second { return HowOften::NotDone(hour, m); }
+    // Which way it comes round. A month with no day, a year with no date and a week with no
+    // day ("every month at 9", "every week at 9") have nothing to ring on.
+    let (days, period) = match (monthly, yearly) {
+        (true, _) => match month_day { Some(d) => (0, Period::Month(d)), None => return HowOften::NotDone(hour, m) },
+        (_, true) => match year_date { Some((mo, d)) => (0, Period::Year(mo, d)), None => return HowOften::NotDone(hour, m) },
+        _ if days == 0 => return HowOften::NotDone(hour, m),
+        // Which weeks an every-other-week task rings in is settled when it is added (`starting`).
+        _ => (days, if other { Period::OtherWeek(0) } else { Period::Week }),
+    };
+    HowOften::Every(Repeat { days, hour, minute: m, period })
 }
 
 /// The first sentence that says how often with a clock time in a way that is done decides;
@@ -869,6 +1150,10 @@ mod tests {
             ("dentist on December 12 at 2:15 pm", "dentist", "2026-12-12 14:15"),
             ("dentist at 2 pm on the 3rd of January", "dentist", "2027-01-03 14:00"),
             ("check the oven in 20 minutes", "check the oven", "2026-12-07 09:50"),
+            // As dictation writes it. (Said at 7:58 AM on 2026-12-09, the reply "I'll remind
+            // you at 8:00 AM today" was this, two minutes on, and not a wrong hour.)
+            ("check the oven in two minutes", "check the oven", "2026-12-07 09:32"),
+            ("Check the oven in two minutes.", "Check the oven", "2026-12-07 09:32"),
             ("move the car in an hour", "move the car", "2026-12-07 10:30"),
             ("call Bob in half an hour", "call Bob", "2026-12-07 10:00"),
             // Dictation that spells the numbers out.
@@ -975,17 +1260,28 @@ mod tests {
     fn a_way_of_repeating_that_is_not_done_is_never_one_time() {
         let now = at("2026-12-07 09:30");
         for text in [
-            "pay the rent every month on the 1st at 9",
-            "write the blog post every other Friday at nine",
+            // A week, two weeks, a month or a year with no day to ring on.
             "back up the laptop every 2 weeks at 5 pm",
             "back up the laptop every two weeks at 5 pm",
             "water the plants every week at 9",
-            "drink water every hour at 3 pm",
-            "file the taxes every year on April 1 at 10 am",
+            "pay the rent every month at 9",
             "send the report monthly at 9 am",
+            "call the accountant every year at 9",
+            "send a card every year on February 30 at 9 am",
+            "pay the 2nd installment every month at 9",
+            // Lengths of time and days that are not read.
+            "drink water every hour at 3 pm",
+            "do the books every three months on the 1st at 9",
+            "do the books every other month on the 1st at 9",
+            "do the books quarterly at 9 am",
             "take my pills every day at 9 am and 9 pm",
+            "take the bins out every other day at 7 am",
             "review goals every first Monday at 9",
+            "review goals every second Friday at 9",
+            "review goals on the first Monday of every month at 9",
             "do payroll every last Friday of the month at 3 pm",
+            "pay the installments every month on the 1st and the 15th at 9",
+            "water the plants every month on Fridays at 9",
             "check in every couple of days at 10 am",
         ] {
             assert_eq!(rule(text), "not done", "{text}");
@@ -997,6 +1293,196 @@ mod tests {
         for text in ["write the blog post every Friday", "take vitamins daily", "call mom on Sundays", "every Friday at nine"] {
             assert_eq!(rule(text), "no", "{text}");
             assert_eq!(task_time(text, now), None, "{text}");
+        }
+    }
+
+    /// Every other week, every month on a day, every year on a date (Matt, 2026-12-09).
+    #[test]
+    fn a_task_says_every_other_week_every_month_or_every_year() {
+        let cases: &[(&str, &str)] = &[
+            // Every other week, with its day. Which weeks is settled when the task is added.
+            ("write the blog post every other Friday at nine", "write the blog post | other0:fri@09:00"),
+            ("put the recycling out every other Tuesday at 7 am", "put the recycling out | other0:tue@07:00"),
+            ("back up the laptop every two weeks on Friday at 5 pm", "back up the laptop | other0:fri@17:00"),
+            ("back up the laptop every 2 weeks on Fridays at 5 pm", "back up the laptop | other0:fri@17:00"),
+            ("back up the laptop every other week on Friday at 5 pm", "back up the laptop | other0:fri@17:00"),
+            ("do payroll biweekly on Fridays at 3 pm", "do payroll | other0:fri@15:00"),
+            ("do payroll fortnightly on Friday at 3 pm", "do payroll | other0:fri@15:00"),
+            ("do payroll every fortnight on Friday at 3 pm", "do payroll | other0:fri@15:00"),
+            ("water the ferns every second week on Monday at 8", "water the ferns | other0:mon@08:00"),
+            ("call mom every other Monday and Thursday at 6", "call mom | other0:mon+thu@18:00"),
+            // Every month, on a day.
+            ("pay the rent every month on the 1st at 9", "pay the rent | monthly-1@09:00"),
+            ("pay the rent on the 1st of every month at 9", "pay the rent | monthly-1@09:00"),
+            ("pay the rent on the first of each month at 9 am", "pay the rent | monthly-1@09:00"),
+            ("pay the rent monthly on the 1st at 9", "pay the rent | monthly-1@09:00"),
+            ("pay the rent each month on the 1st at 9", "pay the rent | monthly-1@09:00"),
+            ("pay the card every month on the fifteenth at noon", "pay the card | monthly-15@12:00"),
+            ("pay the card every month on the 15 at noon", "pay the card | monthly-15@12:00"),
+            ("pay the card every 15th at 10 am", "pay the card | monthly-15@10:00"),
+            ("pay the card every 15th of the month at 10 am", "pay the card | monthly-15@10:00"),
+            ("check the smoke alarm on the first day of every month at 6 pm", "check the smoke alarm | monthly-1@18:00"),
+            ("send the invoices on the last day of every month at 4 pm", "send the invoices | monthly-31@16:00"),
+            ("send the invoices every month on the last day at 4 pm", "send the invoices | monthly-31@16:00"),
+            ("send the invoices every month on the 31st at 4 pm", "send the invoices | monthly-31@16:00"),
+            ("take the reading every month on the twenty first at 8 am", "take the reading | monthly-21@08:00"),
+            ("take the reading every month on the twenty-second at 8 am", "take the reading | monthly-22@08:00"),
+            ("take the reading every month on the 22nd at 8 am", "take the reading | monthly-22@08:00"),
+            // Every year, on a date.
+            ("file the taxes every year on April 1 at 10 am", "file the taxes | yearly-04-01@10:00"),
+            ("file the taxes yearly on April 1st at 10 am", "file the taxes | yearly-04-01@10:00"),
+            ("renew the domain annually on March 3 at 9", "renew the domain | yearly-03-03@09:00"),
+            ("renew the domain every year on the 3rd of March at 9", "renew the domain | yearly-03-03@09:00"),
+            ("renew the domain every year on March third at 9", "renew the domain | yearly-03-03@09:00"),
+            ("renew the domain every March 3rd at 9", "renew the domain | yearly-03-03@09:00"),
+            ("send a card every year on February 29 at 9 am", "send a card | yearly-02-29@09:00"),
+            // The time said first.
+            ("on the 1st of every month at nine to pay the rent", "pay the rent | monthly-1@09:00"),
+            ("every other Friday at nine to write the blog post", "write the blog post | other0:fri@09:00"),
+            ("every year on December 25th at 8 am to call grandma", "call grandma | yearly-12-25@08:00"),
+        ];
+        for (text, want) in cases { assert_eq!(rule(text), *want, "{text}"); }
+    }
+
+    #[test]
+    fn the_new_rules_are_kept_as_tags_and_said_in_plain_words() {
+        for (tag, words) in [
+            ("other0:fri@09:00", "every other Friday at 9:00 AM"),
+            ("other1:mon+thu@18:30", "every other week on Monday and Thursday at 6:30 PM"),
+            ("monthly-1@09:00", "every month on the 1st at 9:00 AM"),
+            ("monthly-2@09:00", "every month on the 2nd at 9:00 AM"),
+            ("monthly-3@09:00", "every month on the 3rd at 9:00 AM"),
+            ("monthly-11@09:00", "every month on the 11th at 9:00 AM"),
+            ("monthly-12@09:00", "every month on the 12th at 9:00 AM"),
+            ("monthly-13@09:00", "every month on the 13th at 9:00 AM"),
+            ("monthly-21@09:00", "every month on the 21st at 9:00 AM"),
+            ("monthly-22@09:00", "every month on the 22nd at 9:00 AM"),
+            ("monthly-23@09:00", "every month on the 23rd at 9:00 AM"),
+            ("monthly-30@09:00", "every month on the 30th at 9:00 AM"),
+            ("monthly-31@16:00", "on the last day of every month at 4:00 PM"),
+            ("yearly-03-03@09:00", "every year on March 3 at 9:00 AM"),
+            ("yearly-12-25@08:00", "every year on December 25 at 8:00 AM"),
+            ("yearly-02-29@09:00", "every year on February 29 at 9:00 AM"),
+        ] {
+            let r = Repeat::from_tag(tag).unwrap_or_else(|| panic!("{tag}"));
+            assert_eq!(r.tag(), tag);
+            assert_eq!(r.words(), words, "{tag}");
+            assert_eq!(repeat_of(&[format!("repeat:{tag}")]), Some(r));
+        }
+        for bad in ["monthly-0@09:00", "monthly-32@09:00", "monthly-@09:00", "monthly-x@09:00", "yearly-02-30@09:00", "yearly-13-01@09:00", "yearly-00-10@09:00", "yearly-0301@09:00",
+            "other2:fri@09:00", "other0:@09:00", "other0fri@09:00", "other:fri@09:00", "monthly-1@24:00", "yearly-03-03@09:60"] {
+            assert_eq!(Repeat::from_tag(bad), None, "{bad}");
+        }
+    }
+
+    /// The next rings of a rule, counted on the local clock from `from`.
+    fn rings(r: &Repeat, from: &str, how_many: usize) -> Vec<NaiveDateTime> {
+        let mut out = Vec::new();
+        let mut after = at(from);
+        while out.len() < how_many { let n = r.next_after(after).unwrap(); out.push(n); after = n; }
+        out
+    }
+
+    #[test]
+    fn every_other_week_rings_in_alternate_weeks() {
+        // Asked on Wednesday 9 December 2026: this Friday, and every second Friday after it.
+        let friday = Repeat::weekly(1 << 4, 9, 0);
+        assert_eq!(friday.next_after(at("2026-12-09 10:00")), Some(at("2026-12-11 09:00")));
+        let weeks = week_no(at("2026-12-11 09:00").date()).rem_euclid(2) as u8;
+        let r = Repeat { period: Period::OtherWeek(weeks), ..friday };
+        assert_eq!(rings(&r, "2026-12-09 10:00", 5), [at("2026-12-11 09:00"), at("2026-12-25 09:00"), at("2027-01-08 09:00"), at("2027-01-22 09:00"), at("2027-02-05 09:00")]);
+        assert!(r.hits(at("2026-12-25 09:00")) && !r.hits(at("2026-12-18 09:00")) && !r.hits(at("2026-12-25 09:01")));
+        // The weeks between are the other rule's.
+        let between = Repeat { period: Period::OtherWeek(1 - weeks), ..friday };
+        assert_eq!(rings(&between, "2026-12-09 10:00", 3), [at("2026-12-18 09:00"), at("2027-01-01 09:00"), at("2027-01-15 09:00")]);
+        // Two days of the week: both in a week that counts, neither in the week between.
+        let two = Repeat { days: 1 | (1 << 3), ..r };
+        assert_eq!(rings(&two, "2026-12-09 10:00", 5), [at("2026-12-10 09:00"), at("2026-12-21 09:00"), at("2026-12-24 09:00"), at("2027-01-04 09:00"), at("2027-01-07 09:00")]);
+        // A week is Monday to Sunday: the Sunday belongs to the Monday before it.
+        assert_eq!(week_no(at("2026-12-07 00:00").date()), week_no(at("2026-12-13 23:59").date()));
+        assert_eq!(week_no(at("2026-12-14 00:00").date()), week_no(at("2026-12-07 00:00").date()) + 1);
+        assert_eq!((week_no(at("1970-01-05 00:00").date()), week_no(at("1970-01-04 00:00").date())), (0, -1));
+    }
+
+    #[test]
+    fn every_other_week_starts_with_the_first_of_its_days_still_ahead() {
+        let said = Repeat { days: 1 << 4, hour: 9, minute: 0, period: Period::OtherWeek(0) };
+        let ring = |d: &str| epoch(at(d)).unwrap();
+        // Said on Wednesday: this Friday, then the Friday two weeks on.
+        let now = ring("2026-12-09 10:00");
+        let r = starting(&said, now);
+        assert_eq!(ring_after(&r, now), Some(ring("2026-12-11 09:00")));
+        assert_eq!(ring_after(&r, ring("2026-12-11 09:00")), Some(ring("2026-12-25 09:00")));
+        // Said on that Friday after nine: next Friday, then two weeks on. The other weeks.
+        let later = ring("2026-12-11 10:00");
+        let s = starting(&said, later);
+        assert_eq!(ring_after(&s, later), Some(ring("2026-12-18 09:00")));
+        assert_eq!(ring_after(&s, ring("2026-12-18 09:00")), Some(ring("2027-01-01 09:00")));
+        assert!(r != s && r.same_but_for_weeks(&s) && r.tag() != s.tag());
+        // The list and the reply say which Friday comes next; other rules need no such word.
+        assert_eq!(rule_words(&r, ring_after(&r, now)), "every other Friday at 9:00 AM, next on December 11");
+        assert_eq!(rule_words(&s, ring_after(&s, later)), "every other Friday at 9:00 AM, next on December 18");
+        assert_eq!(rule_words(&r, None), "every other Friday at 9:00 AM");
+        assert_eq!(rule_words(&Repeat::from_tag("monthly-1@09:00").unwrap(), Some(now)), "every month on the 1st at 9:00 AM");
+        // Any other rule is the same whenever it starts.
+        for tag in ["fri@09:00", "daily@07:00", "monthly-1@09:00", "yearly-03-03@09:00"] {
+            let rule = Repeat::from_tag(tag).unwrap();
+            assert_eq!(starting(&rule, now), rule);
+            assert!(!rule.same_but_for_weeks(&rule));
+        }
+    }
+
+    #[test]
+    fn every_month_rings_on_its_day_and_on_the_last_day_of_a_shorter_month() {
+        let first = Repeat::from_tag("monthly-1@09:00").unwrap();
+        assert_eq!(rings(&first, "2026-12-09 10:00", 3), [at("2027-01-01 09:00"), at("2027-02-01 09:00"), at("2027-03-01 09:00")]);
+        assert_eq!(first.next_after(at("2027-01-01 08:59")), Some(at("2027-01-01 09:00")));
+        assert_eq!(first.next_after(at("2027-01-01 09:00")), Some(at("2027-02-01 09:00")));
+        let mid = Repeat::from_tag("monthly-15@12:00").unwrap();
+        assert_eq!(rings(&mid, "2026-12-09 10:00", 3), [at("2026-12-15 12:00"), at("2027-01-15 12:00"), at("2027-02-15 12:00")]);
+        // The 31st is the last day of every month.
+        let last = Repeat::from_tag("monthly-31@16:00").unwrap();
+        assert_eq!(rings(&last, "2027-01-15 00:00", 5), [at("2027-01-31 16:00"), at("2027-02-28 16:00"), at("2027-03-31 16:00"), at("2027-04-30 16:00"), at("2027-05-31 16:00")]);
+        assert!(last.hits(at("2027-02-28 16:00")) && last.hits(at("2027-04-30 16:00")) && !last.hits(at("2027-03-30 16:00")) && !last.hits(at("2027-02-27 16:00")));
+        // The 30th in February is its last day: the 28th, and the 29th in a leap year.
+        let thirtieth = Repeat::from_tag("monthly-30@08:00").unwrap();
+        assert_eq!(rings(&thirtieth, "2027-01-31 00:00", 2), [at("2027-02-28 08:00"), at("2027-03-30 08:00")]);
+        assert_eq!(rings(&thirtieth, "2028-01-31 00:00", 2), [at("2028-02-29 08:00"), at("2028-03-30 08:00")]);
+        // The 29th has its own day in a leap year's February and the 28th in another's.
+        let twenty_ninth = Repeat::from_tag("monthly-29@08:00").unwrap();
+        assert_eq!(rings(&twenty_ninth, "2027-02-01 00:00", 2), [at("2027-02-28 08:00"), at("2027-03-29 08:00")]);
+        assert_eq!(rings(&twenty_ninth, "2028-02-01 00:00", 2), [at("2028-02-29 08:00"), at("2028-03-29 08:00")]);
+    }
+
+    #[test]
+    fn every_year_rings_on_its_date_and_the_29th_of_february_on_the_28th() {
+        let r = Repeat::from_tag("yearly-03-03@09:00").unwrap();
+        assert_eq!(rings(&r, "2026-12-09 10:00", 3), [at("2027-03-03 09:00"), at("2028-03-03 09:00"), at("2029-03-03 09:00")]);
+        assert_eq!(r.next_after(at("2027-03-03 08:00")), Some(at("2027-03-03 09:00")));
+        assert!(r.hits(at("2030-03-03 09:00")) && !r.hits(at("2030-04-03 09:00")) && !r.hits(at("2030-03-04 09:00")));
+        let leap = Repeat::from_tag("yearly-02-29@09:00").unwrap();
+        assert_eq!(rings(&leap, "2026-12-09 10:00", 4), [at("2027-02-28 09:00"), at("2028-02-29 09:00"), at("2029-02-28 09:00"), at("2030-02-28 09:00")]);
+        assert!(leap.hits(at("2027-02-28 09:00")) && leap.hits(at("2028-02-29 09:00")) && !leap.hits(at("2028-02-28 09:00")));
+        // Later today counts; a moment ago does not.
+        let today = Repeat::from_tag("yearly-12-09@18:00").unwrap();
+        assert_eq!(rings(&today, "2026-12-09 10:00", 2), [at("2026-12-09 18:00"), at("2027-12-09 18:00")]);
+        assert_eq!(today.next_after(at("2026-12-09 18:00")), Some(at("2027-12-09 18:00")));
+    }
+
+    #[test]
+    fn a_device_is_told_of_the_rings_ahead_for_every_way_of_repeating() {
+        let now = epoch(at("2026-12-09 10:00")).unwrap();
+        for tag in ["fri@09:00", "other1:fri@09:00", "other0:mon+thu@18:30", "monthly-31@16:00", "monthly-1@09:00", "yearly-02-29@09:00", "yearly-12-25@08:00"] {
+            let r = Repeat::from_tag(tag).unwrap();
+            let first = ring_after(&r, now).unwrap_or_else(|| panic!("{tag}"));
+            let then = rings_after(&r, first);
+            assert_eq!(then.len(), RINGS_AHEAD, "{tag}");
+            assert!(first > now && then[0] > first && then.windows(2).all(|w| w[1] > w[0]), "{tag}");
+            assert!(std::iter::once(&first).chain(&then).all(|x| local(*x).map_or(false, |l| r.hits(l))), "{tag}");
+            // Nothing between two rings: the ring after one is the next in the list.
+            assert_eq!(ring_after(&r, first), Some(then[0]), "{tag}");
+            assert_eq!(next_ring(&r, Some(first), now), Some(first), "{tag}");
+            assert_eq!(next_ring(&r, Some(now - 60), now), Some(first), "{tag}");
         }
     }
 
@@ -1021,10 +1507,12 @@ mod tests {
     #[test]
     fn how_often_is_found_in_a_message() {
         let now = at("2026-12-07 09:30");
-        let fri9 = Repeat { days: 1 << 4, hour: 9, minute: 0 };
+        let fri9 = Repeat::weekly(1 << 4, 9, 0);
         assert_eq!(repeat_in("remind me every Friday at nine to write the blog post"), Some(Ok(fri9)));
         assert_eq!(repeat_in("Can you remind me to write the blog post? Every Friday at 9 a.m. please."), Some(Ok(fri9)));
-        assert_eq!(repeat_in("Every month on the 1st at 9 I pay the rent."), Some(Err((9, 0))));
+        assert_eq!(repeat_in("Every month on the 1st at 9 I pay the rent."), Some(Ok(Repeat { days: 0, hour: 9, minute: 0, period: Period::Month(1) })));
+        assert_eq!(repeat_in("remind me every other Friday at nine to write the blog post"), Some(Ok(Repeat { period: Period::OtherWeek(0), ..fri9 })));
+        assert_eq!(repeat_in("Every three months on the 1st at 9 I do the books."), Some(Err((9, 0))));
         assert_eq!(repeat_in("add call the dentist to my to-do list"), None);
         assert_eq!(repeat_in("remind me to walk at 1 pm today"), None);
         // How often in one sentence and a time in another are not put together, either way.
@@ -1059,7 +1547,7 @@ mod tests {
             (1u8 << 6, 0, 0, "sun@00:00", "every Sunday at 12:00 AM"),
             (EVERY_DAY, 12, 0, "daily@12:00", "every day at 12:00 PM"),
         ] {
-            let r = Repeat { days, hour, minute };
+            let r = Repeat::weekly(days, hour, minute);
             assert_eq!(r.tag(), tag);
             assert_eq!(Repeat::from_tag(tag), Some(r));
             assert_eq!(r.words(), words);
@@ -1074,24 +1562,24 @@ mod tests {
 
     #[test]
     fn the_next_time_a_rule_comes_round() {
-        let fri9 = Repeat { days: 1 << 4, hour: 9, minute: 0 };
+        let fri9 = Repeat::weekly(1 << 4, 9, 0);
         // Monday 7 December 2026.
         assert_eq!(fri9.next_after(at("2026-12-07 09:30")), Some(at("2026-12-11 09:00")));
         assert_eq!(fri9.next_after(at("2026-12-11 08:59")), Some(at("2026-12-11 09:00")));
         // At the ring itself, and after it, the next is a week on.
         assert_eq!(fri9.next_after(at("2026-12-11 09:00")), Some(at("2026-12-18 09:00")));
         assert_eq!(fri9.next_after(at("2026-12-11 17:00")), Some(at("2026-12-18 09:00")));
-        let daily7 = Repeat { days: EVERY_DAY, hour: 7, minute: 0 };
+        let daily7 = Repeat::weekly(EVERY_DAY, 7, 0);
         assert_eq!(daily7.next_after(at("2026-12-07 09:30")), Some(at("2026-12-08 07:00")));
         assert_eq!(daily7.next_after(at("2026-12-31 23:59")), Some(at("2027-01-01 07:00")));
-        let weekdays = Repeat { days: WEEKDAYS, hour: 9, minute: 15 };
+        let weekdays = Repeat::weekly(WEEKDAYS, 9, 15);
         assert_eq!(weekdays.next_after(at("2026-12-11 10:00")), Some(at("2026-12-14 09:15")));
         assert!(fri9.hits(at("2026-12-11 09:00")) && !fri9.hits(at("2026-12-11 09:01")) && !fri9.hits(at("2026-12-10 09:00")));
     }
 
     #[test]
     fn the_next_ring_is_worked_out_and_a_missed_one_is_not_piled_up() {
-        let fri9 = Repeat { days: 1 << 4, hour: 9, minute: 0 };
+        let fri9 = Repeat::weekly(1 << 4, 9, 0);
         let e = |s: &str| epoch(at(s)).unwrap();
         let monday = e("2026-12-07 09:30");
         assert_eq!(ring_after(&fri9, monday), Some(e("2026-12-11 09:00")));
@@ -1117,7 +1605,7 @@ mod tests {
     /// nine; where they do not, every week is the same length.
     #[test]
     fn a_repeat_keeps_its_local_hour_when_the_clocks_change() {
-        let fri9 = Repeat { days: 1 << 4, hour: 9, minute: 0 };
+        let fri9 = Repeat::weekly(1 << 4, 9, 0);
         let offset = |e: i64| Local.timestamp_opt(e, 0).unwrap().offset().local_minus_utc() as i64;
         let mut rings = vec![ring_after(&fri9, epoch(at("2026-12-07 09:30")).unwrap()).unwrap()];
         for _ in 0..60 { rings.push(ring_after(&fri9, *rings.last().unwrap()).unwrap()); }
@@ -1133,7 +1621,7 @@ mod tests {
     /// is back at its own hour the next day. Nothing to check where no hour is skipped.
     #[test]
     fn a_repeat_in_the_hour_the_clocks_skip_rings_an_hour_later() {
-        let rule = Repeat { days: EVERY_DAY, hour: 2, minute: 30 };
+        let rule = Repeat::weekly(EVERY_DAY, 2, 30);
         let from = at("2026-12-07 00:00").date();
         let skipped = (0..800).map(|k| from + Duration::days(k)).find(|d| matches!(Local.from_local_datetime(&d.and_hms_opt(2, 30, 0).unwrap()), chrono::LocalResult::None));
         let Some(day) = skipped else { return };
@@ -1148,7 +1636,7 @@ mod tests {
     /// Nothing to check where no hour repeats.
     #[test]
     fn a_repeat_in_the_hour_the_clocks_repeat_rings_once() {
-        let rule = Repeat { days: EVERY_DAY, hour: 1, minute: 30 };
+        let rule = Repeat::weekly(EVERY_DAY, 1, 30);
         let from = at("2026-12-07 00:00").date();
         let twice = (0..800).map(|k| from + Duration::days(k)).find(|d| matches!(Local.from_local_datetime(&d.and_hms_opt(1, 30, 0).unwrap()), chrono::LocalResult::Ambiguous(..)));
         let Some(day) = twice else { return };
@@ -1169,7 +1657,7 @@ mod tests {
     /// still the next ring until it has rung.
     #[test]
     fn a_ring_moved_by_the_skipped_hour_is_not_lost_on_the_way() {
-        let rule = Repeat { days: EVERY_DAY, hour: 2, minute: 30 };
+        let rule = Repeat::weekly(EVERY_DAY, 2, 30);
         let from = at("2026-12-07 00:00").date();
         let skipped = (0..800).map(|k| from + Duration::days(k)).find(|d| matches!(Local.from_local_datetime(&d.and_hms_opt(2, 30, 0).unwrap()), chrono::LocalResult::None));
         let Some(day) = skipped else { return };
@@ -1188,7 +1676,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         // A rule that rings three hours from now, every day; and one with no time written yet.
         let ahead = local(now + 3 * 3600).unwrap();
-        let rule = Repeat { days: EVERY_DAY, hour: ahead.hour(), minute: ahead.minute() };
+        let rule = Repeat::weekly(EVERY_DAY, ahead.hour(), ahead.minute());
         let first = ring_after(&rule, now).unwrap();
         let second = ring_after(&rule, first).unwrap();
         let row = |state: &str, due: Option<i64>, repeat: bool| {

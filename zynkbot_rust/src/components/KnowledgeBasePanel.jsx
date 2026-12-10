@@ -98,7 +98,7 @@ export default function KnowledgeBasePanel({ userId }) {
           <p>
             <strong>How it works:</strong>{' '}
             {window.AndroidFolderPicker
-              ? 'Share a file to the Zynkbot drive, open it under ZynkLink → Browse shared files on this device, and tap "→ KB". Then index it below.'
+              ? 'Use the Share button on a file and pick Zynkbot, open it under ZynkLink → Open Files from this device, and tap "→ KB". Then index it below.'
               : 'Put documents in the folder above, then index them below.'}
             {' '}To search them, tap the <Icon name="kb" /> KB button under the message box and ask your question; Zynkbot answers from your documents.
           </p>

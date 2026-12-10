@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -17,7 +17,7 @@ const tutorialButton = { background: '#44475a', border: 'none', color: '#f8f8f2'
  * Backup and Restore, where the backup itself is (Matt). The values are API keys to
  * the app (set_api_key / get_api_keys) so the existing push-to-devices path carries them.
  */
-export default function CloudBackupSettings({ onShowKey, onClearAll }) {
+export default function CloudBackupSettings({ onShowKey, onClearAll, stamp, onZynk }) {
   const [endpoint, setEndpoint] = useState("");
   const [accessKey, setAccessKey] = useState("");
   const [secretKey, setSecretKey] = useState("");
@@ -29,11 +29,21 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
   // set up once and the way is forgotten by the time it is needed again.
   const [showIntro, setShowIntro] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
+  // Where Zynk Backup is offered, the settings for storage of the person's own sit behind
+  // one closed line, and no wording here presents them as a way to pay nothing (Matt,
+  // 2026-12-09: "I don't want any reference to any kind of free way to do this"). A device
+  // that already has them filled in shows them as before: its backups still go there.
+  const [showOwn, setShowOwn] = useState(false);
   // True once Cloudflare has taken the key: at Save, or already so when the panel opened.
   const [works, setWorks] = useState(false);
-  // True while this device is signed in to Zynk Backup: its backups go there, and the
-  // storage of the person's own below is kept and not used (ZynkBackupPanel).
-  const [zynk, setZynk] = useState(false);
+  // What ZynkBackupPanel found: the service exists (offered), this device is signed in to
+  // it, and a backup can be stored there (on). While signed in, backups go there and the
+  // storage of the person's own below is kept and not used. `onZynk` tells the window
+  // around this panel, whose key window words a passphrase differently then.
+  const [zynk, setZynk] = useState({ offered: false, payHere: false, signedIn: false, on: false });
+  const tell = useRef(onZynk);
+  tell.current = onZynk;
+  const zynkFound = useCallback((z) => { setZynk(z); tell.current?.(z); }, []);
 
   // Cloudflare's own rule for a bucket name (developers.cloudflare.com/r2/buckets/create-buckets):
   // lower-case letters, numbers and hyphens, 3 to 63 characters, not starting or ending with a
@@ -54,10 +64,13 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
   useEffect(() => {
     // The introduction plays by itself once: the first time Storage is opened on a device
     // with no backup storage set up. After that it is the button's.
-    load().then((setUp) => {
+    load().then(async (setUp) => {
       if (setUp) setWorks(true);
+      // A device that is signed in to Zynk Backup (a paired device signed it in) has its
+      // backup arranged already: the introduction is not played at it.
+      const elsewhere = await invoke('get_r2_config_status').then((r) => Boolean(r?.zynk)).catch(() => false);
       try {
-        if (setUp === false && !localStorage.getItem('zynk_backup_intro_seen')) {
+        if (setUp === false && !elsewhere && !localStorage.getItem('zynk_backup_intro_seen')) {
           localStorage.setItem('zynk_backup_intro_seen', '1');
           setShowIntro(true);
         }
@@ -121,6 +134,10 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
   };
 
   const configured = Boolean(endpoint && accessKey && secretKey);
+  // "Set up" means a backup pressed now has somewhere to go: Zynk Backup with a
+  // subscription that takes it while signed in, the person's own storage otherwise.
+  const arranged = zynk.signedIn ? zynk.on : configured;
+  const ownOpen = !zynk.offered || configured || showOwn || showSteps;
 
   // The three boxes for what Cloudflare shows: in the panel, and on the steps' fifth page.
   const keyBoxes = (
@@ -155,34 +172,47 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: '#282a36', border: '1px solid #44475a', borderRadius: '8px', padding: '12px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
         <strong style={{ color: '#f8f8f2', fontSize: '0.95rem' }}><Icon name="cloud" /> Backup storage</strong>
-        <span style={{ fontSize: '0.75rem', padding: '2px 7px', borderRadius: '10px', background: (configured || zynk) ? '#1a3a1a' : '#3a2a1a', color: (configured || zynk) ? '#50fa7b' : '#ffb86c' }}>
-          {(configured || zynk) ? 'Set up' : 'Not set up'}
+        <span style={{ fontSize: '0.75rem', padding: '2px 7px', borderRadius: '10px', background: arranged ? '#1a3a1a' : '#3a2a1a', color: arranged ? '#50fa7b' : '#ffb86c' }}>
+          {arranged ? 'Set up' : 'Not set up'}
         </span>
-        <span style={{ fontSize: '0.72rem', background: '#1a3a1a', color: '#50fa7b', border: '1px solid #50fa7b44', padding: '2px 7px', borderRadius: '10px' }}>Free Beta</span>
+        {!zynk.offered && <span style={{ fontSize: '0.72rem', background: '#1a3a1a', color: '#50fa7b', border: '1px solid #50fa7b44', padding: '2px 7px', borderRadius: '10px' }}>Free Beta</span>}
       </div>
       <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
         <b style={{ color: '#f8f8f2' }}>Backup</b> copies every memory on this device to the cloud. <b style={{ color: '#f8f8f2' }}>Restore</b> brings a backup back onto this device, or onto a new one; memories already here are kept. You can also clear everything on the device and restore from the backup later.
       </div>
-      <ZynkBackupPanel onChange={setZynk} />
-      {zynk && (
+      <ZynkBackupPanel onChange={zynkFound} stamp={stamp} />
+      {zynk.signedIn && configured && (
         <div style={{ fontSize: '0.82rem', color: '#ffb86c', lineHeight: 1.5 }}>
           While this device is signed in to Zynk Backup, the storage of your own below is kept and not used.
         </div>
       )}
       <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
         Backups are encrypted before they leave this device, with a key that stays on your own devices.
-        They are stored in a Cloudflare R2 bucket of your own: a free account, set up once, in about ten minutes.
+        {!zynk.offered && <>{' '}They are stored in a Cloudflare R2 bucket of your own: a free account, set up once, in about ten minutes.</>}
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
           <button onClick={() => setShowIntro(true)} title="A short introduction: what the backup is and why to have one" style={tutorialButton}>
             <Icon name="play" /> Play the introduction
           </button>
-          <button onClick={() => setShowSteps(true)} title="The written steps for setting it up in Cloudflare, one at a time" style={tutorialButton}>
-            <Icon name="notes" /> Setup steps
-          </button>
+          {ownOpen && (
+            <button onClick={() => setShowSteps(true)} title="The written steps for setting it up in Cloudflare, one at a time" style={tutorialButton}>
+              <Icon name="notes" /> Setup steps
+            </button>
+          )}
         </div>
       </div>
-      {keyBoxes}
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: '10px' }}>
+      {!ownOpen && (
+        <button onClick={() => setShowOwn(true)} aria-expanded="false"
+          style={{ alignSelf: 'flex-start', background: 'none', border: 'none', color: '#6272a4', fontSize: '0.8rem', padding: '4px 0', cursor: 'pointer' }}>
+          ▸ Advanced: other storage
+        </button>
+      )}
+      {ownOpen && zynk.offered && (
+        <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
+          Other storage: a Cloudflare R2 bucket you set up yourself.
+        </div>
+      )}
+      {ownOpen && keyBoxes}
+      {ownOpen && <div style={{ display: 'flex', alignItems: 'flex-end', gap: '10px' }}>
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
           <label style={labelStyle}>Bucket Name</label>
           <div style={{ display: 'flex', gap: '6px' }}>
@@ -195,7 +225,7 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
           </div>
         </div>
         {!showSteps && saveButton}
-      </div>
+      </div>}
       <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', borderTop: '1px solid #44475a', paddingTop: '10px' }}>
         <div style={{ flex: 1, fontSize: '0.8rem', color: '#9aa5c4', lineHeight: 1.5 }}>
           <b style={{ color: '#ffb86c' }}>The key.</b> Every backup is locked with one key that your paired devices share among themselves, so day to day you never touch it. Save it somewhere safe anyway: if you lose every device, or set up a new one without pairing it to an old one, that key is the only way to open the backup.
@@ -219,9 +249,10 @@ export default function CloudBackupSettings({ onShowKey, onClearAll }) {
         </div>
       )}
       {!showSteps && statusLine}
-      {showIntro && <BackupIntro onClose={() => setShowIntro(false)} onSteps={() => { setShowIntro(false); setShowSteps(true); }} />}
+      {showIntro && <BackupIntro hosted={zynk.offered && zynk.payHere} onClose={() => setShowIntro(false)} onSteps={() => { setShowIntro(false); setShowSteps(true); }} />}
       {showSteps && (
         <BackupSteps
+          hosted={zynk.offered}
           bucketName={bucket.trim() || 'zynkbot-backups'}
           onOpen={(url) => openUrl(url)}
           saved={works}

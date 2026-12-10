@@ -77,6 +77,9 @@ pub async fn kit_add_item(kit_id: String, user_id: String, name: String, section
     let pool = pool().await?;
     // A task typed with a time ("walk at 1 pm") keeps the time apart from its words (todo.rs).
     let r = if kit.id == "todo" { crate::kits::add_task(&pool, &user_id, kit, &name, &[], None).await.map(|t| t.id) }
+        // A grocery item typed here says nothing of what is left: one the kitchen holds is
+        // running low, any other is out (kits::add_grocery, KI-165).
+        else if kit.id == "grocery" { crate::kits::add_grocery(&pool, &user_id, kit, &name, section.as_deref(), quantity.as_deref(), None, None, true).await }
         else { crate::kits::add_item(&pool, &user_id, kit, &name, section.as_deref(), quantity.as_deref(), None).await };
     crate::todo::push_reminders(&pool).await;
     pool.close().await;
@@ -84,7 +87,7 @@ pub async fn kit_add_item(kit_id: String, user_id: String, name: String, section
 }
 
 /// What the To-do window says after a task was typed with a way of repeating the app does
-/// not do ("pay the rent every month on the 1st at 9"): the sentence the chat says. None
+/// not do ("do the books every three months on the 1st at 9"): the sentence the chat says. None
 /// for every other task. Until 2026-12-09 the window added such a task with its words and
 /// no reminder, and said nothing.
 #[tauri::command]
@@ -362,9 +365,13 @@ pub async fn diet_log(app: tauri::AppHandle, user_id: String, text: String, meal
 /// then the first provider that has a key. The local test comes first, since a local
 /// model's string is its file path and a path can hold a provider's name (2026-11-10).
 fn estimate_backend(chosen: &str, any: bool) -> Option<(&'static str, &'static str)> {
-    const CLOUD: [(&str, &str, &str); 5] = [("anthropic", "Claude", "ANTHROPIC_API_KEY"), ("openai", "GPT", "OPENAI_API_KEY"),
-        ("xai", "Grok", "XAI_API_KEY"), ("mistral", "Mistral", "MISTRAL_API_KEY"), ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY")];
-    let has = |key: &str| std::env::var(key).map(|v| !v.trim().is_empty()).unwrap_or(false);
+    estimate_backend_with(chosen, any, |key| std::env::var(key).map(|v| !v.trim().is_empty()).unwrap_or(false))
+}
+
+/// `estimate_backend` with the question "is there a key of this name?" handed in.
+fn estimate_backend_with(chosen: &str, any: bool, has: impl Fn(&str) -> bool) -> Option<(&'static str, &'static str)> {
+    const CLOUD: [(&str, &str, &str); 4] = [("anthropic", "Claude", "ANTHROPIC_API_KEY"), ("openai", "GPT", "OPENAI_API_KEY"),
+        ("xai", "Grok", "XAI_API_KEY"), ("mistral", "Mistral", "MISTRAL_API_KEY")];
     let local = crate::commands::chat::is_local_backend(chosen);
     if local && !any { return None; }
     if !local {
@@ -383,14 +390,33 @@ fn estimate_backend(chosen: &str, any: bool) -> Option<(&'static str, &'static s
 /// restaurant menu items: the table within 20% of the published calories on 5 of 48, the
 /// cloud models on 30 to 42 of 55. Only the chosen model is asked, and only when it is a
 /// cloud one: the food was said to it anyway, and with a local model nothing leaves the
-/// device. A packaged food with products found online is left to be picked. All are asked
-/// at once; one that fails or takes too long stays as the table left it. Returns how many entries were given an estimate.
+/// device, so there a guess that is only part of what was said is taken off and the entry
+/// has no numbers. The person's own numbers are never asked about. A food with
+/// products found online is asked about too, and the products stay to be picked (KI-162).
+/// All are asked at once; one that fails or takes too long stays as the table left it.
+/// Returns how many entries were given an estimate.
 pub async fn estimate_unsure(pool: &sqlx::SqlitePool, chosen: &str, logged: &mut [crate::diet::Entry]) -> usize {
-    if crate::commands::chat::is_local_backend(chosen) { return 0; }
-    let Some((backend, name)) = estimate_backend(chosen, false).filter(|(b, _)| chosen.to_lowercase().contains(b)) else { return 0 };
-    // A packaged food with products to pick from online is left for the person to pick: a
-    // label's numbers are better than an estimate.
-    let wanted: Vec<usize> = logged.iter().enumerate().filter(|(_, e)| matches!(e.source.as_str(), "none" | "guess") && e.choices == 0).map(|(i, _)| i).collect();
+    let asked = if crate::commands::chat::is_local_backend(chosen) { None } else { estimate_backend(chosen, false).filter(|(b, _)| chosen.to_lowercase().contains(b)) };
+    let Some((backend, name)) = asked else {
+        // Nobody to ask (the phone's own model, or a cloud model that gives no estimates): a
+        // row that answers for only part of what was said does not stand in for an estimate,
+        // and the entry is logged with no numbers (diet::clear_guess, with what was measured).
+        // A made dish the table has by its name keeps its typical numbers.
+        for e in logged.iter_mut().filter(|e| e.source == "guess") {
+            match crate::diet::clear_guess(pool, e.id).await {
+                Ok(c) => {
+                    if c.source == "none" { println!("[Diet] entry {}: nobody to ask for an estimate, and the table's row is only part of what was said: not kept (no numbers)", c.id); }
+                    *e = c;
+                }
+                Err(err) => eprintln!("[Diet] could not take a guess off an entry ({})", err),
+            }
+        }
+        return 0;
+    };
+    // Asked also when products online share the food's name (KI-162): until one is picked,
+    // an estimate stands, not the table's guess (a salmon rice bowl had been counted as plain
+    // salmon, 0 g of carbs). The products stay on offer and a label replaces the estimate.
+    let wanted: Vec<usize> = logged.iter().enumerate().filter(|(_, e)| crate::diet::wants_estimate(e)).map(|(i, _)| i).collect();
     if wanted.is_empty() { return 0; }
     let asks = wanted.iter().map(|&i| {
         let prompt = crate::diet::estimate_prompt(&logged[i].food, &logged[i].amount);
@@ -405,6 +431,45 @@ pub async fn estimate_unsure(pool: &sqlx::SqlitePool, chosen: &str, logged: &mut
         }
     }
     done
+}
+
+/// The cloud model the food log's "Ask a cloud model for an estimate" button would ask, by the
+/// name the page shows, or nothing when there is none to ask. The page greys the button then
+/// and says why (Matt, 2026-12-09: "would it be better just to have it grayed out and say
+/// the phone's model is not advanced enough? You need an API call or enter manually"). The
+/// model on the device is never asked for numbers.
+#[tauri::command]
+pub async fn diet_estimate_model(backend: Option<String>) -> Option<String> {
+    estimate_backend(backend.as_deref().unwrap_or("local"), true).map(|(_, name)| name.to_string())
+}
+
+#[cfg(test)]
+mod estimate_model_tests {
+    use super::estimate_backend_with;
+    #[test]
+    fn with_no_key_there_is_nobody_to_ask_and_the_button_is_grey() {
+        let none = |_: &str| false;
+        assert_eq!(estimate_backend_with("local", true, none), None);
+        assert_eq!(estimate_backend_with("/models/Sophro-4B-Q4_K_M.gguf", true, none), None);
+        assert_eq!(estimate_backend_with("anthropic", true, none), None);
+    }
+    #[test]
+    fn with_a_model_on_the_device_the_button_asks_the_first_provider_that_has_a_key() {
+        let only_openai = |k: &str| k == "OPENAI_API_KEY";
+        assert_eq!(estimate_backend_with("local", true, only_openai), Some(("openai", "GPT")));
+        // Not by itself, though: a dish said to a model on the device stays on the device.
+        assert_eq!(estimate_backend_with("local", false, only_openai), None);
+        // A model file whose path holds a provider's name is still a model on the device.
+        assert_eq!(estimate_backend_with("/home/x/anthropic-tests/model.gguf", false, |_| true), None);
+    }
+    #[test]
+    fn a_chosen_cloud_model_is_the_one_asked() {
+        let both = |k: &str| k == "OPENAI_API_KEY" || k == "MISTRAL_API_KEY";
+        assert_eq!(estimate_backend_with("mistral", true, both), Some(("mistral", "Mistral")));
+        assert_eq!(estimate_backend_with("openai", false, both), Some(("openai", "GPT")));
+        // Chosen, and its key gone: nobody is asked in its place.
+        assert_eq!(estimate_backend_with("anthropic", true, both), None);
+    }
 }
 
 /// A cloud model's estimate for an entry that has no numbers (Matt, 2026-12-08). Nothing is
@@ -540,8 +605,8 @@ pub async fn diet_weight_delete(app: tauri::AppHandle, user_id: String, memory_i
 }
 
 /// Where the food log is saved as a file: the Zynkbot folder in the person's Documents on a
-/// computer; on a phone the folder the Files app shows as "Zynkbot" (the same places a
-/// sealed thread goes, seal::seals_dir).
+/// computer; on a phone the folder the Files app shows as "Zynkbot", which linked devices
+/// can see (a sealed thread and a problem report are not put there: seal.rs, report.rs).
 fn diet_export_dir() -> std::path::PathBuf { crate::documents::dir() }
 
 /// The Save button under a reply: the reply's text as a Markdown file in the Zynkbot folder.
@@ -671,9 +736,11 @@ mod tests {
     #[test]
     fn the_window_is_told_when_a_typed_repeat_is_not_done() {
         let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap().and_hms_opt(9, 30, 0).unwrap();
-        let note = not_repeated_note("pay the rent every month on the 1st at 9", now).expect("a note");
+        let note = not_repeated_note("do the books every three months on the 1st at 9", now).expect("a note");
         assert!(note.contains("on the list with no reminder"), "{note}");
-        for plain in ["renew my passport", "walk at 1 pm", "write the blog post every Friday at nine", "call mom every Sunday"] {
+        assert!(not_repeated_note("check the filters every month at 9", now).is_some());
+        for plain in ["renew my passport", "walk at 1 pm", "write the blog post every Friday at nine", "call mom every Sunday", "pay the rent every month on the 1st at 9",
+            "write the blog post every other Friday at nine", "file the taxes every year on April 1 at 10 am"] {
             assert_eq!(not_repeated_note(plain, now), None, "{plain}");
         }
     }

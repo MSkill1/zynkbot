@@ -74,7 +74,7 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
       await invoke('kit_add_item', { kitId: kit.id, userId, name, section: null, quantity: null });
       setText('');
       await load();
-      // A way of repeating the app does not do ("every month on the 1st"): the task is on
+      // A way of repeating the app does not do ("every three months on the 1st"): the task is on
       // the list with its words and no reminder, and the window says so, as the chat does.
       const note = await invoke('todo_not_repeated_note', { name }).catch(() => null);
       if (note) notify?.(note);

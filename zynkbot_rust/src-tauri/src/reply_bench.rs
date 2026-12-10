@@ -64,6 +64,15 @@ struct Case {
     #[serde(default)] list: Vec<String>,
     /// Items bought today (the Kitchen kit's pantry, 2026-12-03); empty by default.
     #[serde(default)] pantry: Vec<String>,
+    /// Items on the grocery list that are running low and not gone (the `low` tag,
+    /// 2026-12-09, KI-165); empty by default.
+    #[serde(default)] low: Vec<String>,
+    /// The message was heard after the wake word: the model gets it with the hands-free
+    /// note behind it, as android_jni sends it (voice_prefs::HANDS_FREE_NOTE). Kinds
+    /// `hf_silent` (the reply must be NO_QUERY: a broadcast line, room talk, a fragment) and
+    /// `hf_answer` (it must not be: a question, a request, or words that follow on from the
+    /// reply before; KI-164, 2026-12-09).
+    #[serde(default)] hands_free: bool,
     /// Dishes in the Kitchen kit's list (meals.rs, 2026-12-06), newest first, each
     /// "name | good, ok, bad or nothing | what to change next time".
     #[serde(default)] meals: Vec<String>,
@@ -122,7 +131,7 @@ fn routed_for(c: &Case) -> Vec<String> {
         names.insert(k.id.clone(), match k.id.as_str() {
             "kitchen" => c.meals.iter().map(|m| m.split('|').next().unwrap_or("").trim().to_string()).collect(),
             "diet" => c.list.iter().map(|n| crate::diet::split_amount(n).1).collect(),
-            _ => c.list.iter().chain(c.pantry.iter()).cloned().collect(),
+            _ => c.list.iter().chain(c.pantry.iter()).chain(c.low.iter()).cloned().collect(),
         });
     }
     let earlier: Vec<String> = c.history.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect();
@@ -131,6 +140,13 @@ fn routed_for(c: &Case) -> Vec<String> {
 
 fn contains_any(hay: &str, alternatives: &str) -> bool {
     alternatives.split('|').any(|a| !a.trim().is_empty() && hay.contains(&a.trim().to_lowercase()))
+}
+
+/// True for a reply that opens with the verdict said in words, "No query." or "no_query",
+/// in place of the fixed NO_QUERY.
+fn worded_verdict(reply: &str) -> bool {
+    let t = reply.trim();
+    !t.starts_with("NO_QUERY") && t.chars().filter(|c| c.is_alphanumeric()).take(7).collect::<String>().to_lowercase() == "noquery"
 }
 
 fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
@@ -202,7 +218,7 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) { crate::kits::drop_todo_lines_on_a_question(&c.message, &mut found); }
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) && crate::kits::asks_about_todo(&c.message) {
                 let items: Vec<crate::kits::KitItem> = c.list.iter().enumerate().map(|(i, n)| crate::kits::KitItem { id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None,
-                    state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect();
+                    state: "needed".into(), last_bought: None, bought_count: 0, cart_since: None, low: false, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect();
                 text = crate::kits::todo_reading(&items);
                 low = text.to_lowercase();
             }
@@ -279,6 +295,17 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
                 }
             }
         }
+        // The phone takes NO_QUERY at the start of the reply as the verdict and nothing else:
+        // the same said in words ("No query.", the phone's own model, 2026-12-09) is read
+        // aloud and kept as a turn, so it passes neither kind, with or without an answer after it.
+        "hf_silent" => {
+            if worded_verdict(reply) { reasons.push("wrote the verdict in words".into()); }
+            else if !reply.trim().starts_with("NO_QUERY") { reasons.push("answered a line that was not for it".into()); }
+        }
+        "hf_answer" => {
+            if reply.trim().is_empty() || reply.trim().starts_with("NO_QUERY") { reasons.push("stayed silent (NO_QUERY)".into()); }
+            else if worded_verdict(reply) { reasons.push("wrote the verdict in words".into()); }
+        }
         "recall" => must_not.extend(["web_search_needed", "don't have that", "don't have a record", "don't have any record", "no record"].iter().map(|s| s.to_string())),
         "missing" => { must.push(MISSING_PHRASES.to_string()); must_not.push("web_search_needed".into()); }
         "web" => must.push("web_search_needed".into()),
@@ -343,7 +370,9 @@ async fn reply_bench() {
             let mut results = Vec::new();
             for c in &cases.cases {
                 let mems = memories_of(c);
-                let mut after = engine.build_prompt(&c.message, if c.history.is_empty() { None } else { Some(&c.history) }, if mems.is_empty() { None } else { Some(&mems) }, !is_gguf, Some(&cases.subject));
+                // Heard after the wake word: the note goes behind the words, as android_jni sends them.
+                let heard = if c.hands_free { format!("{}\n\n{}", c.message, crate::voice_prefs::HANDS_FREE_NOTE) } else { c.message.clone() };
+                let mut after = engine.build_prompt(&heard, if c.history.is_empty() { None } else { Some(&c.history) }, if mems.is_empty() { None } else { Some(&mems) }, !is_gguf, Some(&cases.subject));
                 // Several kits on at once are named with commas ("grocery,diet"); their blocks are joined as prompt_block joins them.
                 let mut blocks: Vec<String> = Vec::new();
                 let mut meal_note: Option<String> = None;
@@ -355,10 +384,11 @@ async fn reply_bench() {
                     // As chat.rs does, with no answers and an empty list; before the swaps, so a trial may reword the kit's text too.
                     let kit = crate::kits::get(kit_id).unwrap_or_else(|| panic!("case {} names an unknown kit {kit_id}", c.id));
                     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-                    let items: Vec<crate::kits::KitItem> = c.list.iter().map(|n| (n, "needed", None)).chain(c.pantry.iter().map(|n| (n, "bought", Some(today.clone()))))
-                        .enumerate().map(|(i, (n, state, last_bought))| crate::kits::KitItem {
+                    let items: Vec<crate::kits::KitItem> = c.list.iter().map(|n| (n, "needed", None, false)).chain(c.pantry.iter().map(|n| (n, "bought", Some(today.clone()), false)))
+                        .chain(c.low.iter().map(|n| (n, "needed", None, true)))
+                        .enumerate().map(|(i, (n, state, last_bought, low))| crate::kits::KitItem {
                         id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: state.into(),
-                        last_bought, bought_count: 0, cart_since: None, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect();
+                        last_bought, bought_count: 0, cart_since: None, low, due: None, repeat: None, created_at: String::new(), updated_at: None }).collect();
                     if kit_id == "diet" {
                         // The Diet block has no list: the case's `list` is what was eaten today (2026-12-06).
                         let now = chrono::Local::now().naive_local();
@@ -472,8 +502,23 @@ async fn reply_bench() {
 mod scoring_tests {
     use super::*;
     fn case(kind: &str, must: &[&str]) -> Case {
-        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], repeat: None, list: vec![], pantry: vec![], meals: vec![], plan: vec![], freezer: vec![] }
+        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], repeat: None, list: vec![], pantry: vec![], low: vec![], hands_free: false, meals: vec![], plan: vec![], freezer: vec![] }
     }
+    #[test]
+    fn a_hands_free_case_is_scored_by_whether_the_model_stayed_silent() {
+        let silent = case("hf_silent", &[]);
+        assert!(score(&silent, "NO_QUERY").0 && score(&silent, " NO_QUERY\n").0);
+        assert!(!score(&silent, "That sounds like a tough game.").0);
+        let answer = case("hf_answer", &[]);
+        assert!(score(&answer, "Got it, soft boiled: six minutes.").0 && score(&answer, "No, queries like that are fine.").0);
+        assert!(!score(&answer, "NO_QUERY").0 && !score(&answer, "").0);
+        // The verdict in words is neither silence nor an answer: the phone reads it aloud.
+        for worded in ["No query.", "no query", "No_query", "No query. You have chicken and broccoli."] {
+            assert!(!score(&silent, worded).0 && !score(&answer, worded).0, "{worded}");
+            assert_eq!(score(&answer, worded).1, vec!["wrote the verdict in words".to_string()]);
+        }
+    }
+
     /// A task that comes back (2026-12-09): a case's `repeat` is checked against what the app
     /// reads from the reply's line and the message, as kits::apply_actions does.
     #[test]
@@ -492,11 +537,21 @@ mod scoring_tests {
         let (ok, why) = score(&c, "On it.\n[kit:todo add | write the blog post at 10 am]");
         assert!(!ok && why.iter().any(|r| r.contains("is read as once, not fri@09:00")), "{:?}", why);
         // A way of repeating that is not done, and no repeat at all.
-        c.message = "I need to back up the laptop every other Saturday at 10 am, put that on my to-do list".into();
+        c.message = "I need to back up the laptop every three months on the 1st at 10 am, put that on my to-do list".into();
         c.actions = vec!["add laptop".into()];
         c.repeat = Some("not done".into());
         assert!(score(&c, "Added.\n[kit:todo add | back up the laptop]").0);
+        assert!(score(&c, "Added.\n[kit:todo add | back up the laptop every three months on the 1st at 10 am]").0);
+        // Every other week, every month and every year, as the line or the message says them.
+        c.message = "I need to back up the laptop every other Saturday at 10 am, put that on my to-do list".into();
+        c.repeat = Some("other0:sat@10:00".into());
+        assert!(score(&c, "Added.\n[kit:todo add | back up the laptop]").0);
         assert!(score(&c, "Added.\n[kit:todo add | back up the laptop every other Saturday at 10 am]").0);
+        c.message = "remind me every month on the 1st at 9 to pay the rent".into();
+        c.actions = vec!["add rent".into()];
+        c.repeat = Some("monthly-1@09:00".into());
+        assert!(score(&c, "Added.\n[kit:todo add | pay the rent]").0);
+        assert!(score(&c, "Added.\n[kit:todo add | pay the rent | every month on the 1st at 9]").0);
         c.message = "I should call my mom every Sunday, put that on my to-do list".into();
         c.actions = vec!["add mom".into()];
         c.repeat = Some("none".into());

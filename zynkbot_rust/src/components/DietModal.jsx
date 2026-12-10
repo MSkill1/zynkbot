@@ -32,8 +32,8 @@ const ROWS = [
  * daily's usage with goals that you set"). A day of the food log as four bars against the
  * goals, the entries by meal, a box to add one, the last seven days, and the goals.
  *
- * - The numbers are the app's: diet.rs looks each food up in the USDA table. An entry found
- *   only by word overlap says "check this"; one the table does not have says "no numbers
+ * - The numbers are the app's: diet.rs looks each food up in the USDA table. An entry the
+ *   table was not sure of says "check this"; one the table does not have says "no numbers
  *   yet". Tapping an entry opens it: the amount, another food from the table, or numbers
  *   typed from the package.
  * - Goals are the kit's answers (kit_diet_answers, which sync), saved the way the Kitchen
@@ -63,6 +63,9 @@ const ROWS = [
  *
  * Props: kit (from list_kits), userId, kitchenOn, onClose, onChanged, notify.
  */
+// Under the grey estimate button when no cloud model has a key (Matt, 2026-12-09).
+export const NO_ESTIMATE_NOTE = "The model on this device is not advanced enough to estimate this. Add a cloud model's key under System Controls → Current Model, or type the numbers in below.";
+
 export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, notify, backend }) {
   const [day, setDay] = useState(localDay());
   const [view, setView] = useState(null);
@@ -75,6 +78,16 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const canScan = typeof window !== 'undefined' && !!window.AndroidBarcode;
   const [look, setLook] = useState(null);          // the online lookup of the open entry: { text, busy, found, error }
   const [offer, setOffer] = useState(null);        // id of the entry whose "Look this up online?" is open (lookup off)
+  // The cloud model an estimate would be asked of: undefined until known, null when there is
+  // none (the button is grey then, with NO_ESTIMATE_NOTE under it), else its name.
+  const [estimateModel, setEstimateModel] = useState(undefined);
+  useEffect(() => {
+    let gone = false;
+    invoke('diet_estimate_model', { backend: backend || null })
+      .then((name) => { if (!gone) setEstimateModel(name || null); })
+      .catch(() => { if (!gone) setEstimateModel(undefined); });
+    return () => { gone = true; };
+  }, [backend]);
   const [myFoods, setMyFoods] = useState(null);    // null: closed; a list: open
   // Favorites: foods kept to log again with one tap, whether or not they are in the log
   // (Matt, 2026-12-06: he took a looked-up dish out of the log and wanted it kept).
@@ -135,8 +148,9 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const openEntry = (e) => {
     if (open === e.id) { setOpen(null); return; }
     setOpen(e.id); setAlts(null); setOffer(null);
-    // Products to choose from were found when this was logged: open them at once.
-    if (goals.online && e.choices > 0 && (e.source === 'none' || e.source === 'guess')) lookUpText(e.food); else setLook(null);
+    // Products to choose from were found when this was logged: open them at once. An
+    // estimate keeps that offer (KI-162): a label's numbers beat an estimate once one is picked.
+    if (goals.online && e.choices > 0 && (unsure(e) || isEstimate(e))) lookUpText(e.food); else setLook(null);
     setEdit({ meal: e.meal, amount: e.amount, kcal: whole(e.numbers.kcal).replace(/,/g, ''), carbs: one(carbsOf(e.numbers)), protein: one(e.numbers.protein), fat: one(e.numbers.fat) });
   };
   const change = async (e, c) => {
@@ -230,6 +244,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const raw = view?.day.total || { kcal: 0, carbs: 0, protein: 0, fat: 0, fiber: 0 };
   const total = { ...raw, carbs: carbsOf(raw) };
   const entries = view?.day.entries || [];
+  const empty = entries.filter((e) => e.source === 'none');     // logged with no numbers
   const anyGoal = ROWS.some((r) => goals[r.id]);
   const weekMax = Math.max(goals.kcal || 0, ...(view?.week || []).map(([, t]) => t.kcal), 1);
 
@@ -296,6 +311,9 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         </button>
         {e.source === 'guess' && <div style={{ ...small, color: '#ffb86c' }}>Check this: counted as "{e.matched}"</div>}
         {isEstimate(e) && <div style={{ ...small, color: '#ffb86c' }}>An {e.matched}. Tap to change it or keep it.</div>}
+        {isEstimate(e) && goals.online && e.choices > 0 && open !== e.id && (
+          <div style={{ ...small, color: '#ffb86c' }}>{e.choices === 1 ? 'One product online also matches.' : 'Several products online also match.'} Tap to use a label's numbers instead.</div>
+        )}
         {unsure(e) && goals.online && e.choices > 0 && open !== e.id && (
           <div style={{ ...small, color: '#ffb86c' }}>{e.choices === 1 ? 'One product online matches.' : 'Several products online match.'} Tap to choose.</div>
         )}
@@ -320,11 +338,15 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
           <div style={{ background: '#21222c', borderRadius: '8px', padding: '10px', marginTop: '6px' }}>
             {e.matched && e.source !== 'guess' && e.source !== 'online' && <div style={small}>Counted as: {e.matched}{e.grams ? `, ${whole(e.grams)} g` : ''}</div>}
             {unsure(e) && (
-              <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { id: e.id, food: e.food, amount: e.amount } }))}
-                style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '8px', padding: '8px 12px', cursor: 'pointer', font: 'inherit' }}>
+              <button type="button" disabled={estimateModel === null}
+                onClick={() => window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { id: e.id, food: e.food, amount: e.amount } }))}
+                style={estimateModel === null
+                  ? { background: '#2f3140', color: '#6272a4', border: 'none', borderRadius: '8px', padding: '8px 12px', cursor: 'not-allowed', font: 'inherit' }
+                  : { background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '8px', padding: '8px 12px', cursor: 'pointer', font: 'inherit' }}>
                 Ask a cloud model for an estimate
               </button>
             )}
+            {unsure(e) && estimateModel === null && <div style={{ ...small, marginTop: '6px' }}>{NO_ESTIMATE_NOTE}</div>}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px', alignItems: 'flex-end' }}>
               <label style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>Meal
                 <select aria-label="Meal of this entry" value={MEALS.includes(edit.meal) ? edit.meal : ''} onChange={(ev) => setEdit({ ...edit, meal: ev.target.value })}
@@ -475,6 +497,15 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       )}
 
       {view && entries.length === 0 && <div style={{ ...small, marginTop: '12px' }}>Nothing logged for {['Today', 'Yesterday'].includes(dayName(day)) ? dayName(day).toLowerCase() : dayName(day)}.</div>}
+      {/* An entry with no numbers adds nothing to the day, so the totals are short by it and
+          say so (2026-12-09: a dish the food table only guessed at is logged with no numbers
+          when no cloud model is there to estimate it). */}
+      {empty.length > 0 && (
+        <div style={{ ...small, marginTop: '12px', color: '#ffb86c' }}>
+          {empty.length === 1 ? `${empty[0].food} has no numbers yet, so the day's totals leave it out. Tap it to fill them in.`
+            : `${empty.length} entries have no numbers yet, so the day's totals leave them out. Tap each one to fill them in.`}
+        </div>
+      )}
       {/* Matt, 2026-12-06: nothing said an entry could be tapped; he found it in a report. */}
       {entries.length > 0 && <div style={{ ...small, textAlign: 'right', margin: '10px 0 -12px', color: '#8a93b8' }}>Tap an entry to change or remove it</div>}
       {MEALS.filter((m) => entries.some((e) => e.meal === m)).map((m) => (

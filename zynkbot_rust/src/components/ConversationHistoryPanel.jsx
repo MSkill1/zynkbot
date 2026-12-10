@@ -3,6 +3,8 @@ import Icon from './Icon';
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirmDialog } from '../utils/confirmDialog';
+import { withKeptPictures } from '../utils/keptPictures';
+import SealedCopy from './SealedCopy';
 
 // Section header colours (month groups fall back to the muted blue)
 const GROUP_COLORS = {
@@ -86,6 +88,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [copiedMsgId, setCopiedMsgId] = useState(null);
+  const [bigPicture, setBigPicture] = useState(null); // "<message id>:<n>" of the picture shown large
   const [renaming, setRenaming] = useState(null); // { id, value } while a title is being edited
 
   const copyMessage = async (id, text) => {
@@ -182,7 +185,16 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
       const result = await invoke("get_conversation_messages", {
         sessionId: session.session_id,
       });
-      setMessages(result || []);
+      let rows = result || [];
+      // The pictures this device keeps for the thread (the five last written to) go under
+      // their messages here as well, not only once the thread is resumed (2026-12-09).
+      try {
+        rows = withKeptPictures(rows, await invoke("thread_pictures", { sessionId: session.session_id }));
+      } catch (e) {
+        console.warn("[ConvHistory] could not read the pictures kept for this thread:", e);
+      }
+      setBigPicture(null);
+      setMessages(rows);
     } catch (e) {
       console.error("[ConvHistory] Failed to load messages:", e);
     } finally {
@@ -332,6 +344,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                     id: m.id,
                     role: m.role,
                     content: m.content,
+                    ...(Array.isArray(m.images) && m.images.length > 0 ? { images: m.images } : {}),
                     timestamp: m.created_at,
                     sources_json: m.sources_json, // the page turns it back into the sources list
                   })),
@@ -565,7 +578,29 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                   whiteSpace: "pre-wrap",
                   wordBreak: "break-word",
                 }}>
-                  {msg.content}
+                  {Array.isArray(msg.images) && msg.images.length > 0 && (
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "6px" }}>
+                      {msg.images.map((img, i) => {
+                        const key = `${msg.id}:${i}`;
+                        return (
+                          <img
+                            key={key}
+                            src={`data:${img.mimeType};base64,${img.base64}`}
+                            alt=""
+                            onClick={() => setBigPicture(bigPicture === key ? null : key)}
+                            title={bigPicture === key ? "Tap to shrink" : "Tap to enlarge"}
+                            style={bigPicture === key
+                              ? { maxWidth: "100%", maxHeight: "60vh", borderRadius: "8px", cursor: "zoom-out" }
+                              : { maxWidth: "120px", maxHeight: "120px", borderRadius: "8px", cursor: "zoom-in", objectFit: "cover" }}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                  {/* While the picture itself is shown, its one-line record is not (as on the page). */}
+                  {Array.isArray(msg.images) && msg.images.length > 0 && typeof msg.content === "string"
+                    ? msg.content.replace(/\n?\[Picture:[^\]]*\]\s*/g, "").trim()
+                    : msg.content}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "3px", padding: "0 4px" }}>
                   <span style={{ fontSize: "0.7rem", color: "#44475a" }}>
@@ -581,6 +616,11 @@ export default function ConversationHistoryPanel({ isOpen, onClose, userId, cont
                 </div>
               </div>
             ))}
+            {/* At the foot, where "Clear All" is in the list: a file of this conversation
+                that shows if it is changed later (Matt, 2026-12-09). */}
+            {!isLoadingMessages && messages.length > 0 && (
+              <SealedCopy sessionId={selectedSession.session_id} userId={userId} />
+            )}
           </div>
         )}
       </div>

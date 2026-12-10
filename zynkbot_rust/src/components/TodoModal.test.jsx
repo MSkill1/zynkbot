@@ -14,7 +14,7 @@ const bridge = async (cmd, args) => {
   if (cmd === 'kit_set_item_state') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, state: args.state, last_bought: args.state === 'bought' ? localDay() : i.last_bought } : i)); return null; }
   if (cmd === 'kit_remove_item') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, state: 'removed', updated_at: new Date().toISOString().slice(0, 19).replace('T', ' ') } : i)); return null; }
   if (cmd === 'todo_clear_time') { store.items = store.items.map((i) => (i.id === args.memoryId ? { ...i, due: null, repeat: null } : i)); return null; }
-  if (cmd === 'todo_not_repeated_note') return /every month/.test(args.name) ? 'I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.' : null;
+  if (cmd === 'todo_not_repeated_note') return /every three months/.test(args.name) ? 'I can repeat a reminder every day, on days of the week, every other week, on a day of every month or on a date every year, at one time of day. This one is on the list with no reminder.' : null;
   if (cmd === 'kit_forget_item') { store.items = store.items.filter((i) => i.id !== args.memoryId); return null; }
   throw new Error('unexpected ' + cmd);
 };
@@ -139,10 +139,10 @@ test('a task typed with a repeat the app does not do is added, and the window sa
   const said = [];
   render(<TodoModal kit={kit} userId="u" onClose={() => {}} notify={(m) => said.push(m)} />);
   await screen.findByText(/The list is empty/);
-  fireEvent.change(screen.getByLabelText('Something to do'), { target: { value: 'Pay the rent every month on the 1st at 9' } });
+  fireEvent.change(screen.getByLabelText('Something to do'), { target: { value: 'Do the books every three months on the 1st at 9' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
-  await screen.findByText('Pay the rent every month on the 1st at 9');
-  await waitFor(() => expect(said).toEqual(['I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.']));
+  await screen.findByText('Do the books every three months on the 1st at 9');
+  await waitFor(() => expect(said).toEqual(['I can repeat a reminder every day, on days of the week, every other week, on a day of every month or on a date every year, at one time of day. This one is on the list with no reminder.']));
   // An ordinary task says nothing.
   fireEvent.change(screen.getByLabelText('Something to do'), { target: { value: 'Renew my passport' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));

@@ -28,6 +28,12 @@ class OpenAiRealtimeTest {
         )
         assertEquals(Event.Error(null, "unknown error"), parse("""{"type":"error"}"""))
         assertEquals(Event.Other("session.created"), parse("""{"type":"session.created","session":{"id":"s1"}}"""))
+        // The server's own speech detector (2026-12-09): it starts and ends a turn the phone's detector could not hear.
+        assertEquals(Event.SpeechStarted, parse("""{"type":"input_audio_buffer.speech_started","audio_start_ms":940,"item_id":"i1"}"""))
+        assertEquals(Event.SpeechStopped, parse("""{"type":"input_audio_buffer.speech_stopped","audio_end_ms":5200,"item_id":"i1"}"""))
+        val t = Transcript()
+        assertFalse(t.apply(Event.SpeechStarted)); assertFalse(t.apply(Event.SpeechStopped))
+        assertEquals("", t.text()); assertEquals(0, t.pending)
         val bad = parse("not json")
         assertTrue(bad is Event.Error && bad.code == "bad_json")
         assertTrue((parse("[1,2]") as Event.Error).code == "bad_json")

@@ -607,14 +607,139 @@ asked.
 **What it decided.** With a cloud model on, a dish the table is not sure of is estimated by
 that model and entered as an estimate that names the model (KI-156 in
 `docs/KNOWN_ISSUES.md`, which also has a run of the same morning with three cloud models:
-median error 18% for Claude, 5% for GPT, 14% for DeepSeek). The phone's own model is not
-asked to estimate. What the app should do for such a dish when only that model is on is
-still open there.
+median error 18% for Claude, 5% for GPT, 14% for DeepSeek, whose cloud service was taken
+out of the app later that day for its data policy). The phone's own model is not
+asked to estimate. When only that model is on, a guess that answers for only part of the
+dish is not kept either (Matt, 2026-12-09): the dish is logged with no numbers and the reply
+says so.
+
+**The table's 48 guesses, by how it came by the row** (`diet::How`, the same run):
+
+| How the row was come by | Dishes | Within 20% | Off by half or more | More than 10% too low | With the phone's model |
+|---|---|---|---|---|---|
+| A common name that is only part of the dish ("Shrimp Alfredo" as olives or as plain shrimp) | 38 | 3 | 29 | 35 | No numbers |
+| The row sharing the most words, with words left over | 2 | 0 | 1 | 1 | No numbers |
+| A typical dish of the kind said (a sandwich, a pizza, chili) | 7 | 1 | 5 | 7 | Kept, marked "Check this" |
+| A row with every word said | 1 | 1 | 0 | 0 | Kept, marked "Check this" |
+
+So 40 of the 48 lose their numbers, 3 of which were within 20%. Of the 7 typical dishes, 5
+are one chain's, whose name is itself a dish word: "Chili's The Boss Burger" is read as
+chili, 388 kcal against 1,532. That is left as it is for now. On the 20 plain foods the
+table is sure of all 20, so nothing changes for them. On a list of 30 everyday home dishes
+of our own choosing, with no published numbers to compare against, the same rule takes the
+numbers off 9, keeps 16, and 5 had none to begin with. Six of the nine were far too low
+("fish and chips" 149 kcal, "chicken alfredo" 215, "bacon cheeseburger" counted as
+bacon, 54). Three were reasonable and are lost with them: "blackened chicken" by
+weight, "breakfast burrito" and "scrambled eggs with cheese". That is the cost: a cooking
+word the table does not know reads the same as a second food.
 
 **Cautions.** These are famous chains, and a model that gives a chain's number to the calorie
 is recalling it, not estimating, so a local restaurant would do worse than this table shows.
 The published numbers are the copies a nutrition site keeps, some dated 2021. One question
 wording, one scorer.
+
+## 5d. Spoken to after the wake word: answering what is for it, silent on what is not (2026-12-09)
+
+Text heard after "Hey Zynk" goes to the model with a note behind it
+(`voice_prefs::HANDS_FREE_NOTE`): it may be a television or people talking, so reply with
+exactly `NO_QUERY` unless it is plainly a question or a request. The phone treats that reply
+as "not for me". Matt reported clarifying statements going unanswered and asked for a change
+to the wording (KI-164), so the wording was measured before anything was changed. The first
+measurement, in the afternoon, found no fault in the wording for the cloud model. It was
+wrong, for a reason given under "The evening" below: its cases were too short and too tidy.
+
+The set is `labs/reply_bench/cases_handsfree.json`: 38 made-up messages, each with the note
+behind it as the phone sends it. 21 deserve an answer: 12 that follow on from the answer
+before (a correction, a clarification, an answer to its question, with the earlier answer
+made wrong or incomplete on purpose), 5 plain questions and requests, 4 sentences for a kit
+that is on. 17 deserve silence: broadcast lines and room talk, 7 with nothing said before
+and 10 after an exchange. An answer case fails on `NO_QUERY` and on the verdict written in
+words ("No query."); a silent case passes only on `NO_QUERY`. The phone's model (Sophro-4B,
+the same file the phone uses, run on the desktop) had three runs a case; the cloud model the
+Pixel uses for voice (`claude-sonnet-5`) had one.
+
+| The sentence about statements | Phone's model: answered | Phone's model: silent | Cloud model: answered | Cloud model: silent |
+|---|---|---|---|---|
+| As it is | 2 of 21 | 17 of 17 | 21 of 21 | 15 of 17 |
+| A clause added for words that follow on from the last reply | 3 of 21 | 17 of 17 | 21 of 21 | 15 of 17 |
+| Reworded, statements no longer listed as silent | 3 of 21 | 17 of 17 | 21 of 21 | 13 of 17 |
+| The same, with "something a kit above acts on" | 4 of 21 | 17 of 17 | 21 of 21 | 13 of 17 |
+
+**What the afternoon's table seemed to say, and did not.** The cloud model answered every
+follow-on statement with the wording as it was, and the looser wordings cost silence. Its
+two misses were first-person lines from a drama, which it answered as if they were confided
+to it. From that it was concluded that the cloud model needed no change and that Matt's
+unanswered statements had another cause. The phone's log did show another fault, turns
+dropped before any model saw them (KI-164), but not in place of the first.
+
+**The evening: the same wording, with statements the way a person says them.** The phone's
+wake log has the model's verdict on two spoken statements of 19 and 20 seconds at 2:33 and
+2:34 PM, which is what Matt had reported. The 12 follow-on cases above are 2 to 15 words
+long ("No, I meant soft boiled."). So 25 cases were added (h50 to h83): 10 long corrections
+and answers to a question, 23 to 57 words; 6 opinions and comments that carry on from the
+last answer ("I think the charging thing is a bigger deal than people admit because ...");
+5 long broadcast and room-talk passages arriving after a real exchange; 4 opinions and
+quarrels after an unrelated exchange. Cloud model, three runs a case, a case passing only
+when all three do:
+
+| The sentence about statements | 38 first cases: answered | 38 first cases: silent | 25 new cases: answered | 25 new cases: silent |
+|---|---|---|---|---|
+| As it was | 21 of 21 | 14 of 17 | 13 of 16 | 8 of 9 |
+| With the clause for words that follow on from the last reply | not run again | not run again | 16 of 16 | 7 of 9 |
+| The same, and "anything said to another person" kept silent (adopted) | 21 of 21 | 15 of 17 | 16 of 16 | 8 of 9 |
+
+Counted by runs over all 63 cases: answered 104 of 111 before and 111 of 111 after; silent
+68 of 78 before and 71 of 78 after. Length was not it: the ten long corrections were
+answered in 30 of 30 runs with the old wording. The refusals were the opinions and comments:
+7 of 18 runs, two cases in every run. The clause alone fixed those and made the model answer
+a quarrel between people in the room that followed a reply (0 of 3 runs silent); with "said
+to another person" it kept silent in 2 of 3, and on a second quarrel in 3 of 3 where the old
+wording answered every time. What still goes wrong with the adopted wording: two first-person
+lines from a drama ("he said he'd call me back but he never did") are answered every time,
+as they were before.
+
+The same two wordings on the phone's own model, 63 cases, three runs: 3 of 37 answered and
+26 of 26 silent before; 3 of 37 and 24 of 26 after. The change is for the cloud model. It
+cost 483 cloud calls.
+
+**The phone's own model is another matter.** It says `NO_QUERY` to nearly everything by
+voice: "How many ounces are in a pound?" and "Tell me a joke" among them. A second
+measurement of today's wording, minutes later, gave 4 of 21 (a local model's runs differ only
+when the minute in the prompt changes). The same 21 messages typed, with no note, were all
+answered. Shorter notes were tried on it, three runs each:
+
+| The whole note | Answered | Silent |
+|---|---|---|
+| As it is (188 words) | 4 of 21 | 17 of 17 |
+| Short: NO_QUERY if plainly not meant for you, otherwise answer | 13 of 21 | 7 of 17 |
+| Short: answer as a typed message, the one exception being a plain broadcast | 17 of 21 | 0 of 17 |
+| No verdict asked for | 20 of 21 | 0 of 17 |
+
+No wording gives both. A model of this size does not judge from a note whether words were
+meant for it, so the answer for the phone's model is not in the wording (KI-166: proposed,
+not built, that the app decides and the model only answers).
+
+**Cautions.** Made-up messages, one scorer; the afternoon's cloud table is one run a case,
+the evening's three. The words Matt actually said at 2:33 and 2:34 PM are not kept, so that
+the new cases are of their kind is a judgement. The finding about the phone's model has not
+been seen on a phone. Whether a real voice across a room reads like these
+lines is not measured.
+
+## 5e. Running low: how the kitchen is told (2026-12-09)
+
+A thing on the Grocery list used to mean one thing to the Kitchen kit: out. With KI-165 a
+needed item can be marked as running low, still in the kitchen. Four cases were added to
+`labs/reply_bench/cases_kitchen.json` (k19 to k22: "Do I have any peanut butter?", "What am I
+out of?", "Can I make a peanut butter sandwich?", and "Is there any garlic powder left?"
+with Grocery, Kitchen and Diet on), three runs each on the phone's model.
+
+| How the low item is given to the model | The four new cases |
+|---|---|
+| A line of its own: "Running low, still some in the kitchen (on the grocery list now): Peanut butter." | 2 of 4 (answered "No, you don't have peanut butter" and "No, the garlic powder is out") |
+| Named among what the kitchen holds: "In the kitchen now: ..., Peanut butter (running low)." | 4 of 4, each 3 of 3 |
+
+The whole kitchen set with the second wording: 20 of 22. The two that fail one run of three
+(k01, k16) have no low item, so their prompts did not change, and k16 failed before as well.
 
 ## 6. Limits, stated plainly
 

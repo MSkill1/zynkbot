@@ -287,7 +287,7 @@ pub async fn seed_system_memories() -> Result<String, String> {
         ),
         (
             "Model Support",
-            "I work with cloud models through your own API keys (Anthropic Claude, OpenAI GPT, xAI Grok, Mistral, DeepSeek) and with a custom or Ollama server you run yourself. On Android I can also run a model file on the phone itself, offline, with nothing leaving the device (Qwen3-4B is the tested one). Pick the model under System Controls → Current Model, where the keys live too. Ensemble Mode uses the cloud models only."
+            "I work with cloud models through your own API keys (Anthropic Claude, OpenAI GPT, xAI Grok, Mistral) and with a custom or Ollama server you run yourself. On Android I can also run a model file on the phone itself, offline, with nothing leaving the device (Qwen3-4B is the tested one). Pick the model under System Controls → Current Model, where the keys live too. Ensemble Mode uses the cloud models only."
         ),
         (
             "Privacy and Control",

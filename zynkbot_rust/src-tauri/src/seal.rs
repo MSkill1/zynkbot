@@ -73,6 +73,10 @@ pub fn seal(thread: SealedThread, key: &SigningKey, sealed_at: &str) -> SealFile
 #[derive(Serialize, Debug)]
 pub struct Verdict {
     pub ok: bool,
+    /// Which answer this is, for a page to word in its own way: "intact", "changed" (the
+    /// text is not what was sealed), "signature" (the seal itself was changed, or another
+    /// key made it), "unreadable" (a key or signature that is not one), "format".
+    pub kind: &'static str,
     pub reason: String,
     pub sealed_at: String,
     pub signer: String,
@@ -83,6 +87,7 @@ pub struct Verdict {
 pub fn verify(file: &SealFile) -> Verdict {
     let mut v = Verdict {
         ok: false,
+        kind: "format",
         reason: String::new(),
         sealed_at: file.sealed_at.clone(),
         signer: file.signer.clone(),
@@ -94,12 +99,14 @@ pub fn verify(file: &SealFile) -> Verdict {
         return v;
     }
     if thread_digest(&file.thread) != file.digest {
+        v.kind = "changed";
         v.reason = "the conversation text does not match the seal: it was changed after sealing".to_string();
         return v;
     }
     let key = hex::decode(&file.signer).ok()
         .and_then(|b| <[u8; 32]>::try_from(b).ok())
         .and_then(|b| VerifyingKey::from_bytes(&b).ok());
+    v.kind = "unreadable";
     let Some(key) = key else {
         v.reason = "the signer key is not readable".to_string();
         return v;
@@ -111,9 +118,11 @@ pub fn verify(file: &SealFile) -> Verdict {
     match key.verify(&signed_bytes(&file.format, &file.sealed_at, &file.digest), &sig) {
         Ok(()) => {
             v.ok = true;
+            v.kind = "intact";
             v.reason = "intact: the text matches the seal, and the seal was made by the signer shown".to_string();
         }
         Err(_) => {
+            v.kind = "signature";
             v.reason = "the signature does not match: the sealing time or the digest was changed, or another key made it".to_string();
         }
     }
@@ -145,18 +154,22 @@ pub fn key_path() -> PathBuf {
     crate::db::get_app_data_dir().join("keys").join("seal.key")
 }
 
-/// Where seals are written: the Zynkbot folder in the user's Documents on desktop; on a
-/// phone the ZynkbotShare folder, which the Files app shows as "Zynkbot".
+/// This device's signer (public key, hex) if it has ever made a seal; no key is made here.
+pub fn own_signer() -> Option<String> { signer_at(&key_path()) }
+
+/// The signer of the key kept at `path`, if there is one.
+pub fn signer_at(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let seed: [u8; 32] = bytes.as_slice().try_into().ok()?;
+    Some(hex::encode(SigningKey::from_bytes(&seed).verifying_key().to_bytes()))
+}
+
+/// Where seals are written on a computer: `Zynkbot/seals` in the person's Documents. On a
+/// phone no file is kept (commands::conversation::seal_thread): the phone's Zynkbot folder
+/// is one that linked devices can see, and a sealed conversation goes to nobody the person
+/// did not choose, so there the text is handed to the system's share sheet.
 pub fn seals_dir() -> PathBuf {
-    #[cfg(target_os = "android")]
-    {
-        let data = crate::db::get_app_data_dir();
-        data.parent().map(|p| p.join("ZynkbotShare")).unwrap_or(data).join("seals")
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        dirs::document_dir().unwrap_or_else(crate::db::get_app_data_dir).join("Zynkbot").join("seals")
-    }
+    dirs::document_dir().unwrap_or_else(crate::db::get_app_data_dir).join("Zynkbot").join("seals")
 }
 
 /// `<title>-<date>.zynkseal.json`, with the title reduced to letters, digits and dashes.
@@ -193,6 +206,7 @@ mod tests {
         let file = seal(thread(), &key, "2026-10-27T12:00:00+00:00");
         let v = verify(&file);
         assert!(v.ok, "{}", v.reason);
+        assert_eq!(v.kind, "intact");
         assert_eq!(v.signer, hex::encode(key.verifying_key().to_bytes()));
         assert_eq!(v.messages, 2);
         // The file survives a trip through JSON unchanged.
@@ -207,6 +221,7 @@ mod tests {
         file.thread.messages[0].text = "I parked on level 4 at the mall".into();
         let v = verify(&file);
         assert!(!v.ok);
+        assert_eq!(v.kind, "changed");
         assert!(v.reason.contains("changed after sealing"), "{}", v.reason);
     }
 
@@ -216,7 +231,7 @@ mod tests {
         let mut file = seal(thread(), &key, "2026-10-27T12:00:00+00:00");
         file.sealed_at = "2026-09-01T12:00:00+00:00".into();
         let v = verify(&file);
-        assert!(!v.ok && v.reason.contains("signature does not match"), "{}", v.reason);
+        assert!(!v.ok && v.kind == "signature" && v.reason.contains("signature does not match"), "{}", v.reason);
 
         // Re-signing with another key makes a valid file, but the signer shown is not ours.
         let other = SigningKey::generate(&mut rand::rngs::OsRng);
@@ -238,6 +253,31 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_seal_of_another_format_or_with_a_broken_key_is_not_checked_as_good() {
+        let key = SigningKey::generate(&mut rand::rngs::OsRng);
+        let mut file = seal(thread(), &key, "2026-10-27T12:00:00+00:00");
+        file.format = "zynkbot-seal/99".into();
+        let v = verify(&file);
+        assert!(!v.ok && v.kind == "format", "{}", v.reason);
+        let mut file = seal(thread(), &key, "2026-10-27T12:00:00+00:00");
+        file.signer = "not a key".into();
+        let v = verify(&file);
+        assert!(!v.ok && v.kind == "unreadable", "{}", v.reason);
+    }
+
+    /// No key is made by asking who the signer is: a device that never sealed has none.
+    #[test]
+    fn asking_for_the_signer_makes_no_key() {
+        let dir = std::env::temp_dir().join(format!("zynk-seal-none-{}", std::process::id()));
+        let path = dir.join("keys").join("seal.key");
+        assert!(signer_at(&path).is_none());
+        assert!(!path.exists());
+        let key = load_or_create_key(&path).unwrap();
+        assert_eq!(signer_at(&path), Some(hex::encode(key.verifying_key().to_bytes())));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

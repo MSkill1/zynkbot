@@ -2,7 +2,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import DietModal from './DietModal';
+import DietModal, { NO_ESTIMATE_NOTE } from './DietModal';
 import { localDay } from './GroceryListModal';
 
 // The Tauri bridge as the window sees it: a small food log in memory.
@@ -24,6 +24,7 @@ const bridge = async (cmd, args) => {
     store.entries.push(e); return e;
   }
   if (cmd === 'diet_update') { store.entries = store.entries.map((e) => (e.id === args.memoryId ? { ...e, meal: args.change.meal ?? e.meal, amount: args.change.amount ?? e.amount, source: args.change.kcal != null ? 'stated' : 'table', numbers: args.change.kcal != null ? numbers(args.change.kcal, args.change.carbs, args.change.protein, args.change.fat) : e.numbers } : e)); return null; }
+  if (cmd === 'diet_estimate_model') return store.estimateModel === undefined ? 'Claude' : store.estimateModel;
   if (cmd === 'diet_favorites') return store.favs || [];
   if (cmd === 'diet_favorite_keep') { const e = store.entries.find((x) => x.id === args.memoryId); store.favs = [...(store.favs || []), { id: 200 + (store.favs || []).length, food: e.food, amount: e.amount, numbers: e.numbers }]; return store.favs[store.favs.length - 1]; }
   if (cmd === 'diet_favorite_forget') { store.favs = store.favs.filter((f) => f.id !== args.memoryId); return null; }
@@ -373,6 +374,59 @@ test('the box tells the app which model is chosen, and an estimate is shown as o
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_log', { userId: 'u', text: 'pad thai', meal: null, day: localDay(), backend: 'anthropic' }));
 });
 
+// KI-162 (Matt, 2026-12-09: "go ahead and get the cloud estimate even when a packaged
+// product shares its name"): the estimate is shown as one, and the products stay on offer.
+test('an estimate with products online says so, and a tap opens them to use a label in its place', async () => {
+  store.answers = { online: 'yes' };
+  store.entries = [
+    entry({ id: 7, food: 'grilled salmon rice bowl', amount: '1', meal: 'lunch', grams: 0, numbers: numbers(620, 70, 38, 22, 4), matched: 'estimate by Claude: salmon over white rice with vegetables', fdc_id: null, source: 'stated', choices: 1 }),
+    entry({ id: 8, food: 'brisket hash', amount: '1', meal: 'lunch', grams: 0, numbers: numbers(540, 30, 30, 32, 3), matched: 'estimate by Claude: brisket, potatoes and onions', fdc_id: null, source: 'stated' }),
+  ];
+  render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn={false} backend="anthropic" onClose={() => {}} />);
+  expect(await screen.findByText('An estimate by Claude: salmon over white rice with vegetables. Tap to change it or keep it.')).toBeInTheDocument();
+  // Said once, for the entry that has products to offer and not for the one that has none.
+  expect(screen.getAllByText("One product online also matches. Tap to use a label's numbers instead.")).toHaveLength(1);
+  // An estimate with nothing online opens without asking anyone.
+  fireEvent.click(screen.getByText('1 brisket hash'));
+  expect(screen.getByRole('button', { name: 'Keep these numbers' })).toBeInTheDocument();
+  expect(mockInvoke).not.toHaveBeenCalledWith('diet_online_search', expect.anything());
+  // The one with products shows them at once, beside the way to keep the estimate.
+  fireEvent.click(screen.getByText('1 grilled salmon rice bowl'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_online_search', { text: 'grilled salmon rice bowl' }));
+  expect(screen.getByRole('button', { name: 'Keep these numbers' })).toBeInTheDocument();
+  fireEvent.click(await screen.findByText('Hormel Chili with Beans'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_online_apply', expect.objectContaining({ memoryId: 7 })));
+});
+
+test('with the lookup off an estimate does not offer products, and nothing is sent by opening it', async () => {
+  store.entries = [entry({ id: 7, food: 'grilled salmon rice bowl', amount: '1', meal: 'lunch', grams: 0, numbers: numbers(620, 70, 38, 22, 4), matched: 'estimate by Claude: salmon over white rice with vegetables', fdc_id: null, source: 'stated', choices: 1 })];
+  render(<DietModal kit={kit} userId="u" kitchenOn={false} backend="anthropic" onClose={() => {}} />);
+  await screen.findByText('An estimate by Claude: salmon over white rice with vegetables. Tap to change it or keep it.');
+  expect(screen.queryByText(/online also match/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('1 grilled salmon rice bowl'));
+  expect(screen.getByRole('button', { name: 'Keep these numbers' })).toBeInTheDocument();
+  expect(mockInvoke).not.toHaveBeenCalledWith('diet_online_search', expect.anything());
+});
+
+// Matt, 2026-12-09: with the phone's own model a dish the table only guessed at is logged
+// with empty numbers, "saying that it's logged with empty numbers and needs to be filled out".
+test('an entry with no numbers says so by the list, and that the day is short by it', async () => {
+  store.answers = { diet: 'keto', kcal: '2500', carbs: '25' };
+  store.entries = [entry(), entry({ id: 7, food: "Applebee's fish and chips", amount: '1', meal: 'dinner', grams: 0, numbers: numbers(0, 0), matched: '', fdc_id: null, source: 'none' })];
+  const { rerender } = render(<DietModal kit={{ ...kit, answers: store.answers }} userId="u" kitchenOn={false} onClose={() => {}} />);
+  expect(await screen.findByText("Applebee's fish and chips has no numbers yet, so the day's totals leave it out. Tap it to fill them in.")).toBeInTheDocument();
+  expect(screen.getByText('no numbers yet')).toBeInTheDocument();
+  // Typed in, the entry counts and the line goes.
+  fireEvent.click(screen.getByText("1 Applebee's fish and chips"));
+  fireEvent.change(screen.getByLabelText('Calories of this entry'), { target: { value: '1180' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.queryByText(/has no numbers yet/)).not.toBeInTheDocument());
+  // Several at once are counted, not named one by one.
+  store.entries = [entry({ id: 7, food: 'fish and chips', source: 'none', numbers: numbers(0, 0), matched: '' }), entry({ id: 8, food: 'pad thai', source: 'none', numbers: numbers(0, 0), matched: '' })];
+  rerender(<DietModal kit={{ ...kit, answers: store.answers }} userId="u2" kitchenOn={false} onClose={() => {}} />);
+  expect(await screen.findByText("2 entries have no numbers yet, so the day's totals leave them out. Tap each one to fill them in.")).toBeInTheDocument();
+});
+
 // Matt, 2026-12-09: "if the user goes in and looks at it, they should be able to save it if
 // it's correct. Just the same way that if they alter it and hit save, it would save it."
 test('an estimate that looks right is kept as the numbers for that food, with one tap', async () => {
@@ -391,4 +445,42 @@ test('an estimate that looks right is kept as the numbers for that food, with on
   // The entry's own numbers, fiber included, exactly as they stand.
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_update', { memoryId: 7, change: { kcal: 1180, carbs: 101, protein: 44, fat: 66, fiber: 8 } }));
   await waitFor(() => expect(notify).toHaveBeenCalledWith("Kept. These numbers are used each time you log Applebee's fish and chips."));
+});
+
+// Matt, 2026-12-09: "would it be better just to have it grayed out and say the phone's model
+// is not advanced enough? You need an API call or enter manually". With no cloud model that
+// has a key the button cannot be pressed and says why; the numbers can still be typed in.
+test('with no cloud model to ask, the estimate button is grey and says what to do instead', async () => {
+  store.estimateModel = null;
+  store.entries = [entry({ id: 7, food: 'fish and chips', amount: '1', meal: 'dinner', grams: 0, numbers: numbers(0, 0), matched: '', fdc_id: null, source: 'none' })];
+  const asked = jest.fn();
+  window.addEventListener('zynk-diet-estimate', asked);
+  render(<DietModal kit={kit} userId="u" kitchenOn={false} onClose={() => {}} backend="/models/Sophro-4B-Q4_K_M.gguf" />);
+  fireEvent.click(await screen.findByText('1 fish and chips'));
+  const button = await screen.findByRole('button', { name: 'Ask a cloud model for an estimate' });
+  await waitFor(() => expect(button).toBeDisabled());
+  expect(screen.getByText(NO_ESTIMATE_NOTE)).toBeInTheDocument();
+  expect(NO_ESTIMATE_NOTE).toContain('type the numbers in below');
+  fireEvent.click(button);
+  expect(asked).not.toHaveBeenCalled();
+  expect(store.calls.find(([c]) => c === 'diet_estimate_model')[1]).toEqual({ backend: '/models/Sophro-4B-Q4_K_M.gguf' });
+  // The numbers are still there to be typed in.
+  expect(screen.getByLabelText('Calories of this entry')).toBeInTheDocument();
+  window.removeEventListener('zynk-diet-estimate', asked);
+  store.estimateModel = undefined;
+});
+
+test('with a cloud model to ask, the estimate button is live and says nothing more', async () => {
+  store.entries = [entry({ id: 7, food: 'fish and chips', amount: '1', meal: 'dinner', grams: 0, numbers: numbers(0, 0), matched: '', fdc_id: null, source: 'none' })];
+  const asked = jest.fn();
+  window.addEventListener('zynk-diet-estimate', asked);
+  render(<DietModal kit={kit} userId="u" kitchenOn={false} onClose={() => {}} backend="anthropic" />);
+  fireEvent.click(await screen.findByText('1 fish and chips'));
+  const button = await screen.findByRole('button', { name: 'Ask a cloud model for an estimate' });
+  await waitFor(() => expect(store.calls.some(([c]) => c === 'diet_estimate_model')).toBe(true));
+  expect(button).not.toBeDisabled();
+  expect(screen.queryByText(NO_ESTIMATE_NOTE)).not.toBeInTheDocument();
+  fireEvent.click(button);
+  expect(asked).toHaveBeenCalledTimes(1);
+  window.removeEventListener('zynk-diet-estimate', asked);
 });

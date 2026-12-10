@@ -39,6 +39,10 @@ import java.util.concurrent.TimeUnit
 class OpenAiRealtime(
     private val apiKey: String,
     captureRate: Int,
+    /** The server's own speech detector: true when it hears speech start, false when it
+     *  hears it stop. On an OkHttp thread, outside this session's lock. Its ear is better
+     *  than the phone's energy threshold for a voice across the room (2026-12-09). */
+    private val onSpeech: ((started: Boolean) -> Unit)? = null,
     /** The running transcript (finished segments plus the one being spoken) on every change, on an OkHttp thread. */
     private val onLive: (String) -> Unit,
 ) {
@@ -94,6 +98,8 @@ class OpenAiRealtime(
             return when {
                 type == "error" -> Event.Error(MiniJson.string(v, "error", "code"), MiniJson.string(v, "error", "message") ?: "unknown error")
                 type == "input_audio_buffer.committed" -> Event.Committed
+                type == "input_audio_buffer.speech_started" -> Event.SpeechStarted
+                type == "input_audio_buffer.speech_stopped" -> Event.SpeechStopped
                 type.endsWith("transcription.delta") -> Event.Delta(v["delta"] as? String ?: v["text"] as? String ?: "")
                 type.endsWith("transcription.completed") || type.endsWith("transcription.done") ->
                     Event.Completed(v["transcript"] as? String ?: v["text"] as? String ?: "")
@@ -112,6 +118,10 @@ class OpenAiRealtime(
         data class Completed(val text: String) : Event()
         /** The server (or our stop) closed a segment; its transcript is still coming. */
         object Committed : Event()
+        /** The server's speech detector heard speech begin in the audio sent so far. */
+        object SpeechStarted : Event()
+        /** The server's speech detector heard the speech stop ([SEGMENT_SILENCE_MS] of quiet). */
+        object SpeechStopped : Event()
         /** Transcription of one segment failed; nothing more will come for it. */
         data class Failed(val message: String) : Event()
         data class Error(val code: String?, val message: String) : Event()
@@ -144,7 +154,7 @@ class OpenAiRealtime(
                 partial.setLength(0)
                 changed
             }
-            is Event.Error, is Event.Other -> false
+            is Event.Error, is Event.Other, Event.SpeechStarted, Event.SpeechStopped -> false
         }
 
         fun text(): String = join(committed.toString(), withoutPauseDots(partial.toString()))
@@ -338,9 +348,12 @@ class OpenAiRealtime(
         override fun onMessage(webSocket: WebSocket, text: String) {
             val ev = parseEvent(text)
             var live: String? = null
+            var speech: Boolean? = null
             synchronized(lock) {
                 if (socket !== webSocket) return
                 when (ev) {
+                    Event.SpeechStarted -> speech = true
+                    Event.SpeechStopped -> speech = false
                     is Event.Error -> {
                         // After our commit, an "empty buffer" error only means the server's
                         // VAD had already closed the last segment: nothing more is coming.
@@ -362,6 +375,7 @@ class OpenAiRealtime(
                 if (committedSent && commitAcked && transcript.pending == 0) done.countDown()
             }
             live?.let(onLive)
+            speech?.let { onSpeech?.invoke(it) }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

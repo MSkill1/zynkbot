@@ -48,6 +48,9 @@ pub fn carry_pictures<T: Clone>(groups: Vec<Vec<T>>) -> Vec<T> {
 /// The one test for "is this backend a local model" (code review, 2026-11-26: it was
 /// written four times with two meanings; lib.rs took only the exact word "local").
 /// A local model's backend string is its file path, or the word "local".
+/// Said to a device that still has DeepSeek's cloud service chosen (removed 2026-12-09).
+pub(crate) const DEEPSEEK_REMOVED: &str = "DeepSeek's cloud service is no longer part of Zynkbot. It was removed on 9 December 2026 because of its data policy. Choose another model under System Controls → Current Model.";
+
 pub(crate) fn is_local_backend(backend: &str) -> bool {
     backend.ends_with(".gguf") || backend.to_lowercase().contains("local")
 }
@@ -88,7 +91,6 @@ fn get_best_available_backend() -> Option<String> {
         ("OPENAI_API_KEY", "openai"),
         ("XAI_API_KEY", "xai"),
         ("MISTRAL_API_KEY", "mistral"),
-        ("DEEPSEEK_API_KEY", "deepseek"),
     ] {
         if !std::env::var(var).unwrap_or_default().is_empty() {
             return Some(name.to_string());
@@ -124,7 +126,6 @@ fn format_api_error(backend: &str, raw: &str) -> String {
         else if backend.contains("openai") || backend.contains("gpt") { "OpenAI" }
         else if backend.contains("xai") || backend.contains("grok") { "xAI" }
         else if backend.contains("mistral") { "Mistral" }
-        else if backend.contains("deepseek") { "DeepSeek" }
         else { "the provider" };
 
     if raw.contains("401") || raw.contains("nauthorized") || raw.contains("invalid_api_key") || raw.contains("invalid api key") {
@@ -193,7 +194,6 @@ fn waiting_text(backend: &str) -> String {
         else if b.contains("openai") || b.contains("gpt") { "OpenAI" }
         else if b.contains("xai") || b.contains("grok") { "Grok" }
         else if b.contains("mistral") { "Mistral" }
-        else if b.contains("deepseek") { "DeepSeek" }
         else { "the model" };
     format!("Waiting for {}…", who)
 }
@@ -318,9 +318,6 @@ pub async fn generate_reply(
             }
             b if b.contains("mistral") => {
                 !std::env::var("MISTRAL_API_KEY").unwrap_or_default().is_empty()
-            }
-            b if b.contains("deepseek") => {
-                !std::env::var("DEEPSEEK_API_KEY").unwrap_or_default().is_empty()
             }
             // "local" is what a fresh install stores before anything is chosen. A phone
             // has no local models at all, and a desktop may have nothing downloaded, so
@@ -538,7 +535,9 @@ pub async fn generate_reply(
         }
         // "We're out of chili": whatever else happens to the message (the Grocery kit puts it on
         // the list), the freezer no longer holds it.
-        let outs = crate::kits::out_of(&query);
+        // Not what is only running low ("we're running out of chili": some is left).
+        let low = crate::kits::low_on(&query);
+        let outs: Vec<String> = crate::kits::out_of(&query).into_iter().filter(|t| !low.contains(t)).collect();
         if !outs.is_empty() {
             if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
                 if crate::kits::is_enabled(&pool, "kitchen").await {
@@ -599,7 +598,7 @@ pub async fn generate_reply(
             let shopping = crate::kits::shopping_item(&task);
             if let (Some(thing), true) = (shopping.clone(), crate::kits::is_enabled(&pool, "grocery").await) {
                 if let Some(g) = crate::kits::get("grocery") {
-                    let text = match crate::kits::add_item(&pool, &user_id, g, &thing, None, None, None).await {
+                    let text = match crate::kits::add_grocery(&pool, &user_id, g, &thing, None, None, None, Some(query.as_str()), true).await {
                         Ok(_) => { println!("[Kits] grocery: asked for as a task, added by the app: {}", thing); crate::kits::added_to(&thing, "grocery list") }
                         Err(e) => { eprintln!("[Kits] grocery: could not add {} ({})", thing, e); String::new() }
                     };
@@ -691,6 +690,40 @@ pub async fn generate_reply(
                 });
             }
             pool.close().await;
+        }
+    }
+
+    // "What time is it?", "What's the date?" (clock.rs, 2026-12-09, after KI-160): the app
+    // reads the device's clock itself. No model call, so the answer is instant and cannot be
+    // a minute the model copied from an earlier answer in the thread.
+    if image_data.is_none() && explicit_remember(&query).is_none() && !skip_containment.unwrap_or(false) {
+        if let Some(ask) = crate::clock::asked(&query) {
+            let text = crate::clock::answer(ask, chrono::Local::now().naive_local(), hands_free);
+            println!("[Clock] answered by the app ({:?}{})", ask, if hands_free { ", spoken" } else { "" });
+            sink.token(&text);
+            if containment_mode.to_lowercase() != "hipaa" {
+                if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                    if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "clock", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                        eprintln!("[ConvHistory] ⚠️ Failed to log the clock exchange: {}", e);
+                    }
+                    pool.close().await;
+                }
+            }
+            return Ok(ReplyResponse {
+                reply_text: text,
+                picture_note: None,
+                recalled_memories: None,
+                model_backend: Some("clock".to_string()),
+                containment_mode: Some(containment_mode),
+                schema: None,
+                blocked: None,
+                web_search_needed: None,
+                web_search_query: None,
+                original_query: None,
+                pre_search_reply: None,
+                kb_note: None,
+                web_search_results: None,
+            });
         }
     }
 
@@ -1473,35 +1506,14 @@ pub async fn generate_reply(
         }
 
     } else if !local_backend && forced_backend.to_lowercase().contains("deepseek") {
-        // DeepSeek (Matt, 2026-12-07: "we should just have one of the Chinese LLMs on there,
-        // because we should have a full scope of what's out there"): OpenAI-compatible, no
-        // search tool of its own (web search goes through Brave, a search server or DuckDuckGo),
-        // and no pictures.
-        let api_key = std::env::var("DEEPSEEK_API_KEY")
-            .map_err(|_| "DEEPSEEK_API_KEY not set".to_string())?;
-        let deepseek_model_owned = std::env::var("DEEPSEEK_MODEL")
-            .unwrap_or_else(|_| "deepseek-chat".to_string());
-        let deepseek_model = deepseek_model_owned.as_str();
-        let sink_c = sink.clone();
-        if vision_images.is_some() {
-            return Err("DeepSeek does not read pictures. Choose Claude, OpenAI, Grok or Mistral for this one.".to_string());
-        }
-        println!("[⏱️ PERF] Calling DeepSeek API ({}) with streaming...", deepseek_model);
-        let messages = vec![crate::llm::Message {
-            role: "user".to_string(),
-            content: full_prompt,
-        }];
-        let response = crate::llm::openai::send_message_streaming(
-            &api_key,
-            deepseek_model,
-            messages,
-            Some(CLOUD_REPLY_TOKENS),
-            None,
-            "https://api.deepseek.com/v1/chat/completions",
-            crate::llm::openai::default_client(false),
-            move |token| { sink_c.token(&token); },
-        ).await.map_err(|e| format_api_error(&forced_backend, &e.to_string()))?;
-        response.content
+        // DeepSeek's cloud service was offered from 2026-12-07 and taken out on 2026-12-09
+        // (Matt: "go ahead and remove DeepSeek"). It worked. Its policy keeps what is sent on
+        // servers in China for as long as it finds necessary and offers no way out of
+        // training, and every question to a cloud model carries memories with it (CHANGELOG,
+        // "Removed"). A device that still has it chosen is told so; it is not moved to another
+        // provider without a word. A DeepSeek model file run on the device is a local model
+        // and never comes here.
+        return Err(DEEPSEEK_REMOVED.to_string());
 
     } else if forced_backend.to_lowercase() == "custom" {
         // Custom / Ollama — OpenAI-compatible endpoint at user-supplied URL
@@ -1940,6 +1952,11 @@ pub async fn generate_reply(
         reply_text
     };
 
+    // Hands-free: a model that wrote the verdict in words ("No query.") gave the verdict.
+    // Everything below looks for `NO_QUERY` at the start; until 2026-12-09 the worded form
+    // was read aloud and kept as a turn (KI-166).
+    let reply_text = if hands_free { crate::voice_prefs::settled_verdict(reply_text) } else { reply_text };
+
     // Prepend Sovereign mode warning if present (with proper spacing)
     // Add medical disclaimer for HIPAA mode if health-related content detected
     // A NO_QUERY verdict (hands-free fragment the model judged not a request) gets
@@ -2216,6 +2233,9 @@ pub async fn generate_reply(
         let ch_name_thread = true;
         let ch_hands_free = hands_free;
         let ch_sources = answer_sources.clone();
+        // Pictures sent with this message are kept on the device with the thread, for the
+        // five threads last written to (thread_pictures.rs, 2026-12-09).
+        let ch_pictures = image_data.clone().unwrap_or_default();
         tokio::spawn(async move {
             { let db_url = crate::db::get_db_url();
                 match sqlx::SqlitePool::connect(&db_url).await {
@@ -2227,9 +2247,12 @@ pub async fn generate_reply(
                             ch_sources.as_ref(),
                         ).await {
                             eprintln!("[ConvHistory] ⚠️ Failed to log exchange: {}", e);
-                        } else if ch_mode.to_lowercase() != "hipaa" {
-                            // The thread names itself, by the local model, when due (thread_names.rs).
-                            crate::thread_names::after_exchange(ch_session.clone(), ch_user.clone());
+                        } else {
+                            crate::thread_pictures::keep(&pool, &ch_session, &ch_message, &ch_pictures).await;
+                            if ch_mode.to_lowercase() != "hipaa" {
+                                // The thread names itself, by the local model, when due (thread_names.rs).
+                                crate::thread_names::after_exchange(ch_session.clone(), ch_user.clone());
+                            }
                         }
                     }
                     Err(e) => eprintln!("[ConvHistory] ⚠️ DB pool error: {}", e),

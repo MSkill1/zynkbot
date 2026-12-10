@@ -129,7 +129,8 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
           {list.map((i) => (
             <label key={i.id} style={{ ...line, cursor: 'pointer' }}>
               <input type="checkbox" checked={false} onChange={() => setState(i, 'cart')} style={{ width: '22px', height: '22px', margin: 0, flexShrink: 0 }} />
-              <span>{i.name}{countOf(i) > 1 ? <b> ×{countOf(i)}</b> : null}{i.quantity && countOf(i) === null ? <span style={small}> · {i.quantity}</span> : null}{i.price ? <span style={small}> · {i.price}</span> : null}</span>
+              {/* Running low (KI-165, 2026-12-09): on the list while there is still some at home. */}
+              <span>{i.name}{countOf(i) > 1 ? <b> ×{countOf(i)}</b> : null}{i.quantity && countOf(i) === null ? <span style={small}> · {i.quantity}</span> : null}{i.price ? <span style={small}> · {i.price}</span> : null}{i.low ? <span style={small}> · running low</span> : null}</span>
               {countOf(i) !== null && (
                 <span style={{ display: 'flex', gap: '6px', marginLeft: 'auto' }}>
                   {countOf(i) > 1 && <button type="button" style={step} aria-label={`One fewer ${i.name}`} onClick={(e) => { e.preventDefault(); setCount(i, countOf(i) - 1); }}>−</button>}

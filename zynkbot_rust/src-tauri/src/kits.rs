@@ -445,8 +445,15 @@ pub fn kit_block_with(kit: &Kit, answers: &serde_json::Map<String, serde_json::V
         // back on the list ("we're out of eggs" puts eggs on the list, so eggs are out).
         let cutoff = (chrono::Utc::now() - chrono::Duration::days(PANTRY_DAYS)).format("%Y-%m-%d").to_string();
         let have: Vec<&str> = items.iter().filter(|i| i.state == "bought" && i.last_bought.as_deref().map_or(false, |d| d >= cutoff.as_str())).map(|i| i.name.as_str()).collect();
-        let out: Vec<&str> = items.iter().filter(|i| i.state == "needed").map(|i| i.name.as_str()).collect();
-        if !have.is_empty() { s.push_str(&format!("\nIn the kitchen now (bought in the last two weeks): {}.", have.join(", "))); }
+        // On the grocery list: out of the kitchen, unless there is still some (the `low`
+        // tag, KI-165: "I have peanut butter, but add it to the grocery list anyway").
+        let out: Vec<&str> = items.iter().filter(|i| i.state == "needed" && !i.low).map(|i| i.name.as_str()).collect();
+        let low: Vec<&str> = items.iter().filter(|i| i.state == "needed" && i.low).map(|i| i.name.as_str()).collect();
+        // A thing running low is named with what the kitchen holds, marked: in a line of its
+        // own ("Running low, still some in the kitchen: Peanut butter") the phone's model still
+        // answered "No, you don't have peanut butter" (reply bench, 2026-12-09, k19 and k22).
+        let held: Vec<String> = have.iter().map(|n| n.to_string()).chain(low.iter().map(|n| format!("{} (running low)", n))).collect();
+        if !held.is_empty() { s.push_str(&format!("\nIn the kitchen now{}: {}.", if have.is_empty() { "" } else { " (bought in the last two weeks)" }, held.join(", "))); }
         if !out.is_empty() { s.push_str(&format!("\nOut of, not in the kitchen (on the grocery list now): {}.", out.join(", "))); }
     }
     if kit.actions.is_some() && status.is_none() {
@@ -548,17 +555,150 @@ pub fn out_of(message: &str) -> Vec<String> {
         _ => false,
     };
     if !said { return vec![]; }
-    let rest = words[at + 2..].join(" ");
+    things_named(&words[at + 2..].join(" "))
+}
+
+/// The things named after "out of" or "low on", to the end of the sentence: "milk and eggs
+/// so add them" is milk and eggs. Things nobody buys at a grocery ("time") are left out.
+fn things_named(rest: &str) -> Vec<String> {
     let rest = rest.split(|c: char| matches!(c, '.' | '!' | ';')).next().unwrap_or("");
     let rest = [" so ", " but ", " because ", " which ", " again", " right now", " now", " too", " today", " already", " at home", " here", " i think", " as well", " this week", " this morning", " tonight", " since "]
         .iter().fold(format!(" {} ", rest), |r, cut| match r.find(cut) { Some(i) => format!("{} ", &r[..i]), None => r });
     const NOT_GROCERIES: &[&str] = &["time", "luck", "town", "options", "ideas", "money", "patience", "shape", "breath", "office", "house", "control", "stock", "range", "order",
-        "business", "touch", "reach", "date", "it", "them", "this", "that", "everything", "things", "stuff", "food", "space", "room", "energy", "gas", "work", "bed", "here", "there", "mind", "pocket", "nowhere", "curiosity"];
+        "business", "touch", "reach", "date", "it", "them", "this", "that", "everything", "things", "stuff", "food", "space", "room", "energy", "gas", "work", "bed", "here", "there", "mind", "pocket", "nowhere", "curiosity",
+        "battery", "cash", "fuel", "funds", "sleep", "staff", "supplies"];
     rest.replace(" and ", ",").replace(" or ", ",").split(',').map(|i| {
         let mut i = i.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
         for lead in ["the ", "any ", "my ", "our ", "some "] { if let Some(r) = i.strip_prefix(lead) { i = r.to_string(); } }
         i
-    }).filter(|i| !i.is_empty() && i.split_whitespace().count() <= 4 && !NOT_GROCERIES.contains(&i.split_whitespace().next().unwrap_or(""))).collect()
+    }).filter(|i| !i.is_empty() && i.split_whitespace().count() <= 4 && !NOT_GROCERIES.contains(&i.split_whitespace().next().unwrap_or("")))
+        // What follows "and" may be another thing or the start of something else said
+        // ("eggs and running low on milk", "dish soap, and we're out of eggs"): not a thing.
+        .filter(|i| !OTHER_WORDS.contains(&i.split_whitespace().next().unwrap_or("")) && !i.contains(" out of ") && !i.contains(" low on ")).collect()
+}
+
+/// A first word that begins something else said, not the name of a thing.
+const OTHER_WORDS: &[&str] = &["we", "we're", "we've", "i", "i'm", "i've", "im", "they", "they're", "it's", "running", "getting", "almost", "nearly", "also", "please", "can", "could",
+    "add", "put", "get", "then", "maybe", "just", "there's", "there", "you", "let's", "don't", "do"];
+
+// ── Running low: on the grocery list, and still some in the kitchen ─────────────────────
+// Matt, 2026-12-09 (KI-165): "I have peanut butter, but add it to the grocery list anyway
+// because I'm running low." Until then the kitchen read everything on the grocery list as
+// out of the kitchen, and told him that garlic powder he has was "on your grocery list as
+// out".
+//
+// A needed grocery item carries the tag `low` when there is still some of it: the message
+// that put it on the list said so ("running low on", "almost out of", "I have it but add it
+// anyway"), or said nothing either way of a thing the kitchen holds (ticked on one of the
+// Kitchen kit's lists, in its freezer, or bought in the last two weeks). "We're out of
+// eggs", "the milk went bad" and "we don't have any rice" take the tag away. Bought or
+// taken off the list, the tag goes with it. A build from before this ignores the tag and
+// reads the item as out, as it always did.
+
+/// Things a message says are running low and not gone: "we're running low on milk", "almost
+/// out of butter and eggs", "I'm about to run out of rice". Empty for a question and for
+/// "we're not low on milk".
+pub fn low_on(message: &str) -> Vec<String> {
+    let m = message.trim().to_lowercase().replace('\u{2019}', "'");
+    if m.ends_with('?') { return vec![]; }
+    let words: Vec<&str> = m.split_whitespace().collect();
+    let clean = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_string();
+    let mut out: Vec<String> = Vec::new();
+    for at in 0..words.len().saturating_sub(1) {
+        let (a, b) = (clean(words[at]), clean(words[at + 1]));
+        let before = |n: usize| if at >= n { clean(words[at - n]) } else { String::new() };
+        let (b1, b2) = (before(1), before(2));
+        let cue = match (a.as_str(), b.as_str()) {
+            ("low", "on") => true,
+            ("short", "on") => matches!(b1.as_str(), "running" | "getting" | "we're" | "i'm" | "are" | "am" | "bit" | "little"),
+            // "Almost out of", "running out of", "about to run out of": some is left. Plain
+            // "out of" and "ran out of" are `out_of`.
+            ("out", "of") => matches!(b1.as_str(), "almost" | "nearly" | "practically" | "running") || (b1 == "about" && b2 != "talking") || (b1 == "run" && b2 == "to"),
+            _ => false,
+        };
+        if !cue || (1..=4).any(|n| matches!(before(n).as_str(), "not" | "never" | "aren't" | "isn't" | "wasn't" | "weren't")) { continue; }
+        for t in things_named(&words[at + 2..].join(" ")) { if !out.contains(&t) { out.push(t); } }
+    }
+    out
+}
+
+/// What a message says is left of a thing it puts on the grocery list: Some(true) when there
+/// is still some ("running low on milk", "I have peanut butter but add it anyway"),
+/// Some(false) when there is none ("we're out of eggs", "the milk went bad", "we don't have
+/// any rice"), None when it does not say. `lone`: the thing is the only one the message
+/// adds, so words that name nothing ("add it anyway, I'm running low") are about it.
+pub fn says_left(message: &str, item: &str, lone: bool) -> Option<bool> {
+    let m = message.trim().to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    let is = |named: &[String]| named.iter().any(|n| crate::freezer::same(n, item));
+    // Named after the words themselves.
+    if is(&low_on(&m)) { return Some(true); }
+    if is(&out_of(&m)) || is(&gone_bad(&m)) { return Some(false); }
+    // Said in a part of the message that names the thing, or in a message about one thing.
+    let item_words: Vec<String> = item.to_lowercase().split_whitespace().map(|w| crate::freezer::singular(w.trim_matches(|c: char| !c.is_alphanumeric()))).filter(|w| !w.is_empty()).collect();
+    let names = |part: &str| {
+        let words: Vec<String> = part.split_whitespace().map(|w| crate::freezer::singular(w.trim_matches(|c: char| !c.is_alphanumeric()))).collect();
+        !item_words.is_empty() && item_words.iter().all(|w| words.contains(w))
+    };
+    const NONE: &[&str] = &["don't have any", "do not have any", "dont have any", "haven't got any", "have no ", "there's no ", "there is no ", "there are no ", "no more ", "used the last", "used up",
+        "finished the", "finished off", "all gone", " is gone", " are gone", "none left", "nothing left", "ran out", "all out", "completely out", "totally out", "fresh out"];
+    const SOME: &[&str] = &["running low", "run low", "getting low", "low on", "almost out", "nearly out", "just about out", "running out", "about to run out", "not much left", "not many left",
+        "not a lot left", "a little left", "a few left", "a bit left", "some left", "only a little", "only a few", "only one left", "one left", "down to my last", "down to our last", "down to the last",
+        "still have", "still got", "anyway", "before we run out", "before i run out", "almost gone", "nearly gone", "almost empty", "nearly empty", "half left", "don't have much", "don't have many",
+        "don't have enough", "do not have much", "do not have enough", "not enough"];
+    let has_but = |part: &str| ["i have ", "we have ", "i've got ", "we've got ", "i do have ", "we do have ", "i already have ", "we already have "].iter().any(|h| part.find(h).map_or(false, |i| part[i..].contains(" but ")));
+    let none_in = |part: &str| NONE.iter().any(|c| part.contains(c)) || ((part.contains("don't have") || part.contains("do not have") || part.contains("haven't got")) && !SOME.iter().any(|c| part.contains(c)));
+    let some_in = |part: &str| SOME.iter().any(|c| part.contains(c));
+    let padded = format!(" {} ", m);
+    let parts: Vec<&str> = padded.split(|c: char| matches!(c, ',' | '.' | ';' | '!' | '?')).filter(|p| !p.trim().is_empty()).collect();
+    for part in parts.iter().filter(|p| names(p)) {
+        if none_in(part) { return Some(false); }
+        if some_in(part) { return Some(true); }
+    }
+    if lone {
+        if none_in(&padded) { return Some(false); }
+        if some_in(&padded) || has_but(&padded) { return Some(true); }
+    }
+    None
+}
+
+/// Whether the kitchen holds a thing by its own lists: ticked in the cupboard, the fridge or
+/// the spice rack, or counted in the freezer. Only with the Kitchen kit on.
+pub async fn kitchen_holds(pool: &SqlitePool, thing: &str) -> bool {
+    if !is_enabled(pool, "kitchen").await { return false; }
+    let answers = answers(pool, "kitchen").await;
+    let ticked = ["cupboard", "fridge", "spices"].iter().any(|shelf| answers.get(*shelf).and_then(|v| v.as_str()).unwrap_or("").split(',').any(|h| crate::freezer::same(h, thing)));
+    ticked || crate::freezer::entries(&answers).iter().any(|(n, c)| *c > 0 && crate::freezer::same(n, thing))
+}
+
+/// Put a thing on the Grocery list, as `add_item` does, and settle whether there is still
+/// some of it in the kitchen (the `low` tag). What the message says of it decides; when it
+/// does not say, a thing already on the list stays as it was, and a thing new to the list is
+/// low when the kitchen holds it and out when it does not.
+pub async fn add_grocery(pool: &SqlitePool, user_id: &str, g: &Kit, item: &str, section: Option<&str>, quantity: Option<&str>, price: Option<&str>, message: Option<&str>, lone: bool) -> Result<i32, String> {
+    // The name as `add_item` will keep it ("2 powerade zero" is "Powerade zero").
+    let named = if g.counts && quantity.map_or(true, |q| q.trim().is_empty()) { split_count(item).0 } else { item.to_string() };
+    let name = clean_name(&named);
+    let was = find_item(pool, user_id, g, &name).await.map(|(_, tags)| tags);
+    let on_list = was.as_ref().map_or(false, |t| t.iter().any(|x| x == "needed"));
+    let was_low = was.as_ref().map_or(false, |t| t.iter().any(|x| x == "low"));
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(PANTRY_DAYS)).format("%Y-%m-%d").to_string();
+    let bought_lately = was.as_ref().map_or(false, |t| t.iter().any(|x| x == "bought") && tag_value(t, "last_bought:").map_or(false, |d| d >= cutoff.as_str()));
+    let held = bought_lately || kitchen_holds(pool, &name).await;
+    let id = add_item(pool, user_id, g, item, section, quantity, price).await?;
+    let low = match message.and_then(|m| says_left(m, &name, lone)) { Some(said) => said, None if on_list => was_low, None => held };
+    set_low(pool, id, low).await?;
+    Ok(id)
+}
+
+/// Mark a grocery item as running low, or take the mark away.
+pub async fn set_low(pool: &SqlitePool, memory_id: i32, low: bool) -> Result<(), String> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT tags FROM memories WHERE id = ?").bind(memory_id).fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    let Some(raw) = raw else { return Err("no such item".into()) };
+    let mut tags = parse_tags(&raw);
+    let had = tags.iter().any(|t| t == "low");
+    if had == low { return Ok(()); }
+    if low { tags.push("low".to_string()); } else { tags.retain(|t| t != "low"); }
+    write_tags(pool, memory_id, &tags).await
 }
 
 /// Food a message says has gone bad or was thrown out: "the chicken went bad", "I was wrong,
@@ -1282,12 +1422,12 @@ pub struct AddedTask { pub id: i32, pub name: String, pub due: Option<i64>, pub 
 impl AddedTask {
     /// What the app says it will do about it, when it will ring.
     pub fn reminder(&self) -> Option<Reminder> {
-        self.due.map(|at| Reminder { name: self.name.clone(), at, every: self.every.map(|r| r.words()) })
+        self.due.map(|at| Reminder { name: self.name.clone(), at, every: self.every.map(|r| crate::todo::rule_words(&r, Some(at))) })
     }
 }
 
 /// A reminder that was set: the task, its next ring, and how often when it repeats
-/// ("every Friday at 9:00 AM").
+/// ("every Friday at 9:00 AM", "every other Friday at 9:00 AM, next on December 11").
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reminder { pub name: String, pub at: i64, pub every: Option<String> }
 
@@ -1318,7 +1458,7 @@ pub fn read_task(text: &str, extra: &[String], said: Option<&str>, now: chrono::
             // the same days at the same reading of the clock, its half of the day is the
             // person's own and stands.
             let rule = match said.and_then(crate::todo::repeat_in) {
-                Some(Ok(theirs)) if theirs.days == rule.days && theirs.minute == rule.minute && theirs.hour % 12 == rule.hour % 12 => theirs,
+                Some(Ok(theirs)) if theirs.days == rule.days && theirs.period == rule.period && theirs.minute == rule.minute && theirs.hour % 12 == rule.hour % 12 => theirs,
                 _ => rule,
             };
             TaskRead { name, when: When::Every(rule), not_repeated: false }
@@ -1377,7 +1517,15 @@ async fn set_when(pool: &SqlitePool, memory_id: i32, when: &When, now: i64) -> R
     let mut tags = parse_tags(&raw);
     let had: Option<i64> = tag_value(&tags, "due:").and_then(|v| v.parse().ok());
     let (due, every) = match when {
-        When::Every(rule) => (crate::todo::ring_after(rule, now), Some(*rule)),
+        When::Every(rule) => {
+            // Every other week said again of a task that already comes back that way keeps
+            // its weeks; said for the first time, it starts with the first ring still ahead.
+            let rule = match crate::todo::repeat_of(&tags) {
+                Some(kept) if kept.same_but_for_weeks(rule) => kept,
+                _ => crate::todo::starting(rule, now),
+            };
+            (crate::todo::ring_after(&rule, now), Some(rule))
+        }
         When::Once(at) => (Some(*at), None),
         When::Nothing => match crate::todo::repeat_of(&tags) {
             Some(rule) => (crate::todo::ring_after(&rule, now), Some(rule)),
@@ -1425,12 +1573,13 @@ pub fn reminder_note(set: &[Reminder]) -> Option<String> {
 }
 
 /// What the app says when a task's words asked for a way of repeating it does not do
-/// ("every month on the 1st at 9"): the task is on the list with its words and no reminder.
+/// ("every three months on the 1st at 9", "every month at 9" with no day): the task is on
+/// the list with its words and no reminder.
 pub fn no_repeat_note(tasks: &[String]) -> Option<String> {
     match tasks.len() {
         0 => None,
-        1 => Some("I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.".to_string()),
-        _ => Some("I can repeat a reminder every day or on days of the week, at one time of day. These are on the list with no reminder.".to_string()),
+        1 => Some("I can repeat a reminder every day, on days of the week, every other week, on a day of every month or on a date every year, at one time of day. This one is on the list with no reminder.".to_string()),
+        _ => Some("I can repeat a reminder every day, on days of the week, every other week, on a day of every month or on a date every year, at one time of day. These are on the list with no reminder.".to_string()),
     }
 }
 
@@ -1521,6 +1670,8 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
     let mut not_repeated = Vec::new();
     // The message's own time belongs to a task only when the reply added one task and no more.
     let lone_task = actions.iter().filter(|a| a.kit == "todo" && matches!(a.verb.as_str(), "add" | "need" | "needed")).count() == 1;
+    // One thing put on a list by the whole reply: what the message says is left is about it.
+    let lone_grocery = actions.iter().filter(|a| matches!(a.verb.as_str(), "add" | "need" | "needed" | "out")).count() == 1;
     for a in actions {
         let Some(kit) = get(&a.kit) else { done.push(format!("unknown kit {}", a.kit)); continue };
         let item = a.fields.first().map(|s| s.trim()).unwrap_or("");
@@ -1544,7 +1695,7 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
         if kit.actions.is_none() {
             let grocery = get("grocery").filter(|_| kit.id == "kitchen" && matches!(a.verb.as_str(), "add" | "need" | "needed" | "out"));
             match grocery {
-                Some(g) if is_enabled(pool, "grocery").await => match add_item(pool, user_id, g, item, None, None, None).await {
+                Some(g) if is_enabled(pool, "grocery").await => match add_grocery(pool, user_id, g, item, None, None, None, message, lone_grocery).await {
                     Ok(_) => done.push(format!("grocery: added {} (written as a kitchen line)", item)),
                     Err(e) => done.push(format!("add failed: {}", e)),
                 },
@@ -1636,7 +1787,7 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
             "add" | "need" | "needed" if kit.id == "todo" && shopping_item(item).is_some() && is_enabled(pool, "grocery").await => {
                 let thing = shopping_item(item).unwrap_or_default();
                 match get("grocery") {
-                    Some(g) => add_item(pool, user_id, g, &thing, None, None, None).await.map(|_| format!("grocery: added {} (asked for as a task)", thing)),
+                    Some(g) => add_grocery(pool, user_id, g, &thing, None, None, None, message, lone_grocery).await.map(|_| format!("grocery: added {} (asked for as a task)", thing)),
                     None => Err("the Grocery kit is not shipped".to_string()),
                 }
             }
@@ -1645,6 +1796,7 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
                 if t.not_repeated { not_repeated.push(t.name.clone()); }
                 format!("todo: added {}{}", t.name, if t.every.is_some() { ", repeating" } else if t.due.is_some() { " with a time" } else if t.not_repeated { ", a repeat that is not done: no time" } else { "" })
             }),
+            "add" | "need" | "needed" if kit.id == "grocery" => add_grocery(pool, user_id, kit, item, a.fields.get(1).map(|s| s.as_str()), a.fields.get(2).map(|s| s.as_str()), a.fields.get(3).map(|s| s.as_str()), message, lone_grocery).await.map(|_| format!("{}: added {}", kit.id, item)),
             "add" | "need" | "needed" => add_item(pool, user_id, kit, item, a.fields.get(1).map(|s| s.as_str()), a.fields.get(2).map(|s| s.as_str()), a.fields.get(3).map(|s| s.as_str())).await.map(|_| format!("{}: added {}", kit.id, item)),
             "bought" | "got" | "done" => set_state_by_name(pool, user_id, kit, item, "bought").await.map(|n| format!("{}: {} bought ({} row)", kit.id, item, n)),
             "remove" | "delete" | "drop" => remove_by_name(pool, user_id, kit, item).await.map(|n| { if n > 0 { removed.push(item.to_string()); } format!("{}: removed {} ({} row)", kit.id, item, n) }),
@@ -1675,6 +1827,9 @@ pub struct KitItem {
     /// The day the item was ticked in the store and not yet confirmed by "Done shopping"
     /// (2026-12-06). Only a needed item can be in the cart: it is still out of the kitchen.
     pub cart_since: Option<String>,
+    /// A grocery item that is on the list and not yet gone from the kitchen (the `low` tag,
+    /// 2026-12-09): running low, still some. Only a needed item can be low.
+    #[serde(default)] pub low: bool,
     /// A to-do task's time, in seconds since 1970 (the `due:` tag; todo.rs, 2026-12-07). For
     /// a task that repeats: its next ring.
     #[serde(default)] pub due: Option<i64>,
@@ -1711,10 +1866,11 @@ fn item_from_row(id: i32, title: Option<String>, tags: &[String], created_at: St
         price: tag_value(tags, "price:").map(str::to_string),
         state: state.into(),
         cart_since: if state == "needed" { tag_value(tags, "cart:").map(str::to_string) } else { None },
+        low: state == "needed" && tags.iter().any(|t| t == "low"),
         last_bought: tag_value(tags, "last_bought:").map(str::to_string),
         bought_count: tag_value(tags, "bought_count:").and_then(|v| v.parse().ok()).unwrap_or(0),
         due,
-        repeat: rule.map(|r| r.words()),
+        repeat: rule.map(|r| crate::todo::rule_words(&r, due)),
         created_at,
         updated_at,
     }
@@ -1879,6 +2035,8 @@ fn replace_tag(tags: &mut Vec<String>, prefix: &str, value: Option<&str>) {
 /// in `cart:<date>` until "Done shopping" makes it bought (Matt, 2026-12-06).
 fn set_state_tags(tags: &mut Vec<String>, state: &str) {
     tags.retain(|t| t != "needed" && t != "bought" && t != "removed" && !t.starts_with("cart:"));
+    // Running low is said of a thing on the list: bought or taken off, it is no longer that.
+    if state != "needed" && state != "cart" { tags.retain(|t| t != "low"); }
     if state == "cart" {
         tags.push("needed".to_string());
         tags.push(format!("cart:{}", chrono::Local::now().format("%Y-%m-%d")));
@@ -2189,6 +2347,138 @@ mod tests {
         assert_eq!(shown.len(), 6, "the food log's rows, the scanner's remembered names, the Kitchen kit's dishes, Grocery items and To-do tasks stay out; a memory about the kitchen or about groceries is shown");
     }
 
+    /// Running low is not out (KI-165, Matt, 2026-12-09).
+    #[test]
+    fn what_a_message_says_is_running_low() {
+        assert_eq!(low_on("we're running low on milk"), vec!["milk"]);
+        assert_eq!(low_on("I'm running low on peanut butter, add it to the list"), vec!["peanut butter"]);
+        assert_eq!(low_on("We’re almost out of butter and eggs."), vec!["butter", "eggs"]);
+        assert_eq!(low_on("we are nearly out of coffee so add it"), vec!["coffee"]);
+        assert_eq!(low_on("I'm about to run out of rice"), vec!["rice"]);
+        assert_eq!(low_on("we're running out of olive oil"), vec!["olive oil"]);
+        assert_eq!(low_on("getting low on dish soap, and we're out of eggs"), vec!["dish soap"]);
+        assert_eq!(low_on("we're out of eggs and running low on milk"), vec!["milk"]);
+        assert_eq!(low_on("a bit short on flour"), vec!["flour"]);
+        for no in ["are we running low on milk?", "we're not low on milk", "we're out of eggs", "I'm running low on time", "we're running out of patience", "add milk to the list",
+            "I'm low on energy today", "we were talking about out of season fruit", "the car is low on gas"] {
+            assert!(low_on(no).is_empty(), "{no}: {:?}", low_on(no));
+        }
+    }
+
+    #[test]
+    fn what_a_message_says_is_left_of_a_thing_it_adds() {
+        // His own sentence, with the one line the reply wrote for it.
+        assert_eq!(says_left("I have peanut butter, but add it to the grocery list anyway because I'm running low.", "Peanut butter", true), Some(true));
+        for (said, item) in [
+            ("we're running low on milk", "milk"), ("We're almost out of butter", "Butter"), ("I'm about to run out of rice, put it on the list", "rice"),
+            ("we're running out of olive oil", "olive oil"), ("add coffee to the list, I'm running low", "coffee"), ("I still have some eggs but add them to the list", "eggs"),
+            ("we have ketchup but put it on the grocery list", "ketchup"), ("add garlic powder anyway", "garlic powder"), ("there's only a little milk left, add it", "milk"),
+            ("we don't have much flour, add it to the list", "flour"), ("we don't have enough eggs for the weekend, add eggs", "eggs"), ("the dish soap is almost gone, add it", "dish soap"),
+            ("add toothpaste before we run out", "toothpaste"), ("I'm down to my last can of tomatoes, add tomatoes", "tomatoes"),
+        ] { assert_eq!(says_left(said, item, true), Some(true), "{said}"); }
+        for (said, item) in [
+            ("we're out of eggs", "eggs"), ("We’re out of milk and eggs", "Milk"), ("the chicken went bad", "chicken"), ("we don't have any rice, add it", "rice"),
+            ("I used the last of the butter", "butter"), ("there's no coffee, put it on the list", "coffee"), ("we ran out of flour", "flour"), ("we have no eggs", "eggs"),
+            ("the milk is all gone, add it", "milk"), ("we finished the ketchup, add more", "ketchup"), ("we're out of eggs, add them anyway", "eggs"), ("we don't have peanut butter, add it", "peanut butter"),
+        ] { assert_eq!(says_left(said, item, true), Some(false), "{said}"); }
+        for (said, item) in [("add milk to the grocery list", "milk"), ("we need eggs", "eggs"), ("pick up some bread", "bread"), ("put garlic powder on the list", "garlic powder")] {
+            assert_eq!(says_left(said, item, true), None, "{said}");
+        }
+        // Several things in one message: each by the words that name it.
+        let both = "we're out of eggs and running low on milk";
+        assert_eq!((says_left(both, "eggs", false), says_left(both, "milk", false)), (Some(false), Some(true)));
+        let two = "add milk and bread, we still have a little milk";
+        assert_eq!((says_left(two, "milk", false), says_left(two, "bread", false)), (Some(true), None));
+        // Words that name nothing are about the one thing added, and about nothing when there are two.
+        assert_eq!(says_left("add it anyway, I'm running low", "bread", false), None);
+        let mixed = "we don't have any rice, and we're low on beans";
+        assert_eq!((says_left(mixed, "rice", false), says_left(mixed, "beans", false)), (Some(false), Some(true)));
+    }
+
+    /// The `low` tag from the list's side: what puts it on a grocery item, what takes it
+    /// away, and what the kitchen is told (KI-165).
+    #[tokio::test]
+    async fn a_thing_running_low_is_on_the_list_and_still_in_the_kitchen() {
+        let pool = pool().await;
+        set_enabled(&pool, "grocery", true).await.unwrap();
+        set_enabled(&pool, "kitchen", true).await.unwrap();
+        let g = get("grocery").unwrap();
+        let k = get("kitchen").unwrap();
+        kitchen_add(&pool, "spices", &["garlic powder".to_string()]).await.unwrap();
+        kitchen_add(&pool, "fridge", &["eggs".to_string()]).await.unwrap();
+        let add = |name: &str| KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec![name.to_string()] };
+        let low_of = |name: &str| { let pool = pool.clone(); let name = name.to_string(); async move {
+            let items = list_items(&pool, "u", "grocery").await;
+            let it = items.iter().find(|i| i.name.eq_ignore_ascii_case(&name)).unwrap_or_else(|| panic!("{name} is not on the list"));
+            (it.state.clone(), it.low)
+        } };
+        let block = || { let pool = pool.clone(); async move { kit_block_with(k, &answers(&pool, "kitchen").await, &list_items(&pool, "u", "grocery").await, None) } };
+
+        // His sentence, and the line the reply wrote for it.
+        apply_actions(&pool, "u", &[add("peanut butter")], Some("I have peanut butter, but add it to the grocery list anyway because I'm running low.")).await;
+        assert_eq!(low_of("peanut butter").await, ("needed".to_string(), true));
+        // Put on the list with nothing said of it: the spice rack holds it, so there is still some.
+        apply_actions(&pool, "u", &[add("garlic powder")], Some("add garlic powder to the grocery list")).await;
+        assert_eq!(low_of("garlic powder").await, ("needed".to_string(), true));
+        // Out is out, whatever the fridge list still says.
+        apply_actions(&pool, "u", &[add("eggs")], Some("we're out of eggs")).await;
+        assert_eq!(low_of("eggs").await, ("needed".to_string(), false));
+        // A thing the kitchen does not hold, with nothing said: it is not there.
+        apply_actions(&pool, "u", &[add("saffron")], Some("add saffron to the grocery list")).await;
+        assert_eq!(low_of("saffron").await, ("needed".to_string(), false));
+        // The kitchen is told which is which.
+        let b = block().await;
+        assert!(b.contains("\nIn the kitchen now: Garlic powder (running low), Peanut butter (running low)."), "{b}");
+        assert!(b.contains("\nOut of, not in the kitchen (on the grocery list now): Saffron, Eggs."), "{b}");
+
+        // Named again with nothing said, a thing on the list stays as it is, low or out.
+        apply_actions(&pool, "u", &[add("eggs")], Some("add eggs to the list")).await;
+        apply_actions(&pool, "u", &[add("peanut butter")], Some("put peanut butter on the list")).await;
+        assert_eq!((low_of("eggs").await.1, low_of("peanut butter").await.1), (false, true));
+        // Said to be gone after all, the mark goes; said to be low after all, it comes.
+        apply_actions(&pool, "u", &[add("peanut butter")], Some("we're out of peanut butter")).await;
+        apply_actions(&pool, "u", &[add("eggs")], Some("actually we still have a few eggs, but keep eggs on the list")).await;
+        assert_eq!((low_of("peanut butter").await.1, low_of("eggs").await.1), (false, true));
+        // Two things in one message, each by its own words.
+        apply_actions(&pool, "u", &[add("butter"), add("milk")], Some("we're out of butter and running low on milk")).await;
+        assert_eq!((low_of("butter").await.1, low_of("milk").await.1), (false, true));
+
+        // Ticked in the store it is still low; bought, the mark is gone with the need.
+        let id = |name: &str| { let pool = pool.clone(); let name = name.to_string(); async move { list_items(&pool, "u", "grocery").await.into_iter().find(|i| i.name.eq_ignore_ascii_case(&name)).unwrap().id } };
+        let tags_of = |id: i32| { let pool = pool.clone(); async move { parse_tags(&sqlx::query_scalar::<_, String>("SELECT tags FROM memories WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap()) } };
+        let milk = id("milk").await;
+        set_state(&pool, milk, "cart").await.unwrap();
+        assert_eq!(low_of("milk").await, ("needed".to_string(), true));
+        set_state(&pool, milk, "bought").await.unwrap();
+        assert!(!tags_of(milk).await.contains(&"low".to_string()));
+        assert_eq!(low_of("milk").await, ("bought".to_string(), false));
+        // Bought this week and put back on the list with nothing said: there is still some.
+        apply_actions(&pool, "u", &[add("milk")], Some("add milk to the list")).await;
+        assert_eq!(low_of("milk").await, ("needed".to_string(), true));
+        // Taken off the list, and added again later as a thing the kitchen does not hold.
+        let pb = id("peanut butter").await;
+        set_low(&pool, pb, true).await.unwrap();
+        set_state(&pool, pb, "removed").await.unwrap();
+        assert!(!tags_of(pb).await.contains(&"low".to_string()));
+        apply_actions(&pool, "u", &[add("peanut butter")], None).await;
+        assert_eq!(low_of("peanut butter").await, ("needed".to_string(), false));
+
+        // The list window's add box says nothing of what is left: the kitchen's lists decide.
+        add_grocery(&pool, "u", g, "cumin", None, None, None, None, true).await.unwrap();
+        kitchen_add(&pool, "spices", &["paprika".to_string()]).await.unwrap();
+        add_grocery(&pool, "u", g, "paprika", None, None, None, None, true).await.unwrap();
+        assert_eq!((low_of("cumin").await.1, low_of("paprika").await.1), (false, true));
+        // A count in the freezer is the kitchen's too.
+        crate::freezer::add(&pool, &[("hamburger (1 lb)".to_string(), 2)]).await.unwrap();
+        add_grocery(&pool, "u", g, "hamburger", None, None, None, None, true).await.unwrap();
+        assert!(low_of("hamburger").await.1);
+        // With the Kitchen kit off its lists are not consulted.
+        set_enabled(&pool, "kitchen", false).await.unwrap();
+        kitchen_add(&pool, "spices", &["oregano".to_string()]).await.unwrap();
+        add_grocery(&pool, "u", g, "oregano", None, None, None, None, true).await.unwrap();
+        assert!(!low_of("oregano").await.1);
+    }
+
     #[test]
     fn what_a_message_says_we_are_out_of() {
         let o = |m: &str| out_of(m);
@@ -2345,7 +2635,7 @@ mod tests {
 
         // The rest runs on this machine's clock: a daily task whose next ring is three hours from now.
         let ahead = chrono::Local::now().naive_local() + chrono::Duration::hours(3);
-        let rule = crate::todo::Repeat { days: 0b111_1111, hour: ahead.hour(), minute: ahead.minute() };
+        let rule = crate::todo::Repeat::weekly(0b111_1111, ahead.hour(), ahead.minute());
         let now = chrono::Utc::now().timestamp();
         let first = crate::todo::ring_after(&rule, now).unwrap();
         let second = crate::todo::ring_after(&rule, first).unwrap();
@@ -2466,23 +2756,55 @@ mod tests {
         let e = apply_actions_at(&pool, "u", &[add("call Ana"), add("call Cy")], Some("remind me every Friday at nine to call Ana and Cy"), monday).await;
         assert!(e.reminders.is_empty() && e.not_repeated.is_empty());
 
-        // A way of repeating that is not done: the task with its words, no time, and it is said.
+        // Every month on a day, every other week and every year on a date (Matt, 2026-12-09).
+        let tags_of = |id: i32| { let pool = pool.clone(); async move { parse_tags(&sqlx::query_scalar::<_, String>("SELECT tags FROM memories WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap()) } };
+        let id_of = |name: &str| { let pool = pool.clone(); let name = name.to_string(); async move { sqlx::query_scalar::<_, i32>("SELECT id FROM memories WHERE namespace = 'todo' AND title = ?").bind(name).fetch_one(&pool).await.unwrap() } };
         let f = apply_actions_at(&pool, "u", &[add("pay the rent every month on the 1st at 9")], None, monday).await;
-        assert!(f.reminders.is_empty());
-        assert_eq!(f.not_repeated, vec!["Pay the rent every month on the 1st at 9"]);
-        assert_eq!(no_repeat_note(&f.not_repeated).unwrap(), "I can repeat a reminder every day or on days of the week, at one time of day. This one is on the list with no reminder.");
-        // The same when only the message says it, and when the line turned it into one time.
+        assert_eq!(f.reminders, vec![Reminder { name: "Pay the rent".into(), at: crate::todo::epoch(when("2027-01-01 09:00")).unwrap(), every: Some("every month on the 1st at 9:00 AM".into()) }]);
+        assert_eq!(reminder_note(&f.reminders).unwrap(), "I'll remind you every month on the 1st at 9:00 AM.");
+        assert!(f.not_repeated.is_empty() && tags_of(id_of("Pay the rent").await).await.contains(&"repeat:monthly-1@09:00".to_string()));
+        // Only the message says it. Every other Friday, said on Monday the 7th: this Friday
+        // the 11th, then the 25th.
         let g = apply_actions_at(&pool, "u", &[add("back up the laptop")], Some("remind me every other Friday at 5 pm to back up the laptop"), monday).await;
-        assert!(g.reminders.is_empty() && g.not_repeated == vec!["Back up the laptop"], "{:?}", g.log);
+        let (fri11, fri25) = (crate::todo::epoch(when("2026-12-11 17:00")).unwrap(), crate::todo::epoch(when("2026-12-25 17:00")).unwrap());
+        assert_eq!(g.reminders, vec![Reminder { name: "Back up the laptop".into(), at: fri11, every: Some("every other Friday at 5:00 PM, next on December 11".into()) }], "{:?}", g.log);
+        assert_eq!(reminder_note(&g.reminders).unwrap(), "I'll remind you every other Friday at 5:00 PM, next on December 11.");
+        let laptop = id_of("Back up the laptop").await;
+        let weeks = tags_of(laptop).await.into_iter().find(|t| t.starts_with("repeat:")).unwrap();
+        assert!(weeks.starts_with("repeat:other") && weeks.ends_with(":fri@17:00"), "{weeks}");
+        // Said again in the week between, it keeps its weeks: the 25th, not the 18th.
+        let next_monday = when("2026-12-14 09:30");
+        let again = apply_actions_at(&pool, "u", &[add("back up the laptop")], Some("remind me every other Friday at 5 pm to back up the laptop"), next_monday).await;
+        assert_eq!(again.reminders, vec![Reminder { name: "Back up the laptop".into(), at: fri25, every: Some("every other Friday at 5:00 PM, next on December 25".into()) }], "{:?}", again.log);
+        assert_eq!(tags_of(laptop).await.into_iter().find(|t| t.starts_with("repeat:")).unwrap(), weeks);
+        // Said for another day, it starts again from the first of those still ahead.
+        let moved = apply_actions_at(&pool, "u", &[add("back up the laptop")], Some("remind me every other Thursday at 5 pm to back up the laptop"), next_monday).await;
+        assert_eq!((moved.reminders[0].at, moved.reminders[0].every.as_deref()), (crate::todo::epoch(when("2026-12-17 17:00")).unwrap(), Some("every other Thursday at 5:00 PM, next on December 17")));
+        // The line turned it into one time; the message says every year at the same hour.
         let h = apply_actions_at(&pool, "u", &[add("file the taxes at 10 am")], Some("remind me every year on April 1 at 10 am to file the taxes"), monday).await;
-        assert!(h.reminders.is_empty() && h.not_repeated.len() == 1, "{:?}", h.log);
+        assert_eq!(h.reminders, vec![Reminder { name: "File the taxes".into(), at: crate::todo::epoch(when("2027-04-01 10:00")).unwrap(), every: Some("every year on April 1 at 10:00 AM".into()) }], "{:?}", h.log);
+
+        // A way of repeating that is not done: the task with its words, no time, and it is said.
+        let q = apply_actions_at(&pool, "u", &[add("do the books every three months on the 1st at 9")], None, monday).await;
+        assert!(q.reminders.is_empty());
+        assert_eq!(q.not_repeated, vec!["Do the books every three months on the 1st at 9"]);
+        assert_eq!(no_repeat_note(&q.not_repeated).unwrap(), "I can repeat a reminder every day, on days of the week, every other week, on a day of every month or on a date every year, at one time of day. This one is on the list with no reminder.");
+        // The same when only the message says it, and when the line turned it into one time.
+        let r = apply_actions_at(&pool, "u", &[add("water the ferns")], Some("remind me every two weeks at 5 pm to water the ferns"), monday).await;
+        assert!(r.reminders.is_empty() && r.not_repeated == vec!["Water the ferns"], "{:?}", r.log);
+        let t = apply_actions_at(&pool, "u", &[add("check the filters at 10 am")], Some("remind me every month at 10 am to check the filters"), monday).await;
+        assert!(t.reminders.is_empty() && t.not_repeated.len() == 1, "{:?}", t.log);
         // How often with no clock time: a plain task with its words, like a day with no time.
         let i = apply_actions_at(&pool, "u", &[add("call mom every Sunday")], None, monday).await;
         assert!(i.reminders.is_empty() && i.not_repeated.is_empty());
         let items = list_items(&pool, "u", "todo").await;
-        for name in ["Pay the rent every month on the 1st at 9", "Back up the laptop", "File the taxes at 10 am", "Call mom every Sunday", "Call Ana"] {
+        for name in ["Do the books every three months on the 1st at 9", "Water the ferns", "Check the filters at 10 am", "Call mom every Sunday", "Call Ana"] {
             let it = items.iter().find(|i| i.name == name).unwrap_or_else(|| panic!("{name}: {:?}", items.iter().map(|i| &i.name).collect::<Vec<_>>()));
             assert!(it.due.is_none() && it.repeat.is_none() && it.state == "needed", "{name}");
+        }
+        for (name, says) in [("Pay the rent", "every month on the 1st at 9:00 AM"), ("File the taxes", "every year on April 1 at 10:00 AM"), ("Back up the laptop", "every other Thursday at 5:00 PM, next on ")] {
+            let it = items.iter().find(|i| i.name == name).unwrap_or_else(|| panic!("{name}"));
+            assert!(it.repeat.as_deref().map_or(false, |r| r.starts_with(says)) && it.due.is_some() && it.state == "needed", "{name}: {:?}", it.repeat);
         }
         assert!(no_repeat_note(&[]).is_none() && no_repeat_note(&["a".into(), "b".into()]).unwrap().contains("These are on the list"));
     }
@@ -2548,8 +2870,16 @@ mod tests {
         assert_eq!(rule("remind me every day to take my pills at 8 am"), "take my pills | daily@08:00");
         assert_eq!(rule("remind me every Monday to Friday at 8 to take my pills"), "take my pills | mon+tue+wed+thu+fri@08:00");
         assert_eq!(rule("remind me every Monday to Friday to take my pills at 8"), "take my pills | mon+tue+wed+thu+fri@08:00");
-        assert_eq!(rule("remind me every other Friday at nine to write the blog post"), "NotDone");
-        assert_eq!(rule("remind me every month on the 1st at 9 to pay the rent"), "NotDone");
+        // Every other week, every month on a day and every year on a date (2026-12-09).
+        assert_eq!(rule("remind me every other Friday at nine to write the blog post"), "write the blog post | other0:fri@09:00");
+        assert_eq!(rule("remind me every month on the 1st at 9 to pay the rent"), "pay the rent | monthly-1@09:00");
+        assert_eq!(rule("remind me on the 1st of every month at 9 to pay the rent"), "pay the rent | monthly-1@09:00");
+        assert_eq!(rule("remind me to pay the rent on the first of every month at 9 am"), "pay the rent | monthly-1@09:00");
+        assert_eq!(rule("remind me every year on March 3 at 9 to renew the domain"), "renew the domain | yearly-03-03@09:00");
+        assert_eq!(rule("remind me to call grandma every year on December 25th at 8 am"), "call grandma | yearly-12-25@08:00");
+        assert_eq!(rule("remind me every two weeks on Friday at 5 pm to back up the laptop"), "back up the laptop | other0:fri@17:00");
+        assert_eq!(rule("remind me every three months on the 1st at 9 to do the books"), "NotDone");
+        assert_eq!(rule("remind me every month at 9 to check the filters"), "NotDone");
         // An alarm asked for with a repeat is a task that repeats.
         assert_eq!(todo_asked("I need to take my pills every day at 8 am, can you set an alarm?").as_deref(), Some("take my pills every day at 8 am"));
         // A reminder asked for with other words in front (KI-161): read as "remind me" is.
@@ -2566,7 +2896,9 @@ mod tests {
             ("Could you set up a recurring reminder for every Tuesday at 7 pm to take out the recycling?", "take out the recycling | tue@19:00"),
             ("I'd like you to set a weekly reminder to back up the laptop on Saturdays at 10 am", "back up the laptop | sat@10:00"),
             ("please add a reminder to feed the cat every morning at 7 to my to-do list", "feed the cat | daily@07:00"),
-            ("I'd like a monthly reminder to pay the rent on the 1st at 9", "NotDone"),
+            ("I'd like a monthly reminder to pay the rent on the 1st at 9", "pay the rent | monthly-1@09:00"),
+            ("I need a yearly reminder to renew the domain on March 3 at 9 am", "renew the domain | yearly-03-03@09:00"),
+            ("I'd like a monthly reminder to check the filters at 9", "NotDone"),
             ("I need a weekly reminder to call mom at 5 pm", "NotDone"),
         ] { assert_eq!(rule(said), made, "{said}"); }
         // One time, and no time: the task as "remind me to" gives it.
@@ -2591,12 +2923,15 @@ mod tests {
             ("Can you set up a reminder for tomorrow at 6 pm to call my mom?", "call my mom tomorrow at 6 pm"),
             ("set me up a reminder for 6 pm to call my mom", "call my mom 6 pm"),
             ("Set up a reminder to call my mom every Sunday at 6 pm", "call my mom every Sunday at 6 pm"),
-            // A way of repeating that is not done: the words are kept, and the reply says what can be repeated.
+            // Every month on a day, and a way of repeating that is not done: the words are kept
+            // either way, and what the app makes of them is below.
             ("set a reminder for every month on the 1st at 9 to pay the rent", "pay the rent every month on the 1st at 9"),
             ("I need to pay the rent every month on the 1st at 9, can you set a reminder?", "pay the rent every month on the 1st at 9"),
+            ("set a reminder for every three months on the 1st at 9 to do the books", "do the books every three months on the 1st at 9"),
         ] { assert_eq!(todo_asked(said).as_deref(), Some(task), "{said}"); }
         assert_eq!(rule("Can you set up a reminder for every Sunday at 6 pm to call my mom?"), "call my mom | sun@18:00");
-        assert_eq!(rule("set a reminder for every month on the 1st at 9 to pay the rent"), "NotDone");
+        assert_eq!(rule("set a reminder for every month on the 1st at 9 to pay the rent"), "pay the rent | monthly-1@09:00");
+        assert_eq!(rule("set a reminder for every three months on the 1st at 9 to do the books"), "NotDone");
         // "..., can you remind me" closing a message that says how often.
         for (said, task) in [
             ("every weekday at 7:30 I need to walk the dog, can you remind me", "walk the dog every weekday at 7:30"),
@@ -2610,7 +2945,7 @@ mod tests {
         ] { assert_eq!(todo_asked(said).as_deref(), Some(task), "{said}"); }
         assert_eq!(rule("every weekday at 7:30 I need to walk the dog, can you remind me"), "walk the dog | mon+tue+wed+thu+fri@07:30");
         assert_eq!(rule("Every weekday at 7:30, I need to walk the dog. Can you remind me?"), "walk the dog | mon+tue+wed+thu+fri@07:30");
-        assert_eq!(rule("I should back up the laptop every other Saturday at 10 am can you remind me"), "NotDone");
+        assert_eq!(rule("I should back up the laptop every other Saturday at 10 am can you remind me"), "back up the laptop | other0:sat@10:00");
         // One time asked for that way is the model's, which reads it; so is how often with no
         // clock time, and a "remind me" that does not close the message as an ask.
         for said in ["I need to call the vet at 4 pm, can you remind me", "at 4 pm I need to call the vet, can you remind me", "I need to call mom every Sunday, can you remind me",

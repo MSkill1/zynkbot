@@ -38,6 +38,7 @@ object OpenAiDictation {
     private const val ONSET_FLOOR_MULT = 2.5
     private const val PEAK_QUIET_RATIO = 0.12              // "quiet" is also anything under 12% of the loudest speech so far
     private const val SPEECH_ONSET_CHUNKS = 2              // consecutive loud chunks before "speaking"
+    private const val NO_WORDS_GRACE_MS = 3_000L           // how long the service's words may take to arrive after it says the speech stopped
     const val HTTP_TIMEOUT_MS = 20_000
 
     fun hasApiKey(context: Context): Boolean = EnvFile.read(context, ENV_KEY) != null
@@ -49,12 +50,65 @@ object OpenAiDictation {
         EnvFile.read(context, "DICTATION_STREAM")?.lowercase() !in setOf("0", "false", "off", "no")
 
     /**
+     * When a turn that the transcription service started is over.
+     *
+     * The service has a speech detector of its own, and it hears a voice across the room
+     * that the [Endpointer]'s energy threshold does not. Once it has started a turn the
+     * Endpointer cannot say when the speech ends either, so the service says that too. Its
+     * word alone is not enough, though: a cough or a line from a television can sound like
+     * speech to it, and a turn ended on that would be closed before the person had spoken.
+     * So the turn is over when the service has said the speech stopped and has words for
+     * it. A "speech" with no words ends nothing: listening goes on, and with still no words
+     * once the usual wait for speech has passed the turn closes as nothing said, the way it
+     * always did when nothing was heard.
+     *
+     * Times are milliseconds since the dictation began. Not thread-safe: the owner calls
+     * it under its own lock.
+     */
+    class ServiceEar(private val graceMs: Long = NO_WORDS_GRACE_MS, private val waitMs: Long = SPEECH_WAIT_MS) {
+        /** This turn's speech was first heard by the service, not by the phone. */
+        var started = false
+            private set
+        private var stoppedAt = -1L      // when the service last said the speech stopped; -1 while it hears speech
+        private var words = false
+
+        /** The service heard speech begin. [startedTurn]: the phone's detector had heard
+         *  nothing and was started on the service's word ([Endpointer.startNow]). */
+        fun speechStarted(startedTurn: Boolean) {
+            if (startedTurn) started = true
+            stoppedAt = -1L
+        }
+
+        /** The service heard the speech stop. True when the turn is over. */
+        fun speechStopped(nowMs: Long): Boolean {
+            if (!started) return false
+            if (words) return true
+            stoppedAt = nowMs
+            return false
+        }
+
+        /** The service has words for what it heard. True when the turn is over. */
+        fun wordsArrived(): Boolean {
+            words = true
+            return started && stoppedAt >= 0
+        }
+
+        /** With every chunk of sound. True when what the service heard had no words in it
+         *  and the wait for speech is used up: the turn is over with nothing said. */
+        fun nothingSaid(nowMs: Long): Boolean = started && !words && stoppedAt >= 0 && nowMs - stoppedAt >= graceMs && nowMs >= waitMs
+    }
+
+    /**
      * Decides where the utterance starts and ends from chunk energy. [feed] returns
      * true when the recording is complete; [result] is then the PCM16 to upload, empty
      * when no speech came. With [timers] off (the mic button) everything is kept
      * until the owner stops, up to PAGE_CAP_MS.
      */
-    class Endpointer(private val timers: Boolean) {
+    class Endpointer(
+        private val timers: Boolean,
+        /** Where its lines go: logcat in the app, nowhere in a unit test (android.util.Log is a stub on the JVM). */
+        private val log: (String) -> Unit = { Log.i(TAG, it) },
+    ) {
         private val out = ByteArrayOutputStream()
         private val preRoll = ArrayDeque<ByteArray>()
         private var preRollMs = 0L
@@ -73,6 +127,30 @@ object OpenAiDictation {
         private var speechPeak = 0.0
         private var lastLevelLog = 0L
         var onSpeechStarted: (() -> Unit)? = null
+        /** True once the start has come from outside ([startNow]): the same outside ear says
+         *  when the speech is over, and quiet by this detector's own measure ends nothing. The
+         *  recording cap still applies. The owner sets it back to false if that ear is lost. */
+        @Volatile var endsOutside = false
+
+        /**
+         * Speech has started, on the word of the transcription service's detector, which
+         * heard what this one could not. A voice across the room reaches the phone at about
+         * 100 to 130 PCM16 RMS, at or under MIN_SPEECH_RMS: on the Pixel, 2026-12-09, five
+         * turns in one afternoon waited the whole SPEECH_WAIT_MS and closed with an empty clip
+         * while the service had signalled speech one second in, so a spoken sentence was
+         * dropped before any model saw it. False when speech had already started here, and
+         * for the mic button (no timers), which keeps everything anyway.
+         */
+        fun startNow(): Boolean {
+            if (!timers || speaking) return false
+            speaking = true
+            endsOutside = true
+            preRoll.forEach { out.write(it) }
+            preRoll.clear()
+            log("Speech started at ${elapsedMs}ms on the transcription service's word (floor≈${noiseFloor.toInt()})")
+            onSpeechStarted?.invoke()
+            return true
+        }
 
         fun feed(s: ShortArray, n: Int): Boolean {
             val chunkMs = n * 1000L / SAMPLE_RATE
@@ -92,7 +170,7 @@ object OpenAiDictation {
                     speaking = true
                     preRoll.forEach { out.write(it) }
                     preRoll.clear()
-                    Log.i(TAG, "Speech started at ${elapsedMs}ms (floor≈${noiseFloor.toInt()})")
+                    log("Speech started at ${elapsedMs}ms (floor≈${noiseFloor.toInt()})")
                     onSpeechStarted?.invoke()
                 } else if (elapsedMs >= SPEECH_WAIT_MS) {
                     return true
@@ -112,15 +190,15 @@ object OpenAiDictation {
             val relQuiet = if (speechPeak > 200.0) speechPeak * PEAK_QUIET_RATIO else 0.0
             silenceMs = if (rms < quiet || rms < relQuiet) silenceMs + chunkMs else 0L
             if (elapsedMs - lastLevelLog >= 2_000L) {
-                Log.i(TAG, "level ${elapsedMs}ms rms≈${rms.toInt()} floor≈${floorNow.toInt()} quiet<${quiet.toInt()} peak≈${speechPeak.toInt()} relQuiet<${relQuiet.toInt()}")
+                log("level ${elapsedMs}ms rms≈${rms.toInt()} floor≈${floorNow.toInt()} quiet<${quiet.toInt()} peak≈${speechPeak.toInt()} relQuiet<${relQuiet.toInt()}")
                 lastLevelLog = elapsedMs
             }
-            if (silenceMs >= TRAILING_SILENCE_MS) {
-                Log.i(TAG, "Trailing silence at ${elapsedMs}ms (floor≈${floorNow.toInt()}, quiet<${quiet.toInt()}, peak≈${speechPeak.toInt()})")
+            if (silenceMs >= TRAILING_SILENCE_MS && !endsOutside) {
+                log("Trailing silence at ${elapsedMs}ms (floor≈${floorNow.toInt()}, quiet<${quiet.toInt()}, peak≈${speechPeak.toInt()})")
                 return true
             }
             if (elapsedMs >= MAX_TOTAL_MS) {
-                Log.i(TAG, "Recording cap reached (floor≈${noiseFloor.toInt()}, recent min≈${(recentRms.minOrNull() ?: 0.0).toInt()})")
+                log("Recording cap reached (floor≈${noiseFloor.toInt()}, recent min≈${(recentRms.minOrNull() ?: 0.0).toInt()})")
                 return true
             }
             return false

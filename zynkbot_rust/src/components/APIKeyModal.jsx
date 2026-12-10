@@ -110,24 +110,11 @@ const PROVIDERS = [
     ],
     defaultModel: "mistral-large-latest",
   },
-  {
-    // The one Chinese model (Matt, 2026-12-07: "we should just have one of the Chinese LLMs on
-    // there, because we should have a full scope of what's out there"). Tested on 6 December
-    // on 29 questions: the same answers as Claude and OpenAI on general questions; refuses
-    // on China's own topics. No search tool and no pictures.
-    name: "DeepSeek",
-    key: "DEEPSEEK_API_KEY",
-    modelKey: "DEEPSEEK_MODEL",
-    placeholder: "sk-...",
-    link: "https://platform.deepseek.com/api_keys",
-    billing: "https://platform.deepseek.com/usage",
-    description: "DeepSeek, from China. Same answers as the others on general questions; refuses on China's own topics. Web search goes through Brave, your search server or DuckDuckGo; no pictures.",
-    models: [
-      { id: "deepseek-chat", label: "DeepSeek Chat" },
-      { id: "deepseek-reasoner", label: "DeepSeek Reasoner (thinks first)" },
-    ],
-    defaultModel: "deepseek-chat",
-  },
+  // DeepSeek's cloud service was listed here from 7 to 9 December 2026 and taken out (Matt,
+  // 2026-12-09). It worked: on 29 questions it gave the same answers as Claude and OpenAI on
+  // general questions and refused on China's own topics. Its policy keeps what is sent on
+  // servers in China for as long as it finds necessary, with no setting to stop training,
+  // and every question to a cloud model carries memories with it. See the CHANGELOG.
 ];
 
 /** `embedded`: rendered inside the Current Model page (ui-redo, 2026-10-24) without its own
@@ -148,7 +135,6 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
     'OPENAI_API_KEY',    'OPENAI_MODEL',
     'XAI_API_KEY',       'XAI_MODEL',
     'MISTRAL_API_KEY',   'MISTRAL_MODEL',
-    'DEEPSEEK_API_KEY',  'DEEPSEEK_MODEL',
     // No CUSTOM_* here: the custom endpoint is machine-local. A phone reaches Ollama
     // through the desktop's proxy, which substitutes the desktop's selected model.
     // Backup storage (set in Memory Manager → Storage) rides along too.

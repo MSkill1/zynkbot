@@ -267,15 +267,19 @@ fn destination() -> Result<Destination, String> {
     }
 }
 
+/// What Backup and Restore answer where no storage is arranged. The window asks first and
+/// says it in its own words (MemoryManagerModal `notSetUp`); this is for every other way in.
+/// Until 2026-12-09 it read "R2 backup not configured — add R2_ENDPOINT in Settings → API
+/// Keys", which named a place the storage details had left on 2026-10-25.
+pub const NOT_SET_UP: &str = "Cloud backup is not set up on this device. Open Storage in the Memory Manager and add the storage details.";
+
 fn load_r2_config() -> Result<R2Config, String> {
+    let need = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty()).ok_or_else(|| NOT_SET_UP.to_string());
     Ok(R2Config {
-        endpoint: std::env::var("R2_ENDPOINT")
-            .map_err(|_| "R2 backup not configured — add R2_ENDPOINT in Settings → API Keys".to_string())?,
+        endpoint: need("R2_ENDPOINT")?,
         bucket: std::env::var("R2_BUCKET").unwrap_or_else(|_| "zynkbot-backups".to_string()),
-        access_key: std::env::var("R2_ACCESS_KEY_ID")
-            .map_err(|_| "R2_ACCESS_KEY_ID not configured".to_string())?,
-        secret_key: std::env::var("R2_SECRET_ACCESS_KEY")
-            .map_err(|_| "R2_SECRET_ACCESS_KEY not configured".to_string())?,
+        access_key: need("R2_ACCESS_KEY_ID")?,
+        secret_key: need("R2_SECRET_ACCESS_KEY")?,
     })
 }
 
@@ -466,12 +470,12 @@ async fn r2_get(cfg: &R2Config, object_key: &str) -> Result<Vec<u8>, String> {
 
 #[tauri::command]
 pub async fn get_r2_config_status() -> Result<serde_json::Value, String> {
-    let own = std::env::var("R2_ENDPOINT").is_ok()
-        && std::env::var("R2_ACCESS_KEY_ID").is_ok()
-        && std::env::var("R2_SECRET_ACCESS_KEY").is_ok();
+    let own = load_r2_config().is_ok();
     // Signed in to Zynk Backup counts as set up: Backup and Restore have somewhere to go.
-    let zynk = crate::commands::zynk_backup::Service::here().map_or(false, |s| s.signed_in());
-    Ok(serde_json::json!({ "configured": own || zynk, "zynk": zynk }))
+    // `offered` says the service exists at all, so "not set up" can name it as a way.
+    let svc = crate::commands::zynk_backup::Service::here();
+    let zynk = svc.as_ref().map_or(false, |s| s.signed_in());
+    Ok(serde_json::json!({ "configured": own || zynk, "zynk": zynk, "offered": svc.is_some() }))
 }
 
 #[tauri::command]

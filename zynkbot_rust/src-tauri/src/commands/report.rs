@@ -47,9 +47,11 @@ pub async fn build_problem_report(
         .map(|l| crate::app_log::redact(&l))
         // A line of binary read as text (a photo, 2026-10-25) is dropped, not pasted.
         .map(drop_binary_looking)
-        // Without the conversation box ticked, the log tail must not carry the
-        // user's words or memory titles either.
-        .map(|l| if include_conversation { l } else { crate::app_log::scrub_user_text(&l) })
+        // Without the conversation box ticked, the log tail must not carry the user's
+        // words either. What it says of memories (titles, snippets, linking reasons) is
+        // left out of every report: ticking the box shares the conversation, not the
+        // memory (Matt, 2026-12-09).
+        .map(|l| if include_conversation { crate::app_log::scrub_memory_text(&l) } else { crate::app_log::scrub_user_text(&l) })
         .collect();
 
     let mut out = String::new();
@@ -72,7 +74,7 @@ pub async fn build_problem_report(
         out.push_str(&crate::app_log::redact(t.trim()));
         out.push_str("\n```\n\n");
     }
-    out.push_str(&format!("### Last {} log lines ({}, {})\n\n```\n", logs.len(), source, if include_conversation { "credentials masked" } else { "credentials masked; message text and memory titles omitted" }));
+    out.push_str(&format!("### Last {} log lines ({}, {})\n\n```\n", logs.len(), source, if include_conversation { "credentials masked; memory titles and contents omitted" } else { "credentials masked; message text, memory titles and contents omitted" }));
     out.push_str(&logs.join("\n"));
     out.push_str("\n```\n");
     // Hey Zynk's own log (Android; WakeLog.kt, 2026-10-24): every wake heard, kept or
@@ -91,6 +93,66 @@ pub async fn build_problem_report(
         out.push_str("\n```\n");
     }
     Ok(out)
+}
+
+/// Where a report saved as a file goes on a computer: `Zynkbot/reports` in the person's
+/// Documents. On a phone no file is kept: the page hands the text to the system's share
+/// sheet (MainActivity `shareTextFile`), because the phone's Zynkbot folder is one that
+/// linked devices can see.
+pub fn reports_dir() -> std::path::PathBuf {
+    dirs::document_dir().unwrap_or_else(crate::db::get_app_data_dir).join("Zynkbot").join("reports")
+}
+
+/// A name the page may choose, reduced to what is safe as a file name: letters, digits,
+/// dot, dash and underscore, no folders, never empty, always ending `.txt`.
+pub fn safe_report_name(name: &str) -> String {
+    let base: String = name.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("")
+        .chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).collect();
+    let base = base.trim_matches('.').to_string();
+    let stem = base.strip_suffix(".txt").unwrap_or(&base);
+    let stem: String = stem.chars().take(80).collect();
+    format!("{}.txt", if stem.is_empty() { "zynkbot-report" } else { &stem })
+}
+
+/// Write the report into `dir` and say where it is.
+pub fn write_report_in(dir: &std::path::Path, file_name: &str, text: &str) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {}", dir.display(), e))?;
+    let path = dir.join(safe_report_name(file_name));
+    std::fs::write(&path, text).map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
+    Ok(path)
+}
+
+/// "Save as a file" on the Report a problem page (Matt, 2026-12-09: "I didn't realize how
+/// long that report was. Maybe it should generate a text file instead of just a copy").
+/// Nothing is sent anywhere: the file is written on this computer and its place returned.
+#[tauri::command]
+pub async fn save_problem_report(file_name: String, text: String) -> Result<serde_json::Value, String> {
+    let path = write_report_in(&reports_dir(), &file_name, &text)?;
+    println!("[Report] saved as a file: {} ({} characters)", path.display(), text.chars().count());
+    Ok(serde_json::json!({ "path": path.to_string_lossy(), "folder": path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default() }))
+}
+
+#[cfg(test)]
+mod report_file_tests {
+    use super::{safe_report_name, write_report_in};
+    #[test]
+    fn a_report_name_cannot_leave_its_folder_and_always_ends_txt() {
+        assert_eq!(safe_report_name("zynkbot-report-2026-12-09-1954.txt"), "zynkbot-report-2026-12-09-1954.txt");
+        assert_eq!(safe_report_name("../../etc/passwd"), "passwd.txt");
+        assert_eq!(safe_report_name("C:\\Users\\x\\evil name!.txt"), "evilname.txt");
+        assert_eq!(safe_report_name(""), "zynkbot-report.txt");
+        assert_eq!(safe_report_name("..."), "zynkbot-report.txt");
+        assert_eq!(safe_report_name(&"a".repeat(300)).len(), 84);
+    }
+    #[test]
+    fn the_file_holds_the_report_as_it_was_shown() {
+        let dir = std::env::temp_dir().join(format!("zynkbot-report-{}", uuid::Uuid::new_v4()));
+        let text = "## Zynkbot problem report\n\n- Version: test\n";
+        let path = write_report_in(&dir, "zynkbot-report-test.txt", text).unwrap();
+        assert_eq!(path, dir.join("zynkbot-report-test.txt"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// A wake-log line with any quoted transcript replaced: `Screen-off transcript: "..."`,

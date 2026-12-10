@@ -770,6 +770,8 @@ pub async fn apply_outbox_batch_from(pool: &SqlitePool, local_user_id: &str, sen
     // that was deleted on another device closes instead of being written into (D13).
     let deleted_threads: Vec<&str> = batch.deletes.iter()
         .filter(|d| d.table_name == "conversation_sessions").map(|d| d.row_sync_id.as_str()).collect();
+    // A thread deleted on another device takes the pictures this device kept for it.
+    for sid in &deleted_threads { crate::thread_pictures::forget(&crate::thread_pictures::root(), sid); }
     if !deleted_threads.is_empty() || !touched_sessions.is_empty() {
         if let Ok(guard) = crate::APP_HANDLE.lock() {
             if let Some(app) = guard.as_ref() {

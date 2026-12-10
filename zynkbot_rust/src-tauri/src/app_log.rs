@@ -316,30 +316,60 @@ mod tests {
     }
 }
 
-/// Remove the user's own words from a log line: the message text the chat
-/// request prints, memory titles and snippets from retrieval and the decision
-/// call, and anything else that quotes what was said. Applied to the log tail of
-/// a problem report when the user did NOT tick "include the conversation", so
-/// that choice means what the guide says it means (2026-09-09: a report with the
-/// box unticked still carried the question and twenty memory snippets).
-pub fn scrub_user_text(line: &str) -> String {
+/// Remove what a log line says of the person's memories: titles, snippets, a fact the
+/// extractor dropped, and the reason a model gave for linking two of them. Applied to the log
+/// tail of every problem report, with the conversation box ticked or not (Matt, 2026-12-09,
+/// after a report built with the box ticked carried memory titles and contents nobody had
+/// meant to send): ticking the box shares the conversation, not the memory.
+pub fn scrub_memory_text(line: &str) -> String {
     use once_cell::sync::Lazy;
     use regex::Regex;
     static RULES: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
         [
-            (r#"▶ .*$"#, "▶ [message text omitted]"),
             (r#"(Including: ).*$"#, "${1}[memory omitted]"),
             (r#"(Memory \d+ - Score: [\d.]+ \(\d+%\)) - .*$"#, "${1} - [title omitted]"),
             (r#"(linked #\d+) \(Some\("[^"]*"\)\)"#, "${1} ([title omitted])"),
             (r#"(Memory #\d+: \w+(?: \(confidence: [\d.]+\))?) - .*$"#, "${1} - [reason omitted]"),
             (r#"(should_remember=\w+, title=).*$"#, "${1}[omitted]"),
-            (r#"(?i)((?:transcript|reply|query|remember|saved|title)\w*[:=] ?)"[^"]*""#, "${1}\"[omitted]\""),
+            (r#"(call 2: dropped a [^:"]*)(?:"[^"]*")?: .*$"#, "${1}: [fact omitted]"),
+            (r#"(Map hubs: ).*$"#, "${1}[titles omitted]"),
+            (r#"(explanation: )Some\(".*"\)"#, "${1}[omitted]"),
+            (r#"(?i)((?:remember|saved|title)\w*[:=] ?)"[^"]*""#, "${1}\"[omitted]\""),
         ]
         .iter()
         .map(|(p, r)| (Regex::new(p).expect("scrub regex"), *r))
         .collect()
     });
     let mut out = line.to_string();
+    for (re, rep) in RULES.iter() {
+        out = re.replace_all(&out, *rep).to_string();
+    }
+    out
+}
+
+/// Remove the user's own words from a log line: the message text the chat request prints,
+/// what was searched for, the words picked out of a question, and everything
+/// `scrub_memory_text` removes. Applied to the log tail of a problem report when the user
+/// did NOT tick "include the conversation", so that choice means what the guide says it
+/// means (2026-09-09: a report with the box unticked still carried the question and twenty
+/// memory snippets).
+pub fn scrub_user_text(line: &str) -> String {
+    use once_cell::sync::Lazy;
+    use regex::Regex;
+    static RULES: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
+        [
+            (r#"▶ .*$"#, "▶ [message text omitted]"),
+            (r#"(\[WebSearch\].*? for: ).*$"#, "${1}[search words omitted]"),
+            (r#"(\[WebFetch\] Fetching content from: ).*$"#, "${1}[address omitted]"),
+            (r#"(entities from query: ).*$"#, "${1}[omitted]"),
+            (r#"(Query hints: ).*$"#, "${1}[omitted]"),
+            (r#"(?i)((?:transcript|reply|query)\w*[:=] ?)"[^"]*""#, "${1}\"[omitted]\""),
+        ]
+        .iter()
+        .map(|(p, r)| (Regex::new(p).expect("scrub regex"), *r))
+        .collect()
+    });
+    let mut out = scrub_memory_text(line);
     for (re, rep) in RULES.iter() {
         out = re.replace_all(&out, *rep).to_string();
     }
@@ -378,5 +408,51 @@ mod scrub_tests {
             assert!(got.contains(expect), "{line} -> {got}");
         }
         assert_eq!(scrub_user_text("[ZynkSync] ✓ Peer stored 170 sessions"), "[ZynkSync] ✓ Peer stored 170 sessions");
+    }
+
+    /// With the conversation box ticked the message lines stay and the memory lines still go.
+    #[test]
+    fn memory_words_leave_the_log_tail_even_when_the_conversation_is_shared() {
+        use super::scrub_memory_text;
+        let gone = [
+            ("[Engine]   Including: we're really actively dislike having...", "Including: [memory omitted]"),
+            ("  [1] Memory 1518 - Score: 0.686 (68%) - Testing code fix response time", "Memory 1518 - Score: 0.686 (68%) - [title omitted]"),
+            ("memory #1518 → linked #1585 (Some(\"User confirms test success\")) via 'supports'", "linked #1585 ([title omitted]) via"),
+            ("[Memory Decision]   Memory #1517: supports (confidence: 0.85) - Both describe the user", "Memory #1517: supports (confidence: 0.85) - [reason omitted]"),
+            ("LLM decision: should_remember=true, title=Some(\"Parked on level 3\"), 2 relationships", "should_remember=true, title=[omitted]"),
+            ("[Memory] call 2: dropped a fact that shares no words with the message: User owns a red bicycle", "call 2: dropped a fact that shares no words with the message: [fact omitted]"),
+            ("[Memory] call 2: dropped a restated question: User asks about parking", "call 2: dropped a restated question: [fact omitted]"),
+            ("[Memory] call 2: dropped a restatement of \"User parked on level 3\": User left the car on level 3", "call 2: dropped a restatement of : [fact omitted]"),
+            ("[Rust] Map hubs: Parking (12), The red bicycle (9)", "Map hubs: [titles omitted]"),
+            ("[Rust] resolve_conflict called - resolution: keep_both, explanation: Some(\"the bicycle was sold in May\")", "explanation: [omitted]"),
+        ];
+        for (line, expect) in gone {
+            let got = scrub_memory_text(line);
+            assert!(got.contains(expect), "{line} -> {got}");
+            for word in ["bicycle", "level 3", "dislike", "Testing code", "confirms test", "Both describe", "Parked on"] {
+                assert!(!got.contains(word), "{line} -> {got} still says {word}");
+            }
+        }
+        // The person's own message, shared by their choice, is left as it is, and so is a line that names nothing.
+        let said = "18:39:23.051 ▶ This was just a test to see if I get a response.";
+        assert_eq!(scrub_memory_text(said), said);
+        let plain = "  [1] Memory 1518 - Similarity: 0.712 (71%)";
+        assert_eq!(scrub_memory_text(plain), plain);
+    }
+
+    /// Without the box, what was searched for and the words picked out of a question go too.
+    #[test]
+    fn searched_words_leave_the_log_tail() {
+        for (line, expect) in [
+            ("[WebSearch] Searching for: best pizza near the lake", "[WebSearch] Searching for: [search words omitted]"),
+            ("[WebSearch] Searching DuckDuckGo Lite for: best pizza near the lake", "DuckDuckGo Lite for: [search words omitted]"),
+            ("[WebSearch] SearXNG (http://10.0.0.5:8080) for: best pizza near the lake", ") for: [search words omitted]"),
+            ("[RUST] ✅ Extracted 2 meaningful entities from query: [\"pizza\", \"lake\"]", "entities from query: [omitted]"),
+            ("[RUST] Query hints: namespaces [\"food\"], words [\"pizza\"]", "Query hints: [omitted]"),
+            ("[WebFetch] Fetching content from: https://example.org/best-pizza-by-the-lake", "Fetching content from: [address omitted]"),
+        ] {
+            let got = scrub_user_text(line);
+            assert!(got.contains(expect) && !got.contains("pizza"), "{line} -> {got}");
+        }
     }
 }

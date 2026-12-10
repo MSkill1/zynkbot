@@ -7,6 +7,8 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 const inputStyle = { padding: '8px', borderRadius: '4px', border: '1px solid #44475a', background: '#282a36', color: '#f8f8f2', fontSize: '0.85rem', flex: 1, minWidth: 0, boxSizing: 'border-box' };
 const button = { padding: '8px 14px', borderRadius: '4px', border: 'none', background: '#6272a4', color: '#fff', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.82rem', whiteSpace: 'nowrap', minHeight: '38px' };
 const quiet = { ...button, background: '#44475a', color: '#f8f8f2', fontWeight: 'normal' };
+// A button that cannot be pressed yet looks it.
+const off = (style, disabled) => (disabled ? { ...style, opacity: 0.5, cursor: 'not-allowed' } : style);
 const text = { fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 };
 const strong = { color: '#f8f8f2' };
 
@@ -22,11 +24,16 @@ const day = (seconds) => new Date(seconds * 1000).toLocaleDateString(undefined, 
  * `available`), so a build made before the service is live shows none of it. A device
  * signs in with a code sent by email; paying happens on the payment company's page, opened
  * in the browser, and never inside the app. A build for the Play Store shows no price and
- * no way to pay (`pay_here` false): there the panel only signs in.
+ * no way to pay (`pay_here` false): there the panel only signs in, for someone who
+ * already has Zynk Backup.
  *
- * `onChange(signedIn)` tells the panel around it whether this device backs up to Zynk Backup.
+ * `onChange({ offered, payHere, signedIn, on })` tells the panel around it what it found:
+ * the service exists, this device is signed in, and (`on`) a backup can be stored there.
+ * `stamp` is any value that changes when a backup or a restore has been tried, so what
+ * the panel says about the account and its newest backup is asked for again (seen in the
+ * trial of 2026-12-09: "Nothing is stored yet" stood under "Backed up 27 memories").
  */
-export default function ZynkBackupPanel({ onChange }) {
+export default function ZynkBackupPanel({ onChange, stamp }) {
   const [state, setState] = useState(null);
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -41,11 +48,14 @@ export default function ZynkBackupPanel({ onChange }) {
       const s = await invoke('zynk_backup_state');
       setState(s || { available: false });
       if (s?.email) setEmail((typed) => typed || s.email);
-      changed.current?.(Boolean(s?.available && s?.signed_in));
+      const offered = Boolean(s?.available);
+      const signedIn = offered && Boolean(s?.signed_in);
+      changed.current?.({ offered, payHere: offered && Boolean(s?.pay_here), signedIn, on: signedIn && Boolean(s?.account?.can_upload) });
       return s;
     } catch (e) {
       console.debug('[Zynk Backup] state:', e);
       setState({ available: false });
+      changed.current?.({ offered: false, payHere: false, signedIn: false, on: false });
       return null;
     }
   }, []);
@@ -56,6 +66,12 @@ export default function ZynkBackupPanel({ onChange }) {
     listen('api-keys-updated', () => { load(); }).then((fn) => { unlisten = fn; }).catch(() => {});
     return () => { if (typeof unlisten === 'function') unlisten(); };
   }, [load]);
+  // A backup or a restore was tried: the account may read differently now.
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    load();
+  }, [stamp, load]);
 
   if (!state?.available) return null;
 
@@ -88,8 +104,8 @@ export default function ZynkBackupPanel({ onChange }) {
   const on = Boolean(state.signed_in && a?.can_upload);
   const plans = state.pay_here && (
     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-      <button onClick={() => pay('monthly')} disabled={Boolean(busy)} style={button}>{busy === 'monthly' ? 'Opening…' : '$2.99 a month'}</button>
-      <button onClick={() => pay('yearly')} disabled={Boolean(busy)} style={button}>{busy === 'yearly' ? 'Opening…' : '$29 a year'}</button>
+      <button onClick={() => pay('monthly')} disabled={Boolean(busy)} style={off(button, Boolean(busy))}>{busy === 'monthly' ? 'Opening…' : '$2.99 a month'}</button>
+      <button onClick={() => pay('yearly')} disabled={Boolean(busy)} style={off(button, Boolean(busy))}>{busy === 'yearly' ? 'Opening…' : '$29 a year'}</button>
       <button onClick={again} disabled={Boolean(busy)} style={quiet}>{busy === 'again' ? 'Checking…' : 'Check again'}</button>
     </div>
   );
@@ -130,18 +146,18 @@ export default function ZynkBackupPanel({ onChange }) {
       {!state.signed_in ? (
         <>
           <div style={text}>
-            We keep your backup for you, so there is no storage to set up. It is locked on this device before it leaves,
-            with a key only your devices have, so we cannot read it.{state.pay_here ? ' $2.99 a month or $29 a year.' : ''}
-            {' '}Sign in with your email address: we send it a code.{state.pay_here ? ' New here? Sign in the same way, then choose a plan.' : ''}
+            {state.pay_here
+              ? 'We keep your backup for you, so there is no storage to set up. It is locked on this device before it leaves, with a key only your devices have, so we cannot read it. $2.99 a month or $29 a year. Sign in with your email address: we send it a code. New here? Sign in the same way, then choose a plan.'
+              : 'Already have Zynk Backup? Sign in with your email address: we send it a code. Your backup is locked on this device before it leaves, with a key only your devices have, so we cannot read it.'}
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Your email address" aria-label="Your email address" autoCapitalize="none" autoCorrect="off" style={inputStyle} />
-            <button onClick={sendCode} disabled={Boolean(busy) || !email.trim()} style={button}>{busy === 'code' ? 'Sending…' : sent ? 'Send another' : 'Send me a code'}</button>
+            <button onClick={sendCode} disabled={Boolean(busy) || !email.trim()} style={off(button, Boolean(busy) || !email.trim())}>{busy === 'code' ? 'Sending…' : sent ? 'Send another' : 'Send me a code'}</button>
           </div>
           {sent && (
             <div style={{ display: 'flex', gap: '8px' }}>
               <input type="text" inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} placeholder="The 8-digit code" aria-label="The code from the email" autoComplete="one-time-code" style={inputStyle} />
-              <button onClick={signIn} disabled={Boolean(busy) || code.replace(/\D/g, '').length < 8} style={button}>{busy === 'in' ? 'Signing in…' : 'Sign in'}</button>
+              <button onClick={signIn} disabled={Boolean(busy) || code.replace(/\D/g, '').length < 8} style={off(button, Boolean(busy) || code.replace(/\D/g, '').length < 8)}>{busy === 'in' ? 'Signing in…' : 'Sign in'}</button>
             </div>
           )}
         </>
@@ -150,7 +166,7 @@ export default function ZynkBackupPanel({ onChange }) {
           <div style={text}>Signed in as <b style={strong}>{state.email || 'your account'}</b>.</div>
           {account}
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <div style={{ ...text, flex: 1, fontSize: '0.78rem' }}>Signing out goes back to storage of your own, if you set one up. Backups already stored stay where they are.</div>
+            <div style={{ ...text, flex: 1, fontSize: '0.78rem' }}>Your paired devices are signed in and out along with this one. After signing out, nothing more is stored with Zynk Backup from them. Backups already stored stay where they are.</div>
             <button onClick={signOut} disabled={Boolean(busy)} style={quiet}>{busy === 'out' ? 'Signing out…' : 'Sign out'}</button>
           </div>
         </>

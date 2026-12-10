@@ -8,6 +8,7 @@ import CloudBackupSettings from "./CloudBackupSettings";
 import ControlsPage from "./ControlsPage";
 import "../styles/MemoryManagerModal.css";
 import { confirmDialog } from '../utils/confirmDialog';
+import { suggestPassphrase } from '../utils/passphraseWords';
 
 // Auto-masks MM/DD/YYYY input and converts to YYYY-MM-DD for the filter
 function maskDate(value) {
@@ -98,6 +99,15 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   const [passphraseInput, setPassphraseInput] = useState('');
   const [passphraseConfirm, setPassphraseConfirm] = useState('');
   const [passphraseStatus, setPassphraseStatus] = useState('');
+  // "Suggest one" (2026-12-09): five everyday words offered as a passphrase, on show in
+  // plain text because the boxes hide what they hold. '' until the link is pressed.
+  // suggestionKey is '' while the words are only an offer; once they have been set as the
+  // passphrase it is the key they made. makingKey counts the presses on Set Passphrase
+  // still waiting for their key: the three links wait meanwhile, so the words on show
+  // cannot be swapped, or put in the boxes, while a key is on its way.
+  const [suggestion, setSuggestion] = useState('');
+  const [suggestionKey, setSuggestionKey] = useState('');
+  const [makingKey, setMakingKey] = useState(0);
   // "I have a saved key" (KI-157): the long key, kept somewhere safe, typed back into a new device.
   const [savedMode, setSavedMode] = useState(false);
   const [savedInput, setSavedInput] = useState('');
@@ -129,7 +139,13 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
 
   // True while this device is signed in to Zynk Backup (ZynkBackupPanel): a passphrase is
   // then made with the account's own salt and is at least four words (zynk_backup.rs).
+  // Asked for when the window opens, told by the Storage panel when a person signs in or
+  // out there, and asked for again whenever the key window opens (in the trial of
+  // 2026-12-09 the key window still spoke of "min 8 characters" after signing in).
   const [zynkOn, setZynkOn] = useState(false);
+  // Changes after every backup or restore that was tried, so the Storage panel asks Zynk
+  // Backup again what the account holds.
+  const [backupStamp, setBackupStamp] = useState(0);
   const loadKeyStatus = async () => {
     try {
       const status = await invoke('get_backup_key_status');
@@ -137,6 +153,16 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     } catch (_) {}
     try { setZynkOn(Boolean((await invoke('get_r2_config_status'))?.zynk)); } catch (_) {}
   };
+  useEffect(() => {
+    if (!showKeySaveModal) return;
+    invoke('get_r2_config_status').then((r) => setZynkOn(Boolean(r?.zynk))).catch(() => {});
+  }, [showKeySaveModal]);
+  // Where no backup storage is arranged, Backup and Restore say what to do about it. Where
+  // Zynk Backup is offered the sentence names it alone (Matt, 2026-12-09: no reference to
+  // another way; the Storage panel still has "Advanced: other storage").
+  const notSetUp = (r2) => (r2?.offered
+    ? 'Cloud backup is not set up on this device. Tap Storage above, then sign in to Zynk Backup.'
+    : 'Cloud backup is not set up on this device. Tap Storage above and add the storage details.');
 
   const handleCopyKeyFromModal = async () => {
     if (!keyStatus?.key) return;
@@ -144,6 +170,19 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       await navigator.clipboard.writeText(keyStatus.key);
       setKeyCopied(true);
     } catch (_) {}
+  };
+
+  // "Suggest one" and "Another": five new words on show, and both boxes empty. The boxes
+  // hide what they hold, so Set Passphrase stays off until the person presses "Use it" or
+  // types again: it cannot take words that were swapped away, or a sentence typed before,
+  // while the words on show are the ones being written down.
+  const handleSuggest = () => {
+    setSuggestion(suggestPassphrase()); setSuggestionKey('');
+    setPassphraseInput(''); setPassphraseConfirm(''); setPassphraseStatus('');
+  };
+  // "Use it": the words on show go into both boxes, and stay on show to be copied down.
+  const handleUseSuggestion = () => {
+    setPassphraseInput(suggestion); setPassphraseConfirm(suggestion); setPassphraseStatus('');
   };
 
   const handleSetPassphrase = async () => {
@@ -156,13 +195,24 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       return;
     }
     setPassphraseStatus('Deriving key…');
+    setMakingKey((n) => n + 1);
     try {
       const derivedKey = await invoke('derive_key_from_passphrase', { passphrase: passphraseInput });
       setKeyStatus({ key: derivedKey, acknowledged: true });
       setPassphraseStatus('');
       setKeyCopied(true); // counts as confirmed
+      // Were these the suggested words? Then they are the passphrase now, and the words on
+      // show from here on. That holds also when the window was closed meanwhile (Cancel
+      // does not stop a key on its way, and never did): the words then wait for the next
+      // visit, or the passphrase now in force would be one nobody saw as set.
+      // Any other passphrase takes the suggestion off the screen: after Set Passphrase the
+      // only words a person is told to write down are the ones that were set.
+      if (passphraseInput === suggestion) { setSuggestion(passphraseInput); setSuggestionKey(derivedKey); }
+      else { setSuggestion(''); setSuggestionKey(''); }
     } catch (err) {
       setPassphraseStatus(String(err));
+    } finally {
+      setMakingKey((n) => n - 1);
     }
   };
 
@@ -189,6 +239,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     setPassphraseMode(false);
     setPassphraseInput('');
     setPassphraseConfirm(''); setSavedMode(false); setSavedInput(''); setSavedStatus('');
+    setSuggestion(''); setSuggestionKey('');
     if (pendingBackup) {
       setPendingBackup(false);
       doBackup();
@@ -199,9 +250,18 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     setBackupStatus('busy'); setBackupMsg('Backing up…');
     let refused = false;
     try {
+      // Nowhere to put it: say so in plain words (until 2026-12-09 this was "R2 backup not
+      // configured — add R2_ENDPOINT in Settings → API Keys", a place that no longer has it).
+      const r2 = await invoke('get_r2_config_status');
+      if (r2 && r2.configured === false) {
+        setBackupStatus('error'); setBackupMsg(notSetUp(r2));
+        clearMsgAfter(20000);
+        return;
+      }
       const res = await invoke('backup_memories_to_r2', { userId });
       setBackupStatus('ok'); setBackupMsg(res.message);
     } catch (err) { refused = true; setBackupStatus('error'); setBackupMsg(String(err)); }
+    setBackupStamp((n) => n + 1);
     // The line with the counts stays long enough to be read (it was gone in four seconds;
     // tester Mike, beta 2, did not see the links in it: KI-139).
     clearMsgAfter(refused ? 120000 : 20000);
@@ -231,7 +291,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       const r2 = await invoke('get_r2_config_status');
       if (!r2?.configured) {
         setBackupStatus('error');
-        setBackupMsg('Cloud backup is not set up on this device. Tap Storage above and add the storage details, or pair this device with one that has your memories.');
+        setBackupMsg(`${notSetUp(r2)} Or pair this device with one that has your memories.`);
         clearMsgAfter(20000);
         return;
       }
@@ -246,6 +306,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       setBackupStatus('error'); setBackupMsg(String(err));
       clearMsgAfter(120000);
     }
+    setBackupStamp((n) => n + 1);
   };
 
   const handleCopyKey = async () => {
@@ -731,7 +792,15 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   // ── Key Save window ────────────────────────────────────────────────────────
   // Cancel and the shell's ✕ do the same thing; a tap outside does nothing, the user
   // must answer. It sits over the Memory Manager (2000) and the map (2500).
-  const closeKeySave = () => { setShowKeySaveModal(false); setPendingBackup(false); setKeyCopied(false); setPassphraseMode(false); setPassphraseInput(''); setPassphraseConfirm(''); setSavedMode(false); setSavedInput(''); setSavedStatus(''); };
+  const closeKeySave = () => { setShowKeySaveModal(false); setPendingBackup(false); setKeyCopied(false); setPassphraseMode(false); setPassphraseInput(''); setPassphraseConfirm(''); setSavedMode(false); setSavedInput(''); setSavedStatus(''); setSuggestion(''); setSuggestionKey(''); };
+  // Words that were set as the passphrase lose "Use it" and "Another", so they cannot be
+  // swapped for others that were not set. They are on show only while the key in force is
+  // the one they made: if another key takes over (a saved key, one from a paired device)
+  // they leave the screen, because the line under them says to write them down.
+  const suggestionSet = Boolean(suggestionKey);
+  const suggestionOnShow = Boolean(suggestion) && (!suggestionSet || keyStatus?.key === suggestionKey);
+  const suggestWaits = makingKey > 0;
+  const suggestLink = { background: 'none', border: 'none', padding: '4px 0', cursor: suggestWaits ? 'not-allowed' : 'pointer', color: '#bd93f9', fontSize: '0.8rem', textDecoration: 'underline', opacity: suggestWaits ? 0.5 : 1 };
   const KeySaveModal = showKeySaveModal ? (
     /* The shared page shell (ui-redo, 2026-11-18). */
     <ControlsPage icon="⚠️" title="Save your backup key" accent="#ffb86c" onClose={closeKeySave}
@@ -827,6 +896,32 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               onChange={e => { setPassphraseInput(e.target.value); setPassphraseStatus(''); }}
               style={{ width: '100%', boxSizing: 'border-box', padding: '8px', background: '#1e1f29', border: '1px solid #44475a', borderRadius: '4px', color: '#f8f8f2', fontSize: '0.85rem', marginBottom: '8px' }}
             />
+            {/* "Suggest one" (2026-12-09): five everyday words, in plain text because the boxes
+                hide what they hold. They stay on show after "Use it", and after Set Passphrase
+                until this window is closed (words whose key arrives after the window was closed
+                are on show the next time: see handleSetPassphrase). The links are not Tab stops
+                (tabIndex -1), so Tab still goes from the first box to the second as it did before. */}
+            <div style={{ fontSize: '0.8rem', color: '#9aa5c4', margin: '0 0 8px', lineHeight: 1.5 }}>
+              {!suggestionOnShow ? (
+                <button tabIndex={-1} disabled={suggestWaits} onClick={handleSuggest} style={suggestLink}>Suggest one</button>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '0 16px' }}>
+                    <span data-testid="passphrase-suggestion" style={{ color: '#f1fa8c', fontSize: '0.85rem' }}>{suggestion}</span>
+                    {!suggestionSet && (
+                      <span style={{ display: 'flex', gap: '16px' }}>
+                        <button tabIndex={-1} disabled={suggestWaits} onClick={handleUseSuggestion} style={suggestLink}>Use it</button>
+                        <button tabIndex={-1} disabled={suggestWaits} onClick={handleSuggest} style={suggestLink}>Another</button>
+                      </span>
+                    )}
+                  </div>
+                  {/* Offered on a device being set up again too, where the old sentence is the
+                      one that opens the stored backup: said while the words are only an offer. */}
+                  {!suggestionSet && <div>These are new words. If you already set a passphrase on another device, type that one instead.</div>}
+                  <div>Write it down before you go on. Nobody can recover it for you.</div>
+                </>
+              )}
+            </div>
             <input
               type="password"
               placeholder="Confirm passphrase"
@@ -1043,7 +1138,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               </div>
               {showStorage && (
                 <div style={{ flex: '1 1 100%', marginTop: '8px' }}>
-                  <CloudBackupSettings onShowKey={handleCopyKey} onClearAll={handleClearAllMemories} />
+                  <CloudBackupSettings onShowKey={handleCopyKey} onClearAll={handleClearAllMemories} stamp={backupStamp} onZynk={(z) => setZynkOn(Boolean(z?.signedIn))} />
                 </div>
               )}
             </>
@@ -1409,12 +1504,12 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               <Icon name="memory" /> About me
             </button>
             <button onClick={handleBackup} disabled={backupStatus === 'busy'}
-              title="Encrypt and back up all memories to Cloudflare R2"
+              title="Lock every memory on this device and store the copy in your cloud backup"
               style={{ background: backupStatus === 'ok' ? '#50fa7b' : '#6272a4', border: 'none', color: backupStatus === 'ok' ? '#282a36' : '#fff', padding: '8px 14px', borderRadius: '4px', cursor: backupStatus === 'busy' ? 'wait' : 'pointer', fontWeight: 'bold', fontSize: '14px' }}>
               {backupStatus === 'busy' ? '…' : '☁ Backup'}
             </button>
             <button onClick={handleRestore} disabled={backupStatus === 'busy'}
-              title="Download and decrypt memories from Cloudflare R2"
+              title="Bring back the memories in your most recent cloud backup"
               style={{ background: '#44475a', border: 'none', color: '#fff', padding: '8px 14px', borderRadius: '4px', cursor: backupStatus === 'busy' ? 'wait' : 'pointer', fontWeight: 'bold', fontSize: '14px' }}>
               Restore
             </button>
@@ -1431,7 +1526,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
           </div>
           {showStorage && (
             <div style={{ flex: '1 1 100%', marginTop: '10px' }}>
-              <CloudBackupSettings onShowKey={handleCopyKey} onClearAll={handleClearAllMemories} />
+              <CloudBackupSettings onShowKey={handleCopyKey} onClearAll={handleClearAllMemories} stamp={backupStamp} onZynk={(z) => setZynkOn(Boolean(z?.signedIn))} />
             </div>
           )}
         </div>

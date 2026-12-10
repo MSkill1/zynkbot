@@ -51,6 +51,21 @@ test('an item under Taken off the list can be put back or forgotten', async () =
   expect(screen.getByText('Milk')).toBeInTheDocument();
 });
 
+// KI-165 (Matt, 2026-12-09: "I have peanut butter, but add it to the grocery list anyway
+// because I'm running low"): the list says which things there is still some of at home.
+test('a thing that is running low says so on the list, and a thing that is out does not', async () => {
+  store.items = [
+    { id: 1, name: 'Milk', state: 'needed', section: 'dairy', bought_count: 0 },
+    { id: 3, name: 'Peanut butter', state: 'needed', section: 'other', bought_count: 0, low: true },
+  ];
+  render(<GroceryListModal kit={kit} userId="u" onClose={() => {}} />);
+  await screen.findByText('Peanut butter');
+  // Said once, on the row of the thing it is about.
+  expect(screen.getAllByText(/running low/)).toHaveLength(1);
+  expect(screen.getByRole('checkbox', { name: /Peanut butter.*running low/ })).toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: /Milk.*running low/ })).not.toBeInTheDocument();
+});
+
 test('the explanation says the Kitchen kit reads this list', async () => {
   render(<GroceryListModal kit={kit} userId="u" onClose={() => {}} />);
   await screen.findByText('Milk');

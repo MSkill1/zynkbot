@@ -46,14 +46,6 @@ pub async fn get_models() -> Result<Vec<ModelInfo>, String> {
         });
     }
 
-    if std::env::var("DEEPSEEK_API_KEY").is_ok() {
-        models.push(ModelInfo {
-            id: "deepseek".to_string(),
-            name: "DeepSeek".to_string(),
-            model_type: "api".to_string(),
-        });
-    }
-
     if std::env::var("CUSTOM_API_URL").is_ok() {
         let model_name = std::env::var("CUSTOM_MODEL")
             .unwrap_or_else(|_| "custom model".to_string());
@@ -395,12 +387,6 @@ pub async fn get_api_keys() -> Result<serde_json::Value, String> {
     if let Ok(model) = std::env::var("MISTRAL_MODEL") {
         keys.insert("MISTRAL_MODEL".to_string(), serde_json::json!(model));
     }
-    if let Ok(key) = std::env::var("DEEPSEEK_API_KEY") {
-        keys.insert("DEEPSEEK_API_KEY".to_string(), serde_json::json!(key));
-    }
-    if let Ok(model) = std::env::var("DEEPSEEK_MODEL") {
-        keys.insert("DEEPSEEK_MODEL".to_string(), serde_json::json!(model));
-    }
     // Web search for local models (2026-10-27).
     for k in ["BRAVE_SEARCH_API_KEY", "SEARXNG_URL"] {
         if let Ok(v) = std::env::var(k) {
@@ -469,6 +455,36 @@ pub async fn propagate_api_key(key: String, value: String) -> Result<serde_json:
     propagate_api_keys(vec![(key, value)]).await
 }
 
+/// Settings of a cloud service the app no longer offers. DeepSeek's was offered from
+/// 2026-12-07 to 2026-12-09 and taken out for its data policy (CHANGELOG, "Removed").
+pub const REMOVED_KEYS: &[&str] = &["DEEPSEEK_API_KEY", "DEEPSEEK_MODEL"];
+
+/// A key saved for a removed service has no use in the app, so it does not stay in the key
+/// file, in this run, or in what a backup and a key push carry (PROPAGATABLE_KEYS no longer
+/// names it). Called once at start-up, after the file is loaded. Returns how many settings
+/// were taken out; the values are never printed.
+pub fn forget_removed_keys(env_path: &std::path::Path) -> usize {
+    let mut gone = 0;
+    for key in REMOVED_KEYS {
+        let in_run = std::env::var(key).is_ok();
+        let in_file = std::fs::read_to_string(env_path)
+            .map(|t| t.lines().any(|l| l.starts_with(&format!("{}=", key))))
+            .unwrap_or(false);
+        if in_run { std::env::remove_var(key); }
+        if in_file {
+            if let Err(e) = crate::env_file::remove(env_path, key) {
+                eprintln!("[Models] could not take {} out of the key file: {}", key, e);
+                continue;
+            }
+        }
+        if in_run || in_file { gone += 1; }
+    }
+    if gone > 0 {
+        println!("[Models] {} setting(s) of DeepSeek's cloud service taken out of the key file: the service was removed from Zynkbot on 2026-12-09", gone);
+    }
+    gone
+}
+
 /// Push several keys to every paired peer in one pass.
 ///
 /// Name under which the backup encryption key rides along with an API-key push.
@@ -482,7 +498,6 @@ pub const PROPAGATABLE_KEYS: &[&str] = &[
     "OPENAI_API_KEY",    "OPENAI_MODEL",
     "XAI_API_KEY",       "XAI_MODEL",
     "MISTRAL_API_KEY",   "MISTRAL_MODEL",
-    "DEEPSEEK_API_KEY",  "DEEPSEEK_MODEL",
     "R2_ENDPOINT",       "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
     // Web search for local models (2026-10-27): a Brave key, or a SearXNG server address.
     "BRAVE_SEARCH_API_KEY", "SEARXNG_URL",

@@ -10,6 +10,8 @@ import ChatMessage from "./components/ChatMessage";
 import MemoryManager from "./components/MemoryManager";
 import AboutModal from "./components/AboutModal";
 import ReportProblemModal from "./components/ReportProblemModal";
+import { lastExchanges } from "./utils/reportThread";
+import { localModelLine } from "./utils/localModelLine";
 import GettingStartedModal from "./components/GettingStartedModal";
 import WhyZynkbotModal from "./components/WhyZynkbotModal";
 import APIKeyModal from "./components/APIKeyModal";
@@ -33,7 +35,8 @@ import KitsPanel from "./components/KitsPanel";
 import GroceryListModal from "./components/GroceryListModal";
 import TodoModal from "./components/TodoModal";
 import KitchenModal from "./components/KitchenModal";
-import { picturesToCarry } from './utils/picturesToCarry';
+import { picturesToCarry, speaksOfAPicture } from './utils/picturesToCarry';
+import { withKeptPictures } from './utils/keptPictures';
 import { makeClosedWatch, askAboutShownThread, CLOSED_ELSEWHERE_NOTICE } from './utils/closedElsewhere';
 import Icon from './components/Icon';
 import DietModal from "./components/DietModal";
@@ -53,6 +56,7 @@ import { useVoiceSession, parseVoiceCommand, shouldSpeakReply, nativeTurnsToMess
 import useTodoReminders from './hooks/useTodoReminders';
 import { dueWords } from './utils/zynkTimer';
 import { confirmDialog, messageDialog } from './utils/confirmDialog';
+import { tooLongNotice, textBlockOf } from './utils/fileTooLong';
 
 // API Base URL - DEPRECATED: All API calls now use Tauri commands
 // Keeping this for legacy components that haven't been migrated yet (ZynkSync, ZynkLink, etc.)
@@ -149,7 +153,6 @@ function modelWindowTokens(modelId, models) {
   if (id.includes('grok-4')) return 256000;
   if (id.includes('xai') || id.includes('grok')) return 131072;
   if (id.includes('mistral')) return 128000;
-  if (id.includes('deepseek')) return 128000;
   return 8192; // custom / Ollama: unknown, assume small
 }
 
@@ -234,6 +237,7 @@ export default function App() {
         const rows = await invoke('get_conversation_messages', { sessionId });
         if (!rows || rows.length === 0) return;
         setMessages(rows.map(rowToMessage));
+        attachKeptPictures(sessionId);
         console.log('[Session] page reloaded; thread', sessionId.slice(0, 8), 'put back with', rows.length, 'messages');
       } catch (e) {
         console.warn('[Session] could not put the thread back after a reload:', e);
@@ -899,6 +903,14 @@ export default function App() {
         localStorage.removeItem('zynkbot_preferred_model');
         stored = null;
       }
+      // DeepSeek's cloud service was offered from 7 to 9 December 2026 and taken out for its
+      // data policy (CHANGELOG, "Removed"). A device that had it chosen goes back to the
+      // default order below, and is told why once.
+      if (stored === 'deepseek') {
+        localStorage.removeItem('zynkbot_preferred_model');
+        stored = null;
+        showNotice("DeepSeek's cloud service was removed from Zynkbot because of its data policy. Another model is chosen now: see Current Model.");
+      }
       if (!stored) {
         // Priority: local (privacy) → custom/Ollama → first available API model.
         // Android has no local models, so it naturally falls through to custom or API.
@@ -1261,6 +1273,20 @@ export default function App() {
     closedWatch.changed();
   };
 
+  // Pictures this device kept for a thread (thread_pictures.rs, 2026-12-09: the five threads
+  // last written to keep theirs) go back under their messages whenever stored rows are put
+  // on the page. Asked for after the rows are on screen, and dropped when another thread
+  // is on screen by the time the answer comes.
+  const attachKeptPictures = async (sid) => {
+    try {
+      const kept = await invoke('thread_pictures', { sessionId: sid });
+      if (!Array.isArray(kept) || kept.length === 0 || liveRef.current.sessionId !== sid) return;
+      setMessages((prev) => withKeptPictures(prev, kept));
+    } catch (e) {
+      console.warn('[Pictures] could not read the pictures kept for this thread:', e);
+    }
+  };
+
   const handleResumeSession = ({ sessionId: resumedId, messages: pastMessages, scrollToEnd = true }) => {
     // Put on screen by hand (History, a memory's conversation): whether it is open is not
     // known yet, so a thread opened closed, to read, is not cleared (closedElsewhere.js).
@@ -1272,6 +1298,7 @@ export default function App() {
     try { sessionStorage.setItem('zynkbot_session_id', resumedId); } catch (_) {}
     // Rows straight from the database carry their saved sources as text; the page wants the list.
     setMessages((pastMessages || []).map((m) => (m.web_search_results || !m.sources_json) ? m : { ...m, web_search_results: parseSources(m.sources_json) }));
+    attachKeptPictures(resumedId);
     // Open at the last message, not the first. The old code looked for an element
     // id that nothing has, so a resumed thread stayed at the top (2026-11-01). Three
     // passes because a long thread's pictures and markdown settle after the first paint.
@@ -1391,6 +1418,7 @@ export default function App() {
         const have = liveRef.current.count;
         if (rows.length > have && theirs > myAnchorRef.current + 2000) {
           setMessages(rows.map(rowToMessage));
+          attachKeptPictures(latest.session_id);
           myAnchorRef.current = theirs;
           console.log('[Session] this thread was continued on another device; refreshed (' + why + ')');
         }
@@ -1761,6 +1789,21 @@ export default function App() {
       chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
     }
 
+    // Text files too long for the model are refused here, before the page starts waiting and
+    // before the box is emptied, so the words and the files are still there (KI-159; Matt,
+    // 2026-12-09: "There should be an error if a file is too long"). fileTooLong.js.
+    const tooLong = tooLongNotice(
+      attachedFiles,
+      modelWindowTokens(modelType, availableModels),
+      availableModels.find(m => m.id === modelType)?.name,
+    );
+    if (tooLong) {
+      isSendingRef.current = false;
+      if (!skipUserMessageAdd) setInput(message);   // dictated words too, which may not be in the box yet
+      await messageDialog(tooLong, { kind: 'warning' });
+      return;
+    }
+
     // Disable send button immediately to prevent double-clicks
     setIsLoading(true);
     setInput('');
@@ -1785,23 +1828,9 @@ export default function App() {
       const textFiles = attachedFiles.filter(f => !f.isImage);
       const imageFiles = attachedFiles.filter(f => f.isImage);
       if (textFiles.length > 0) {
-        const textBlock = textFiles.map(f => `[Attached file: ${f.name}]\n\`\`\`\n${f.content}\n\`\`\``).join('\n\n');
-        // The cap is the model's window, not a character count (Matt, 2026-10-25):
-        // roughly four characters to a token, a quarter of the window kept for the
-        // conversation and the reply. Over it, the user decides; nothing is cut silently.
-        const windowTokens = modelWindowTokens(modelType, availableModels);
-        const fileTokens = Math.ceil(textBlock.length / 4);
-        const roomTokens = windowTokens - Math.max(2000, Math.floor(windowTokens / 4));
-        if (fileTokens > roomTokens) {
-          const modelName = (availableModels.find(m => m.id === modelType)?.name || 'this model').replace(/\.gguf$/i, '');
-          const k = (n) => `${Math.round(n / 1000)},000`;
-          const ok = await confirmDialog(
-            `These files are about ${k(fileTokens)} tokens of text, and ${modelName} can read about ${k(roomTokens)} in one message with room left to answer.\n\n` +
-            `The reply may fail or ignore the end of the file. For something this long, add it to the Knowledge Base instead: it is indexed there and searched when you ask.\n\n` +
-            `Send anyway?`
-          );
-          if (!ok) { isSendingRef.current = false; return; }
-        }
+        // Files too long for the model were refused above (fileTooLong.js): nothing is cut
+        // silently and nothing over the cap is sent.
+        const textBlock = textBlockOf(textFiles);
         messageToSend = `${textBlock}\n\nUser question: ${message}`;
         userQuery = message;
       }
@@ -1847,9 +1876,11 @@ export default function App() {
       // only while the last picture is recent: once more than two user turns have gone by
       // without one, none are sent again and the one-line records in the text carry on
       // alone (2026-11-01). All or none, so a comparison never sees one side only.
+      // A message that speaks of a picture sends the newest ones again however far back
+      // they are (2026-12-09).
       const recent = historyBase.slice(-50);
       // The newest picture turn travels whole, earlier ones while three fit (utils/picturesToCarry.js, KI-130).
-      const withPictures = picturesToCarry(recent, Array.isArray(imageData) && imageData.length > 0);
+      const withPictures = picturesToCarry(recent, Array.isArray(imageData) && imageData.length > 0, speaksOfAPicture(message));
       const conversationHistory = recent.map((msg, i) => ({
         role: msg.role,
         content: msg.content,
@@ -2514,7 +2545,7 @@ export default function App() {
                   <span className="controls-menu-icon">{isLocal ? '📱' : '☁️'}</span>
                   <div className="controls-menu-text">
                     <b>{isLocal ? m.name.replace(/\.gguf$/i, '') : m.name}</b>
-                    <small>{isLocal ? `On this device, offline, slower${file ? ' · ' + formatModelSize(file.size_bytes) : ''}` : (containmentMode === 'child' && isOpenAI ? 'Cloud model · used while Child mode is on' : 'Cloud model, uses its key below')}</small>
+                    <small>{isLocal ? localModelLine(file ? formatModelSize(file.size_bytes) : '') : (containmentMode === 'child' && isOpenAI ? 'Cloud model · used while Child mode is on' : 'Cloud model, uses its key below')}</small>
                   </div>
                   {file && (
                     <span className="model-row-actions" onClick={(e) => e.stopPropagation()}>
@@ -2708,7 +2739,7 @@ export default function App() {
       )}
 
       {controlsPage === 'link' && (
-        <ControlsPage icon="🔗" title="ZynkLink" subtitle="Other people's Zynkbots: files and chat" accent="#f1fa8c" introKey="link" intro={<>ZynkLink connects your Zynkbot with someone else's: files through the shared drive and a private chat, device to device. You exchange a code once. Either of you can unlink at any time; the other device is told and drops the link too. You can link your own devices as well, to move files easily between your phone and your computer or tablet. <b>Try this:</b> share a photo to the Zynkbot drive; the linked device sees it under Shared With Me.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🔗" title="ZynkLink" subtitle="Other people's Zynkbots: files and chat" accent="#f1fa8c" introKey="link" intro={<>ZynkLink connects your Zynkbot with someone else's: each device shows the other a folder of its files, and there is a private chat, device to device. You exchange a code once. Either of you can unlink at any time; the other device is told and drops the link too. You can link your own devices as well, to move files easily between your phone and your computer or tablet. <b>Try this:</b> on a phone, use the Share button on a photo and pick Zynkbot; the linked device sees it under "Files from" this phone's name.</>} onClose={() => setControlsPage(null)}>
         <ZynkLinkPanel
           apiBaseUrl={API_BASE_URL}
           onOpenUserIdentity={() => setShowUserIdentity(true)}
@@ -3691,7 +3722,7 @@ export default function App() {
         onClose={() => setShowReport(false)}
         context={reportContext}
         backend={modelType}
-        threadText={messages.map(m => `${m.role === 'user' ? 'You' : 'Zynkbot'}: ${m.content}`).join('\n\n')}
+        threadText={lastExchanges(messages)}
       />
       <GettingStartedModal isOpen={showDemoGuide} onClose={() => setShowDemoGuide(false)} onOpenAPIKeys={() => setControlsPage('model')} />
       <UserIdentityModal isOpen={showUserIdentity} onClose={() => setShowUserIdentity(false)} apiBaseUrl={API_BASE_URL} sessionId={sessionId} />

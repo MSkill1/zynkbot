@@ -120,7 +120,7 @@ export default function CollapsibleSidebar({ children, icon, title, onInfoClick,
             {onReportClick && (
               <button
                 onClick={onReportClick}
-                title="Build a bug report to paste into GitHub"
+                title="Build a report of a problem, to save or copy and send"
                 style={{
                   background: '#44475a',
                   color: '#8be9fd',

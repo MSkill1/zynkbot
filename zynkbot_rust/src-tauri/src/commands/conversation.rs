@@ -110,6 +110,19 @@ pub async fn get_conversation_messages(
         .map_err(|e: sqlx::Error| e.to_string())
 }
 
+/// The pictures this device kept for a thread (thread_pictures.rs), for the page to put
+/// back under the messages they were sent with. Empty for a thread that has none, or that
+/// is no longer one of the five that keep theirs.
+#[tauri::command]
+pub async fn thread_pictures(session_id: String) -> Result<Vec<crate::thread_pictures::MessagePictures>, String> {
+    let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url())
+        .await
+        .map_err(|e: sqlx::Error| e.to_string())?;
+    let kept = crate::thread_pictures::of_thread(&pool, &session_id).await.map_err(|e| e.to_string());
+    pool.close().await;
+    kept
+}
+
 #[tauri::command]
 pub async fn search_conversations(
     user_id: String,
@@ -185,9 +198,14 @@ pub async fn delete_conversation_session(
     let pool = sqlx::SqlitePool::connect(&db_url)
         .await
         .map_err(|e: sqlx::Error| e.to_string())?;
-    conversation_history::delete_session(&pool, &session_id, &user_id)
+    let deleted = conversation_history::delete_session(&pool, &session_id, &user_id)
         .await
-        .map_err(|e: sqlx::Error| e.to_string())
+        .map_err(|e: sqlx::Error| e.to_string())?;
+    // Its pictures go with it (thread_pictures.rs).
+    if deleted && crate::thread_pictures::forget(&crate::thread_pictures::root(), &session_id) {
+        println!("[Pictures] the deleted thread's pictures were removed from this device");
+    }
+    Ok(deleted)
 }
 
 #[tauri::command]
@@ -258,6 +276,8 @@ pub async fn clear_conversation_history(user_id: String) -> Result<serde_json::V
 
     let deleted = result.rows_affected();
     println!("[ConvHistory] Cleared {} sessions for user {}", deleted, &user_id[..8.min(user_id.len())]);
+    // No thread is left to keep a picture for (thread_pictures.rs).
+    crate::thread_pictures::tidy(&pool).await;
 
     Ok(serde_json::json!({ "deleted_count": deleted }))
 }
@@ -266,56 +286,93 @@ pub async fn clear_conversation_history(user_id: String) -> Result<serde_json::V
 // A SEAL THE USER MAKES (2026-10-27): one chosen thread as a signed file. See seal.rs.
 // ============================================================================
 
-/// Seal one thread: writes `<title>-<date>.zynkseal.json` to the seals folder and returns
-/// where it went. Nothing is written to the database.
-#[tauri::command]
-pub async fn seal_thread(session_id: String, user_id: String) -> Result<serde_json::Value, String> {
-    let pool = crate::db::create_pool().await.map_err(|e| format!("Database error: {}", e))?;
+/// One thread as a sealed file's text: its name, the JSON, and the facts the page shows.
+/// Nothing is written to the database, and nothing to disk here.
+pub(crate) async fn sealed_thread_text(pool: &sqlx::SqlitePool, session_id: &str, user_id: &str, key_path: &std::path::Path)
+    -> Result<(String, String, serde_json::Value), String>
+{
     let session: Option<(Option<String>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
         "SELECT title, started_at FROM conversation_sessions WHERE session_id = ? AND user_id = ?")
-        .bind(&session_id).bind(&user_id)
-        .fetch_optional(&pool).await.map_err(|e| format!("Database error: {}", e))?;
+        .bind(session_id).bind(user_id)
+        .fetch_optional(pool).await.map_err(|e| format!("Database error: {}", e))?;
     let Some((title, started_at)) = session else {
-        pool.close().await;
         return Err("No such thread".to_string());
     };
-    let messages = conversation_history::get_messages(&pool, &session_id).await
+    let messages = conversation_history::get_messages(pool, session_id).await
         .map_err(|e| format!("Database error: {}", e))?;
-    pool.close().await;
     if messages.is_empty() {
         return Err("The thread has no messages to seal".to_string());
     }
     let thread = crate::seal::SealedThread {
-        session_id: session_id.clone(),
+        session_id: session_id.to_string(),
         title: title.unwrap_or_default(),
         started_at: started_at.to_rfc3339(),
         messages: messages.into_iter().map(|m| crate::seal::SealedMessage {
             role: m.role, at: m.created_at.to_rfc3339(), text: m.content,
         }).collect(),
     };
-    let key = crate::seal::load_or_create_key(&crate::seal::key_path())?;
+    let key = crate::seal::load_or_create_key(key_path)?;
     let sealed_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let file = crate::seal::seal(thread, &key, &sealed_at);
-    let dir = crate::seal::seals_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {}", dir.display(), e))?;
-    let path = dir.join(crate::seal::file_name(&file.thread.title, &sealed_at));
+    let name = crate::seal::file_name(&file.thread.title, &sealed_at);
     let json = serde_json::to_string_pretty(&file).map_err(|e| format!("Cannot write the seal: {}", e))?;
-    std::fs::write(&path, json).map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
-    println!("[Seal] thread {} sealed: {} messages, {}", session_id, file.thread.messages.len(), path.display());
-    Ok(serde_json::json!({
-        "path": path.to_string_lossy(),
+    let facts = serde_json::json!({
+        "file_name": name,
         "sealed_at": sealed_at,
         "messages": file.thread.messages.len(),
         "signer": file.signer,
-    }))
+    });
+    Ok((name, json, facts))
 }
 
-/// Check a seal file: does the text still match, and did the signer shown make it?
+/// "Export a sealed copy" in Conversation History (Matt, 2026-12-09; seal.rs is of
+/// 2026-10-27). On a computer the file `<title>-<date>.zynkseal.json` is written to the seals
+/// folder and its place returned. On a phone nothing is written: the text is returned for the
+/// system's share sheet, so the copy goes only where the person sends it (the phone's Zynkbot
+/// folder can be seen by linked devices). Nothing is written to the database either way.
 #[tauri::command]
-pub async fn verify_seal_file(path: String) -> Result<crate::seal::Verdict, String> {
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("Cannot read {}: {}", path, e))?;
-    let file: crate::seal::SealFile = serde_json::from_str(&text).map_err(|_| "Not a Zynkbot seal file".to_string())?;
-    Ok(crate::seal::verify(&file))
+pub async fn seal_thread(session_id: String, user_id: String) -> Result<serde_json::Value, String> {
+    let pool = crate::db::create_pool().await.map_err(|e| format!("Database error: {}", e))?;
+    let made = sealed_thread_text(&pool, &session_id, &user_id, &crate::seal::key_path()).await;
+    pool.close().await;
+    let (name, json, mut facts) = made?;
+    if cfg!(target_os = "android") {
+        facts["text"] = serde_json::json!(json);
+        println!("[Seal] thread {} sealed: {} messages, handed to the page for the share sheet", session_id, facts["messages"]);
+    } else {
+        let dir = crate::seal::seals_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {}", dir.display(), e))?;
+        let path = dir.join(&name);
+        std::fs::write(&path, json).map_err(|e| format!("Cannot write {}: {}", path.display(), e))?;
+        println!("[Seal] thread {} sealed: {} messages, {}", session_id, facts["messages"], path.display());
+        facts["path"] = serde_json::json!(path.to_string_lossy());
+        facts["folder"] = serde_json::json!(dir.to_string_lossy());
+    }
+    Ok(facts)
+}
+
+/// What a check of a sealed copy found, with `by_this_device`: whether this device's own key
+/// made the seal. Any copy of Zynkbot can make the check; only the sealing device says "mine".
+fn seal_check(text: &str) -> Result<serde_json::Value, String> {
+    let file: crate::seal::SealFile = serde_json::from_str(text).map_err(|_| "This is not a sealed copy made by Zynkbot.".to_string())?;
+    let verdict = crate::seal::verify(&file);
+    let own = crate::seal::own_signer().map(|k| k == verdict.signer).unwrap_or(false);
+    let mut out = serde_json::to_value(&verdict).map_err(|e| e.to_string())?;
+    out["by_this_device"] = serde_json::json!(own);
+    Ok(out)
+}
+
+/// "Check a sealed copy" on a computer: the file the person picked.
+#[tauri::command]
+pub async fn verify_seal_file(path: String) -> Result<serde_json::Value, String> {
+    let text = std::fs::read_to_string(&path).map_err(|_| "That file could not be read.".to_string())?;
+    seal_check(&text)
+}
+
+/// "Check a sealed copy" on a phone: the text of the file the phone's picker handed over.
+#[tauri::command]
+pub async fn verify_seal_text(text: String) -> Result<serde_json::Value, String> {
+    seal_check(&text)
 }
 
 /// This device's seal signer (public key, hex), so the user can recognise their own seals.

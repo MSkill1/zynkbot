@@ -344,7 +344,7 @@ export default function KnowledgeBaseManager({ isOpen, onClose, userId, embedded
     const confirmed = await confirmDialog(
       `Delete "${fileName}" from the Knowledge Base?\n\n` +
       `This removes it from the index and deletes the copy in the Knowledge Base folder. ` +
-      `A copy in the Zynkbot share folder or elsewhere is not touched.`
+      `A copy in Files from this device or anywhere else is not touched.`
     );
     if (!confirmed) return;
     try {

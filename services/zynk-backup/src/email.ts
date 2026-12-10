@@ -25,7 +25,9 @@ export function codeEmail(to: string, code: string): Email {
 		subject: "Your Zynk Backup code",
 		text:
 			`Your code for Zynk Backup is ${spaced}\n\n` +
-			"Type it into Zynkbot. It works for ten minutes, and only once.\n\n" +
+			// The same email serves the app and the website's page, so it names neither as the
+			// only place (2026-12-09: it said "Type it into Zynkbot" to a person on the page).
+			"Type it in where you asked for it: in Zynkbot, or on the Zynk Backup page. It works for ten minutes, and only once.\n\n" +
 			"If you did not ask for a code, you can ignore this message. Nobody can sign in without it.\n",
 	};
 }

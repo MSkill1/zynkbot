@@ -44,7 +44,10 @@ fn ensure_env_loaded() {
     ENV_LOADED.get_or_init(|| {
         let path = crate::db::get_app_data_dir().join(".env");
         match crate::env_file::load(&path) {
-            Ok((n, _)) => println!("[ZynkCore JNI] {} setting(s) loaded from {}", n, path.display()),
+            Ok((n, _)) => {
+                println!("[ZynkCore JNI] {} setting(s) loaded from {}", n, path.display());
+                crate::commands::models::forget_removed_keys(&path);
+            }
             Err(e) => eprintln!("[ZynkCore JNI] no settings file loaded ({}): {}", path.display(), e),
         }
     });
@@ -160,12 +163,9 @@ impl ResponseSink for JniSink {
     }
 }
 
-/// Appended to the model-facing message for every hands-free turn. A wake-word trigger
-/// can capture a TV line or half a sentence; this gives the model a way to say so that
-/// the phone can act on (NO_QUERY: close tone, no speech, no chat turn, no history).
-/// The clean transcript still travels as `user_query`, which is what history, memory
-/// search, the knowledge base, and the chat display use.
-const HANDS_FREE_NOTE: &str = "[Hands-free voice input: this text was transcribed automatically after a wake word. It is often NOT for you: a fragment, a television or radio programme, a podcast, or people in the room talking to each other. Reply with exactly NO_QUERY and nothing else unless the text is plainly a question or a request addressed to an assistant. Statements, opinions, narration, arguments, news, dialogue, or anything that reads like a broadcast are NO_QUERY even when they are fluent and emotional. If in doubt, NO_QUERY. If the text begins with 'remember colon' (the transcriber may spell it 'remember colin' or 'remember cohen'; it is the word colon, not a name), the user is asking you to save what follows word for word; it is saved automatically, so reply with one short sentence confirming what was saved. Otherwise answer normally. Your reply will be read aloud by a speech engine, so write it as plain spoken sentences: no markdown, headings, bullet points, tables or code, and write numbers, symbols and arithmetic the way they are said, for example 'four hundred seventy divided by twenty equals twenty-three point five'. Keep it brief.]";
+/// The note appended to the model-facing message for every hands-free turn lives in
+/// `voice_prefs::HANDS_FREE_NOTE`, where the reply bench can read it too.
+use crate::voice_prefs::HANDS_FREE_NOTE;
 
 /// The thread's recent turns, oldest first, in the shape generate_reply expects — the
 /// same thing the web app sends from its own message list. Capped at 40 messages
@@ -353,7 +353,6 @@ fn resolve_voice_backend() -> Option<String> {
             else if p.contains("openai") || p.contains("gpt") { has("OPENAI_API_KEY") }
             else if p.contains("xai") || p.contains("grok") { has("XAI_API_KEY") }
             else if p.contains("mistral") { has("MISTRAL_API_KEY") }
-            else if p.contains("deepseek") { has("DEEPSEEK_API_KEY") }
             else if p == "custom" { has("CUSTOM_API_URL") && has("CUSTOM_MODEL") }
             else { false };
         if usable {
@@ -370,8 +369,6 @@ fn resolve_voice_backend() -> Option<String> {
         Some("xai".to_string())
     } else if has("MISTRAL_API_KEY") {
         Some("mistral".to_string())
-    } else if has("DEEPSEEK_API_KEY") {
-        Some("deepseek".to_string())
     } else if has("CUSTOM_API_URL") && has("CUSTOM_MODEL") {
         Some("custom".to_string())
     } else {

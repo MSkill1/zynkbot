@@ -21,6 +21,19 @@ export const INTRO_SCREENS = [
   "After that, one tap on Backup saves everything. One tap on Restore brings it back, on this device or a new one.",
 ];
 
+// Where Zynk Backup can be bought (ZynkBackupPanel: the service exists and this is not a
+// Play Store build), the introduction is about Zynk Backup and nothing else. Until
+// 2026-12-09 it said there were two ways and named storage of one's own as the free one
+// (Matt, on the wording that sells the subscription: "I don't want any reference to any
+// kind of free way to do this"). The first five screens are the same as above, so nothing
+// jumps if the answer about the service arrives a moment late.
+export const INTRO_SCREENS_HOSTED = [
+  ...INTRO_SCREENS.slice(0, 5),
+  "Whoever stores it cannot read it. That includes us.",
+  "With Zynk Backup we store it for you, for $2.99 a month or $29 a year. Nothing to set up.",
+  "One tap on Backup saves everything. One tap on Restore brings it back, on this device or a new one.",
+];
+
 // Long enough to read each screen twice at an easy pace.
 export const screenMs = (text) => Math.max(3500, 1500 + text.split(/\s+/).length * 380);
 
@@ -29,17 +42,18 @@ const round = { background: 'none', border: '1px solid #44475a', color: '#f8f8f2
 const solid = { background: '#50fa7b', border: 'none', color: '#282a36', fontWeight: 'bold', fontSize: '0.95rem', padding: '12px 20px', borderRadius: '8px', cursor: 'pointer', minHeight: '44px' };
 const plain = { background: 'none', border: '1px solid #44475a', color: '#f8f8f2', fontSize: '0.95rem', padding: '12px 20px', borderRadius: '8px', cursor: 'pointer', minHeight: '44px' };
 
-export function BackupIntro({ onClose, onSteps }) {
+export function BackupIntro({ onClose, onSteps, hosted = false }) {
   // One past the last screen is the closing card with its buttons.
   const [at, setAt] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const end = at >= INTRO_SCREENS.length;
+  const screens = hosted ? INTRO_SCREENS_HOSTED : INTRO_SCREENS;
+  const end = at >= screens.length;
 
   useEffect(() => {
     if (!playing || end) return undefined;
-    const t = setTimeout(() => setAt((n) => n + 1), screenMs(INTRO_SCREENS[at]));
+    const t = setTimeout(() => setAt((n) => n + 1), screenMs(screens[at]));
     return () => clearTimeout(t);
-  }, [at, playing, end]);
+  }, [at, playing, end, screens]);
 
   return (
     <div style={overlay} role="dialog" aria-label="About the cloud backup">
@@ -51,20 +65,22 @@ export function BackupIntro({ onClose, onSteps }) {
         {end ? (
           <div key="end" style={{ animation: 'zynk-intro-in 0.5s ease', display: 'flex', flexDirection: 'column', gap: '14px', alignItems: 'center', maxWidth: '420px' }}>
             <div style={{ fontSize: '1.5rem', lineHeight: 1.4, marginBottom: '8px' }}>Ready when you are.</div>
-            <button style={{ ...solid, width: '100%' }} onClick={onSteps}>Show me the steps</button>
+            {hosted
+              ? <button style={{ ...solid, width: '100%' }} onClick={onClose}>Use Zynk Backup</button>
+              : <button style={{ ...solid, width: '100%' }} onClick={onSteps}>Show me the steps</button>}
             <button style={{ ...plain, width: '100%' }} onClick={() => { setAt(0); setPlaying(true); }}><Icon name="again" /> Play it again</button>
             <button style={{ ...plain, width: '100%', border: 'none', color: '#9aa5c4' }} onClick={onClose}>Not now</button>
           </div>
         ) : (
           <div key={at} data-testid="intro-words" aria-live="polite" style={{ animation: 'zynk-intro-in 0.6s ease', fontSize: 'clamp(1.35rem, 5vw, 2rem)', lineHeight: 1.45, maxWidth: '640px' }}>
-            {INTRO_SCREENS[at]}
+            {screens[at]}
           </div>
         )}
       </div>
       {!end && (
         <div style={{ padding: '16px 20px 28px', display: 'flex', flexDirection: 'column', gap: '16px', alignItems: 'center' }}>
           <div style={{ display: 'flex', gap: '6px' }} aria-hidden="true">
-            {INTRO_SCREENS.map((_, i) => (
+            {screens.map((_, i) => (
               <span key={i} style={{ width: i === at ? '18px' : '6px', height: '6px', borderRadius: '3px', background: i <= at ? '#8be9fd' : '#44475a', transition: 'width 0.3s' }} />
             ))}
           </div>
@@ -93,9 +109,11 @@ const para = { margin: '0 0 12px', lineHeight: 1.55 };
  * Cloudflare page on one phone: each step opens the page it is about, the bucket name is
  * copied with a tap, and the step you were on is kept (the phone may close the app while
  * the browser is in front). `fields` is the settings panel's own boxes and Save, so what
- * is typed on the fifth step is what the panel holds.
+ * is typed on the fifth step is what the panel holds. `hosted` is true where Zynk Backup is
+ * offered: the steps then say nothing of what Cloudflare charges or does not (Matt,
+ * 2026-12-09: no reference to a free way where the service is offered).
  */
-export function BackupSteps({ bucketName, onOpen, fields, saved, onShowKey, onClose }) {
+export function BackupSteps({ bucketName, onOpen, fields, saved, onShowKey, onClose, hosted = false }) {
   const [at, setAtState] = useState(() => {
     const n = parseInt((typeof localStorage !== 'undefined' && localStorage.getItem(STEP_KEY)) || '0', 10);
     return Number.isFinite(n) && n >= 0 && n < 6 ? n : 0;
@@ -108,7 +126,7 @@ export function BackupSteps({ bucketName, onOpen, fields, saved, onShowKey, onCl
   const steps = [
     { title: 'Make a Cloudflare account', body: (
       <>
-        <p style={para}>Cloudflare is the company that will hold your locked backup. The account is free, and it is yours, not ours.</p>
+        <p style={para}>Cloudflare is the company that will hold your locked backup. {hosted ? 'The account is yours, not ours.' : 'The account is free, and it is yours, not ours.'}</p>
         <p style={para}><button style={link} onClick={() => onOpen('https://dash.cloudflare.com/sign-up')}>Open Cloudflare sign-up</button></p>
         <p style={para}>Cloudflare sends an email to confirm your address. Confirm it, then come back here.</p>
         <p style={{ ...para, color: '#9aa5c4' }}>Already have an account? Go on to the next step.</p>
@@ -118,7 +136,7 @@ export function BackupSteps({ bucketName, onOpen, fields, saved, onShowKey, onCl
       <>
         <p style={para}><b style={b}>R2</b> is Cloudflare's name for file storage. In the Cloudflare menu it is under <b style={b}>Storage &amp; databases</b>.</p>
         <p style={para}><button style={link} onClick={() => onOpen('https://dash.cloudflare.com/?to=/:account/r2/overview')}>Open R2 in Cloudflare</button></p>
-        <p style={para}>The first time, Cloudflare takes you through a short checkout, and may ask for a payment method. The first 10 GB each month are free, and a backup of your memories is far smaller than that.</p>
+        <p style={para}>The first time, Cloudflare takes you through a short checkout, and may ask for a payment method.{hosted ? '' : ' The first 10 GB each month are free, and a backup of your memories is far smaller than that.'}</p>
       </>
     ) },
     { title: 'Make a bucket', body: (
@@ -152,7 +170,7 @@ export function BackupSteps({ bucketName, onOpen, fields, saved, onShowKey, onCl
       <>
         <p style={para}>{saved ? 'The storage is set up.' : 'Once Save has worked, the storage is set up.'} Close this, and press <b style={b}>Backup</b> in the Memory Manager to make the first backup.</p>
         <p style={para}>One more thing. Every backup is locked with an encryption key that lives on your devices. If you ever lose all of them, that key is the only way to open the backup.</p>
-        <p style={para}>The easy way to keep it is a <b style={b}>passphrase</b>: a sentence of your own that Zynkbot turns into the key. Press <b style={b}>Show the key</b>, then <b style={b}>Use passphrase instead</b>, and type it twice. On a new device you type the same sentence in the same place, and Restore opens your backup. If you would sooner store the long key itself, <b style={b}>I have a saved key</b> in that window takes it back on a new device.</p>
+        <p style={para}>The easy way to keep it is a <b style={b}>passphrase</b>: a sentence of your own that Zynkbot turns into the key. Press <b style={b}>Show the key</b>, then <b style={b}>Use passphrase instead</b>, and type it twice. If you would rather not make one up, <b style={b}>Suggest one</b> in that window offers five everyday words to write down. On a new device you type the same sentence in the same place, and Restore opens your backup. If you would sooner store the long key itself, <b style={b}>I have a saved key</b> in that window takes it back on a new device.</p>
         {onShowKey && <p style={para}><button style={{ ...link, background: '#ffb86c', color: '#282a36', fontWeight: 'bold' }} onClick={onShowKey}><Icon name="key" /> Show the key</button></p>}
         <p style={para}>Set the passphrase before your first backup. If you set or change it later, press Backup again: an earlier backup stays locked with the earlier key.</p>
         <p style={{ ...para, color: '#9aa5c4' }}>You can open these steps again any time, from Storage in the Memory Manager.</p>

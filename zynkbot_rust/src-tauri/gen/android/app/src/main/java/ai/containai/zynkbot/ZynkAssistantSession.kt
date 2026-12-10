@@ -356,7 +356,9 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
     private fun cancelByUser() {
         if (cancelled) return
         cancelled = true
-        Log.i(TAG, "Session cancelled by a tap on the Z")
+        // In the file a problem report carries: a turn tapped away and a turn the phone
+        // dropped look the same from outside (2026-12-09, nine such turns in one afternoon).
+        WakeLog.i(TAG, "Turn cancelled by a tap on the Z")
         // The strongest false-trigger signal there is: the user dismissed it. It used to
         // count for nothing, so tapping every TV firing away never started the back-off
         // (2026-09-08). It is a miss, and the clip is labelled false for the verifier.
@@ -495,8 +497,12 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         // Local sanity gate, free: one word is noise, sixty is a TV programme.
         val words = transcript.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (words.isNotEmpty() && (words.size < 2 || words.size > MAX_QUERY_WORDS)) {
-            Log.i(TAG, "Transcript rejected (${words.size} words) — not a question")
+            WakeLog.i(TAG, "Transcript rejected (${words.size} words): fewer than 2 or more than $MAX_QUERY_WORDS, not put to the model")
         }
+        // Every ending leaves its line in the wake log (KI-164). This one left none: on
+        // 2026-12-09 at 7:11 PM a turn the transcription service had heard speech in ended
+        // three seconds later with nothing to say why.
+        if (words.isEmpty()) WakeLog.i(TAG, "Nothing transcribed: the turn closes without asking a model")
         if (transcript.isBlank() || words.size < 2 || words.size > MAX_QUERY_WORDS) {
             WakeWordService.reportOutcome(false)
             // Nothing heard (a false trigger on the air conditioner, say). The closing
@@ -512,7 +518,7 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         // to the model at all; a TV line ("This is the best time of your life.") is
         // closed here as a miss without an API call (2026-09-08).
         if (WakeWordService.isStrict() && VoiceCommands.parse(transcript) == null && !looksAddressedToAssistant(transcript)) {
-            Log.i(TAG, "Strict mode: transcript is not a question or request — not sent")
+            WakeLog.i(TAG, "Strict mode: transcript is not a question or request — not sent")
             WakeWordService.reportOutcome(false)
             // The user did say something and got nothing back (Pixel 2026-09-13 14:16:
             // "this is a second test just respond affirmative" dropped in silence after
@@ -533,7 +539,7 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
                 NativeVoiceAnswerer.playCloseTone(context)
                 val ok = VoiceCommands.execute(context, cmd)
                 WakeWordService.reportOutcome(true)
-                Log.i(TAG, "Voice command ${cmd::class.simpleName}: ${if (ok) "done" else "FAILED"}")
+                WakeLog.i(TAG, "Voice command ${cmd::class.simpleName}: ${if (ok) "done" else "FAILED"}")
                 if (!cancelled) NativeVoiceAnswerer.say(context, if (ok) VoiceCommands.confirmation(context, cmd) else VoiceCommands.FAILED_LINE)
                 main.post { hide() }
             }.start()
