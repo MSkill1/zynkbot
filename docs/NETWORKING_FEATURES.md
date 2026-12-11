@@ -132,7 +132,7 @@ Zynkbot networking requires only a shared local network — and a mobile hotspot
 3. Device B taps "➕ Enter Code from Another Device" (or "➕ Enter IP:Code") and enters Device A's address and the 6-digit pairing code; a wrong or expired code is refused with "Invalid or expired pairing code"
 4. Paired — file sharing and ZChat work immediately
 
-The 6-digit code (5-minute expiry for ZynkLink, 10 minutes for ZynkSync) handles security so no additional setup is needed.
+The 6-digit code (5-minute expiry for ZynkLink, 10 minutes for ZynkSync) handles security so no additional setup is needed. The code is never sent: each device proves to the other that it knows it, and as they do the two exchange certificates. From then on a device serves its shared files only to a device that shows the certificate it linked with. Both devices need a Zynkbot of December 2026 or later; a link made by an older one has to be made again once.
 
 **Current platform support:** Desktop (Windows and Linux) and Android (Phase 1 beta). All three features — ZynkSync, ZynkLink, and ZChat — are functional on Android. iOS is planned. Two phones can pair over a hotspot with no other hardware required.
 
@@ -157,7 +157,7 @@ The 6-digit code (5-minute expiry for ZynkLink, 10 minutes for ZynkSync) handles
 - **Path Traversal Protection**: Validates all file paths to prevent `../` attacks
 - **Read-Only Default**: Directories shared as read-only by default
 - **Manifest Requirement**: Only scanned files are accessible
-- **Pairing Required**: File sharing requires established ZynkLink pairing
+- **Pairing Required**: File sharing requires established ZynkLink pairing, checked by certificate on every request (not by anything the request says about itself)
 
 ### Implementation
 
@@ -293,8 +293,8 @@ All networking features share common infrastructure:
 
 - ✅ **TLS transport** for ZynkSync, ZynkLink, and ZChat LAN traffic.
 - ✅ **mTLS device authentication for ZynkSync protected routes** — sync-paired devices present a certificate during the TLS handshake, and the server verifies it against the pinned certificate in the device database. This also protects the paired-desktop Ollama proxy and API-key propagation routes.
-- ⚠️ **Separate ZynkLink/ZChat authorization** — link-only peers are authenticated through pairing records and request-level authorization. They are not yet gated by pinned client certificates; ZynkLink certificate exchange and mTLS enforcement remain roadmap work.
-- ✅ **Pairing codes** with 10-minute expiration for initial device introduction. ZynkSync pins the exchanged device certificate after pairing.
+- ✅ **ZynkLink and its chat by certificate (since 10 December 2026)**: two devices that link exchange certificates, and every file, chat and unlink request must come under the linked device's certificate. A linked device is kept apart from a synced one: a link never opens the sync routes.
+- ✅ **Pairing codes** with 10-minute expiration for initial device introduction. ZynkSync pins the exchanged device certificate after pairing. The code itself is never sent: each device proves to the other that it knows it (a password-authenticated key exchange), and the certificates travel sealed under the key that gives. Both devices need a Zynkbot from the same side of 10 December 2026: a newer and an older one tell you which to update.
 - ✅ **Local network only** — not exposed to internet
 - ✅ **Path validation** prevents directory traversal in file transfers
 - ✅ **Pairing required** for all network features

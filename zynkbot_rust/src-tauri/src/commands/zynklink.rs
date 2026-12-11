@@ -55,184 +55,33 @@ pub async fn generate_zynklink_code() -> Result<serde_json::Value, String> {
     }))
 }
 
-/// Link with remote device using ZynkLink code
+/// Link with remote device using ZynkLink code. The address may carry a port ("ip:port").
 #[tauri::command]
 pub async fn link_with_zynklink_code(app: tauri::AppHandle, code: String, device_ip: String) -> Result<serde_json::Value, String> {
-    println!("[ZynkLink] Device B: Linking with a code to remote device {}", device_ip);
-
     let user_id = crate::user_identity::get_user_id()?;
     let device_id = crate::user_identity::get_device_id()?;
-
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("Failed to build link client: {}", e))?;
-    let verify_url = format!("https://{}:57963/api/zynklink/verify-code", device_ip);
-
-    println!("[ZynkLink] Device B: Verifying code with remote device...");
-
-    let response = client
-        .post(&verify_url)
-        .json(&serde_json::json!({ "code": code }))
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to reach remote device: {}", e))?;
-
-    if !response.status().is_success() {
-        let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-        return Err(format!("Code verification failed: {}", error_text));
-    }
-
-    #[derive(serde::Deserialize)]
-    struct VerifyResponse {
-        user_id: String,
-        device_id: String,
-        device_name: Option<String>,
-    }
-
-    let verify_data: VerifyResponse = response
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse response: {}", e))?;
-
-    println!("[ZynkLink] Device B: Code verified! Remote user_id: {}...", &verify_data.user_id[..8]);
-
-    let accept_url = format!("https://{}:57963/api/zynklink/accept-code", device_ip);
-
-    let local_ip = {
-        use std::net::UdpSocket;
-        match UdpSocket::bind("0.0.0.0:0") {
-            Ok(socket) => {
-                match socket.connect("8.8.8.8:80") {
-                    Ok(_) => {
-                        socket.local_addr()
-                            .map(|addr| addr.ip().to_string())
-                            .unwrap_or_else(|_| "unknown".to_string())
-                    }
-                    Err(_) => "unknown".to_string()
-                }
-            }
-            Err(_) => "unknown".to_string()
-        }
-    };
-
-    println!("[ZynkLink] Device B: Requesting pairing acceptance (our IP: {})...", local_ip);
-
-    let accept_response = client
-        .post(&accept_url)
-        .json(&serde_json::json!({
-            "code": code,
-            "acceptor_user_id": user_id,
-            "acceptor_device_id": device_id,
-            "acceptor_device_ip": local_ip,
-            "acceptor_device_name": crate::user_identity::get_device_name()
-        }))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to create pairing: {}", e))?;
-
-    if !accept_response.status().is_success() {
-        let error_text = accept_response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-        return Err(format!("Pairing acceptance failed: {}", error_text));
-    }
-
-    let accept_data: serde_json::Value = accept_response
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse accept response: {}", e))?;
-
-    let creator_device_ip = accept_data.get("creator_device_ip")
-        .and_then(|ip| ip.as_str())
-        .unwrap_or(&device_ip);
-
-    println!("[ZynkLink] Device B: Pairing created on remote device! Creator IP: {}", creator_device_ip);
-
-    let pool = {
+    // The pool and this device's certificate come from the running service; without it,
+    // from the same places the service takes them.
+    let (pool, cert_der, my_port) = {
         let guard = crate::ZYNKSYNC_SERVICE.lock().await;
         match guard.as_ref() {
-            Some(service) => service.get_db_pool(),
+            Some(service) => (service.get_db_pool(), service.transport.cert_der.clone(), service.transport.port()),
             None => {
                 drop(guard);
-                crate::db::create_pool().await.map_err(|e| format!("Failed to connect to database: {}", e))?
+                let pool = crate::db::create_pool().await.map_err(|e| format!("Failed to connect to database: {}", e))?;
+                let (_, _, der) = crate::tls::load_or_generate_cert(&crate::db::get_app_data_dir())?;
+                (pool, der, crate::zynksync::DEFAULT_SYNC_PORT)
             }
         }
     };
-
-    println!("[ZynkLink] Device B: Ensuring local device is registered with our IP {}...", local_ip);
-    let device_name = crate::user_identity::get_device_name();
-
-    sqlx::query(
-        "INSERT INTO zynk_devices (device_id, device_name, device_ip, owner_user_id, is_paired, port, created_at, last_seen_at)
-         VALUES (?, ?, ?, ?, true, 57963, datetime('now'), datetime('now'))
-         ON CONFLICT (device_id) DO UPDATE
-         SET device_ip = ?, owner_user_id = ?, last_seen_at = datetime('now')"
-    )
-    .bind(&device_id)
-    .bind(&device_name)
-    .bind(&local_ip)
-    .bind(&user_id)
-    .bind(&local_ip)
-    .bind(&user_id)
-    .execute(&pool)
-    .await
-    .map_err(|e| format!("Failed to ensure local device entry: {}", e))?;
-
-    println!("[ZynkLink] Device B: Ensuring remote device is registered with IP {}...", creator_device_ip);
-    let remote_name = verify_data.device_name.clone()
-        .unwrap_or_else(|| format!("Remote Device {}", &verify_data.device_id[..8.min(verify_data.device_id.len())]));
-    sqlx::query(
-        "INSERT INTO zynk_devices (device_id, device_name, device_ip, owner_user_id, is_paired, port, created_at, last_seen_at)
-         VALUES (?, ?, ?, ?, true, 57963, datetime('now'), datetime('now'))
-         ON CONFLICT (device_id) DO UPDATE
-         SET device_ip = ?, owner_user_id = ?, device_name = COALESCE(NULLIF(excluded.device_name, ''), device_name), last_seen_at = datetime('now')"
-    )
-    .bind(&verify_data.device_id)
-    .bind(&remote_name)
-    .bind(creator_device_ip)
-    .bind(&verify_data.user_id)
-    .bind(creator_device_ip)
-    .bind(&verify_data.user_id)
-    .execute(&pool)
-    .await
-    .map_err(|e| format!("Failed to ensure remote device entry: {}", e))?;
-
-    println!("[ZynkLink] Device B: Both devices registered successfully");
-
-    let (user1_id, user2_id, device1_id, device2_id) = if user_id.as_str() < verify_data.user_id.as_str() {
-        (user_id.clone(), verify_data.user_id.clone(), device_id.clone(), verify_data.device_id.clone())
-    } else {
-        (verify_data.user_id.clone(), user_id.clone(), verify_data.device_id.clone(), device_id.clone())
-    };
-
-    sqlx::query(
-        "INSERT INTO zynklink_pairings (user1_id, user2_id, device1_id, device2_id, is_active)
-         VALUES (?, ?, ?, ?, 1)
-         ON CONFLICT (device1_id, device2_id) DO UPDATE SET is_active = 1, linked_at = datetime('now')"
-    )
-    .bind(&user1_id)
-    .bind(&user2_id)
-    .bind(&device1_id)
-    .bind(&device2_id)
-    .execute(&pool)
-    .await
-    .map_err(|e| format!("Failed to create local pairing: {}", e))?;
-
-    println!("[ZynkLink] Device B: Local pairing record created!");
-
-    println!("[ZynkLink] Device B: Emitting zynklink-pairing-updated event");
+    let me = zynklink::LinkSelf { user_id, device_id, device_name: crate::user_identity::get_device_name(), cert_der, port: my_port };
+    let (host, port) = crate::zynksync::split_host_port(device_ip.trim(), crate::zynksync::DEFAULT_SYNC_PORT);
+    let linked = zynklink::link_with_code(&pool, &me, &host, port, code.trim()).await?;
     let _ = app.emit("zynklink-pairing-updated", serde_json::json!({
-        "remote_user_id": verify_data.user_id,
-        "remote_device_id": verify_data.device_id
+        "remote_user_id": linked["remote_user_id"],
+        "remote_device_id": linked["remote_device_id"]
     }));
-
-    Ok(serde_json::json!({
-        "success": true,
-        "message": format!("Successfully linked for file sharing with user {}", verify_data.user_id),
-        "remote_user_id": verify_data.user_id,
-        "remote_device_id": verify_data.device_id
-    }))
+    Ok(linked)
 }
 
 /// List all ZynkLink pairings
@@ -289,30 +138,23 @@ pub async fn revoke_zynklink_pairing(app: tauri::AppHandle, linked_device_id: St
 
     let peer_device_id = linked_device_id.clone();
 
-    // Grab peer IP before clearing (clear_link_data may delete the device row)
-    let peer_ip = sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT device_ip FROM zynk_devices WHERE device_id = ?"
-    )
-    .bind(&peer_device_id)
-    .fetch_optional(&pool)
-    .await
-    .ok()
-    .flatten()
-    .and_then(|r| r.0);
+    // The client for the peer is made before clearing: clear_link_data may delete the
+    // row that holds its certificate and address. A device linked by an older Zynkbot
+    // has no certificate here and gets no notice; it finds out at its next request.
+    let me = zynklink::LinkIdentity::of(&service.transport);
+    let notify = zynklink::client_for(&pool, &me, &peer_device_id, std::time::Duration::from_secs(5)).await.ok();
 
     // Clear ZynkLink-specific data locally. ZynkSync pairing is preserved if active.
     service.clear_link_data(&peer_device_id).await?;
 
-    // Notify peer to do the same — fire-and-forget
-    if let Some(ip) = peer_ip {
-        let http_client = service.get_http_client().await;
-        let my_device_id = local_device_id.clone();
+    // Notify peer to do the same — fire-and-forget. The peer knows who unlinked by the
+    // certificate the notice comes under.
+    if let Some((client, base)) = notify {
         tokio::spawn(async move {
-            let url = format!("https://{}:57963/api/zynklink/notify-unpaired", ip);
-            let payload = serde_json::json!({ "unlinked_device_id": my_device_id });
-            match http_client.post(&url).json(&payload).send().await {
-                Ok(_) => println!("[ZynkLink] ✓ Notified peer of unlink"),
-                Err(e) => println!("[ZynkLink] Note: could not notify peer of unlink (offline?): {}", e),
+            match client.post(format!("{base}/api/zynklink/notify-unpaired")).json(&serde_json::json!({})).send().await {
+                Ok(r) if r.status().is_success() => println!("[ZynkLink] ✓ Unlink notification sent to remote device"),
+                Ok(r) => println!("[ZynkLink] Note: the remote device answered the unlink notice with {}", r.status()),
+                Err(e) => println!("[ZynkLink] Note: could not notify remote device of unlink (offline?): {}", e),
             }
         });
     }
@@ -432,26 +274,20 @@ pub async fn list_remote_directories() -> Result<serde_json::Value, String> {
     // answered in 5 s. Until 2026-09-20 this asked them one after another with a
     // 60 s timeout, so one linked device that was switched off (the laptop) held
     // the "Shared With Me" list back for a minute.
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
+    let me = zynklink::LinkIdentity::own().await?;
     let fetches = paired_devices
         .into_iter()
         .filter_map(|(remote_device_id, _remote_user_id, device_ip_opt)| device_ip_opt.map(|ip| (remote_device_id, ip)))
         .map(|(remote_device_id, device_ip)| {
-            let client = client.clone();
+            let me = me.clone();
             let pool = pool.clone();
-            let user_id = user_id.clone();
             async move {
-                let url = format!("https://{}:57963/api/zynklink/directories", device_ip);
+                // A device linked by an older Zynkbot has no certificate here: it is skipped.
+                let Ok((client, base)) = zynklink::client_for(&pool, &me, &remote_device_id, std::time::Duration::from_secs(5)).await else { return Vec::new() };
+                let url = format!("{base}/api/zynklink/directories");
                 let response = match client
                     .post(&url)
-                    .json(&serde_json::json!({
-                        "device_id": remote_device_id,
-                        "requester_user_id": user_id
-                    }))
+                    .json(&serde_json::json!({ "device_id": remote_device_id }))
                     .send()
                     .await
                 {
@@ -507,7 +343,6 @@ pub async fn scan_shared_directory(share_id: i32, max_files: Option<usize>) -> R
 #[tauri::command]
 pub async fn list_shared_files(share_id: i32, device_id: String) -> Result<serde_json::Value, String> {
     let local_device_id = crate::user_identity::get_device_id()?;
-    let local_user_id = crate::user_identity::get_user_id()?;
 
     let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url())
         .await
@@ -519,32 +354,13 @@ pub async fn list_shared_files(share_id: i32, device_id: String) -> Result<serde
         return Ok(serde_json::to_value(response).map_err(|e| format!("Serialization error: {}", e))?);
     }
 
-    let device_ip_opt = sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT device_ip FROM zynk_devices WHERE device_id = ?"
-    )
-    .bind(&device_id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(|e| format!("Failed to get device IP: {}", e))?
-    .and_then(|r| r.0);
-
-    if let Some(device_ip) = device_ip_opt {
-        println!("[ZynkLink] Fetching files for remote share {} from device {}... at {}", share_id, &device_id[..8], device_ip);
-
-        let client = reqwest::Client::builder()
-            .danger_accept_invalid_certs(true)
-            .timeout(std::time::Duration::from_secs(60))
-            .build()
-            .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
-
-        let url = format!("https://{}:57963/api/zynklink/files", device_ip);
-
+    let me = zynklink::LinkIdentity::own().await?;
+    {
+        let (client, base) = zynklink::client_for(&pool, &me, &device_id, std::time::Duration::from_secs(60)).await?;
+        let url = format!("{base}/api/zynklink/files");
         match client
             .post(&url)
-            .json(&serde_json::json!({
-                "share_id": share_id,
-                "requester_user_id": local_user_id
-            }))
+            .json(&serde_json::json!({ "share_id": share_id }))
             .send()
             .await
         {
@@ -561,15 +377,13 @@ pub async fn list_shared_files(share_id: i32, device_id: String) -> Result<serde
                         }
                     }
                 } else {
-                    return Err(format!("HTTP error: {}", response.status()));
+                    return Err(zynklink::link_refusal(response.status()));
                 }
             }
             Err(e) => {
                 return Err(format!("Failed to connect to remote device: {}", e));
             }
         }
-    } else {
-        return Err("No IP address available for remote device".to_string());
     }
 }
 
@@ -653,7 +467,6 @@ pub async fn download_to_knowledge_base(
         share_id, relative_path, &device_id[..8]);
 
     let local_device_id = crate::user_identity::get_device_id()?;
-    let local_user_id = crate::user_identity::get_user_id()?;
     println!("[KB Download] Local device: {}...", &local_device_id[..8]);
 
     let kb_path = kb_rag::get_kb_folder_path(&user_id)?;
@@ -687,37 +500,24 @@ pub async fn download_to_knowledge_base(
     } else {
         println!("[KB Download] Remote file - downloading from device {}...", &device_id[..8]);
 
-        let device_ip_opt = sqlx::query_as::<_, (Option<String>,)>(
-            "SELECT device_ip FROM zynk_devices WHERE device_id = ?"
-        )
-        .bind(&device_id)
-        .fetch_optional(&pool)
-        .await
-        .map_err(|e| format!("Failed to get device IP: {}", e))?
-        .and_then(|r| r.0);
-
-        let device_ip = device_ip_opt.ok_or("No IP address available for remote device")?;
-        println!("[KB Download] Downloading from {}", device_ip);
-
-        let client = reqwest::Client::builder()
-            .danger_accept_invalid_certs(true)
-            .build()
-            .map_err(|e| format!("Failed to build download client: {}", e))?;
-        let url = format!("https://{}:57963/api/zynklink/download", device_ip);
+        // Over a connection that accepts the linked device's certificate and no other.
+        // No whole-request time limit suits a model file of gigabytes; a day stands in for none.
+        let me = zynklink::LinkIdentity::own().await?;
+        let (client, base) = zynklink::client_for(&pool, &me, &device_id, std::time::Duration::from_secs(86_400)).await?;
+        let url = format!("{base}/api/zynklink/download");
 
         let response = client
             .post(&url)
             .json(&serde_json::json!({
                 "share_id": share_id,
-                "relative_path": relative_path,
-                "requester_user_id": local_user_id
+                "relative_path": relative_path
             }))
             .send()
             .await
             .map_err(|e| format!("Failed to connect to remote device: {}", e))?;
 
         if !response.status().is_success() {
-            return Err(format!("HTTP error: {}", response.status()));
+            return Err(zynklink::link_refusal(response.status()));
         }
 
         let total_bytes = response.content_length();
@@ -884,7 +684,6 @@ pub async fn download_to_custom_location(
     use tokio::io::AsyncWriteExt;
 
     let local_device_id = crate::user_identity::get_device_id()?;
-    let local_user_id = crate::user_identity::get_user_id()?;
 
     if device_id == local_device_id {
         let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url())
@@ -900,36 +699,24 @@ pub async fn download_to_custom_location(
             .await
             .map_err(|e| format!("Failed to connect to database: {}", e))?;
 
-        let device_ip_opt = sqlx::query_as::<_, (Option<String>,)>(
-            "SELECT device_ip FROM zynk_devices WHERE device_id = ?"
-        )
-        .bind(&device_id)
-        .fetch_optional(&pool)
-        .await
-        .map_err(|e| format!("Failed to get device IP: {}", e))?
-        .and_then(|r| r.0);
-
-        let device_ip = device_ip_opt.ok_or("No IP address available for remote device")?;
-
-        let client = reqwest::Client::builder()
-            .danger_accept_invalid_certs(true)
-            .build()
-            .map_err(|e| format!("Failed to build download client: {}", e))?;
-        let url = format!("https://{}:57963/api/zynklink/download", device_ip);
+        // Over a connection that accepts the linked device's certificate and no other.
+        // No whole-request time limit suits a model file of gigabytes; a day stands in for none.
+        let me = zynklink::LinkIdentity::own().await?;
+        let (client, base) = zynklink::client_for(&pool, &me, &device_id, std::time::Duration::from_secs(86_400)).await?;
+        let url = format!("{base}/api/zynklink/download");
 
         let response = client
             .post(&url)
             .json(&serde_json::json!({
                 "share_id": share_id,
-                "relative_path": relative_path,
-                "requester_user_id": local_user_id
+                "relative_path": relative_path
             }))
             .send()
             .await
             .map_err(|e| format!("Failed to connect to remote device: {}", e))?;
 
         if !response.status().is_success() {
-            return Err(format!("HTTP error: {}", response.status()));
+            return Err(zynklink::link_refusal(response.status()));
         }
 
         let total_bytes = response.content_length();

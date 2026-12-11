@@ -65,15 +65,7 @@ pub async fn start_zynksync() -> Result<String, String> {
         println!("[ZynkSync] ⚠️ Failed to rebuild HTTP client with peer certs: {}", e);
     }
 
-    println!("[ZynkSync] Generating pairing code...");
-    match service.generate_pairing_code().await {
-        Ok(_) => {
-            println!("[ZynkSync] ✅ Pairing code made (expires in 10 minutes)");
-        }
-        Err(e) => {
-            println!("[ZynkSync] ⚠️ Failed to generate pairing code: {}", e);
-        }
-    }
+    // No pairing code is made at a start: the ZynkSync page asks for one when it is opened.
 
     let service_clone = Arc::clone(&service);
     tokio::spawn(async move {

@@ -33,8 +33,8 @@ pub async fn zchat_send_message(
     tokio::spawn(async move {
         // Chat goes to any paired device (2026-09-17). A device paired for sync — one
         // of the user's own — is reached over the transport's verified route; a device
-        // linked from another user still goes over the ZynkLink route until link
-        // pairing pins certificates too (ROADMAP: ZynkLink mTLS cert exchange).
+        // linked from another user goes over the ZynkLink route, under the certificate
+        // the two exchanged when they linked (2026-12-10).
         let via_transport = {
             let guard = crate::ZYNKSYNC_SERVICE.lock().await;
             match guard.as_ref() {
@@ -56,7 +56,11 @@ pub async fn zchat_send_message(
                 return;
             }
         };
-        match zynklink::deliver_zchat_to_peer(&pool, &user_id_clone, &device_id_clone, &to_device_clone).await {
+        let me = match zynklink::LinkIdentity::own().await {
+            Ok(me) => me,
+            Err(e) => { println!("[ZChat] No certificate to deliver under: {}", e); return; }
+        };
+        match zynklink::deliver_zchat_to_peer(&pool, &me, &user_id_clone, &device_id_clone, &to_device_clone).await {
             Ok(count) if count > 0 => println!("[ZChat] Delivered {} message(s) to ZynkLink peer", count),
             Ok(_) => println!("[ZChat] No messages to deliver"),
             Err(e) => println!("[ZChat] Failed to deliver (will retry on next send): {}", e),

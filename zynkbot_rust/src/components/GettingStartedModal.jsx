@@ -137,7 +137,7 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
 
             <div className="feature-item">
               <strong><Icon name="handshake" /> Ensemble Mode</strong>
-              <p>Click the <strong>Ensemble</strong> button to ask several AI models the same question at once.
+              <p>Open System Controls, then <strong>Advanced</strong>, then <strong>Ensemble</strong> to ask several AI models the same question at once.
               You get one answer that says where they agree and where they differ. Try it with
               <em>"What is in the news today?"</em>: it searches the web, pulls the sources together, and tells you
               where the models disagree. Good for anything where one model's answer is not enough.</p>
@@ -147,7 +147,8 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
               <strong><Icon name="web" /> Web Search</strong>
               <p>Ask questions requiring current information (e.g., "What is in the news today?").
               Zynkbot will detect the need and offer to search the web. Review and edit the
-              search query before it runs.</p>
+              search query before it runs. If you would rather it searched straight away, untick
+              "Show me the search before it runs" on that card.</p>
             </div>
 
             <div className="feature-item">

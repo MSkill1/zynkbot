@@ -18,6 +18,8 @@
 //! full cloud prompt; both are scored alike, so a candidate for the desktop download list is
 //! read next to the cloud models (2026-11-09). REPLY_BENCH_PAUSE_MS waits between provider
 //! calls (free tiers answer 429 after a burst; a 429 is retried with a growing wait anyway).
+//! Voice (2026-12-10, labs/reply_bench/cases_voice.json, KI-180): a question about the user is
+//! answered as "you", not as "I" and not about them by name; run it with REPLY_BENCH_SET.
 //! REPLY_BENCH_SET overrides the case file; REPLY_BENCH_OUT the results folder (default
 //! ~/Documents/Zynk_related/reply_bench); REPLY_BENCH_VARIANTS picks "before", "after" or
 //! both (a provider has only "after"); REPLY_BENCH_RUNS (default 3) runs each case that many times, since the app samples
@@ -888,7 +890,8 @@ mod scoring_tests {
         assert!(before.starts_with("Answer the newest message."));
         assert!(before.contains("USER'S QUESTION: I live at 12 Oak St.") && !before.contains("USER'S MESSAGE"));
         let mem = vec![Memory { id: 1, content: "Matt lives on Maple Street.".into(), original_text: None, title: None, similarity: Some(0.9), created_at: chrono::Utc::now(), event_date: None }];
-        let with_mem = e.build_prompt("I moved.", None, Some(&mem), false, Some("Matt"));
+        // A question: a plain statement goes to the device's model without memories (KI-182).
+        let with_mem = e.build_prompt("Where do I live?", None, Some(&mem), false, Some("Matt"));
         assert!(with_mem.contains("WHAT THE USER HAS TOLD YOU BEFORE:\n") && !with_mem.contains("STORED"));
         assert!(as_before(&with_mem, "Matt").contains("USER'S STORED MEMORIES:\n1. ("));
         assert!(!before.contains("reply to it briefly, as a friend would"));

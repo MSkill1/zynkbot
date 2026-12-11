@@ -65,3 +65,18 @@ test('while a reply is read aloud its Stop keeps the word', () => {
   render(<ChatMessage message={reply} onSpeak={() => {}} isSpeaking />);
   expect(screen.getByLabelText('Stop reading')).toHaveTextContent('Stop');
 });
+
+test('the search card is there at once with its button, and its tick box keeps the choice', () => {
+  localStorage.clear();
+  const ask = { id: 'm1', role: 'assistant', content: 'Let me look that up.', web_search_needed: true, web_search_query: 'weather tomorrow', original_query: 'what is the weather tomorrow' };
+  const run = jest.fn();
+  render(<ChatMessage message={ask} onExecuteWebSearch={run} />);
+  expect(screen.getByDisplayValue('weather tomorrow')).toBeInTheDocument();
+  const box = screen.getByLabelText('Show me the search before it runs');
+  expect(box).toBeChecked();
+  fireEvent.click(box);
+  expect(localStorage.getItem('zynkbot_search_ask_first')).toBe('false');
+  fireEvent.click(screen.getByText('Search the Web'));
+  expect(run).toHaveBeenCalledWith('m1', 'weather tomorrow', 'what is the weather tomorrow', undefined, 'Let me look that up.');
+  expect(screen.queryByText('Search the Web')).not.toBeInTheDocument();
+});

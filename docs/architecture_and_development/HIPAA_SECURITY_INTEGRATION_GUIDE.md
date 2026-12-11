@@ -403,7 +403,7 @@ The requirements below vary by deployment and organisation size. A solo practiti
 
 **Current status:**
 - Database: not applicable. SQLite is a local file. There is no network database connection.
-- ZynkSync, ZynkLink and ZChat LAN traffic uses TLS through `rustls` (`transport.rs`). ZynkSync protected routes also require a pinned client certificate. ZynkLink and ZChat rely on their pairing records and per-request authorization instead of a client certificate. The ZynkLink chat client accepts any server certificate (`zynklink.rs`, trust on first use). Treat this difference as a deployment-review item; coverage is not uniform mTLS.
+- ZynkSync, ZynkLink and ZChat LAN traffic uses TLS through `rustls` (`transport.rs`). ZynkSync protected routes also require a pinned client certificate. Since 10 December 2026 the ZynkLink routes (files and chat between linked devices) also require the certificate the device gave when it linked (`require_linked_device` in `zynklink.rs`), and a call to a linked device accepts that device's certificate and no other. The first contact of a pairing or a link cannot check a certificate; its trust comes from the six-digit code, which is proved and never sent (`pair_exchange.rs`). That code exchange uses a library with no independent audit; treat it as a deployment-review item.
 - Calls to cloud providers go to their HTTPS endpoints.
 
 **For enterprise deployments:** review this against your network policy with your network team.
@@ -414,7 +414,7 @@ The requirements below vary by deployment and organisation size. A solo practiti
 
 **Standalone deployment:** the app has no user login. Access to the app is access to the device account it runs under.
 
-**Network listener:** the app listens on `0.0.0.0:57963` with TLS from launch (`auto_start_http_server` in `lib.rs`, `serve` in `transport.rs`). The listener serves ZynkSync, ZynkLink and ZChat. ZynkSync protected routes require a pinned client certificate. ZynkLink and ZChat requests are checked against pairing records (`check_zynklink_authorized` in `zynklink.rs`). Apply firewall rules as your policy requires.
+**Network listener:** the app listens on `0.0.0.0:57963` with TLS from launch (`auto_start_http_server` in `lib.rs`, `serve` in `transport.rs`). The listener serves ZynkSync, ZynkLink and ZChat. ZynkSync protected routes require a pinned client certificate. ZynkLink requests require the linked device's certificate (`require_linked_device` in `zynklink.rs`). Apply firewall rules as your policy requires.
 
 **Multi-user server deployment:** not built. The chat commands take a `user_id` and a `session_id`, but there is no server product and no authentication layer.
 
@@ -458,7 +458,7 @@ The requirements below vary by deployment and organisation size. A solo practiti
 - [ ] Model choice reviewed: with a cloud model, a message that passed the check goes to the provider, with recalled memories and Knowledge Base text cleaned of identifiers
 - [ ] Existing memories and Knowledge Base documents reviewed: they are used in HIPAA mode
 - [ ] Encryption at rest: OS disk encryption enabled
-- [ ] Encryption in transit: LAN traffic is TLS; the ZynkSync and ZynkLink/ZChat differences above reviewed
+- [ ] Encryption in transit: LAN traffic is TLS; the certificate checks of ZynkSync and ZynkLink above reviewed
 - [ ] Network listener on port 57963 reviewed against firewall policy
 - [ ] Audit logs: `logs/hipaa_audit` in the app data folder included in backup rotation
 - [ ] App log (`logs/zynkbot.log`) included in the retention policy: it holds the text of every message that passed the identifier check

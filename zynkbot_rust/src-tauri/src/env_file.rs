@@ -185,8 +185,16 @@ fn write_atomic(path: &Path, lines: &[String]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("Failed to replace .env file at {:?}: {}", path, e))
 }
 
+/// One change to the file at a time in this process. Two keys arriving at once (two
+/// paired devices each sending one) both read the file, both wrote the one temp file and
+/// both renamed it: the second rename found nothing ("No such file or directory") and
+/// that sync round failed; had the timing been a little different, the first key would
+/// have been written over by a copy of the file that never held it (2026-12-10).
+static ONE_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Replace or append `KEY=value` in the file (other lines untouched).
 pub fn upsert(path: &Path, key: &str, value: &str) -> Result<(), String> {
+    let _one = ONE_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let mut lines = read_lines(path)?;
     let before = lines.len();
     let prefix = format!("{}=", key);
@@ -203,6 +211,7 @@ pub fn upsert(path: &Path, key: &str, value: &str) -> Result<(), String> {
 
 /// Drop every `KEY=` line from the file.
 pub fn remove(path: &Path, key: &str) -> Result<(), String> {
+    let _one = ONE_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let lines = read_lines(path)?;
     let prefix = format!("{}=", key);
     let removed = lines.iter().filter(|l| l.starts_with(&prefix)).count();
@@ -337,6 +346,21 @@ mod rewrite_tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap().lines().count(), 4);
         assert_eq!(std::fs::read_to_string(d.join(".env.bak")).unwrap(), "A=1\nB=two\nC=3\n");
         assert!(!d.join(".env.tmp").exists());
+    }
+
+    #[test]
+    fn keys_written_at_the_same_moment_all_arrive() {
+        let d = tmp_dir("together");
+        let path = d.join(".env");
+        let threads: Vec<_> = (0..24).map(|i| {
+            let path = path.clone();
+            std::thread::spawn(move || upsert(&path, &format!("KEY_{i}"), &format!("value-{i}")))
+        }).collect();
+        for t in threads { t.join().unwrap().expect("every write succeeds"); }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for i in 0..24 { assert!(text.contains(&format!("KEY_{i}=value-{i}")), "KEY_{i} is missing"); }
+        assert_eq!(text.lines().count(), 24);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

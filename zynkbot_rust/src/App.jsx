@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { goneDeviceModel, tellOnceThatItIsGone, DEVICE_MODEL_GONE } from './utils/modelChoice';
+import { searchAsksFirst } from './utils/searchPref';
+import { attachSelectionPin } from './utils/selectionPin';
 import { v4 as uuidv4 } from 'uuid';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -563,6 +565,7 @@ export default function App() {
   const [showWhyZynkbot, setShowWhyZynkbot] = useState(false);
   const [showUserIdentity, setShowUserIdentity] = useState(false);
   const [showEnsemble, setShowEnsemble] = useState(false);
+  const [otherModelsOpen, setOtherModelsOpen] = useState(false);
   const [showQuickQuestion, setShowQuickQuestion] = useState(false);
   const [memoryManagerOpen, setMemoryManagerOpen] = useState(false);
   // The thread offered on the "Continue" line of an empty conversation (2026-11-12).
@@ -626,6 +629,14 @@ export default function App() {
   const setGettingStartedOnTop = (onTop) => {
     localStorage.setItem('zynkbot_getting_started_on_top', onTop ? '1' : '0');
     setGettingStartedOnTopState(onTop);
+  };
+  // Ensemble opens from the Advanced line of System Controls (Matt, 2026-12-11; until
+  // then a button beside Send). Phones only: with the on-device model there is nothing
+  // to ask several of, and the notice line says so.
+  const openEnsemble = () => {
+    if (containmentMode === 'child') { showNotice('Ensemble is not available in Child mode.'); return; }
+    if (window.AndroidPaths && modelType && modelType.endsWith('.gguf')) { showNotice('Ensemble needs cloud models. Pick one in the model menu to use it.'); return; }
+    setShowEnsemble(true);
   };
   const gettingStartedButton = (
     <ControlsMenuButton
@@ -1178,6 +1189,17 @@ export default function App() {
     container.scrollTop = container.scrollHeight;
   }, [messages, isLoading]);
 
+  // The search card is brought into view when it appears, like the check-in card: its
+  // "Search the Web" button was left below the screen (Matt, 2026-12-11).
+  const lastMessage = messages[messages.length - 1];
+  const searchCardId = lastMessage && lastMessage.web_search_needed ? lastMessage.id : null;
+  useEffect(() => {
+    if (!searchCardId) return;
+    userScrolledUpRef.current = false;
+    const t = setTimeout(() => conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 120);
+    return () => clearTimeout(t);
+  }, [searchCardId]);
+
   // Listeners follow the chat container element itself, attached through a callback ref
   // (see attachChatContainer on the element). The previous mount-once effect attached to
   // whatever element existed at App's first render and returned silently when there was
@@ -1232,8 +1254,10 @@ export default function App() {
     container.addEventListener('touchend', onTouchEnd, opts);
     container.addEventListener('touchcancel', onTouchEnd, opts);
     container.addEventListener('wheel', onWheel, opts);
+    const stopSelectionPin = attachSelectionPin(container);   // KI-184
     trace('[scroll] listeners attached to the chat container');
     chatListenersCleanupRef.current = () => {
+      stopSelectionPin();
       container.removeEventListener('scroll', onScroll, opts);
       container.removeEventListener('touchstart', onTouchStart, opts);
       container.removeEventListener('touchmove', onTouchMove, opts);
@@ -1964,7 +1988,9 @@ export default function App() {
         // there is no way to answer "want me to search?" by voice, so it always
         // ran the search from here on; the `webSearchAutoExecute` toggle used to
         // gate this and no longer does — see the Rust side of the same change.
-        if (triggeredByWake) {
+        // A typed turn does the same when the person has switched "Show me the search
+        // before it runs" off (Matt, 2026-12-11).
+        if (triggeredByWake || !searchAsksFirst()) {
           await handleExecuteWebSearch(streamId, response.web_search_query, response.original_query, speak, response.reply_text || '');
           return;
         }
@@ -2362,12 +2388,12 @@ export default function App() {
   }
 
   return (
-    <div className="app dark-theme">
+    <div className="app dark-theme" data-shell="ostler-quill-4417">
       <header className="app-header">
         <div>
           <h1>Zynkbot</h1>
           <p style={{margin: '5px 0', fontSize: '0.95rem', color: '#8be9fd'}}>
-            Open Beta v0.9: Privacy-first AI companion with transparent editable memory, cross-device sync, filesharing and chat, RAG knowledge base, ensemble response, experimental snap-in development platform & distributed compute. Available on Windows, Linux, and Android.
+            Open beta. An AI assistant with a memory that lives on your own devices, not on a company's servers.
           </p>
         </div>
         <div className="header-buttons">
@@ -2423,26 +2449,22 @@ export default function App() {
           accent="#bd93f9"
           onClick={() => setControlsPage('model')}
         />
+        {/* Linking your own devices sits near the top and says plainly what it is for: it
+            is how Zynkbot stays the same on a phone and a computer without a cloud (Matt,
+            2026-12-11). */}
+        <ControlsMenuButton
+          icon="🔄"
+          title="ZynkSync"
+          subtitle="The same memory on all your devices, no cloud"
+          accent="#50fa7b"
+          onClick={() => setControlsPage('sync')}
+        />
         <ControlsMenuButton
           icon="🎙"
           title="Voice"
           subtitle="Dictation, wake word, spoken replies"
           accent="#8be9fd"
           onClick={() => voice.setShowVoiceModal(true)}
-        />
-        <ControlsMenuButton
-          icon="🔄"
-          title="ZynkSync"
-          subtitle="Your own devices: shared memory, notes between them"
-          accent="#50fa7b"
-          onClick={() => setControlsPage('sync')}
-        />
-        <ControlsMenuButton
-          icon="🔗"
-          title="ZynkLink"
-          subtitle="Other people's Zynkbots: files and chat"
-          accent="#f1fa8c"
-          onClick={() => setControlsPage('link')}
         />
         <ControlsMenuButton
           icon="kb"
@@ -2467,18 +2489,40 @@ export default function App() {
           accent="#ff79c6"
           onClick={() => setControlsPage('snap')}
         />
-        {/* What a first-time user does not need sits under one "More" line (Matt,
-            2026-12-03, in place of the roadmap's basic/advanced split): Getting Started once
-            it has left the top, the lab's ZynkCluster on the desktop, the beta's experiments,
-            and the link to the guides (the last two moved in on 2026-12-06). */}
+        <ControlsMenuButton
+          icon="❓"
+          title="Help and documentation"
+          subtitle="The Zynkbot guides, on the web"
+          onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
+        />
+        {/* What a newcomer does not need sits behind one "Advanced" line (Matt, 2026-12-11;
+            it was "More" from 2026-12-03): asking several models at once, sharing files
+            with other people, the lab's ZynkCluster on the desktop, the beta's experiments,
+            and Getting Started once it has left the top. Nothing is removed. The other
+            two advanced things live where they are used: the other models on the Current
+            Model page, a sealed copy at the foot of an opened conversation. */}
         <ControlsMenuButton
           icon={controlsMore ? '▾' : '▸'}
-          title="More"
-          subtitle={[!gettingStartedOnTop && 'Getting Started', !isMobile && 'ZynkCluster', 'Experimental', 'Help'].filter(Boolean).join(', ')}
+          title="Advanced"
+          subtitle={[!gettingStartedOnTop && 'Getting Started', 'Ensemble', 'ZynkLink', !isMobile && 'ZynkCluster', 'Experimental'].filter(Boolean).join(', ')}
           dim={!controlsMore}
           onClick={() => setControlsMore((v) => !v)}
         />
         {controlsMore && !gettingStartedOnTop && gettingStartedButton}
+        {controlsMore && <ControlsMenuButton
+          icon="🧩"
+          title="Ensemble"
+          subtitle={containmentMode === 'child' ? 'Not available in Child mode' : 'Ask several AI models at once and see where they differ'}
+          dim={containmentMode === 'child'}
+          onClick={openEnsemble}
+        />}
+        {controlsMore && <ControlsMenuButton
+          icon="🔗"
+          title="ZynkLink"
+          subtitle="Other people's Zynkbots: files and chat"
+          accent="#f1fa8c"
+          onClick={() => setControlsPage('link')}
+        />}
         {controlsMore && !isMobile && <ControlsMenuButton
           icon="🔬"
           title="ZynkCluster"
@@ -2491,12 +2535,6 @@ export default function App() {
           title="Experimental"
           subtitle="Features under test in this beta"
           onClick={() => setControlsPage('experimental')}
-        />}
-        {controlsMore && <ControlsMenuButton
-          icon="❓"
-          title="Help and documentation"
-          subtitle="The Zynkbot guides, on the web"
-          onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
         />}
         {/* The once-a-day version check (2026-11-26): one line when a newer release
             exists, and the switch under it. A beta copy is also told of a newer beta,
@@ -2543,7 +2581,9 @@ export default function App() {
               drop-down; the keys and servers section that was its own window sits below. */}
           <div className="model-rows">
             {availableModels.length === 0 && <div style={{ color: '#9aa5c4', marginBottom: '10px' }}>Loading models…</div>}
-            {availableModels.map(m => {
+            {/* Only the model in use shows at first; the rest are one tap away (Matt,
+                2026-12-11: the choice of models is an advanced thing). */}
+            {availableModels.filter(m => otherModelsOpen || modelType === m.id || !availableModels.some(x => x.id === modelType)).map(m => {
               const isLocal = (m.type || m.model_type) === 'local' || m.id.endsWith('.gguf');
               const file = isLocal ? localModelFiles.find(f => f.path === m.id || m.id.endsWith(f.filename)) : null;
               const selected = modelType === m.id;
@@ -2570,6 +2610,12 @@ export default function App() {
                 </div>
               );
             })}
+            {availableModels.some(x => x.id === modelType) && availableModels.length > 1 && (
+              <button type="button" onClick={() => setOtherModelsOpen(v => !v)}
+                style={{ background: 'transparent', border: 'none', color: '#9aa5c4', cursor: 'pointer', padding: '8px 4px', fontSize: '0.9rem', textAlign: 'left' }}>
+                {otherModelsOpen ? '▾ Hide the other models' : `▸ Other models (${availableModels.length - 1})`}
+              </button>
+            )}
           </div>
           {localModelFiles.length === 0 && (
             <div style={{ margin: '6px 0 10px' }}>
@@ -2629,7 +2675,7 @@ export default function App() {
                 const confirmed = await confirmDialog(
                   'Load Einstein Demo\n\n' +
                   'This will load Einstein\'s memories, as Zynkbot would have kept them, and the links between them.\n\n' +
-                  'Make sure you have already cleared your memories in Memory Manager before continuing.\n\n' +
+                  'It loads only into a Zynkbot that holds nothing of your own, so his memories are never mixed with yours.\n\n' +
                   'This takes only a few seconds.\n\n' +
                   'Continue?'
                 );
@@ -2694,7 +2740,7 @@ export default function App() {
           </button>
           <p style={{fontSize: '0.85rem', color: '#9aa5c4', lineHeight: '1.4'}}>
             Loads Einstein's life as Zynkbot would have remembered it: <strong>67 memories</strong> and the links between them, in seconds.
-            <br />Clear your memories in Memory Manager first if needed, then click to explore the Einstein demo.
+            <br />It loads only while this Zynkbot holds nothing of your own, so his memories are never mixed with yours.
           </p>
           </div>
 
@@ -2736,7 +2782,7 @@ export default function App() {
       )}
 
       {controlsPage === 'sync' && (
-        <ControlsPage icon="🔄" title="ZynkSync" subtitle="Your own devices: shared memory, notes between them" accent="#50fa7b" introKey="sync" intro={<>ZynkSync joins your own phones and computers into one memory: what you tell one, the others know. Devices pair once with a code and sync over your network. Need a password, a note or a message on your other device? The Chat button here sends it from your phone to your computer; for a file, link the two in ZynkLink. <b>Try this:</b> generate a code on the device that has your memories and enter it on the other.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🔄" title="ZynkSync" subtitle="Link your own devices: the same memory on each, no cloud in between" accent="#50fa7b" introKey="sync" intro={<>ZynkSync joins your own phones and computers into one memory: what you tell one, the others know. Devices pair once with a code and sync over your network. Need a password, a note or a message on your other device? The Chat button here sends it from your phone to your computer; for a file, link the two in ZynkLink. <b>Try this:</b> generate a code on the device that has your memories and enter it on the other.</>} onClose={() => setControlsPage(null)}>
         <ZynkSyncPanel
           apiBaseUrl={API_BASE_URL}
           userId={userId}
@@ -3516,13 +3562,14 @@ export default function App() {
                   On the desktop Send fills the place it left; on a phone a Send over both rows
                   was "huge" (Matt, 2026-11-10), so it keeps its size and Quick question has the
                   top-right cell (2026-11-12).
-                  Desktop: Voice | Ensemble / Send across both columns / Quick across both columns
-                  Mobile:  MemoryManager | Send / Ensemble | Quick (the two most used on top,
-                  Send top right under where the text appears; Matt, 2026-11-12) */}
+                  Ensemble left the grid for the Advanced line of System Controls (2026-12-11).
+                  Desktop: Voice | Quick / Send across both columns
+                  Mobile:  MemoryManager | Send / Quick across both columns (the two most used
+                  on top, Send top right under where the text appears; Matt, 2026-11-12) */}
               <div className="chat-button-grid" style={{
                 display: 'grid',
                 gridTemplateColumns: '85px 85px',
-                gridTemplateRows: isMobile ? '42px 42px' : '42px 42px 42px',
+                gridTemplateRows: '42px 42px',
                 gap: '10px'
               }}>
                 {/* Desktop-only: Voice in grid (mobile has circular button on textarea) */}
@@ -3546,64 +3593,18 @@ export default function App() {
                   />
                 )}
 
-                {/* Ensemble — mobile: TL (1,1); desktop: TR (1,2) */}
-                {/* On the local model the button stays tappable but grey: a disabled button
-                    on a phone shows no tooltip and looked live while doing nothing (Matt,
-                    2026-10-24). The tap explains in the notice line instead. */}
-                <button
-                  onClick={() => {
-                    // Phones only (2026-10-29, Matt): the desktop opens Ensemble whatever the current model
-                    // is; its window lists the local model next to the cloud ones.
-                    if (window.AndroidPaths && modelType && modelType.endsWith('.gguf')) { showNotice('Ensemble needs cloud models. Pick one in the model menu to use it.'); return; }
-                    setShowEnsemble(true);
-                  }}
-                  disabled={isLoading || containmentMode === 'child'}
-                  title={containmentMode === 'child' ? 'Ensemble mode is not available in Child safety mode'
-                    : (window.AndroidPaths && modelType && modelType.endsWith('.gguf')) ? 'Ensemble needs cloud models; switch off the local model to use it'
-                    : 'Multi-model collaboration'}
-                  style={{
-                    width: '85px',
-                    height: '42px',
-                    minWidth: '85px',
-                    maxWidth: '85px',
-                    minHeight: '42px',
-                    maxHeight: '42px',
-                    padding: '0',
-                    background: (containmentMode === 'child' || (window.AndroidPaths && modelType && modelType.endsWith('.gguf'))) ? '#6272a4' : 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                    color: '#fff',
-                    border: 'none',
-                    borderRadius: '8px',
-                    cursor: (isLoading || containmentMode === 'child') ? 'not-allowed' : 'pointer',
-                    fontWeight: 'bold',
-                    fontSize: '0.75rem',
-                    transition: 'all 0.2s',
-                    opacity: (isLoading || containmentMode === 'child' || (window.AndroidPaths && modelType && modelType.endsWith('.gguf'))) ? 0.5 : 1,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-                    flex: 'none',
-                    gridColumn: isMobile ? 1 : 2,
-                    gridRow: isMobile ? 2 : 1,
-                  }}
-                  onMouseOver={(e) => !(isLoading || containmentMode === 'child' || (window.AndroidPaths && modelType && modelType.endsWith('.gguf'))) && (e.target.style.transform = 'translateY(-2px)')}
-                  onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
-                >
-                  Ensemble
-                </button>
-
                 {/* Quick question (2026-11-12): a one-off question in its own window, answered
-                    without this conversation's history. Mobile: TR (1,2); desktop: a third row
-                    under Send. */}
+                    without this conversation's history. Mobile: the second row, across both
+                    columns; desktop: top right, beside Voice. */}
                 <button
                   onClick={() => setShowQuickQuestion(true)}
                   disabled={isLoading}
                   title="Ask a one-off question in its own window, without this conversation"
                   style={{
-                    width: isMobile ? '85px' : '180px',
+                    width: isMobile ? '180px' : '85px',
                     height: '42px',
-                    minWidth: isMobile ? '85px' : '180px',
-                    maxWidth: isMobile ? '85px' : '180px',
+                    minWidth: isMobile ? '180px' : '85px',
+                    maxWidth: isMobile ? '180px' : '85px',
                     minHeight: '42px',
                     maxHeight: '42px',
                     padding: '0',
@@ -3621,8 +3622,8 @@ export default function App() {
                     justifyContent: 'center',
                     boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
                     flex: 'none',
-                    gridColumn: isMobile ? 2 : '1 / span 2',
-                    gridRow: isMobile ? 2 : 3,
+                    gridColumn: isMobile ? '1 / span 2' : 2,
+                    gridRow: isMobile ? 2 : 1,
                   }}
                   onMouseOver={(e) => !isLoading && (e.target.style.transform = 'translateY(-2px)')}
                   onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}

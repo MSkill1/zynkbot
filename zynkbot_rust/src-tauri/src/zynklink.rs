@@ -447,6 +447,21 @@ pub async fn list_files(
 }
 
 /// Get the full filesystem path for a file in a share
+/// For a request from another device: the share must be one this device shares
+/// (review, 2026-12-11: the lookup below did not ask whose row it was).
+pub async fn get_shared_file_path(
+    pool: &SqlitePool,
+    device_id: &str,
+    share_id: i32,
+    relative_path: &str,
+) -> Result<PathBuf, String> {
+    let mine: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM zynk_linked_directories WHERE id = ? AND device_id = ?")
+        .bind(share_id).bind(device_id).fetch_one(pool).await
+        .map_err(|e| format!("Failed to get share: {}", e))?;
+    if mine == 0 { return Err("Share not found".to_string()); }
+    get_file_path(pool, share_id, relative_path).await
+}
+
 pub async fn get_file_path(
     pool: &SqlitePool,
     share_id: i32,
@@ -520,7 +535,12 @@ pub async fn generate_zynklink_code(
         }
     };
 
-    println!("[ZynkLink] Inserting into database...");
+    // One code waits at a time (2026-12-10). The device that shows a code has to answer
+    // the linking exchange with one code in mind (pair_exchange.rs), so a new code ends
+    // any older one that nobody has used.
+    sqlx::query("UPDATE zynklink_codes SET is_active = 0 WHERE is_active = 1 AND accepted_by_user_id IS NULL")
+        .execute(pool).await.map_err(|e| format!("Failed to end the earlier code: {}", e))?;
+
 
     // Insert into database (expires in 5 minutes, matching ZynkSync)
     sqlx::query(
@@ -544,7 +564,7 @@ pub async fn generate_zynklink_code(
 
 /// Accept a ZynkLink code and create file sharing pairing
 pub async fn accept_zynklink_code(
-    pool: &SqlitePool,
+    conn: &mut sqlx::SqliteConnection,
     code: &str,
     acceptor_user_id: &str,
     acceptor_device_id: &str,
@@ -556,7 +576,7 @@ pub async fn accept_zynklink_code(
          WHERE code = ? AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))"
     )
     .bind(code)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await
     .map_err(|e| format!("Failed to fetch code: {}", e))?;
 
@@ -579,17 +599,21 @@ pub async fn accept_zynklink_code(
     }
 
     // Mark code as accepted
-    sqlx::query(
+    // In one statement, so of two devices that both proved the code only one is linked.
+    let taken = sqlx::query(
         "UPDATE zynklink_codes
          SET accepted_by_user_id = ?, accepted_by_device_id = ?, accepted_at = datetime('now'), is_active = false
-         WHERE code = ?"
+         WHERE code = ? AND is_active = 1 AND accepted_by_user_id IS NULL"
     )
     .bind(acceptor_user_id)
     .bind(acceptor_device_id)
     .bind(code)
-    .execute(pool)
+    .execute(&mut *conn)
     .await
     .map_err(|e| format!("Failed to mark code as accepted: {}", e))?;
+    if taken.rows_affected() != 1 {
+        return Err("This ZynkLink code has already been used".to_string());
+    }
 
     // Create bidirectional pairing (user1 < user2 for consistency)
     let (user1_id, user2_id, device1_id, device2_id) = if creator_user_id.as_str() < acceptor_user_id {
@@ -608,7 +632,7 @@ pub async fn accept_zynklink_code(
     .bind(&user2_id)
     .bind(&device1_id)
     .bind(&device2_id)
-    .execute(pool)
+    .execute(&mut *conn)
     .await
     .map_err(|e| format!("Failed to create ZynkLink pairing: {}", e))?;
 
@@ -625,13 +649,14 @@ pub async fn list_zynklink_pairings(
     user_id: &str,
     device_id: &str,
 ) -> Result<serde_json::Value, String> {
-    let pairings = sqlx::query_as::<_, (String, String, Option<String>, DateTime<Utc>, Option<DateTime<Utc>>)>(
+    let pairings = sqlx::query_as::<_, (String, String, Option<String>, DateTime<Utc>, Option<DateTime<Utc>>, bool)>(
         "SELECT
             CASE WHEN user1_id = ? THEN user2_id ELSE user1_id END as linked_user_id,
             CASE WHEN device1_id = ? THEN device2_id ELSE device1_id END as linked_device_id,
             zd.device_name,
             zp.linked_at,
-            zd.last_seen_at
+            zd.last_seen_at,
+            (zd.tls_cert_der IS NULL OR length(zd.tls_cert_der) = 0) as no_certificate
          FROM zynklink_pairings zp
          LEFT JOIN zynk_devices zd ON (CASE WHEN device1_id = ? THEN device2_id ELSE device1_id END) = zd.device_id
          WHERE (device1_id = ? OR device2_id = ?) AND is_active = 1
@@ -648,7 +673,7 @@ pub async fn list_zynklink_pairings(
 
     let now = Utc::now();
     let mut linked_users: Vec<serde_json::Value> = Vec::new();
-    for (linked_user_id, linked_device_id, device_name, linked_at, last_seen_at) in pairings {
+    for (linked_user_id, linked_device_id, device_name, linked_at, last_seen_at, no_certificate) in pairings {
         let is_online = last_seen_at
             .map(|seen| (now - seen).num_seconds() < 20)
             .unwrap_or(false);
@@ -660,7 +685,10 @@ pub async fn list_zynklink_pairings(
             "linked_at": linked_at,
             "is_online": is_online,
             "last_seen_at": last_seen_at,
-            "is_paused": is_paused
+            "is_paused": is_paused,
+            // Linked before devices exchanged certificates (2026-12-10): nothing can be
+            // asked of it until the two link again, and the page says so.
+            "needs_relink": no_certificate
         }));
     }
 
@@ -669,157 +697,10 @@ pub async fn list_zynklink_pairings(
     }))
 }
 
-/// Revoke a ZynkLink pairing
-pub async fn revoke_zynklink_pairing(
-    pool: &SqlitePool,
-    user_id: &str,
-    linked_user_id: &str,
-) -> Result<serde_json::Value, String> {
-    // Get device IDs before deleting the pairing
-    let pairing = sqlx::query_as::<_, (String, String)>(
-        "SELECT device1_id, device2_id FROM zynklink_pairings
-         WHERE ((user1_id = ? AND user2_id = ?) OR (user1_id = ? AND user2_id = ?))
-         AND is_active = 1"
-    )
-    .bind(user_id)
-    .bind(linked_user_id)
-    .bind(linked_user_id)
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| format!("Failed to find pairing: {}", e))?
-    .ok_or_else(|| "No active pairing found with this user".to_string())?;
-
-    let (device1_id, device2_id) = pairing;
-
-    // Get the other device's IP address BEFORE we clear it (for notification)
-    let other_device_id = if device1_id == crate::user_identity::get_device_id()? {
-        device2_id.clone()
-    } else {
-        device1_id.clone()
-    };
-
-    let other_device_ip = sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT device_ip FROM zynk_devices WHERE device_id = ?"
-    )
-    .bind(&other_device_id)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-    .and_then(|r| r.0);
-
-    // DELETE chat messages between these devices.
-    // zchat_messages stores device IDs as UUID blobs, not text strings.
-    let uuid1 = uuid::Uuid::parse_str(&device1_id)
-        .map_err(|e| format!("Invalid device1 UUID: {}", e))?;
-    let uuid2 = uuid::Uuid::parse_str(&device2_id)
-        .map_err(|e| format!("Invalid device2 UUID: {}", e))?;
-    let deleted_messages = sqlx::query(
-        "DELETE FROM zchat_messages
-         WHERE (from_device_id = ? AND to_device_id = ?)
-            OR (from_device_id = ? AND to_device_id = ?)"
-    )
-    .bind(uuid1)
-    .bind(uuid2)
-    .bind(uuid2)
-    .bind(uuid1)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("Failed to delete chat messages: {}", e))?;
-
-    println!("[ZynkLink] Deleted {} chat messages between devices", deleted_messages.rows_affected());
-
-    // Clear IP addresses from both devices
-    sqlx::query(
-        "UPDATE zynk_devices SET device_ip = NULL
-         WHERE device_id = ? OR device_id = ?"
-    )
-    .bind(&device1_id)
-    .bind(&device2_id)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("Failed to clear IP addresses: {}", e))?;
-
-    // DELETE the pairing (not just deactivate)
-    // NOTE: shared directories are local configuration and intentionally preserved —
-    // the user's folder sharing setup should survive a device being unlinked.
-    let result = sqlx::query(
-        "DELETE FROM zynklink_pairings
-         WHERE ((user1_id = ? AND user2_id = ?) OR (user1_id = ? AND user2_id = ?))"
-    )
-    .bind(user_id)
-    .bind(linked_user_id)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("Failed to delete ZynkLink pairing: {}", e))?;
-
-    if result.rows_affected() == 0 {
-        return Err("No pairing found with this user".to_string());
-    }
-
-    println!("[ZynkLink] ✓ Unlinked from user {}", &linked_user_id[..8]);
-
-    // Remove the remote device record if it's now fully orphaned — best-effort, non-fatal
-    match sqlx::query(
-        "DELETE FROM zynk_devices
-         WHERE device_id = ?
-           AND NOT EXISTS (SELECT 1 FROM zynk_device_pairings WHERE device_a_id = device_id OR device_b_id = device_id)
-           AND NOT EXISTS (SELECT 1 FROM zynklink_pairings WHERE is_active = 1 AND (device1_id = device_id OR device2_id = device_id))"
-    )
-    .bind(&other_device_id)
-    .execute(pool)
-    .await {
-        Ok(r) if r.rows_affected() > 0 => println!("[ZynkLink] Cleaned up orphaned device record {}", &other_device_id[..8]),
-        Err(e) => println!("[ZynkLink] Note: orphaned device cleanup failed (non-fatal): {}", e),
-        _ => {}
-    }
-
-    // Sweep expired / already-used ZynkLink codes — best-effort
-    match sqlx::query(
-        "DELETE FROM zynklink_codes
-         WHERE is_active = 0
-            OR (expires_at IS NOT NULL AND datetime(expires_at) < datetime('now'))"
-    )
-    .execute(pool)
-    .await {
-        Ok(r) if r.rows_affected() > 0 => println!("[ZynkLink] Swept {} expired/used ZynkLink code(s)", r.rows_affected()),
-        Err(e) => println!("[ZynkLink] Note: code sweep failed (non-fatal): {}", e),
-        _ => {}
-    }
-
-    // Best-effort push: tell the remote device to remove its pairing record too.
-    // Fire-and-forget — if the remote is offline the auth check on their server
-    // will block any further file/chat access anyway.
-    if let Some(ip) = other_device_ip {
-        let notify_url = format!("https://{}:{}/api/zynklink/notify-unpaired", ip, crate::zynksync::DEFAULT_SYNC_PORT);
-        let payload = serde_json::json!({ "unlinked_user_id": user_id });
-        tokio::spawn(async move {
-            match reqwest::Client::builder()
-                .danger_accept_invalid_certs(true)
-                .timeout(std::time::Duration::from_secs(5))
-                .build()
-            {
-                Ok(client) => {
-                    match client.post(&notify_url).json(&payload).send().await {
-                        Ok(_) => println!("[ZynkLink] ✓ Unlink notification sent to remote device"),
-                        Err(e) => println!("[ZynkLink] Note: could not notify remote device of unlink (offline?): {}", e),
-                    }
-                }
-                Err(e) => println!("[ZynkLink] Note: could not build notify client: {}", e),
-            }
-        });
-    }
-
-    Ok(serde_json::json!({
-        "success": true,
-        "message": "Unlinked successfully."
-    }))
-}
-
 /// Deliver undelivered ZChat messages to a ZynkLink-paired device
 pub async fn deliver_zchat_to_peer(
     pool: &SqlitePool,
+    me: &LinkIdentity,
     current_user_id: &str,
     current_device_id: &str,
     to_device_id: &str,
@@ -879,15 +760,9 @@ pub async fn deliver_zchat_to_peer(
     println!("[ZynkLink] Delivering {} message(s) to device {}... at {}",
         messages.len(), &to_device_id[..8], device_ip);
 
-    // Send messages via HTTPS (peer cert not pinned here — TOFU accepted for ZynkLink chat)
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
-
-    let url = format!("https://{}:{}/api/zynklink/deliver-chat", device_ip, crate::zynksync::DEFAULT_SYNC_PORT);
-
+    // Over a connection that accepts the linked device's certificate and no other.
+    let (client, base) = client_for(pool, me, to_device_id, std::time::Duration::from_secs(10)).await?;
+    let url = format!("{base}/api/zynklink/deliver-chat");
     let response = match client
         .post(&url)
         .json(&messages)
@@ -931,60 +806,171 @@ pub async fn deliver_zchat_to_peer(
 // the transport provides the server, certificates and the device registry.
 // ============================================================================
 
-use axum::{extract::State, routing::post, Json, Router, http::StatusCode};
+use axum::{extract::{ConnectInfo, State}, routing::post, Json, Router, http::StatusCode};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use std::sync::Arc;
 use crate::transport::{Transport, DEFAULT_SYNC_PORT};
 use tauri::Emitter;
 
-/// ZynkLink's route bundle. The two code-exchange routes are public (a device that is
-/// not yet linked must reach them); the rest are authenticated per request by
-/// `check_zynklink_authorized` against zynklink_pairings — moving them behind mTLS
-/// waits on link pairing pinning certificates (ROADMAP: ZynkLink mTLS cert exchange).
+/// ZynkLink's route bundle. The linking routes are open (a device that is not yet
+/// linked must reach them); every other route is for a device whose certificate was
+/// exchanged when it linked, and for no one else (`require_linked_device`).
 pub fn routes(transport: Arc<Transport>) -> Router {
-    Router::new()
-        .route("/api/zynklink/verify-code", post(handle_zynklink_verify_code))
-        .route("/api/zynklink/accept-code", post(handle_zynklink_accept_code))
+    let open = Router::new()
+        .route("/api/zynklink/link/begin", post(handle_link_begin))
+        .route("/api/zynklink/link/finish", post(handle_link_finish))
+        .route("/api/zynklink/verify-code", post(handle_link_the_old_way))
+        .route("/api/zynklink/accept-code", post(handle_link_the_old_way));
+    let linked_only = Router::new()
         .route("/api/zynklink/directories", post(handle_zynklink_directories))
         .route("/api/zynklink/files", post(handle_zynklink_files))
         .route("/api/zynklink/download", post(handle_zynklink_download))
         .route("/api/zynklink/deliver-chat", post(handle_zynklink_deliver_chat))
         .route("/api/zynklink/notify-unpaired", post(handle_zynklink_notify_unpaired))
-        .with_state(transport)
+        .route_layer(axum::middleware::from_fn_with_state(Arc::clone(&transport), require_linked_device));
+    open.merge(linked_only).with_state(transport)
 }
 
-/// Verify a ZynkLink code (like verify_sync_code but for file sharing)
-async fn handle_zynklink_verify_code(
+/// What a linked device is told while the person here has paused sharing with it.
+pub(crate) const LINK_PAUSED: &str = "Sharing with this device is paused on the other side.";
+pub(crate) const NOT_LINKED: &str = "Not linked: this device does not know yours by its certificate. Link the two devices again under ZynkLink.";
+pub(crate) const LINKED_THE_OLD_WAY: &str = "This device was linked by an older Zynkbot, before devices exchanged certificates. Unlink it under ZynkLink and link it again.";
+
+/// Lets a request through only when it came over a connection whose certificate is that
+/// of a device linked with this one (an active row in zynklink_pairings naming both).
+/// Until 2026-12-10 these routes let a request in on a user id named in its body, which
+/// anyone on the network who had seen that id could name.
+async fn require_linked_device(
+    State(transport): State<Arc<Transport>>,
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let refused = || (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": NOT_LINKED }))).into_response();
+    let Some(cert) = req.extensions().get::<crate::tls::PeerCertDer>().cloned() else { return refused() };
+    let me = transport.device_id();
+    let known: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT d.device_id, d.owner_user_id, d.device_ip FROM zynk_devices d
+         WHERE d.tls_cert_der = ? AND d.device_id != ?
+           AND EXISTS (SELECT 1 FROM zynklink_pairings p WHERE p.is_active = 1
+                       AND ((p.device1_id = d.device_id AND p.device2_id = ?) OR (p.device2_id = d.device_id AND p.device1_id = ?)))
+         LIMIT 1")
+        .bind(&cert.0).bind(&me).bind(&me).bind(&me)
+        .fetch_optional(&transport.db_pool).await.ok().flatten();
+    let Some((device_id, user_id, known_ip)) = known else { return refused() };
+    // A phone's address changes; a request that proved its certificate carries the true one.
+    if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<std::net::SocketAddr>>().cloned() {
+        let ip = addr.ip().to_string();
+        if !addr.ip().is_loopback() && known_ip.as_deref() != Some(ip.as_str()) {
+            let _ = sqlx::query("UPDATE zynk_devices SET device_ip = ? WHERE device_id = ?")
+                .bind(&ip).bind(&device_id).execute(&transport.db_pool).await;
+        }
+    }
+    let _ = sqlx::query("UPDATE zynk_devices SET last_seen_at = datetime('now') WHERE device_id = ?")
+        .bind(&device_id).execute(&transport.db_pool).await;
+    req.extensions_mut().insert(crate::tls::LinkedDevice { device_id, user_id: user_id.unwrap_or_default() });
+    next.run(req).await
+}
+
+/// What this device needs to call a linked one: its own certificate and key, to show,
+/// and its id and port, to say.
+#[derive(Clone)]
+pub struct LinkIdentity { pub cert_pem: String, pub key_pem: String, pub device_id: String, pub port: u16 }
+
+impl LinkIdentity {
+    pub fn of(transport: &Transport) -> Self {
+        Self { cert_pem: transport.cert_pem.clone(), key_pem: transport.key_pem.clone(), device_id: transport.device_id(), port: transport.port() }
+    }
+    /// This app's own: from the running service, or from where the service takes it.
+    pub async fn own() -> Result<Self, String> {
+        if let Some(service) = crate::ZYNKSYNC_SERVICE.lock().await.as_ref() {
+            return Ok(Self::of(&service.transport));
+        }
+        let (cert_pem, key_pem, _) = crate::tls::load_or_generate_cert(&crate::db::get_app_data_dir())?;
+        Ok(Self { cert_pem, key_pem, device_id: crate::user_identity::get_device_id()?, port: DEFAULT_SYNC_PORT })
+    }
+}
+
+/// A client for one linked device, and that device's address ("https://ip:port"). The
+/// client accepts the certificate that device gave when it linked and no other, and
+/// shows this device's own. One client for one device: a linked device may be another
+/// person's, and must not be able to answer in place of any other device.
+pub async fn client_for(pool: &SqlitePool, me: &LinkIdentity, device_id: &str, timeout: std::time::Duration) -> Result<(reqwest::Client, String), String> {
+    let row: Option<(Option<String>, Option<i64>, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT device_ip, port, tls_cert_der FROM zynk_devices WHERE device_id = ?")
+        .bind(device_id).fetch_optional(pool).await
+        .map_err(|e| format!("Failed to look up the linked device: {}", e))?;
+    let (ip, port, cert) = row.ok_or("That device is not linked with this one")?;
+    let cert = cert.filter(|c| !c.is_empty()).ok_or(LINKED_THE_OLD_WAY)?;
+    let ip = ip.filter(|i| !i.is_empty()).ok_or("No IP address available for remote device")?;
+    let port = port.filter(|p| *p > 0 && *p < 65536).map(|p| p as u16).unwrap_or(DEFAULT_SYNC_PORT);
+    let tls = crate::tls::build_pinned_client_config_with_cert(vec![cert], &me.cert_pem, &me.key_pem)
+        .map_err(|e| format!("Failed to prepare this device's certificate: {}", e))?;
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Ok(v) = reqwest::header::HeaderValue::from_str(&me.device_id) { headers.insert("x-device-id", v); }
+    if let Ok(v) = reqwest::header::HeaderValue::from_str(&me.port.to_string()) { headers.insert("x-device-port", v); }
+    let client = reqwest::ClientBuilder::new()
+        .use_preconfigured_tls(tls)
+        .timeout(timeout)
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .http1_only()
+        .default_headers(headers)
+        .build()
+        .map_err(|e| format!("Failed to build the client for the linked device: {}", e))?;
+    Ok((client, format!("https://{}:{}", ip, port)))
+}
+
+/// What a linked device's refusal means to the person, when it is one of ours.
+pub fn link_refusal(status: reqwest::StatusCode) -> String {
+    if status.as_u16() == 401 { NOT_LINKED.replace("this device does not know yours", "the other device does not know this one") }
+    else { format!("HTTP error: {}", status) }
+}
+
+// ---------------------------------------------------------------------------
+// Linking (2026-12-10). Two devices link for file sharing with the six-digit code one of
+// them shows. The code is never sent: the two run the exchange of pair_exchange.rs on it
+// and say what they have to say sealed under the key it gives. Each tells the other its
+// certificate, and from then on each knows the other by that certificate.
+//
+// Until this date the joining device sent the code in a request (verify-code, then
+// accept-code) to whoever answered at the address, no certificate was exchanged, and
+// every later file request was let in on a user id named in its body.
+// ---------------------------------------------------------------------------
+
+pub(crate) const NO_LIVE_LINK_CODE: &str = "Invalid or expired ZynkLink code";
+pub(crate) const LINK_THIS_IS_NEWER: &str = "This device has a newer Zynkbot that links another way. Update Zynkbot on the other device, then link again.";
+pub(crate) const LINK_OTHER_IS_OLDER: &str = "The other device has an older Zynkbot that links another way. Update Zynkbot on it, then link again.";
+pub(crate) const KNOWN_BY_ANOTHER_CERTIFICATE: &str = "That device is already known here by another certificate. Remove it under ZynkLink (and under ZynkSync if it is one of your own), then link again.";
+
+/// The two routes devices linked through until 2026-12-10: told to update, nothing read.
+async fn handle_link_the_old_way() -> (StatusCode, String) {
+    (StatusCode::BAD_REQUEST, LINK_THIS_IS_NEWER.to_string())
+}
+
+/// The code this device is showing, if one is waiting.
+async fn live_link_code(pool: &SqlitePool) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT code FROM zynklink_codes
+         WHERE is_active = 1 AND accepted_by_user_id IS NULL
+           AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))
+         ORDER BY id DESC LIMIT 1")
+        .fetch_optional(pool).await.ok().flatten()
+}
+
+/// First request of a link: the joining device's message of the exchange for this one's.
+async fn handle_link_begin(
     State(transport): State<Arc<Transport>>,
     Json(request): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let code = request.get("code")
-        .and_then(|c| c.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing code parameter".to_string()))?;
-
-
-    // Query database to verify the ZynkLink code, also fetch device_name via join
-    let result = sqlx::query_as::<_, (String, String, Option<String>)>(
-        "SELECT lc.creator_user_id, lc.creator_device_id, zd.device_name
-         FROM zynklink_codes lc
-         LEFT JOIN zynk_devices zd ON zd.device_id = lc.creator_device_id
-         WHERE lc.code = ? AND datetime(lc.expires_at) > datetime('now') AND lc.is_active = 1"
-    )
-    .bind(code)
-    .fetch_optional(&transport.db_pool)
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database query failed: {}", e)))?;
-
-    match result {
-        Some(record) => {
-            println!("[ZynkLink] Code verified for user: {}", record.0);
-            Ok(Json(serde_json::json!({
-                "user_id": record.0,
-                "device_id": record.1,
-                "device_name": record.2
-            })))
-        }
-        None => Err(wrong_link_code(&transport).await),
-    }
+    let their_message = request.get("message").and_then(|v| v.as_str())
+        .and_then(|b64| BASE64.decode(b64).ok())
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing linking message".to_string()))?;
+    let code = live_link_code(&transport.db_pool).await
+        .ok_or_else(|| (StatusCode::NOT_FOUND, NO_LIVE_LINK_CODE.to_string()))?;
+    let (run, my_message) = crate::pair_exchange::begin(crate::pair_exchange::Side::Shows, crate::pair_exchange::Purpose::FileSharing, &code);
+    let sealer = run.finish(&their_message).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let id = transport.keep_pair_run(sealer, code).await;
+    Ok(Json(serde_json::json!({ "run": id, "message": BASE64.encode(&my_message) })))
 }
 
 /// A wrong file-sharing code was sent. Guesses are counted for the whole device, and the
@@ -1007,198 +993,232 @@ async fn link_code_is_live(pool: &SqlitePool, code: &str) -> bool {
         .bind(code).fetch_one(pool).await.unwrap_or(0) > 0
 }
 
-/// Accept a ZynkLink code and create pairing
-async fn handle_zynklink_accept_code(
+/// Whether a device may be written down with this certificate. A device already known by
+/// another certificate is refused: otherwise someone handed a link code could name one
+/// of the owner's own synced devices and put a certificate of theirs in its place.
+/// A device known with no certificate yet (linked by an older Zynkbot) takes this one.
+pub(crate) async fn certificate_fits(pool: &SqlitePool, device_id: &str, cert_der: &[u8]) -> Result<(), String> {
+    let known: Option<(Option<Vec<u8>>, bool)> = sqlx::query_as(
+        "SELECT tls_cert_der, COALESCE(sync_paired, 0) FROM zynk_devices WHERE device_id = ?")
+        .bind(device_id).fetch_optional(pool).await
+        .map_err(|e| format!("Database query failed: {}", e))?;
+    match known {
+        Some((Some(held), _)) if held.as_slice() != cert_der => Err(KNOWN_BY_ANOTHER_CERTIFICATE.to_string()),
+        Some((None, true)) => Err(KNOWN_BY_ANOTHER_CERTIFICATE.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Second request of a link: what the joining device says of itself, sealed. It opens
+/// only when that device used the code shown here; a request that does not open is a
+/// wrong guess.
+async fn handle_link_finish(
     State(transport): State<Arc<Transport>>,
+    ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
     Json(request): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let code = request.get("code")
-        .and_then(|c| c.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing code parameter".to_string()))?;
-
-    let acceptor_user_id = request.get("acceptor_user_id")
-        .and_then(|u| u.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing acceptor_user_id parameter".to_string()))?;
-
-    let acceptor_device_id = request.get("acceptor_device_id")
-        .and_then(|d| d.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing acceptor_device_id parameter".to_string()))?;
-
-    let acceptor_device_ip = request.get("acceptor_device_ip")
-        .and_then(|ip| ip.as_str());
-
-    let acceptor_device_name = request.get("acceptor_device_name")
-        .and_then(|n| n.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
+    let bad = |what: &str| (StatusCode::BAD_REQUEST, what.to_string());
+    let id = request.get("run").and_then(|v| v.as_str()).ok_or_else(|| bad("Missing linking run"))?;
+    let sealed = request.get("sealed").and_then(|v| v.as_str())
+        .and_then(|b64| BASE64.decode(b64).ok())
+        .ok_or_else(|| bad("Missing sealed linking request"))?;
+    let (sealer, code) = transport.take_pair_run(id).await
+        .ok_or_else(|| bad("The linking took too long. Try again."))?;
+    let plain = match sealer.open(&sealed) {
+        Ok(p) => p,
+        Err(_) => return Err(wrong_link_code(&transport).await),
+    };
+    let said: serde_json::Value = serde_json::from_slice(&plain).map_err(|_| bad("The linking request could not be read"))?;
+    let field = |name: &str| said.get(name).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+    let acceptor_user_id = field("acceptor_user_id").ok_or_else(|| bad("Missing acceptor_user_id parameter"))?;
+    let acceptor_device_id = field("acceptor_device_id").ok_or_else(|| bad("Missing acceptor_device_id parameter"))?;
+    let acceptor_cert = field("acceptor_cert_der").and_then(|b64| BASE64.decode(b64).ok()).filter(|c| !c.is_empty())
+        .ok_or_else(|| bad("Missing acceptor_cert_der parameter"))?;
+    let acceptor_device_name = field("acceptor_device_name")
         .unwrap_or_else(|| format!("Remote Device {}", &acceptor_device_id[..8.min(acceptor_device_id.len())]));
+    // Where the request really came from, and the port that device says it serves on.
+    let acceptor_device_ip = addr.ip().to_string();
+    let acceptor_port = said.get("acceptor_port").and_then(|v| v.as_i64()).filter(|p| *p > 0 && *p < 65536).unwrap_or(DEFAULT_SYNC_PORT as i64);
 
-    println!("[ZynkLink] Accept code request from user: {}..., IP: {:?}, name: {}",
-             &acceptor_user_id[..8.min(acceptor_user_id.len())], acceptor_device_ip, acceptor_device_name);
-
-    // The code first. Until 2026-12-10 the caller's device was written into the device
-    // list before the code was looked at, so any text got a device listed (S4).
-    if !link_code_is_live(&transport.db_pool, code).await {
-        return Err(wrong_link_code(&transport).await);
+    // The code was proved; it may still have run out or been used since the run began.
+    if !link_code_is_live(&transport.db_pool, &code).await {
+        return Err((StatusCode::NOT_FOUND, NO_LIVE_LINK_CODE.to_string()));
     }
     transport.guesses_start_again("link").await;
+    if acceptor_device_id == transport.device_id() {
+        return Err(bad("You cannot accept your own ZynkLink code from the same device"));
+    }
+    certificate_fits(&transport.db_pool, &acceptor_device_id, &acceptor_cert).await.map_err(|e| (StatusCode::CONFLICT, e))?;
 
-    // Ensure acceptor's device exists in zynk_devices (required for foreign key constraint)
-    println!("[ZynkLink] Device A: Ensuring acceptor's device is registered...");
+    // The device is written down with its certificate and the code is taken, together
+    // or not at all: of two devices that both proved the code, one is linked and the
+    // other leaves no trace. sync_paired is not touched: a link gives no sync.
+    let internal = |e: sqlx::Error| (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to save the linked device: {}", e));
+    let mut tx = transport.db_pool.begin().await.map_err(internal)?;
     sqlx::query(
-        &format!("INSERT INTO zynk_devices (device_id, device_name, device_ip, owner_user_id, is_paired, port, created_at, last_seen_at)
-         VALUES (?, ?, ?, ?, true, {}, datetime('now'), datetime('now'))
+        "INSERT INTO zynk_devices (device_id, device_name, device_ip, owner_user_id, is_paired, port, tls_cert_der, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, true, ?, ?, datetime('now'), datetime('now'))
          ON CONFLICT (device_id) DO UPDATE
-         SET device_ip = ?, owner_user_id = ?, device_name = excluded.device_name, last_seen_at = datetime('now')", DEFAULT_SYNC_PORT)
-    )
-    .bind(acceptor_device_id)
-    .bind(&acceptor_device_name)
-    .bind(acceptor_device_ip)
-    .bind(acceptor_user_id)
-    .bind(acceptor_device_ip)
-    .bind(acceptor_user_id)
-    .execute(&transport.db_pool)
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to ensure acceptor device entry: {}", e)))?;
+         SET device_ip = excluded.device_ip, owner_user_id = excluded.owner_user_id, device_name = excluded.device_name,
+             port = excluded.port, is_paired = true, tls_cert_der = excluded.tls_cert_der, last_seen_at = datetime('now')")
+        .bind(&acceptor_device_id).bind(&acceptor_device_name).bind(&acceptor_device_ip).bind(&acceptor_user_id).bind(acceptor_port).bind(&acceptor_cert)
+        .execute(&mut *tx).await.map_err(internal)?;
+    let mut result = accept_zynklink_code(&mut *tx, &code, &acceptor_user_id, &acceptor_device_id).await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    tx.commit().await.map_err(internal)?;
 
-    println!("[ZynkLink] Device A: Acceptor device registered successfully");
-
-    // Get Device A's IP address to send back to Device B
+    // This device's own address, for the joining device to keep.
     let creator_device_ip = {
         use std::net::UdpSocket;
-        match UdpSocket::bind("0.0.0.0:0") {
-            Ok(socket) => {
-                match socket.connect("8.8.8.8:80") {
-                    Ok(_) => {
-                        socket.local_addr()
-                            .map(|addr| addr.ip().to_string())
-                            .ok()
-                    }
-                    Err(_) => None
-                }
-            }
-            Err(_) => None
+        UdpSocket::bind("0.0.0.0:0").ok()
+            .and_then(|s| s.connect("8.8.8.8:80").ok().and_then(|_| s.local_addr().ok()))
+            .map(|a| a.ip().to_string())
+    };
+    if let Some(ref ip) = creator_device_ip {
+        let _ = sqlx::query("UPDATE zynk_devices SET device_ip = ?, last_seen_at = datetime('now') WHERE device_id = ?")
+            .bind(ip).bind(transport.device_id()).execute(&transport.db_pool).await;
+    }
+    if let Some(obj) = result.as_object_mut() {
+        if let Some(ip) = creator_device_ip { obj.insert("creator_device_ip".into(), serde_json::json!(ip)); }
+        obj.insert("user_id".into(), serde_json::json!(transport.user_id().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?));
+        obj.insert("device_id".into(), serde_json::json!(transport.device_id()));
+        obj.insert("device_name".into(), serde_json::json!(transport.device_name()));
+        obj.insert("cert_der".into(), serde_json::json!(BASE64.encode(&transport.cert_der)));
+    }
+    if let Ok(guard) = crate::APP_HANDLE.lock() {
+        if let Some(app) = guard.as_ref() {
+            let _ = app.emit("zynklink-pairing-updated", serde_json::json!({
+                "acceptor_user_id": acceptor_user_id, "acceptor_device_id": acceptor_device_id }));
         }
+    }
+    let sealed_answer = sealer.seal(result.to_string().as_bytes()).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "sealed": BASE64.encode(&sealed_answer) })))
+}
+
+/// This device, as it describes itself to a device it links with.
+pub struct LinkSelf { pub user_id: String, pub device_id: String, pub device_name: String, pub cert_der: Vec<u8>, pub port: u16 }
+
+/// The joining device's side of a link: run the exchange with the device at `host:port`
+/// on the code typed here, tell it who this device is, and write down who it is, with the
+/// certificate it sent. Nothing is written when the code was wrong.
+pub async fn link_with_code(pool: &SqlitePool, me: &LinkSelf, host: &str, port: u16, code: &str) -> Result<serde_json::Value, String> {
+    // No certificate can be checked yet: the two devices have not met. Trust comes from
+    // the exchange, not from this connection.
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Failed to build link client: {}", e))?;
+    let base = format!("https://{}:{}/api/zynklink/link", host, port);
+    let refusal = |status: reqwest::StatusCode, body: String| -> String {
+        if matches!(status.as_u16(), 401 | 405) || (status.as_u16() == 404 && !body.contains("ZynkLink code")) { LINK_OTHER_IS_OLDER.to_string() }
+        else if body.trim().is_empty() { format!("status {}", status) } else { body }
     };
 
-    println!("[ZynkLink] Device A: Our IP: {:?}", creator_device_ip);
+    let (run, my_message) = crate::pair_exchange::begin(crate::pair_exchange::Side::Joins, crate::pair_exchange::Purpose::FileSharing, code);
+    let begun = client.post(format!("{base}/begin"))
+        .json(&serde_json::json!({ "message": BASE64.encode(&my_message) }))
+        .send().await.map_err(|e| format!("Failed to reach remote device: {}", e))?;
+    if !begun.status().is_success() {
+        let status = begun.status();
+        return Err(format!("Code verification failed: {}", refusal(status, begun.text().await.unwrap_or_default())));
+    }
+    let begun: serde_json::Value = begun.json().await.map_err(|e| format!("Failed to parse response: {}", e))?;
+    let their_message = begun.get("message").and_then(|v| v.as_str()).and_then(|b64| BASE64.decode(b64).ok())
+        .ok_or("The other device sent no linking message")?;
+    let run_id = begun.get("run").and_then(|v| v.as_str()).ok_or("The other device named no linking run")?.to_string();
+    let sealer = run.finish(&their_message)?;
 
-    // Use the zynklink module function
-    println!("[ZynkLink] Device A: Calling accept_zynklink_code...");
-    let mut result = match accept_zynklink_code(
-        &transport.db_pool,
-        code,
-        acceptor_user_id,
-        acceptor_device_id
-    ).await {
-        Ok(r) => {
-            println!("[ZynkLink] Device A: ✅ Pairing created successfully");
-            r
-        }
-        Err(e) => {
-            println!("[ZynkLink] Device A: ❌ Failed to create pairing: {}", e);
-            return Err((StatusCode::BAD_REQUEST, e));
-        }
+    let local_ip = {
+        use std::net::UdpSocket;
+        UdpSocket::bind("0.0.0.0:0").ok()
+            .and_then(|s| s.connect("8.8.8.8:80").ok().and_then(|_| s.local_addr().ok()))
+            .map(|a| a.ip().to_string()).unwrap_or_else(|| "unknown".to_string())
     };
-
-    // Store Device A's (creator's) own IP in the database
-    if let Some(ref creator_ip) = creator_device_ip {
-        // Get the creator device ID from the code record
-        let creator_device_id = sqlx::query_scalar::<_, String>(
-            "SELECT creator_device_id FROM zynklink_codes WHERE code = ?"
-        )
-        .bind(code)
-        .fetch_one(&transport.db_pool)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to get creator device ID: {}", e)))?;
-
-        println!("[ZynkLink] Device A: Storing our own IP {} in database", creator_ip);
-        sqlx::query(
-            "UPDATE zynk_devices SET device_ip = ?, last_seen_at = datetime('now') WHERE device_id = ?"
-        )
-        .bind(creator_ip)
-        .bind(&creator_device_id)
-        .execute(&transport.db_pool)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to update creator device IP: {}", e)))?;
-
-        println!("[ZynkLink] Device A: ✅ Our IP stored successfully");
+    let said = serde_json::json!({
+        "acceptor_user_id": me.user_id, "acceptor_device_id": me.device_id,
+        "acceptor_port": me.port, "acceptor_device_name": me.device_name,
+        "acceptor_cert_der": BASE64.encode(&me.cert_der),
+    });
+    let finished = client.post(format!("{base}/finish"))
+        .json(&serde_json::json!({ "run": run_id, "sealed": BASE64.encode(sealer.seal(said.to_string().as_bytes())?) }))
+        .send().await.map_err(|e| format!("Failed to create pairing: {}", e))?;
+    if !finished.status().is_success() {
+        let status = finished.status();
+        return Err(format!("Pairing acceptance failed: {}", refusal(status, finished.text().await.unwrap_or_default())));
     }
+    let finished: serde_json::Value = finished.json().await.map_err(|e| format!("Failed to parse accept response: {}", e))?;
+    let sealed_answer = finished.get("sealed").and_then(|v| v.as_str()).and_then(|b64| BASE64.decode(b64).ok())
+        .ok_or("The other device's answer was not sealed")?;
+    let answer: serde_json::Value = serde_json::from_slice(&sealer.open(&sealed_answer)?)
+        .map_err(|e| format!("The other device's answer could not be read: {}", e))?;
+    let text = |name: &str| answer.get(name).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+    let remote_user_id = text("user_id").ok_or("The other device did not say whose it is")?;
+    let remote_device_id = text("device_id").ok_or("The other device did not name itself")?;
+    let remote_cert = text("cert_der").and_then(|b64| BASE64.decode(b64).ok()).filter(|c| !c.is_empty())
+        .ok_or("The other device sent no certificate")?;
+    let remote_name = text("device_name")
+        .unwrap_or_else(|| format!("Remote Device {}", &remote_device_id[..8.min(remote_device_id.len())]));
+    // The address that was typed here is the one that reached it.
+    let remote_ip = host.to_string();
+    certificate_fits(pool, &remote_device_id, &remote_cert).await?;
 
-    // Add Device A's IP to the response so Device B can store it
-    if let Some(result_obj) = result.as_object_mut() {
-        if let Some(creator_ip) = creator_device_ip {
-            result_obj.insert("creator_device_ip".to_string(), serde_json::Value::String(creator_ip));
-        }
-    }
-
-    // Emit event to refresh UI immediately on Device A (the code creator)
-    println!("[ZynkLink] Device A: Attempting to emit zynklink-pairing-updated event");
-    match crate::APP_HANDLE.lock() {
-        Ok(app_handle_guard) => {
-            match app_handle_guard.as_ref() {
-                Some(app_handle) => {
-                    println!("[ZynkLink] Device A: APP_HANDLE acquired, emitting event");
-                    match app_handle.emit("zynklink-pairing-updated", serde_json::json!({
-                        "acceptor_user_id": acceptor_user_id,
-                        "acceptor_device_id": acceptor_device_id
-                    })) {
-                        Ok(_) => println!("[ZynkLink] Device A: ✅ Event emitted successfully"),
-                        Err(e) => println!("[ZynkLink] Device A: ❌ Failed to emit event: {}", e),
-                    }
-                }
-                None => {
-                    println!("[ZynkLink] Device A: ⚠️ APP_HANDLE is None - cannot emit event");
-                }
-            }
-        }
-        Err(e) => {
-            println!("[ZynkLink] Device A: ❌ Failed to lock APP_HANDLE: {}", e);
-        }
-    }
-
-    Ok(Json(result))
+    // This device's own row (the pairing table refers to it), then the other device's.
+    sqlx::query(
+        "INSERT INTO zynk_devices (device_id, device_name, device_ip, owner_user_id, is_paired, port, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, true, ?, datetime('now'), datetime('now'))
+         ON CONFLICT (device_id) DO UPDATE
+         SET device_ip = excluded.device_ip, owner_user_id = excluded.owner_user_id, last_seen_at = datetime('now')")
+        .bind(&me.device_id).bind(&me.device_name).bind(&local_ip).bind(&me.user_id).bind(me.port as i64)
+        .execute(pool).await.map_err(|e| format!("Failed to ensure local device entry: {}", e))?;
+    sqlx::query(
+        "INSERT INTO zynk_devices (device_id, device_name, device_ip, owner_user_id, is_paired, port, tls_cert_der, created_at, last_seen_at)
+         VALUES (?, ?, ?, ?, true, ?, ?, datetime('now'), datetime('now'))
+         ON CONFLICT (device_id) DO UPDATE
+         SET device_ip = excluded.device_ip, owner_user_id = excluded.owner_user_id, port = excluded.port,
+             device_name = COALESCE(NULLIF(excluded.device_name, ''), device_name),
+             is_paired = true, tls_cert_der = excluded.tls_cert_der, last_seen_at = datetime('now')")
+        .bind(&remote_device_id).bind(&remote_name).bind(&remote_ip).bind(&remote_user_id).bind(port as i64).bind(&remote_cert)
+        .execute(pool).await.map_err(|e| format!("Failed to ensure remote device entry: {}", e))?;
+    let (user1_id, user2_id, device1_id, device2_id) = if me.user_id.as_str() < remote_user_id.as_str() {
+        (me.user_id.clone(), remote_user_id.clone(), me.device_id.clone(), remote_device_id.clone())
+    } else {
+        (remote_user_id.clone(), me.user_id.clone(), remote_device_id.clone(), me.device_id.clone())
+    };
+    sqlx::query(
+        "INSERT INTO zynklink_pairings (user1_id, user2_id, device1_id, device2_id, is_active)
+         VALUES (?, ?, ?, ?, 1)
+         ON CONFLICT (device1_id, device2_id) DO UPDATE SET is_active = 1, linked_at = datetime('now')")
+        .bind(&user1_id).bind(&user2_id).bind(&device1_id).bind(&device2_id)
+        .execute(pool).await.map_err(|e| format!("Failed to create local pairing: {}", e))?;
+    Ok(serde_json::json!({
+        "success": true,
+        "message": format!("Successfully linked for file sharing with user {}", remote_user_id),
+        "remote_user_id": remote_user_id,
+        "remote_device_id": remote_device_id
+    }))
 }
 
 /// List shared directories from a device
-/// Check that requester_user_id has an active ZynkLink pairing with this device's user.
-async fn check_zynklink_authorized(transport: &Transport, requester_user_id: &str) -> Result<(), String> {
-    let local_user_id = transport.user_id()
-        .map_err(|e| format!("Failed to get local user ID: {}", e))?;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM zynklink_pairings
-         WHERE is_active = 1
-         AND ((user1_id = ? AND user2_id = ?) OR (user1_id = ? AND user2_id = ?))"
-    )
-    .bind(&local_user_id).bind(requester_user_id)
-    .bind(requester_user_id).bind(&local_user_id)
-    .fetch_one(&transport.db_pool)
-    .await
-    .map_err(|e| format!("Failed to check ZynkLink authorization: {}", e))?;
-    if count == 0 {
-        Err("Not authorized: no active ZynkLink pairing with this user".to_string())
-    } else {
-        Ok(())
-    }
-}
-
 async fn handle_zynklink_directories(
     State(transport): State<Arc<Transport>>,
-    Json(request): Json<serde_json::Value>,
+    axum::Extension(linked): axum::Extension<crate::tls::LinkedDevice>,
+    Json(_request): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let requester_user_id = request.get("requester_user_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing requester_user_id"}))))?;
-
-    check_zynklink_authorized(&transport, requester_user_id).await
-        .map_err(|e| (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))))?;
-
+    if is_link_paused(&linked.device_id).await {
+        return Err((StatusCode::FORBIDDEN, Json(serde_json::json!({"error": LINK_PAUSED}))));
+    }
     let local_device_id = Ok::<String, String>(transport.device_id())
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e}))))?;
-    let response = list_my_shared_directories(
+    let mut response = list_my_shared_directories(
         &transport.db_pool,
         &local_device_id
     ).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e}))))?;
+    // Another person's device is told what a shared folder is called, not where it is
+    // on this device (review, 2026-12-11: the full path went out), and not the folders
+    // that are not shared for reading.
+    response.shared_directories.retain(|d| d.is_readable);
+    for d in response.shared_directories.iter_mut() { d.local_path = String::new(); }
 
     serde_json::to_value(response)
         .map(Json)
@@ -1208,20 +1228,26 @@ async fn handle_zynklink_directories(
 /// List files in a shared directory
 async fn handle_zynklink_files(
     State(transport): State<Arc<Transport>>,
+    axum::Extension(linked): axum::Extension<crate::tls::LinkedDevice>,
     Json(request): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let requester_user_id = request.get("requester_user_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing requester_user_id"}))))?;
-
-    check_zynklink_authorized(&transport, requester_user_id).await
-        .map_err(|e| (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))))?;
-
     let share_id = request.get("share_id")
         .and_then(|s| s.as_i64())
         .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing share_id parameter"}))))? as i32;
 
     println!("[ZynkLink] File list request for share_id: {}", share_id);
+    if is_link_paused(&linked.device_id).await {
+        return Err((StatusCode::FORBIDDEN, Json(serde_json::json!({"error": LINK_PAUSED}))));
+    }
+    // Only a folder this device shares, and shares for reading (review, 2026-12-11:
+    // the list checked neither).
+    let mine: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM zynk_linked_directories WHERE id = ? AND device_id = ? AND is_readable = 1")
+        .bind(share_id).bind(transport.device_id())
+        .fetch_one(&transport.db_pool).await.unwrap_or(0);
+    if mine == 0 {
+        return Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "Share not found"}))));
+    }
 
     // Rescan before answering, so a device asking what we share sees the folder as it
     // is now rather than as it was when this side last opened its own ZynkLink menu
@@ -1256,16 +1282,10 @@ async fn handle_zynklink_files(
 /// Download a file from a shared directory
 async fn handle_zynklink_download(
     State(transport): State<Arc<Transport>>,
+    axum::Extension(linked): axum::Extension<crate::tls::LinkedDevice>,
     Json(request): Json<serde_json::Value>,
 ) -> Result<axum::response::Response, (StatusCode, Json<serde_json::Value>)> {
     use tokio::io::AsyncReadExt;
-
-    let requester_user_id = request.get("requester_user_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing requester_user_id"}))))?;
-
-    check_zynklink_authorized(&transport, requester_user_id).await
-        .map_err(|e| (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": e}))))?;
 
     let share_id = request.get("share_id")
         .and_then(|s| s.as_i64())
@@ -1277,8 +1297,12 @@ async fn handle_zynklink_download(
 
     println!("[ZynkLink] Download request for share_id: {}, path: {}", share_id, relative_path);
 
-    let file_path = get_file_path(
+    if is_link_paused(&linked.device_id).await {
+        return Err((StatusCode::FORBIDDEN, Json(serde_json::json!({"error": LINK_PAUSED}))));
+    }
+    let file_path = get_shared_file_path(
         &transport.db_pool,
+        &transport.device_id(),
         share_id,
         relative_path
     ).await.map_err(|e| (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": e}))))?;
@@ -1340,12 +1364,20 @@ async fn handle_zynklink_download(
 /// Receive and store chat messages from a ZynkLink-paired device
 async fn handle_zynklink_deliver_chat(
     State(transport): State<Arc<Transport>>,
+    axum::Extension(linked): axum::Extension<crate::tls::LinkedDevice>,
     Json(messages): Json<Vec<crate::zchat::DeliverMessageData>>,
-) -> Result<axum::Json<crate::zchat::DeliverMessagesResponse>, String> {
+) -> Result<axum::Json<crate::zchat::DeliverMessagesResponse>, (StatusCode, String)> {
+    // A linked device delivers its own messages to this device, and nothing else: not a
+    // message in another device's name, and not one addressed elsewhere.
+    let me = transport.device_id();
+    if messages.iter().any(|m| !m.from_device_id.eq_ignore_ascii_case(&linked.device_id) || !m.to_device_id.eq_ignore_ascii_case(&me)) {
+        return Err((StatusCode::FORBIDDEN, "A message was not from the linked device or not for this one".to_string()));
+    }
     println!("[ZynkLink] Received {} chat message(s) for delivery", messages.len());
 
     // Call zchat deliver_messages function
-    let result = crate::zchat::deliver_messages(&transport.db_pool, messages).await?;
+    let result = crate::zchat::deliver_messages(&transport.db_pool, messages).await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
     println!("[ZynkLink] ✓ Delivered {} message(s)", result.received_count);
     Ok(axum::Json(result))
@@ -1355,15 +1387,11 @@ async fn handle_zynklink_deliver_chat(
 /// Removes the local pairing record and emits a UI refresh event.
 async fn handle_zynklink_notify_unpaired(
     State(transport): State<Arc<Transport>>,
-    Json(payload): Json<serde_json::Value>,
+    axum::Extension(linked): axum::Extension<crate::tls::LinkedDevice>,
 ) -> Result<axum::Json<serde_json::Value>, String> {
-    let unlinked_device_id = payload.get("unlinked_device_id")
-        .and_then(|v| v.as_str())
-        // fall back to legacy field name for older clients
-        .or_else(|| payload.get("unlinked_user_id").and_then(|v| v.as_str()))
-        .ok_or("Missing unlinked_device_id")?;
-
-    // Delegate full ZynkLink cleanup to clear_link_data — preserves ZynkSync if active
+    // The device that unlinks is the one whose certificate the request came under;
+    // nothing in the request can name another.
+    let unlinked_device_id = linked.device_id.as_str();
     match clear_link_data(&transport, unlinked_device_id).await {
         Ok(_) => println!("[ZynkLink] ✓ Remote unlink: cleared link data for peer {}", &unlinked_device_id[..unlinked_device_id.len().min(8)]),
         Err(e) => println!("[ZynkLink] Note: clear_link_data on notify-unpaired failed (non-fatal): {}", e),

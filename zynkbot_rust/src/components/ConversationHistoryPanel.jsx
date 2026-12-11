@@ -743,8 +743,12 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
             ))}
             {/* At the foot, where "Clear All" is in the list: a file of this conversation
                 that shows if it is changed later (Matt, 2026-12-09). */}
+            {/* Behind one closed line: most people never need it (Matt, 2026-12-11). */}
             {!isLoadingMessages && messages.length > 0 && (
-              <SealedCopy sessionId={selectedSession.session_id} userId={userId} />
+              <details style={{ marginTop: '12px' }}>
+                <summary style={{ cursor: 'pointer', color: '#9aa5c4', fontSize: '0.9rem' }}>Advanced: a sealed copy of this conversation</summary>
+                <SealedCopy sessionId={selectedSession.session_id} userId={userId} />
+              </details>
             )}
           </div>
         )}

@@ -77,6 +77,7 @@ pub mod usage_log;      // what the cloud models cost: counts per day, provider 
 mod sync_outbox_tests; // the outbox triggers (migration 0013)
 pub mod memory_extras;      // event date / namespace / tags / tone / entities from the decision call
 pub mod einstein_demo;      // the Einstein demo set, written the way the memory system writes (2026-11-03)
+pub mod pair_exchange;      // pairing without sending the code: SPAKE2, then sealed messages (2026-12-10)
 pub mod commands;           // Tauri command handlers (extracted from lib.rs)
 pub mod safety_classifier;  // TinyBERT toxicity classifier (Candle-based)
 mod containment;  // Safety enforcement using toxic-bert + OpenAI API for Child mode
@@ -87,7 +88,6 @@ mod llm;
 mod conversation_engine;
 mod zynksync;  // Phase 9: Device-to-device memory synchronization
 mod user_identity;  // User and device identity management
-mod sync_codes;  // One-time sync codes for device pairing
 mod zchat;  // Device-to-device messaging
 mod zynklink;  // Device-to-device file sharing
 mod web_search;  // DuckDuckGo web search
@@ -1794,15 +1794,9 @@ async fn auto_start_http_server() -> Result<(), String> {
             println!("[ZynkSync] ⚠️ Failed to rebuild HTTP client with peer certs: {}", e);
         }
 
-        // Generate pairing code
-        match service.generate_pairing_code().await {
-            Ok(code) => {
-                println!("[ZynkSync] ✅ Pairing code: {} (expires in 10 minutes)", code);
-            }
-            Err(e) => {
-                println!("[ZynkSync] ⚠️ Failed to generate pairing code: {}", e);
-            }
-        }
+        // No pairing code is made here. One is made when the person opens the ZynkSync
+        // page, which asks for a fresh one each time. Until 2026-12-11 every start made
+        // a code nobody had asked for, live for ten minutes, and printed it to the log.
 
         // Start auto-sync loop in background
         let service_clone = service.clone();
@@ -1872,6 +1866,9 @@ async fn load_sync_state() -> bool {
 /// Returns true if the message appears to be asking about time-sensitive information
 /// that a local model cannot reliably answer from training data alone.
 
+/// A fixed tag every build carries (see the start-up line).
+const SHELL_TAG: &str = "tamarack-weir-9";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Disable GTK overlay scrollbars on Linux — they cause a ghost line flash
@@ -1883,6 +1880,9 @@ pub fn run() {
     // relayout on the Kits page; the web process's core had its main thread inside
     // libnvidia-eglcore). Tauri's documented workaround is this variable; set it only where
     // the Nvidia kernel module is loaded, and never over a value the user chose.
+    // A fixed tag every build carries; it is the first line of a start in the log.
+    println!("[Startup] shell {}", SHELL_TAG);
+
     #[cfg(target_os = "linux")]
     if std::path::Path::new("/proc/driver/nvidia/version").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
@@ -2265,9 +2265,6 @@ pub fn run() {
             commands::user_identity::reset_user_identity,
             commands::user_identity::migrate_user_memories,
             // Sync codes
-            commands::sync_codes::generate_sync_code,
-            commands::sync_codes::verify_sync_code_info,
-            commands::sync_codes::sync_with_code,
             // ZynkLink - File Sharing
             commands::zynklink::generate_zynklink_code,
             commands::zynklink::link_with_zynklink_code,

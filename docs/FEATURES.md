@@ -531,7 +531,7 @@ The mic button turns speech into text in the message box. Tap it again to stop, 
 
 Query multiple AI models simultaneously and synthesize their responses into a consensus answer. Works with any combination of local and API models — no network required.
 
-On the desktop the Ensemble button opens whatever model you are using; the window lists the local model beside the cloud ones. On a phone with a local model selected, the button says "Ensemble needs cloud models" and does not open. Not available in Child mode.
+Ensemble is opened from System Controls, under **Advanced** (since 2026-12-11; before that a button beside Send). On the desktop it opens whatever model you are using; the window lists the local model beside the cloud ones. On a phone with a local model selected, the button says "Ensemble needs cloud models" and does not open. Not available in Child mode.
 
 When a model declines a question (2026-12-06), a line above the combined answer says which models answered and which declined, counted by Zynkbot and not by a model; a model that declined does not write the combined answer when another answered; you can pick which model writes it ("Combined answer written by"); and an answer that was given is never dropped from the result.
 

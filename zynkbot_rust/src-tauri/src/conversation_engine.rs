@@ -524,7 +524,16 @@ After you indicate a web search is needed, the user will be shown your suggested
         // in MEMORY_EXTRACT lines and in conversational replies. Same line in both modes.
         if let Some(name) = user_name {
             if self.on_device {
-                system_prompt.push_str(&format!("The user's name is {name}. Use it occasionally, never as the first word.\n\n"));
+                // "Call them you" since 2026-12-10 (KI-180). With "The user's name is {name}" the
+                // model was never told that the {name} of the memories is the person it is
+                // talking to: asked "Where was I born?" it answered "I was born in Ulm" (the
+                // Einstein demo, every time) or "Sam holds dual citizenship" (an ordinary
+                // person, 9 answers of 24). Measured against five other wordings in
+                // labs/reply_bench (cases_voice.json): 24 of 24 right for both people. Its
+                // price, also measured: told a new address where an older one is stored, the
+                // model answered "I don't have that address" (cases.json s03, s09). That is
+                // dealt with where the prompt is put together: see tells_not_asks (KI-182).
+                system_prompt.push_str(&format!("The user is {name}. Call them \"you\". Use the name occasionally, never as the first word.\n\n"));
             } else {
                 system_prompt.push_str(&format!(
                     "The user's name is {name}. Use their name occasionally and naturally — not at the start of every reply. Do not address them by name as the first word of your response. Use it mid-sentence or when it adds warmth, the same way a friend would.{extract_note}\n\n",
@@ -598,6 +607,19 @@ Do not write the fact in your reply; the line is only yes or no.
             // before this stays.
             // "USER'S MESSAGE", not "QUESTION" (2026-11-09, KI-106): the label named every
             // message a question. local_models.rs splits on either label.
+            // A plain statement about oneself goes to the 4B model without the recalled
+            // memories (2026-12-10, KI-182). Whether the person is telling or asking is
+            // decided here, in code, when it is plain from the words; the model is no longer
+            // left to weigh what it was just told against what it was told before. "I live
+            // at ..." with another address recalled got "I don't have that address" (the
+            // price of KI-180); a sentence saying "they are telling, not asking" was tried
+            // in five wordings and did not hold for a dictated address. With nothing to
+            // argue against, the reply is to the news. What was said is saved as before, by
+            // its own call. When it is not plain, the prompt is as it was.
+            let memory_context = if !memory_context.is_empty() && tells_not_asks(user_input) {
+                println!("[Engine] Plain statement: the recalled memories are left out of this prompt");
+                String::new()
+            } else { memory_context };
             format!(
                 "{}{}{}Today's date is {today}.\n\nUSER'S MESSAGE: {}\n\nYOUR RESPONSE:",
                 system_prompt, memory_context, history_context, user_input
@@ -745,6 +767,75 @@ mod tests {
             "Graph-linked memory should be in prompt");
         assert!(!prompt.contains(&entity_matched_only.content),
             "Entity-matched-only memory must NOT appear in prompt");
+    }
+}
+
+/// True when a message plainly tells something about the person and asks for nothing: it
+/// opens the way people open a statement about themselves and holds no question or
+/// request. Deliberately narrow: a miss leaves the prompt as it was.
+pub(crate) fn tells_not_asks(message: &str) -> bool {
+    let m = message.trim().trim_end_matches(|c: char| c == '.' || c == '!' || c == ',').to_lowercase().replace('\u{2019}', "'");
+    if m.is_empty() || m.contains('?') { return false; }
+    const OPENS: &[&str] = &[
+        "i ", "i'm ", "im ", "i've ", "ive ", "i'll ", "my ", "we ", "we're ", "we've ", "our ",
+        "just so you know", "so you know", "fyi", "for the record", "by the way", "remember that ", "note that ",
+    ];
+    const ASKS: &[&str] = &[
+        "i need", "i want", "i'd like", "i would like", "i wonder", "i was wondering", "i have a question", "i've got a question",
+        "i don't know", "i dont know", "i'm not sure", "im not sure", "i forget", "i forgot", "i can't remember", "i cant remember",
+        "i can't find", "i cant find", "i cannot find", "i can't recall", "i cant recall", "i lost", "i've lost", "i misplaced",
+        "i keep forgetting", "i'm wondering", "im wondering", "i am wondering",
+        "i'm looking for", "im looking for", "i'm trying to", "im trying to", "i'm curious", "i am curious", "i hope you can",
+        "my question", "we need", "we want", "we'd like",
+    ];
+    const ASKS_INSIDE: &[&str] = &[
+        " can you ", " could you ", " would you ", " will you ", " do you ", " tell me ", " remind me ", " what ", " when ", " where ",
+        " who ", " why ", " how ", " which ", " should i ", " do i ", " did i ", " am i ", " is it ", " are there ", " help me ",
+        " didn't i ", " don't i ", " isn't it ", " wasn't it ", " right ", " correct ", " whether ", " if i ",
+    ];
+    let padded = format!(" {m} ");
+    OPENS.iter().any(|o| m.starts_with(o))
+        && !ASKS.iter().any(|a| m.starts_with(a))
+        && !ASKS_INSIDE.iter().any(|a| padded.contains(a))
+}
+
+#[cfg(test)]
+mod telling_tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_statement_about_oneself_is_telling_and_anything_that_asks_is_not() {
+        for told in [
+            "I live at 12 Oak St.", "i live at twelve oak street springfield", "My dentist moved to the office on Pine Street.",
+            "Just so you know, my dentist moved.", "We repainted the kitchen a pale green over the weekend.",
+            "I'm pretty frustrated. My brother-in-law backed his trailer into my mailbox.", "remember that i do not have a dog",
+        ] { assert!(tells_not_asks(told), "{told}"); }
+        for asked in [
+            "Where do I live?", "where do i live", "I need a recipe for chili", "I want to know my dentist's address", "I wonder what time it is",
+            "I forget where my dentist is", "My question is about the lease", "I moved last year, when was that exactly",
+            "I have eggs and rice, what can I make", "What's the weather like", "Add milk to the list", "tell me about my sister", "",
+            "I'd like you to remind me to call Mom", "I am going out, can you set a timer",
+            "I can't find my passport", "I lost my keys again", "My sister lives in Ohio, right", "I told you about the lease didn't I.",
+        ] { assert!(!tells_not_asks(asked), "{asked}"); }
+    }
+
+    fn mem(content: &str) -> Memory {
+        Memory { id: 1, content: content.into(), original_text: None, title: None, similarity: Some(0.9), created_at: chrono::Utc::now(), event_date: None }
+    }
+
+    #[test]
+    fn a_plain_statement_goes_to_the_device_s_model_without_the_recalled_memories() {
+        let mems = vec![mem("Joe lives on Maple Street in Burlington.")];
+        let on = ConversationEngine::new().with_on_device(true);
+        let told = on.build_prompt("I live at 12 Oak St.", None, Some(&mems), false, Some("Joe"));
+        assert!(!told.contains("Maple Street") && !told.contains("WHAT THE USER HAS TOLD YOU BEFORE:\n"), "{told}");
+        assert!(told.contains("USER'S MESSAGE: I live at 12 Oak St."));
+        let asked = on.build_prompt("Where do I live?", None, Some(&mems), false, Some("Joe"));
+        assert!(asked.contains("Maple Street"), "a question lost its memories");
+        for cloud in [true, false] {
+            let p = ConversationEngine::new().build_prompt("I live at 12 Oak St.", None, Some(&mems), cloud, Some("Joe"));
+            assert!(p.contains("Maple Street"), "only the device's own model is spared the memories");
+        }
     }
 }
 

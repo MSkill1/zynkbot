@@ -123,7 +123,7 @@ This is more useful than asking any single model — you get the actual dispute 
 
 ## Setup
 
-1. Click the **"🤝 Ensemble"** button in the chat interface
+1. Open System Controls (the ⚙️ button), then **Advanced**, then **Ensemble**
 2. Select 2 or more models from your available list
 3. Optionally: toggle **📖 KB** (the open book) to include your knowledge base, or **📎** to attach a file
 4. Enter your question

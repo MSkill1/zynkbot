@@ -646,6 +646,11 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
                     Last seen: {new Date(user.last_seen_at).toLocaleString()}
                   </div>
                 )}
+                {user.needs_relink && (
+                  <div style={{ fontSize: '0.8rem', color: '#ffb86c', fontWeight: 'bold', marginTop: '6px' }}>
+                    Link again: this device was linked by an older Zynkbot. Unlink it here and on the other device, then link the two again.
+                  </div>
+                )}
               </div>
               {user.is_paused && (
                 <div style={{ fontSize: '0.8rem', color: '#ffb86c', fontWeight: 'bold', marginBottom: '6px' }}>

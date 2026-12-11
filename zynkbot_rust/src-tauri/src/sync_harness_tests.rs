@@ -126,7 +126,24 @@ impl Drop for Peer {
     fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
 }
 
+/// The key tests change what the whole process sees (a key in the environment, the data
+/// folder), and every peer of every test here reads both: a peer of another test picked
+/// a key up while it was set, handed it to its own peer, and that peer's saving of it put
+/// the old value back into the environment under the key test, which then failed about
+/// one run in four (b23, 2026-12-10). So a key test runs alone: it holds the gate for
+/// writing, every other test of this file holds it for reading.
+static GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+thread_local! { static ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+struct Alone(#[allow(dead_code)] std::sync::RwLockWriteGuard<'static, ()>);
+fn alone() -> Alone {
+    let gate = GATE.write().unwrap_or_else(|e| e.into_inner());
+    ALONE.with(|a| a.set(true));
+    Alone(gate)
+}
+impl Drop for Alone { fn drop(&mut self) { ALONE.with(|a| a.set(false)); } }
+
 fn rt_test<F: std::future::Future<Output = ()>>(f: F) {
+    let _with_others = if ALONE.with(|a| a.get()) { None } else { Some(GATE.read().unwrap_or_else(|e| e.into_inner())) };
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(f)
 }
 
@@ -443,7 +460,17 @@ impl EnvDir {
 impl Drop for EnvDir {
     fn drop(&mut self) {
         std::env::remove_var("OPENAI_API_KEY");
-        let _ = std::fs::remove_dir_all(&self.dir);
+        // Point the process back at the shared harness folder before this one goes. A
+        // peer of another test that picked the key up while it was set here may still
+        // hand it on, and the receiver writes .env under XDG_DATA_HOME: left pointing at
+        // a removed folder, that write failed and took the other test with it
+        // (2026-12-10, seen once pairing took two requests and the timing moved).
+        let shared = std::env::temp_dir().join(format!("zynkbot-harness-xdg-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(shared.join("zynkbot"));
+        std::env::set_var("XDG_DATA_HOME", &shared);
+        // The folder itself stays (a few bytes of made-up keys under the temp folder): a
+        // peer of another test may be in the middle of a write that began before the line
+        // above, and removing the folder under it failed that test.
     }
 }
 
@@ -664,6 +691,7 @@ fn b18_first_contact_sends_what_predates_the_outbox() {
 #[test]
 fn b20_the_newest_value_of_a_key_wins_on_both_devices() {
     let _env = crate::chat_harness_tests::hold_env();
+    let _alone = alone();
     let data = EnvDir::new();
     rt_test(async {
         let a = Peer::spawn("desktop").await;
@@ -747,6 +775,7 @@ fn b22_a_memory_link_travels_and_dies_with_its_memory() {
 #[test]
 fn b23_a_later_save_wins_even_when_the_other_clock_runs_ahead() {
     let _env = crate::chat_harness_tests::hold_env();
+    let _alone = alone();
     let data = EnvDir::new();
     rt_test(async {
         let a = Peer::spawn("desktop").await;
@@ -1342,11 +1371,49 @@ fn stranger() -> reqwest::Client {
     reqwest::Client::builder().danger_accept_invalid_certs(true).timeout(std::time::Duration::from_secs(5)).build().unwrap()
 }
 fn not_this(code: &str) -> &'static str { if code == "111111" { "222222" } else { "111111" } }
+/// A stranger's whole attempt at pairing with a code: the exchange, then a request sealed
+/// under the key it gave. The answer to whichever of the two requests was refused, or to
+/// the second.
 async fn try_pairing(host: &Peer, code: &str) -> (u16, String) {
-    let r = stranger().post(format!("https://127.0.0.1:{}/api/zynksync/verify-pairing", host.port))
-        .json(&serde_json::json!({ "pairing_code": code, "client_device_id": "stranger-device", "client_device_name": "Stranger" }))
+    let (status, body, _) = try_pairing_as(host, code, "stranger-device").await;
+    (status, body)
+}
+/// One side of an exchange begun with the host and not yet ended.
+struct BegunRun { id: String, sealer: crate::pair_exchange::Sealer }
+async fn begin_pairing(host: &Peer, code: &str) -> Result<BegunRun, (u16, String)> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+    let (run, mine) = crate::pair_exchange::begin(crate::pair_exchange::Side::Joins, crate::pair_exchange::Purpose::OwnDevices, code);
+    let r = stranger().post(format!("https://127.0.0.1:{}/api/zynksync/pair/begin", host.port))
+        .json(&serde_json::json!({ "message": B64.encode(&mine) }))
         .send().await.expect("the open route answers");
-    (r.status().as_u16(), r.text().await.unwrap_or_default())
+    let status = r.status().as_u16();
+    let body = r.text().await.unwrap_or_default();
+    if status != 200 { return Err((status, body)); }
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let theirs = B64.decode(v["message"].as_str().unwrap()).unwrap();
+    assert!(!body.contains(code), "the host's answer holds the code");
+    Ok(BegunRun { id: v["run"].as_str().unwrap().to_string(), sealer: run.finish(&theirs).unwrap() })
+}
+async fn finish_pairing(host: &Peer, run: &BegunRun, device_id: &str) -> (u16, String, Option<serde_json::Value>) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+    let said = serde_json::json!({ "client_device_id": device_id, "client_device_name": "Stranger",
+        "client_cert_der": B64.encode(b"a certificate of the stranger's own") });
+    let r = stranger().post(format!("https://127.0.0.1:{}/api/zynksync/pair/finish", host.port))
+        .json(&serde_json::json!({ "run": run.id, "sealed": B64.encode(run.sealer.seal(said.to_string().as_bytes()).unwrap()) }))
+        .send().await.expect("the open route answers");
+    let status = r.status().as_u16();
+    let body = r.text().await.unwrap_or_default();
+    let opened = serde_json::from_str::<serde_json::Value>(&body).ok()
+        .and_then(|v| v["sealed"].as_str().and_then(|s| B64.decode(s).ok()))
+        .and_then(|s| run.sealer.open(&s).ok())
+        .and_then(|p| serde_json::from_slice(&p).ok());
+    (status, body, opened)
+}
+async fn try_pairing_as(host: &Peer, code: &str, device_id: &str) -> (u16, String, Option<serde_json::Value>) {
+    match begin_pairing(host, code).await {
+        Err((status, body)) => (status, body, None),
+        Ok(run) => finish_pairing(host, &run, device_id).await,
+    }
 }
 
 /// S2: guesses are counted for the code, not per caller's address. The fifth wrong one
@@ -1392,47 +1459,337 @@ fn s6_a_pairing_code_works_once_and_not_after_its_time() {
     });
 }
 
-/// S4: the route that finishes a sync-code pairing checks its code. With any text it used
-/// to write the caller's device into the list as paired.
+/// The code is never sent (2026-12-10). The old route, which took it in the request,
+/// pairs nobody now, right code or not, and says to update.
 #[test]
-fn s4_finishing_a_pairing_needs_a_live_code() {
+fn p1_the_route_that_took_the_code_itself_pairs_nobody() {
     rt_test(async {
         let a = Peer::spawn("desktop").await;
-        let _ = stranger().post(format!("https://127.0.0.1:{}/api/identity/consume-sync-code", a.port))
-            .json(&serde_json::json!({ "code": "123456", "remote_device_id": "ghost-device" }))
-            .send().await.expect("the open route answers");
-        assert!(!a.device_rows().await.iter().any(|r| r.0 == "ghost-device"), "a device was listed on a made-up code");
-        // A real code still does it, once.
-        let pool = a.svc.get_db_pool();
-        let code = crate::sync_codes::generate_sync_code(&a.user_id(), &a.device_id(), &pool).await.unwrap();
-        for _ in 0..2 {
-            let _ = stranger().post(format!("https://127.0.0.1:{}/api/identity/consume-sync-code", a.port))
-                .json(&serde_json::json!({ "code": code, "remote_device_id": "second-device" }))
-                .send().await.expect("the open route answers");
-        }
-        assert_eq!(a.device_rows().await.iter().filter(|r| r.0 == "second-device").count(), 1);
+        let code = a.svc.generate_pairing_code().await.unwrap();
+        let r = stranger().post(format!("https://127.0.0.1:{}/api/zynksync/verify-pairing", a.port))
+            .json(&serde_json::json!({ "pairing_code": code, "client_device_id": "stranger-device", "client_device_name": "Stranger" }))
+            .send().await.unwrap();
+        assert_eq!(r.status().as_u16(), 400);
+        assert!(r.text().await.unwrap().contains("newer Zynkbot"));
+        assert!(!a.device_rows().await.iter().any(|r| r.0 == "stranger-device"), "the stranger was listed");
+        // The code is untouched by that: a device that knows it still pairs.
+        let b = Peer::spawn("phone").await;
+        b.svc.add_device(&a.addr(), &code).await.expect("the code still pairs");
     });
 }
 
-/// S3: file-sharing codes have a guess limit too, and a wrong code lists no device.
+/// A device with the right code gets the host's certificate sealed, and is listed with
+/// its own. One with a wrong code gets nothing it can open and is not listed.
 #[test]
-fn s3_the_fifth_wrong_file_sharing_code_cancels_the_live_one() {
+fn p2_the_right_code_opens_the_answer_and_a_wrong_one_gets_nothing() {
     rt_test(async {
         let a = Peer::spawn("desktop").await;
-        let pool = a.svc.get_db_pool();
-        let code = crate::zynklink::generate_zynklink_code(&pool, &a.user_id(), &a.device_id()).await.unwrap();
-        let url = |path: &str| format!("https://127.0.0.1:{}/api/zynklink/{}", a.port, path);
-        let r = stranger().post(url("accept-code"))
-            .json(&serde_json::json!({ "code": not_this(&code), "acceptor_user_id": "stranger-user", "acceptor_device_id": "stranger-device" }))
-            .send().await.unwrap();
-        assert_eq!(r.status().as_u16(), 404);
-        assert!(!a.device_rows().await.iter().any(|r| r.0 == "stranger-device"), "a wrong code listed a device");
-        for n in 2..=5 {
-            let r = stranger().post(url("verify-code")).json(&serde_json::json!({ "code": not_this(&code) })).send().await.unwrap();
-            assert_eq!(r.status().as_u16(), if n == 5 { 429 } else { 404 }, "wrong guess {n}");
+        let code = a.svc.generate_pairing_code().await.unwrap();
+        let (status, body, opened) = try_pairing_as(&a, not_this(&code), "wrong-code-device").await;
+        assert_eq!(status, 400, "{body}");
+        assert!(opened.is_none() && !body.contains("cert_der"));
+        assert!(!a.device_rows().await.iter().any(|r| r.0 == "wrong-code-device"));
+        let (status, body, opened) = try_pairing_as(&a, &code, "right-code-device").await;
+        assert_eq!(status, 200, "{body}");
+        assert!(!body.contains("cert_der") && !body.contains("device_name"), "the answer went unsealed: {body}");
+        let opened = opened.expect("the answer opens with the key of the right code");
+        assert_eq!(opened["device_id"].as_str().unwrap(), a.device_id());
+        assert!(opened["cert_der"].as_str().map_or(false, |c| !c.is_empty()));
+        assert!(a.device_rows().await.iter().any(|r| r.0 == "right-code-device"));
+    });
+}
+
+/// Beginning a run and never ending it tells the caller nothing and costs the code
+/// nothing: after ten of them the code still pairs. A run is ended once: its second
+/// request sent again is refused. Of two devices that both began with the right code,
+/// one pairs and the code is gone for the other.
+#[test]
+fn p3_runs_begun_cost_nothing_end_once_and_one_code_pairs_one_device() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let code = a.svc.generate_pairing_code().await.unwrap();
+        for _ in 0..10 { begin_pairing(&a, not_this(&code)).await.expect("a run begins"); }
+        let first = begin_pairing(&a, &code).await.expect("the first begins");
+        let second = begin_pairing(&a, &code).await.expect("the second begins");
+        let (status, body, _) = finish_pairing(&a, &first, "first-device").await;
+        assert_eq!(status, 200, "{body}");
+        let (status, body, _) = finish_pairing(&a, &first, "first-device-again").await;
+        assert_eq!(status, 400, "a run was ended twice: {body}");
+        let (status, body, opened) = finish_pairing(&a, &second, "second-device").await;
+        assert_eq!(status, 400, "one code paired two devices: {body}");
+        assert!(opened.is_none());
+        let rows = a.device_rows().await;
+        assert!(rows.iter().any(|r| r.0 == "first-device"));
+        assert!(!rows.iter().any(|r| r.0 == "second-device" || r.0 == "first-device-again"));
+    });
+}
+
+/// A request sealed with the right key and then changed on the way is a wrong guess like
+/// any other, and so is one whose run id is not known.
+#[test]
+fn p4_a_changed_request_is_refused() {
+    rt_test(async {
+        use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+        let a = Peer::spawn("desktop").await;
+        let code = a.svc.generate_pairing_code().await.unwrap();
+        let run = begin_pairing(&a, &code).await.unwrap();
+        let said = serde_json::json!({ "client_device_id": "changed-device", "client_device_name": "Stranger" });
+        let mut sealed = run.sealer.seal(said.to_string().as_bytes()).unwrap();
+        let last = sealed.len() - 1;
+        sealed[last] ^= 1;
+        let r = stranger().post(format!("https://127.0.0.1:{}/api/zynksync/pair/finish", a.port))
+            .json(&serde_json::json!({ "run": run.id, "sealed": B64.encode(&sealed) })).send().await.unwrap();
+        assert_eq!(r.status().as_u16(), 400);
+        let r = stranger().post(format!("https://127.0.0.1:{}/api/zynksync/pair/finish", a.port))
+            .json(&serde_json::json!({ "run": "no-such-run", "sealed": B64.encode(&sealed) })).send().await.unwrap();
+        assert_eq!(r.status().as_u16(), 400);
+        assert!(!a.device_rows().await.iter().any(|r| r.0 == "changed-device"));
+    });
+}
+
+/// S4: the route that finished a "sync code" pairing wrote the caller's device into the
+/// list as paired on any text. It and its partner are gone (2026-12-10): nothing in the
+/// app called them, and they took a code in the request.
+#[test]
+fn s4_the_sync_code_routes_are_gone() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        for route in ["consume-sync-code", "verify-sync-code"] {
+            let r = stranger().post(format!("https://127.0.0.1:{}/api/identity/{route}", a.port))
+                .json(&serde_json::json!({ "code": "123456", "remote_device_id": "ghost-device" }))
+                .send().await.expect("the server answers");
+            // A path no open route answers falls to the routes for paired devices, which
+            // turn a stranger away before looking at the path.
+            assert!(matches!(r.status().as_u16(), 401 | 404), "{route} still answers: {}", r.status());
         }
-        let r = stranger().post(url("verify-code")).json(&serde_json::json!({ "code": code })).send().await.unwrap();
-        assert_ne!(r.status().as_u16(), 200, "the right code after five wrong ones must be dead");
+        assert!(!a.device_rows().await.iter().any(|r| r.0 == "ghost-device"), "a device was listed on a made-up code");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// File sharing between two people (ZynkLink), 2026-12-10: the code is never sent, the
+// two devices exchange certificates when they link, and every file request is let in by
+// certificate.
+// ---------------------------------------------------------------------------
+
+impl Peer {
+    fn link_self(&self) -> crate::zynklink::LinkSelf {
+        crate::zynklink::LinkSelf {
+            user_id: self.user_id(), device_id: self.device_id(), device_name: self.name.to_string(),
+            cert_der: self.svc.transport.cert_der.clone(), port: self.port,
+        }
+    }
+    async fn show_link_code(&self) -> String {
+        // The showing device's own row exists before it shows a code (the app's startup writes it).
+        sqlx::query("INSERT OR IGNORE INTO zynk_devices (device_id, device_name, device_ip, owner_user_id, is_paired, port) VALUES (?, ?, '127.0.0.1', ?, 1, ?)")
+            .bind(self.device_id()).bind(self.name).bind(self.user_id()).bind(self.port as i64).execute(&self.pool).await.unwrap();
+        crate::zynklink::generate_zynklink_code(&self.pool, &self.user_id(), &self.device_id()).await.expect("link code")
+    }
+    async fn try_link(&self, host: &Peer, code: &str) -> Result<serde_json::Value, String> {
+        crate::zynklink::link_with_code(&self.pool, &self.link_self(), "127.0.0.1", host.port, code).await
+    }
+    async fn link_with(&self, host: &Peer) {
+        let code = host.show_link_code().await;
+        self.try_link(host, &code).await.unwrap_or_else(|e| panic!("{} could not link with {}: {e}", self.name, host.name));
+    }
+    /// A file-sharing request from this device to another, the way the app sends one.
+    async fn ask_linked(&self, other: &Peer, path: &str, body: serde_json::Value) -> Result<reqwest::Response, String> {
+        let me = crate::zynklink::LinkIdentity::of(&self.svc.transport);
+        let (client, base) = crate::zynklink::client_for(&self.pool, &me, &other.device_id(), std::time::Duration::from_secs(5)).await?;
+        client.post(format!("{base}/api/zynklink/{path}")).json(&body).send().await.map_err(|e| e.to_string())
+    }
+    async fn held_certificate_of(&self, other: &Peer) -> Option<Vec<u8>> {
+        sqlx::query_scalar::<_, Option<Vec<u8>>>("SELECT tls_cert_der FROM zynk_devices WHERE device_id = ?")
+            .bind(other.device_id()).fetch_optional(&self.pool).await.unwrap().flatten()
+    }
+    async fn links(&self) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM zynklink_pairings WHERE is_active = 1").fetch_one(&self.pool).await.unwrap()
+    }
+}
+
+/// A client that shows a certificate of its own, one the device it calls was never told of.
+fn stranger_with_a_certificate(calling: &Peer) -> reqwest::Client {
+    let dir = std::env::temp_dir().join(format!("zynkbot-harness-stranger-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (cert_pem, key_pem, _) = crate::tls::load_or_generate_cert(&dir).expect("cert");
+    let _ = std::fs::remove_dir_all(&dir);
+    let tls = crate::tls::build_pinned_client_config_with_cert(vec![calling.svc.transport.cert_der.clone()], &cert_pem, &key_pem).expect("client config");
+    reqwest::Client::builder().use_preconfigured_tls(tls).timeout(std::time::Duration::from_secs(5)).build().unwrap()
+}
+
+/// L1: two people's devices link with the code. Each holds the other's certificate, the
+/// link gives file sharing and no sync, and the linked device is let in by certificate.
+#[test]
+fn l1_linking_exchanges_certificates_and_gives_file_sharing_but_no_sync() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("friend").await;
+        assert_ne!(a.user_id(), b.user_id(), "two people");
+        b.link_with(&a).await;
+        assert_eq!(b.held_certificate_of(&a).await.as_deref(), Some(a.svc.transport.cert_der.as_slice()), "the joining device holds the other's certificate");
+        assert_eq!(a.held_certificate_of(&b).await.as_deref(), Some(b.svc.transport.cert_der.as_slice()), "the showing device holds the joiner's certificate");
+        assert_eq!((a.links().await, b.links().await), (1, 1));
+        for (p, other) in [(&a, &b), (&b, &a)] {
+            let row = p.device_rows().await.into_iter().find(|r| r.0 == other.device_id()).expect("the other device is written down");
+            assert_eq!(row.2, other.port as i64, "{} holds the other's port", p.name);
+            assert_eq!(row.3, 0, "{}: a link must not mark a device as one of one's own for sync", p.name);
+        }
+        // Both ways, over a connection that accepts only the other's certificate.
+        let r = b.ask_linked(&a, "directories", serde_json::json!({})).await.expect("the joiner reaches the other");
+        assert_eq!(r.status().as_u16(), 200, "{}", r.text().await.unwrap_or_default());
+        let r = a.ask_linked(&b, "directories", serde_json::json!({})).await.expect("and the other reaches the joiner");
+        assert_eq!(r.status().as_u16(), 200);
+        // A linked device is not a synced one: the routes of one's own devices stay shut to it.
+        let me = crate::zynklink::LinkIdentity::of(&b.svc.transport);
+        let (client, base) = crate::zynklink::client_for(&b.pool, &me, &a.device_id(), std::time::Duration::from_secs(5)).await.unwrap();
+        for route in ["/api/zynksync/outbox/pull", "/api/zynksync/outbox", "/api/zchat/deliver"] {
+            let r = client.post(format!("{base}{route}")).json(&serde_json::json!({})).send().await.unwrap();
+            assert_eq!(r.status().as_u16(), 401, "a linked device got into {route}");
+        }
+        assert!(b.svc.sync_bidirectional(&a.device_id(), &b.user_id()).await.is_err(), "a link let a sync round through");
+    });
+}
+
+/// L2: nobody else gets in. Until 2026-12-10 a request naming a linked person's user id
+/// was served to anyone who sent it.
+#[test]
+fn l2_a_stranger_gets_no_files_whatever_they_name() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("friend").await;
+        b.link_with(&a).await;
+        let url = |path: &str| format!("https://127.0.0.1:{}/api/zynklink/{}", a.port, path);
+        let named = serde_json::json!({ "requester_user_id": b.user_id(), "share_id": 1, "relative_path": "x", "unlinked_device_id": b.device_id() });
+        for client in [stranger(), stranger_with_a_certificate(&a)] {
+            for path in ["directories", "files", "download", "notify-unpaired"] {
+                let r = client.post(url(path)).json(&named).send().await.unwrap();
+                assert_eq!(r.status().as_u16(), 401, "{path} answered a stranger");
+            }
+            let r = client.post(url("deliver-chat")).json(&serde_json::json!([])).send().await.unwrap();
+            assert_eq!(r.status().as_u16(), 401, "deliver-chat answered a stranger");
+            // The two routes that took the code itself only say to update.
+            for path in ["verify-code", "accept-code"] {
+                let r = client.post(url(path)).json(&serde_json::json!({ "code": "123456" })).send().await.unwrap();
+                assert_eq!(r.status().as_u16(), 400);
+                assert_eq!(r.text().await.unwrap(), crate::zynklink::LINK_THIS_IS_NEWER);
+            }
+        }
+        assert_eq!(a.links().await, 1, "a stranger's unlink notice was obeyed");
+        // A linked device's own notice is obeyed, for itself only.
+        let c = Peer::spawn("second friend").await;
+        c.link_with(&a).await;
+        assert_eq!(a.links().await, 2);
+        let r = b.ask_linked(&a, "notify-unpaired", serde_json::json!({ "unlinked_device_id": c.device_id() })).await.unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        assert_eq!(a.links().await, 1);
+        assert!(a.held_certificate_of(&c).await.is_some(), "one linked device unlinked another");
+        let r = b.ask_linked(&a, "directories", serde_json::json!({})).await.unwrap();
+        assert_eq!(r.status().as_u16(), 401, "an unlinked device was still served");
+    });
+}
+
+/// L3 (was S3): a wrong code links nothing and writes nothing, the fifth wrong one
+/// cancels the code, one code links one device, and a new code ends the one before.
+#[test]
+fn l3_wrong_codes_write_nothing_five_cancel_the_code_and_one_code_links_one_device() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("friend").await;
+        let c = Peer::spawn("second friend").await;
+        let code = a.show_link_code().await;
+        for n in 1..=5 {
+            let refused = b.try_link(&a, not_this(&code)).await.unwrap_err();
+            if n == 5 { assert!(refused.contains(crate::transport::TOO_MANY_GUESSES), "{refused}"); }
+            else { assert!(refused.contains(crate::zynklink::NO_LIVE_LINK_CODE), "wrong guess {n}: {refused}"); }
+        }
+        assert_eq!((a.links().await, b.links().await), (0, 0));
+        assert!(a.held_certificate_of(&b).await.is_none() && b.held_certificate_of(&a).await.is_none(), "a wrong code wrote a device down");
+        assert!(b.try_link(&a, &code).await.is_err(), "the right code after five wrong ones must be dead");
+
+        let first = a.show_link_code().await;
+        let second = a.show_link_code().await;
+        assert!(b.try_link(&a, &first).await.is_err(), "a code lived on after a newer one was shown");
+        b.try_link(&a, &second).await.expect("the newest code links");
+        let refused = c.try_link(&a, &second).await.unwrap_err();
+        assert!(refused.contains("Invalid or expired ZynkLink code"), "{refused}");
+        assert_eq!(a.links().await, 1, "one code linked two devices");
+        assert!(a.held_certificate_of(&c).await.is_none());
+    });
+}
+
+/// L4: someone handed a link code cannot put a certificate of theirs in the place of one
+/// of the owner's own synced devices.
+#[test]
+fn l4_a_link_cannot_replace_a_known_device_s_certificate() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let phone = Peer::spawn("phone").await;
+        phone.pair_with(&a).await;
+        let b = Peer::spawn("friend").await;
+        let code = a.show_link_code().await;
+        let mut as_the_phone = b.link_self();
+        as_the_phone.device_id = phone.device_id();
+        let refused = crate::zynklink::link_with_code(&b.pool, &as_the_phone, "127.0.0.1", a.port, &code).await.unwrap_err();
+        assert!(refused.contains(crate::zynklink::KNOWN_BY_ANOTHER_CERTIFICATE), "{refused}");
+        assert_eq!(a.held_certificate_of(&phone).await.as_deref(), Some(phone.svc.transport.cert_der.as_slice()), "the phone's certificate was replaced");
+        assert_eq!(a.links().await, 0);
+        // The phone itself, known by its own certificate, links and stays synced.
+        let code = a.show_link_code().await;
+        phone.try_link(&a, &code).await.expect("a synced device links with its own certificate");
+        let row = a.device_rows().await.into_iter().find(|r| r.0 == phone.device_id()).unwrap();
+        assert_eq!(row.3, 1, "linking a synced device ended its sync");
+        phone.sync_with(&a).await;
+    });
+}
+
+/// L5: a linked device delivers its own chat messages to this device and no others.
+#[test]
+fn l5_a_linked_device_speaks_only_in_its_own_name() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("friend").await;
+        let c = Peer::spawn("second friend").await;
+        b.link_with(&a).await;
+        c.link_with(&a).await;
+        let message = |from: &Peer, to: &Peer| serde_json::json!([{
+            "id": uuid::Uuid::new_v4().to_string(), "from_device_id": from.device_id(), "to_device_id": to.device_id(),
+            "message_text": "hello", "sent_at": chrono::Utc::now().to_rfc3339(), "user_id": from.user_id() }]);
+        let count = || async { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zchat_messages").fetch_one(&a.pool).await.unwrap() };
+        let r = b.ask_linked(&a, "deliver-chat", message(&b, &a)).await.unwrap();
+        assert_eq!(r.status().as_u16(), 200, "{}", r.text().await.unwrap_or_default());
+        assert_eq!(count().await, 1);
+        let r = b.ask_linked(&a, "deliver-chat", message(&c, &a)).await.unwrap();
+        assert_eq!(r.status().as_u16(), 403, "a message in another device's name was taken");
+        let r = b.ask_linked(&a, "deliver-chat", message(&b, &c)).await.unwrap();
+        assert_eq!(r.status().as_u16(), 403, "a message for another device was taken");
+        assert_eq!(count().await, 1);
+    });
+}
+
+/// L6: a connection to a linked device accepts that device's certificate and no other,
+/// and a device linked before certificates were exchanged is told to link again.
+#[test]
+fn l6_the_client_for_a_linked_device_accepts_only_its_certificate() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("friend").await;
+        let c = Peer::spawn("second friend").await;
+        b.link_with(&a).await;
+        c.link_with(&b).await;
+        // Another linked device answers at the address b holds for a: b must not talk to it.
+        sqlx::query("UPDATE zynk_devices SET port = ? WHERE device_id = ?").bind(c.port as i64).bind(a.device_id()).execute(&b.pool).await.unwrap();
+        assert!(b.ask_linked(&a, "directories", serde_json::json!({})).await.is_err(), "b talked to a device that is not the one it asked for");
+        // A link made the old way: no certificate held.
+        let listed = |v: serde_json::Value, of: &Peer| v["linked_users"].as_array().unwrap().iter()
+            .find(|u| u["device_id"] == of.device_id()).map(|u| u["needs_relink"].clone());
+        let list = crate::zynklink::list_zynklink_pairings(&b.pool, &b.user_id(), &b.device_id()).await.unwrap();
+        assert_eq!(listed(list.clone(), &c), Some(serde_json::json!(false)));
+        assert_eq!(listed(list, &a), Some(serde_json::json!(false)));
+        sqlx::query("UPDATE zynk_devices SET tls_cert_der = NULL, port = ? WHERE device_id = ?").bind(a.port as i64).bind(a.device_id()).execute(&b.pool).await.unwrap();
+        let refused = b.ask_linked(&a, "directories", serde_json::json!({})).await.unwrap_err();
+        assert_eq!(refused, crate::zynklink::LINKED_THE_OLD_WAY);
+        let list = crate::zynklink::list_zynklink_pairings(&b.pool, &b.user_id(), &b.device_id()).await.unwrap();
+        assert_eq!(listed(list, &a), Some(serde_json::json!(true)), "the list does not say which link has to be made again");
     });
 }
 
@@ -1615,5 +1972,230 @@ fn d4_the_queue_keeps_no_deleted_text_and_is_trimmed_on_a_device_used_alone() {
         crate::sync_outbox::tidy_queue(&a.pool).await.unwrap();
         let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_outbox").fetch_one(&a.pool).await.unwrap();
         assert!(waiting > 0, "the tidy threw away a row a paired device had not fetched");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// R: what a second reading of this code found on 2026-12-11. In each, the one who
+// misbehaves is a device already paired for sync, or one linked for file sharing: a
+// device taken over, not a stranger. Each test states what such a device must not get.
+// ---------------------------------------------------------------------------
+
+impl Peer {
+    /// A request on a sync route from this device to another, with this device's certificate.
+    async fn ask_synced(&self, other: &Peer, path: &str, body: serde_json::Value) -> (u16, String) {
+        let r = self.svc.get_http_client().await.post(format!("https://127.0.0.1:{}{}", other.port, path))
+            .json(&body).send().await.expect("the route answers");
+        (r.status().as_u16(), r.text().await.unwrap_or_default())
+    }
+    async fn row_of(&self, device_id: &str) -> Option<(i64, Option<Vec<u8>>)> {
+        sqlx::query_as::<_, (i64, Option<Vec<u8>>)>("SELECT COALESCE(sync_paired, 0), tls_cert_der FROM zynk_devices WHERE device_id = ?")
+            .bind(device_id).fetch_optional(&self.pool).await.unwrap()
+    }
+}
+
+/// R1: a paired device introduces in its own name only, and an introduction never puts
+/// a new certificate on a device already known.
+#[test]
+fn r1_an_introduction_is_in_the_sender_s_name_and_replaces_no_certificate() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        let friend = Peer::spawn("friend").await;
+        friend.link_with(&a).await;
+
+        // The friend's device, named with a certificate of the sender's choosing.
+        let (_, said) = b.ask_synced(&a, "/api/zynksync/introduce", serde_json::json!({
+            "new_device_id": friend.device_id(), "new_device_name": "friend", "introducer_device_id": b.device_id(),
+            "new_device_cert_der": B64.encode(b"another certificate") })).await;
+        assert!(said.contains(crate::zynklink::KNOWN_BY_ANOTHER_CERTIFICATE), "{said}");
+        let (synced, held) = a.row_of(&friend.device_id()).await.expect("the friend's row");
+        assert_eq!(synced, 0, "an introduction made a linked device a synced one");
+        assert_eq!(held.as_deref(), Some(friend.svc.transport.cert_der.as_slice()), "the friend's certificate was replaced");
+
+        // In another device's name.
+        let made_up = uuid::Uuid::new_v4().to_string();
+        let (_, said) = b.ask_synced(&a, "/api/zynksync/introduce", serde_json::json!({
+            "new_device_id": made_up, "new_device_name": "x", "introducer_device_id": d.device_id(),
+            "new_device_cert_der": B64.encode(b"a certificate") })).await;
+        assert!(said.contains("not the device that sent this"), "{said}");
+        assert!(a.row_of(&made_up).await.is_none(), "a device was added in another's name");
+
+        // With no certificate.
+        let (_, said) = b.ask_synced(&a, "/api/zynksync/introduce", serde_json::json!({
+            "new_device_id": made_up, "new_device_name": "x", "introducer_device_id": b.device_id() })).await;
+        assert!(said.contains("certificate"), "{said}");
+        assert!(a.row_of(&made_up).await.is_none());
+    });
+}
+
+/// R2: "I removed you" is said by the device itself, and a removal passed along names
+/// one of the person's own synced devices: not this device, and not a friend's.
+#[test]
+fn r2_a_removal_notice_is_the_sender_s_own_and_reaches_only_synced_devices() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        let friend = Peer::spawn("friend").await;
+        friend.link_with(&a).await;
+        let synced = |id: String| { let a = &a; async move { a.row_of(&id).await.map(|r| r.0) } };
+
+        let (_, said) = b.ask_synced(&a, "/api/zynksync/notify-unsynced", serde_json::json!({ "removed_device_id": d.device_id() })).await;
+        assert!(said.contains("not the device that sent this"), "{said}");
+        assert_eq!(synced(d.device_id()).await, Some(1), "one device removed another by using its name");
+
+        b.ask_synced(&a, "/api/zynksync/notify-unsynced", serde_json::json!({ "removed_device_id": b.device_id(), "cascade_device_id": friend.device_id() })).await;
+        assert_eq!(a.held_certificate_of(&friend).await.as_deref(), Some(friend.svc.transport.cert_der.as_slice()), "a friend's certificate was cleared");
+        let r = friend.ask_linked(&a, "directories", serde_json::json!({})).await.expect("the friend still reaches the desktop");
+        assert_eq!(r.status().as_u16(), 200);
+
+        b.ask_synced(&a, "/api/zynksync/notify-unsynced", serde_json::json!({ "removed_device_id": b.device_id(), "cascade_device_id": a.device_id() })).await;
+        assert!(a.row_of(&a.device_id()).await.is_some(), "the desktop removed its own row at a paired device's word");
+
+        // What the route is for still works: one of the person's devices passes on a removal.
+        b.ask_synced(&a, "/api/zynksync/notify-unsynced", serde_json::json!({ "removed_device_id": b.device_id(), "cascade_device_id": d.device_id() })).await;
+        assert_ne!(synced(d.device_id()).await, Some(1), "a removal passed along by one's own device was not carried out");
+        assert_eq!(synced(b.device_id()).await, Some(1));
+    });
+}
+
+/// R3: a request that says which device it is from is from that device. A pull in
+/// another device's name moved that device's place in the queue.
+#[test]
+fn r3_a_paired_device_cannot_speak_in_another_s_name() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        let client = b.svc.get_http_client().await;
+        let url = format!("https://127.0.0.1:{}/api/zynksync/outbox/pull", a.port);
+        let r = client.post(&url).header("x-device-id", d.device_id()).json(&serde_json::json!({})).send().await.unwrap();
+        assert_eq!(r.status().as_u16(), 403, "a pull in the laptop's name was served to the phone");
+        let r = client.post(&url).header("x-device-id", b.device_id()).json(&serde_json::json!({})).send().await.unwrap();
+        assert!(r.status().is_success(), "{}", r.status());
+
+        // Presence: the phone says goodbye, and it is the phone that goes offline.
+        sqlx::query("UPDATE zynk_devices SET last_seen_at = datetime('now')").execute(&a.pool).await.unwrap();
+        b.ask_synced(&a, "/api/presence/goodbye", serde_json::json!({ "device_id": d.device_id() })).await;
+        let gone = |id: String| { let a = &a; async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zynk_devices WHERE device_id = ? AND last_seen_at LIKE '1970%'")
+                .bind(id).fetch_one(&a.pool).await.unwrap() } };
+        assert_eq!((gone(d.device_id()).await, gone(b.device_id()).await), (0, 1), "a goodbye in the laptop's name took the laptop offline");
+
+        // A chat message is from the device that delivers it.
+        let (_, said) = b.ask_synced(&a, "/api/zchat/deliver", serde_json::json!([{
+            "id": uuid::Uuid::new_v4().to_string(), "from_device_id": d.device_id(), "to_device_id": a.device_id(),
+            "message_text": "hello", "sent_at": chrono::Utc::now().to_rfc3339(), "user_id": a.user_id() }])).await;
+        assert!(said.contains("from the device that sends it"), "{said}");
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM zchat_messages").fetch_one(&a.pool).await.unwrap();
+        assert_eq!(kept, 0);
+    });
+}
+
+/// R4: a device that is both synced and linked is removed from sync, and the link
+/// still works both ways. Until 2026-12-11 the removal cleared the certificate the
+/// link is recognised by, on both devices.
+#[test]
+fn r4_removing_a_device_from_sync_leaves_its_file_sharing_link_working() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        b.pair_with(&a).await;
+        let code = a.show_link_code().await;
+        b.try_link(&a, &code).await.expect("a synced device links");
+
+        a.svc.expel_device(&b.device_id()).await.expect("removed from sync");
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+
+        let (synced, held) = a.row_of(&b.device_id()).await.expect("the linked device's row is kept");
+        assert_eq!(synced, 0);
+        assert_eq!(held.as_deref(), Some(b.svc.transport.cert_der.as_slice()), "the certificate the link is recognised by was cleared");
+        let r = b.ask_linked(&a, "directories", serde_json::json!({})).await.expect("the phone still reaches the desktop for files");
+        assert_eq!(r.status().as_u16(), 200, "{}", r.text().await.unwrap_or_default());
+        let r = a.ask_linked(&b, "directories", serde_json::json!({})).await.expect("and the desktop the phone");
+        assert_eq!(r.status().as_u16(), 200, "{}", r.text().await.unwrap_or_default());
+        // And sync is shut: the certificate alone no longer opens a sync route.
+        let me = crate::zynklink::LinkIdentity::of(&b.svc.transport);
+        let (client, base) = crate::zynklink::client_for(&b.pool, &me, &a.device_id(), std::time::Duration::from_secs(5)).await.unwrap();
+        let r = client.post(format!("{base}/api/zynksync/outbox/pull")).json(&serde_json::json!({})).send().await.unwrap();
+        assert_eq!(r.status().as_u16(), 401, "a device removed from sync still got into a sync route");
+    });
+}
+
+/// R5: a linked device sees the folders this device shares for reading, by name and
+/// not by where they are; nothing from a row that is not this device's; nothing while
+/// the person here has paused the link.
+#[test]
+fn r5_a_linked_device_gets_only_what_is_shared_for_reading_and_nothing_while_paused() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let friend = Peer::spawn("friend").await;
+        friend.link_with(&a).await;
+        let folder = a.dir.join("shared for the friend");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("note.txt"), b"hello").unwrap();
+        let shared = crate::zynklink::share_directory(&a.pool, &a.device_id(), crate::zynklink::ShareDirectoryRequest {
+            local_path: folder.to_string_lossy().to_string(), share_name: "For the friend".into(), is_readable: true, is_writable: false }).await.unwrap();
+        let share_id = shared.share_id.expect("shared");
+        let status = |path: &'static str, body: serde_json::Value| { let (friend, a) = (&friend, &a); async move {
+            let r = friend.ask_linked(a, path, body).await.unwrap();
+            (r.status().as_u16(), r.text().await.unwrap_or_default()) } };
+
+        let (code, listed) = status("directories", serde_json::json!({})).await;
+        assert_eq!(code, 200);
+        assert!(listed.contains("For the friend"), "{listed}");
+        assert!(!listed.contains("shared for the friend") && !listed.contains(&a.dir.to_string_lossy().to_string()), "where the folder is on this device was sent: {listed}");
+        let (code, files) = status("files", serde_json::json!({ "share_id": share_id })).await;
+        assert_eq!(code, 200);
+        assert!(files.contains("note.txt"), "{files}");
+        assert_eq!(status("download", serde_json::json!({ "share_id": share_id, "relative_path": "note.txt" })).await.0, 200);
+
+        // Paused here: nothing is served, and it comes back when the pause ends.
+        crate::zynklink::set_link_paused(&friend.device_id(), true).await;
+        for (path, body) in [("directories", serde_json::json!({})), ("files", serde_json::json!({ "share_id": share_id })),
+                             ("download", serde_json::json!({ "share_id": share_id, "relative_path": "note.txt" }))] {
+            assert_eq!(status(path, body).await.0, 403, "{path} was served over a paused link");
+        }
+        crate::zynklink::set_link_paused(&friend.device_id(), false).await;
+        assert_eq!(status("files", serde_json::json!({ "share_id": share_id })).await.0, 200);
+
+        // A row that is not this device's: neither listed nor served.
+        sqlx::query("UPDATE zynk_linked_directories SET device_id = ? WHERE id = ?").bind(friend.device_id()).bind(share_id).execute(&a.pool).await.unwrap();
+        assert_eq!(status("files", serde_json::json!({ "share_id": share_id })).await.0, 404);
+        assert_eq!(status("download", serde_json::json!({ "share_id": share_id, "relative_path": "note.txt" })).await.0, 404);
+        // No longer shared for reading.
+        sqlx::query("UPDATE zynk_linked_directories SET device_id = ?, is_readable = 0 WHERE id = ?").bind(a.device_id()).bind(share_id).execute(&a.pool).await.unwrap();
+        assert_eq!(status("files", serde_json::json!({ "share_id": share_id })).await.0, 404);
+        assert!(!status("directories", serde_json::json!({})).await.1.contains("For the friend"));
+    });
+}
+
+/// R6: a pairing needs the joining device's certificate, and nobody joins as this device.
+#[test]
+fn r6_a_pairing_without_a_certificate_or_in_this_device_s_name_pairs_nobody() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        for (said, id) in [
+            (serde_json::json!({ "client_device_id": "no-certificate", "client_device_name": "Stranger" }), "no-certificate".to_string()),
+            (serde_json::json!({ "client_device_id": a.device_id(), "client_device_name": "Stranger", "client_cert_der": B64.encode(b"a certificate") }), a.device_id()),
+        ] {
+            let code = a.svc.generate_pairing_code().await.expect("code");
+            let run = begin_pairing(&a, &code).await.expect("a run begins");
+            stranger().post(format!("https://127.0.0.1:{}/api/zynksync/pair/finish", a.port))
+                .json(&serde_json::json!({ "run": run.id, "sealed": B64.encode(run.sealer.seal(said.to_string().as_bytes()).unwrap()) }))
+                .send().await.expect("the open route answers");
+            let synced = a.row_of(&id).await.map(|r| r.0).unwrap_or(0);
+            assert_eq!(synced, 0, "a device was paired as {id}");
+        }
     });
 }

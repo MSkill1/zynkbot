@@ -31,7 +31,7 @@ To grant the assistant role later: open the phone's Settings, then Apps, then De
 
 Zynkbot does not ask for "all files access" or for access to your photos. Files reach the app through the system file picker, which needs no permission.
 
-The Back gesture puts Zynkbot in the background instead of closing it, so "Hey Zynk" and sync keep running. System Controls (the ⚙️ button) has a "Help and documentation" row under More that opens these guides on the web. Getting Started is the first row until you have been through it or untick its box; after that it is under More too.
+The Back gesture puts Zynkbot in the background instead of closing it, so "Hey Zynk" and sync keep running. System Controls (the ⚙️ button) has a "Help and documentation" row that opens these guides on the web. Getting Started is the first row until you have been through it or untick its box; after that it is under Advanced, with Ensemble, ZynkLink and the experiments.
 
 
 ## 3. Talking to it hands-free

@@ -1322,6 +1322,7 @@ class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        Log.i(TAG_LIFECYCLE, "onCreate, shell fennel-harbor-2203")
         // Rust posts the memory-card notification through this bridge (2026-10-26).
         try { ZynkCore.nativeInit(applicationContext) } catch (e: Throwable) { Log.w(TAG_LIFECYCLE, "nativeInit: ${e.message}") }
         // Reserve the status bar and the gesture bar. Edge-to-edge is mandatory on

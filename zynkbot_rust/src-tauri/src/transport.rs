@@ -174,6 +174,9 @@ pub struct Transport {
     pub(crate) code_guesses: Arc<RwLock<HashMap<&'static str, u32>>>,
     /// The pairing code currently on offer.
     pub(crate) pairing_code: Arc<RwLock<Option<String>>>,
+    /// Pairing runs a joining device has begun and not yet ended (pair_exchange.rs): the
+    /// run's id, the sealer its key gave, the code it was begun on, and when.
+    pub(crate) pair_runs: Arc<tokio::sync::Mutex<Vec<(String, crate::pair_exchange::Sealer, String, std::time::Instant)>>>,
     /// The port the listener actually got (differs from `port` only when it was 0).
     pub(crate) server_port: Arc<RwLock<Option<u16>>>,
     pub(crate) shutdown_tx: Arc<RwLock<Option<tokio::sync::oneshot::Sender<()>>>>,
@@ -215,6 +218,7 @@ impl Transport {
             address_probe_failed: Arc::new(RwLock::new(HashMap::new())),
             code_guesses: Arc::new(RwLock::new(HashMap::new())),
             pairing_code: Arc::new(RwLock::new(None)),
+            pair_runs: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             server_port: Arc::new(RwLock::new(None)),
             shutdown_tx: Arc::new(RwLock::new(None)),
         }
@@ -274,6 +278,28 @@ impl Transport {
     /// A new code of this kind was made, or one was used rightly: its guesses start at none.
     pub async fn guesses_start_again(&self, kind: &'static str) {
         self.code_guesses.write().await.remove(kind);
+    }
+
+    /// Keep a begun pairing run until the joining device ends it; its id comes back. A
+    /// run waits two minutes at most, and eight wait at a time, the oldest going first.
+    pub async fn keep_pair_run(&self, sealer: crate::pair_exchange::Sealer, code: String) -> String {
+        let mut id = [0u8; 16];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut id);
+        let id = hex::encode(id);
+        let mut runs = self.pair_runs.lock().await;
+        runs.retain(|r| r.3.elapsed() < PAIR_RUN_LIFE);
+        while runs.len() >= PAIR_RUNS_WAITING { runs.remove(0); }
+        runs.push((id.clone(), sealer, code, std::time::Instant::now()));
+        id
+    }
+
+    /// Take a begun pairing run out, with the code it was begun on: a run is ended once.
+    pub async fn take_pair_run(&self, id: &str) -> Option<(crate::pair_exchange::Sealer, String)> {
+        let mut runs = self.pair_runs.lock().await;
+        runs.retain(|r| r.3.elapsed() < PAIR_RUN_LIFE);
+        let at = runs.iter().position(|r| r.0 == id)?;
+        let r = runs.remove(at);
+        Some((r.1, r.2))
     }
     pub fn device_name(&self) -> String { self.identity.read().unwrap().device_name.clone() }
 
@@ -656,6 +682,9 @@ pub async fn inject_verified_device(
 
 /// Wrong guesses a six-digit code survives. The fifth cancels it.
 pub const CODE_GUESSES: u32 = 5;
+/// How long a begun pairing run waits for its second request, and how many wait at once.
+pub const PAIR_RUN_LIFE: std::time::Duration = std::time::Duration::from_secs(120);
+pub const PAIR_RUNS_WAITING: usize = 8;
 /// What a caller is told when the last guess is spent.
 pub const TOO_MANY_GUESSES: &str = "Too many failed attempts — the code was cancelled. Generate a new code.";
 
@@ -666,11 +695,23 @@ pub async fn require_verified_device(
     req: Request,
     next: Next,
 ) -> Response {
-    if req.extensions().get::<VerifiedDevice>().is_none() {
+    let Some(verified) = req.extensions().get::<VerifiedDevice>().cloned() else {
         return (
             StatusCode::UNAUTHORIZED,
             axum::Json(serde_json::json!({ "error": "mTLS device verification required" })),
         ).into_response();
+    };
+    // A request that says which device it is from must be from that device. The
+    // handlers behind this read "x-device-id" to know whose cursor to move and whose
+    // name to keep; until 2026-12-11 nothing compared it with the certificate, so one
+    // paired device could pull in another's name (review of that day).
+    if let Some(named) = req.headers().get("x-device-id").and_then(|v| v.to_str().ok()) {
+        if named != verified.device_id {
+            return (
+                StatusCode::FORBIDDEN,
+                axum::Json(serde_json::json!({ "error": "the device named is not the device that sent this" })),
+            ).into_response();
+        }
     }
     // A message names the device it is for, and a device that is not that device
     // refuses it. An address is only where a device was last seen: on GrapheneOS it

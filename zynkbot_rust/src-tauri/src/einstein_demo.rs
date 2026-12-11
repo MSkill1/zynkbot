@@ -326,10 +326,28 @@ fn timestamp(date: &str) -> String {
     format!("{date}T12:00:00+00:00")
 }
 
+/// What this device holds that is not the demo: memories, and what the kits keep.
+pub async fn own_memories(pool: &SqlitePool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM memories
+         WHERE COALESCE(source_type, '') != 'demo_data'
+           AND COALESCE(session_id, '') NOT IN (?, 'einstein-demo-small-session')")
+        .bind(SESSION_ID).fetch_one(pool).await.unwrap_or(0)
+}
+
+/// The demo is for a Zynkbot that holds nothing of the person's own (Matt, 2026-12-10).
+/// Loaded beside real memories it mixed Einstein's with them and replaced the person's
+/// name with "Albert" in user_profile.json, with no way back but onboarding again.
+pub fn not_beside_your_own(own: i64) -> String {
+    format!("The Einstein demo loads only into a Zynkbot that holds nothing of your own, and this one holds {own} of your memories and list entries. Loading it here would mix his with yours and call you Albert. Try it on a device you have not used yet.")
+}
+
 /// Replace any earlier copy of the demo with this one. Embeddings come from the local
 /// model; when it is not available the memories are stored without one and a warning
 /// is logged (recall by meaning then misses them until the next re-embed).
 pub async fn load(pool: &SqlitePool, user_id: &str) -> Result<(usize, usize), String> {
+    let own = own_memories(pool).await;
+    if own > 0 { return Err(not_beside_your_own(own)); }
     sqlx::query("DELETE FROM memories WHERE session_id IN (?, 'einstein-demo-small-session') OR (namespace = 'einstein' AND source_type = 'demo_data')")
         .bind(SESSION_ID).execute(pool).await.map_err(|e| format!("Could not clear the old demo: {e}"))?;
 
@@ -391,6 +409,24 @@ mod tests {
     use std::collections::HashSet;
 
     fn facts() -> Vec<&'static Fact> { MESSAGES.iter().flat_map(|m| m.facts.iter()).collect() }
+
+    #[tokio::test]
+    async fn the_demo_loads_twice_over_itself_and_never_beside_a_memory_of_one_s_own() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let (memories, links) = load(&pool, "u1").await.expect("an empty Zynkbot takes the demo");
+        assert_eq!((memories, links), (facts().len(), LINKS.len()));
+        assert_eq!(own_memories(&pool).await, 0, "the demo's memories are not one's own");
+        load(&pool, "u1").await.expect("and takes it again over itself");
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories").fetch_one(&pool).await.unwrap();
+        assert_eq!(n as usize, facts().len());
+        sqlx::query("INSERT INTO memories (content, namespace, user_id, source_type) VALUES ('Sam has a dog named Pepper.', 'personal', 'u1', 'conversation')")
+            .execute(&pool).await.unwrap();
+        let refused = load(&pool, "u1").await.unwrap_err();
+        assert!(refused.contains("holds 1 of your memories") && refused.contains("call you Albert"), "{refused}");
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories").fetch_one(&pool).await.unwrap();
+        assert_eq!(n as usize, facts().len() + 1, "a refused load changed something");
+    }
 
     #[test]
     fn every_fact_is_written_the_way_the_extractor_writes_one() {

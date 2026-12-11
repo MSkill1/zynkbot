@@ -2,7 +2,30 @@ import React, { useState, useEffect } from "react";
 import Icon from './Icon';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { invoke } from '@tauri-apps/api/core';
+import { searchAsksFirst, setSearchAsksFirst, onSearchPrefChange } from '../utils/searchPref';
 import "../styles/ChatMessage.css";
+
+// One tick box, shown on the search card and always in the bar of sources under an
+// answer: whether a search waits to be looked at before it runs (Matt, 2026-12-11).
+// Under an answer, while it is ticked, it also shows the search that was sent, when
+// this message still has it.
+function SearchAskFirstToggle({ query }) {
+  const [on, setOn] = useState(searchAsksFirst());
+  useEffect(() => onSearchPrefChange(() => setOn(searchAsksFirst())), []);
+  return (
+    <>
+      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '10px 0 4px', color: '#9aa5c4', fontSize: '0.85rem', cursor: 'pointer' }}>
+        <input type="checkbox" checked={on} onChange={(e) => setSearchAsksFirst(e.target.checked)} />
+        Show me the search before it runs
+      </label>
+      {on && query && (
+        <div style={{ color: '#9aa5c4', fontSize: '0.85rem', margin: '0 0 4px 26px', overflowWrap: 'anywhere' }}>
+          Searched for: {query}
+        </div>
+      )}
+    </>
+  );
+}
 
 // A button under a message is its symbol alone (Matt, 2026-12-08: "go ahead and change the
 // icons, dropping the text"; with the words, five buttons wrapped on a phone). The word is
@@ -103,11 +126,16 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
 
   // State for editable search query
   const [editedQuery, setEditedQuery] = useState(webSearchQuery || "");
-  const [showSearchPrompt, setShowSearchPrompt] = useState(webSearchNeeded);
+  // The card is drawn in the same pass as the message that asks for it. It used to be
+  // switched on one pass later, after the conversation had already scrolled to its
+  // end, so the card's button sat below the screen (Matt, 2026-12-11).
+  const [searchPromptClosed, setSearchPromptClosed] = useState(false);
+  const showSearchPrompt = !!webSearchNeeded && !searchPromptClosed;
+  const setShowSearchPrompt = (show) => setSearchPromptClosed(!show);
 
   // Sync when the message object is replaced (e.g. streaming placeholder → final web-search message)
   useEffect(() => {
-    setShowSearchPrompt(webSearchNeeded);
+    setSearchPromptClosed(false);
     if (webSearchQuery) setEditedQuery(webSearchQuery);
   }, [webSearchNeeded, webSearchQuery]);
 
@@ -319,6 +347,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                 <Icon name="close" /> Cancel
               </button>
             </div>
+            <SearchAskFirstToggle />
           </div>
         )}
 
@@ -362,6 +391,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                 ))}
               </div>
             </details>
+            <SearchAskFirstToggle query={webSearchQuery} />
           </div>
         )}
 

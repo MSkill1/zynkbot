@@ -420,9 +420,16 @@ pub fn routes(transport: Arc<Transport>) -> Router {
 /// Axum handler for receiving chat messages from a peer device
 async fn handle_zchat_deliver(
     State(transport): State<Arc<Transport>>,
+    axum::Extension(sender): axum::Extension<crate::tls::VerifiedDevice>,
     Json(messages): Json<Vec<DeliverMessageData>>,
 ) -> Result<Json<serde_json::Value>, String> {
     println!("[ZChat] Received {} messages from peer", messages.len());
+    // A device delivers its own messages, to this device (as the file-sharing route has
+    // required since 2026-12-10; this one did not ask, review of 2026-12-11).
+    let me = transport.device_id();
+    if messages.iter().any(|m| m.from_device_id != sender.device_id || m.to_device_id != me) {
+        return Err("A message must be from the device that sends it and for this device".to_string());
+    }
 
     // Call zchat deliver_messages function
     let result = deliver_messages(&transport.db_pool, messages).await?;

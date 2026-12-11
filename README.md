@@ -1,6 +1,6 @@
 # Zynkbot
 
-**A local-first AI that maps how your thinking evolves**
+**An AI assistant with a memory that lives on your own devices, not on a company's servers**
 
 *By [ContainAI](https://containai.ai) – Building ethical AI infrastructure*
 
@@ -105,6 +105,14 @@ Pre-built binaries are available for Android, Linux, and Windows — no compilat
 | Windows | `.exe` installer |
 
 **Android:** Download the APK and tap to install. Android will prompt you to allow installation from unknown sources — this is a one-time prompt per device.
+
+**Checking your download.** Every release from 0.9.7-beta2 on lists a small file named `SHA256SUMS.txt`. It holds the fingerprint (SHA-256) of each file in that release. A file whose fingerprint matches is the file that was published; a damaged download, or a copy from somewhere else that was changed, does not match.
+
+- **Linux:** put `SHA256SUMS.txt` in the same folder as your download and run `sha256sum -c SHA256SUMS.txt --ignore-missing`. It answers `OK` beside the file's name.
+- **Windows:** in a Command Prompt, run `certutil -hashfile Zynkbot_<version>_x64-setup.exe SHA256` and compare the line it prints with the line for that file in `SHA256SUMS.txt`.
+- **Android:** check the APK on a computer in one of the two ways above before copying it to the phone.
+
+What this does not show: that the file was built from the code in this repository. The releases are built on the developer's own computer and are not yet reproducible by others. If that matters to you, build from source with the developer install below.
 
 Once Zynkbot is on both your phone and desktop, open System Controls → ZynkSync on each device and pair them. The new device has everything within a minute; after that, a change on any device reaches the others within seconds whenever they're on the same network, and waits for any that aren't.
 

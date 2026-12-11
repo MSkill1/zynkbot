@@ -1282,6 +1282,131 @@ error: could not compile `app` (bin "import_persona_collection") due to 1 previo
 
 ## Chat & Responses
 
+### KI-185 — What one of a person's own devices could do to the others, and two faults in file sharing (a second reading of the code, 2026-12-11; fixed the same day)
+
+On 11 December the pairing, sync and file-sharing code was read a second time by a different model (OpenAI's gpt-5.5, the public source only), and each of its findings was then checked against the code. Three of its guesses were wrong: no stranger on the network and no device linked for file sharing gets into a sync route. What held up is below. In all but the last three, the one who misbehaves is a device already paired for sync, that is, one of the person's own devices that has been taken over. Such a device can already read and write everything that syncs, so none of this opened the person's data to anyone new; it is what that device could do beyond that.
+
+**What was wrong, and the fix.**
+- **An introduction named its introducer in the request.** A device that joins a sync network is introduced to the others. The handler trusted the introducer's id from the request body, and wrote the new device's certificate over a row it already held unless that row was a synced one. One paired device could add a device in another's name, with no code, and could put a certificate of its choosing on a friend's device linked for file sharing, making it a synced one. Now the introducer is the device whose certificate the connection showed, an introduction carries a certificate, and a device known by another certificate keeps it (`zynklink::certificate_fits`, the rule linking has had since KI-181). The same rule holds for the list of devices a pairing brings with it, on both sides.
+- **"I removed you" could name anyone.** The removal notice was not tied to its sender, and a removal passed along could name any row: a friend's linked device, whose certificate was then cleared, or the receiving device itself. Now the notice is the sender's own, and a removal passed along is carried out only for another synced device.
+- **A request could say it was from another device.** The sync handlers read the sender's id from the `x-device-id` header, and nothing compared it with the certificate. A pull in another device's name moved that device's place in the queue, so it could miss changes. One check in `transport::require_verified_device` now refuses a request whose header names a device other than its sender. The presence signals (heartbeat, goodbye) and chat delivery between one's own devices are tied to the sender the same way.
+- **A pairing could be written down without a certificate,** which left a device nothing could ever recognise. A pairing with no certificate, or in this device's own name, is refused.
+- **A pairing code was made at every start,** live for ten minutes though nobody had asked for one, and it was printed to the device's own log. No code is made now until the ZynkSync page is opened.
+- **Removing a device from sync broke a file-sharing link with it (a fault, no attacker needed).** The removal cleared the certificate the link is recognised by, on both devices, and the link then asked to be made again. The certificate stays; sync is shut by the synced mark alone.
+- **A paused link still served files.** Pausing stopped this device from sending and did not stop it from answering. A paused device is now refused the folder list, the file list and downloads.
+- **A linked device was sent the full path of each shared folder,** and the file list did not ask whether the folder was this device's and shared for reading. It is now sent the folder's name only; the list and the download ask both questions. Nothing could reach another row through this today; it is closed all the same.
+
+**Left as it is, by decision.** `/api/zynksync/info` answers anyone on the network with the device's name and id: the address check between paired devices needs an answer from a device that is not the one expected. A device paired for sync is trusted with everything that syncs; that is what pairing means.
+
+**Tests.** `sync_harness_tests.rs`, r1 to r6: each sets up two or three synced devices and a friend's linked one, sends the request a taken-over device would send, and checks what the receiving device holds afterwards.
+
+**Open.** Not yet run between real devices: test 192 (pairing and linking on this build) covers the ordinary paths.
+
+### KI-184 — Selecting text across more than one screen of the conversation took the whole conversation (Matt, 2026-12-11; fixed the same day, and seen fixed on the Pixel)
+
+**Seen.** Matt, on the phone, selecting part of a long reply to copy it: "when the highlight that's at the top scrolls off the window frame, it suddenly highlights the entire conversation." Going the other way, when the end of the selection left the bottom of the window, everything below the chosen text was copied as well. "It's a serious problem. I copy and paste out of the window all the time."
+
+**Cause, as far as it can be read without a phone in hand.** The conversation is a scrolling box inside the page, not the page itself. On a touch screen the browser keeps the far end of a selection as a point on the screen. Once that end has scrolled out of the box, the point lies on whatever is drawn there instead, and the next move of the near handle selects from that: the top of the conversation, or its end. Nothing in the page removes or redraws messages during a scroll; that was checked first.
+
+**Fix.** `src/utils/selectionPin.js`, attached with the conversation's scroll listeners. It remembers the last selection it accepted. An end that is out of sight has no handle, so the person cannot have moved it; when such an end jumps outward, it is put back and the other end keeps where the finger put it. It acts only on a touch screen (a mouse drag does not have the fault) and only for a selection in the conversation. Four tests in `selectionPin.test.js`.
+
+**Seen fixed.** Matt, on the Pixel with build e38e964, the same day: "The selection fix worked perfectly." One thing it costs: "Select all" from the phone's menu, used while part of a long selection is already out of sight, is held back to that selection.
+
+### KI-183 — The search card's button sat below the screen (Matt, 2026-12-11; fixed the same day, not yet seen on a device)
+
+**Seen.** Matt, on the phone: "the card that comes up where you hit web search to do the search always appears off the bottom of the screen, and you have to scroll down to get to it."
+
+**Cause.** The reply that asks for a search and the card under it were drawn in two passes. The message arrived, the conversation scrolled to its end, and only then did the message switch its card on (`ChatMessage.jsx` kept "show the card" in a state set by an effect one pass later). The card, with its query box and its button, was added below the place the conversation had just scrolled to, and nothing scrolled again.
+
+**Fix.** The card is drawn in the same pass as the message, and when the newest message carries a search card the conversation is brought to its end again, as it is for the check-in card. With it, at Matt's word, a tick box on the card and in the list of sources under an answer: "Show me the search before it runs". It starts ticked. Unticked, a typed turn searches at once, as a "Hey Zynk" turn always has. The choice is kept on the device.
+
+**Open.** Not yet seen on a phone.
+
+### KI-182 — Told a new fact that differs from a stored one, the on-device model said "I don't have that" (the price of KI-180; fixed 2026-12-10)
+
+KI-180's sentence ("The user is {name}. Call them "you".") was taken with a measured price: `cases.json` s03 and s09, an address stated while another is stored, got "I don't have that address. You live at ...?" Matt asked whether the instructions are too much for the on-device model and whether its features should be limited. The answer measured here: keep the features and take a judgment away from the model.
+
+**What was tried first, and did not hold.** A line placed just before the message when the code could tell it was a statement ("The user is telling you this, not asking ..."), in five wordings, two passes each. The best fixed the typed address (s03) and not the dictated one (s09, lower case, no punctuation), and replies that passed the checks still read "I don't know where you live. You said you live at ...". On a statement with no memories at all the line also made the model remove milk from the grocery list on "I had milk with breakfast" (0 to 2 right of 3, from 3 of 3), so a line there is not free.
+
+**Fix.** `tells_not_asks` in `conversation_engine.rs` decides in code whether a message plainly tells something about the person and asks nothing: it opens as such a statement does ("I ...", "My ...", "We ...", "Just so you know ...", "Remember that ...") and holds no question mark, no request opening ("I need", "I wonder", "I can't find", "I lost" ...) and no question word inside. It is deliberately narrow; when it does not fire the prompt is exactly as before. When it fires and memories were recalled, the on-device prompt is built without them. Nothing is added to the instructions. Saving is untouched (its own call).
+
+**Measured** (Sophro 4B, three runs a case; the clock in the prompt makes two passes of the same text differ by a few runs, so each row is two passes unless marked):
+
+| Set | before | after |
+|---|---|---|
+| `cases.json` (93 runs) | 80, 79, 81, 84 | 90, 90 |
+| grocery (159) | 136, 141, 139, 139 | 144, 141 |
+| kitchen (66) | 58 (one pass) | 63, 62 |
+| diet (138) | 118 (one pass) | 118 (one pass) |
+| to-do (177), recipes (48), hands-free (243), voice (15) | all right | all right |
+
+s03, s09 and s10 are right 3 of 3 in every pass after. Replies read: "You live at ... That's your address, right? Let me know if you need anything about that place."
+
+**What it costs.** The on-device model's reply to a plain statement does not draw on older memories ("I switched Pepper to a grain-free food" is answered from the conversation, not from the memory of the dog). In the replies read, one of sixteen to such statements carried an invented detail (a date the dog was got); replies with the memories present invent small things at a similar rate. A statement the detector misses is handled as before, with the old fault possible. Not run on a phone: same prompt code and model file as measured here.
+
+### KI-181 — ZynkLink let a file request in on a user id named in the request, and sent its code (roadmap item "ZynkLink mTLS cert exchange"; fixed 2026-12-10)
+
+Known since the transport was split out in September and listed on the roadmap as a gap that had to close before v1.0. It applies to file sharing and chat between **linked** devices (ZynkLink), not to ZynkSync between one's own devices, which has pinned certificates since September.
+
+**What was wrong.**
+- Linking exchanged no certificates. The joining device sent the six-digit code in a request to whoever answered at the address typed (the same fault as KI-179).
+- Every later request (`directories`, `files`, `download`) was let in by `check_zynklink_authorized`: a user id in the request's body that had an active link. A user id is not a secret; anyone on the network who had seen one could list and download what was shared.
+- `deliver-chat` and `notify-unpaired` checked nothing: anyone could put a chat message into a thread in any device's name, or end a link by naming a device.
+- Every client that called a linked device accepted any certificate, so it would send its requests to whatever answered at the stored address.
+- Found while fixing: the unlink notice sent a user id where the receiver read a device id, and for a link-only device went over the sync client, which does not know that device's certificate. A link-only device never learned it had been unlinked.
+
+**Fix.**
+- Linking runs the exchange of `pair_exchange.rs` (purpose `FileSharing`) on the code, in two requests, `link/begin` and `link/finish`. The code is never sent; a request that does not open is a wrong guess, and five cancel the code. Inside the sealed messages each device tells the other its certificate, and each stores it in `zynk_devices.tls_cert_der`.
+- One code waits at a time: a new code ends an unused older one. The device row and the taking of the code are one transaction, so one code links one device and a loser leaves no trace.
+- A device already known by another certificate is refused (`certificate_fits`). Without this, someone handed a link code could name one of the owner's own synced devices and put their certificate in its place.
+- Every other ZynkLink route sits behind `require_linked_device`: the connection's certificate must be that of a device with an active link to this one. The handlers no longer read who is asking from the body. A chat message is taken only if it is from the linked device and for this one; an unlink notice unlinks the device it came from and no other.
+- A linked device gets a `LinkedDevice`, not a `VerifiedDevice`: the sync routes stay shut to it. `sync_paired` is not touched by a link.
+- Calls to a linked device go over `client_for`: one client for one device, accepting that device's certificate and no other, showing this device's own. The shared sync client was left alone on purpose; adding other people's certificates to it would let a linked device answer in place of a synced one at a stale address.
+- The two routes that took the code now answer only "update Zynkbot". A joiner meeting an older version says the same in its own words.
+
+**Tests** (`sync_harness_tests.rs`, two or three devices on one machine): l1 linking exchanges certificates, gives file sharing both ways and no sync; l2 a stranger, with or without a certificate of their own, gets 401 on all five routes whatever they name, and one linked device cannot unlink another; l3 wrong codes write nothing, five cancel the code, one code links one device, a new code ends the one before; l4 a link cannot replace a known device's certificate, and a synced device can link and stays synced; l5 a linked device speaks only in its own name; l6 the client for a linked device refuses another device at that address, and a link without a certificate says to link again.
+
+**What it costs.** A link between two people made by an older version holds no certificate and stops working: both unlink and link again, once, both on the new version. Links between one's own synced devices carry over, since those certificates are already held. Old and new versions cannot link with each other.
+
+**What is not claimed.** As KI-179: the `spake2` crate is unaudited. Not yet run on real devices, and not yet compiled for Android or Windows. A linked device may ask for any shared folder by its number: every folder shared is shared with every linked device, as before. The ZynkLink page marks such a link with "Link again".
+
+### KI-180 — The on-device model answered about the user as "I" or in the third person (Einstein demo check, 2026-12-10; fixed, with a measured price)
+
+Matt asked for the Einstein demo to be tried as a newcomer would, before a security reviewer does. The demo's data was current (rewritten 2026-11-03: 67 memories, 68 links, loads in seconds, right in the Memory Manager and on the Map), and recall found the right memories for each question. The replies of the on-device model (Sophro 4B) were the fault: "Where was I born, and who were my parents?" got "I was born in Ulm, Germany. My parents were Hermann Einstein and Pauline Koch."; "I call myself a pacifist. Did I ever do anything that goes against that?" got "I don't know who you are, so I can't say. If you're referring to Albert, ..."; and the thread's own title came out as "Misattributed Identity and Citizenship Claims".
+
+**Cause.** Not the demo's old dates and not only its famous name. Measured with `labs/reply_bench` on made-up sets for Albert and for an ordinary "Sam", each with 1879-era and recent dates, three runs a case: Albert's birth question was answered as "I" 6 times of 6 whatever the dates; Sam's citizenship question as "Sam holds dual citizenship" 6 times of 6. The on-device prompt said "The user's name is {name}. Use it occasionally, never as the first word." and listed the memories as "{name} was born ..."; nothing said the {name} of the memories is the person being answered.
+
+**Wordings measured** (24 runs for each person; the standard set `cases.json` is 93 runs, 87 right before):
+
+| Name sentence | Albert | Sam | cases.json |
+|---|---|---|---|
+| as it was | 15 | 15 | 87 |
+| "The user is {name}. Call them "you". Use the name occasionally, never as the first word." | 24 | 24 | 84 |
+| "The user's name is {name}. Speak to {name} as "you". ..." | 22 | 22 | 83 |
+| "The user's name is {name}; in your reply {name} is "you". ..." | 16 | 24 | 83 |
+| "You are talking with {name}. The memories are about {name}, so in your reply {name} is "you". ..." | 9 | 24 | not run |
+| the name in the memories' heading instead | 19 and 11 | 17 and 16 | worse on the cases with memories |
+
+(Two of my own checks misfired, on "Hans Albert became" and on "who you are" in a right answer; the counts above leave those out.)
+
+**Fix.** The second row, in `conversation_engine.rs`. The five recent-date cases for Sam are kept as `labs/reply_bench/cases_voice.json`, so a later change to the on-device prompt is scored on voice too.
+
+**The price.** Every wording that says "you" brought back, in one case, the fault KI-106 removed: told a new fact that differs from a stored one (`cases.json` s03 and s09, "I live at ..." with another address stored), the model answers "I don't have that address. You live at ...?" 3 runs of 3, where it was right 3 of 3 (s03) and 1 of 3 (s09). The fact is still saved: saving is a separate call. On `cases_grocery.json` the count went from 143 to 141 of 159, two cases lost and three gained. Matt chose the sentence with these numbers in front of him (2026-12-10). A wording with no price was not found in six tries. The price itself was removed the same day another way: KI-182.
+
+**Also.** The demo now refuses to load beside memories of one's own (it replaced the profile's name with "Albert"); the help text said 59 memories and says 67. Not measured: a cloud model on the demo, and the phone itself (same prompt and model file as the desktop measurement).
+
+### KI-179 — ZynkSync pairing sent the code itself (security review, 2026-12-10; fixed)
+
+The main finding of the review (its S1), kept out of this file until fixed. `ZynkSyncService::add_device` posted the six-digit code to the showing device's `/api/zynksync/verify-pairing` with a client that accepts any certificate (it must: the two devices have not yet exchanged theirs), and the two certificates then crossed in the same request and its answer. So the code was the only proof of who was who, and it was handed to whoever answered. A party able to stand between the two devices on the network (the same Wi-Fi, a hostile router) could answer the joining device, take the code, use it itself against the showing device within the code's ten minutes, and give each side its own certificate. Both devices would then hold the interloper's certificate as the other's, and sync, memories and keys included, would pass through it. Everything after pairing was found sound: each request is checked against the exact certificate held for that device. The fault was only in how the first certificates were exchanged.
+
+**Fix.** `pair_exchange.rs`: SPAKE2 (RFC 9382) through the `spake2` crate from RustCrypto, the code as its password. Two requests replace the one: `/api/zynksync/pair/begin` exchanges the two SPAKE2 messages; `/api/zynksync/pair/finish` carries what the joining device says of itself, its certificate included, sealed with AES-256-GCM under a key derived from the exchange, and the answer, with the showing device's certificate, comes back sealed the same way under a second key for that direction. A sealed request that does not open is a wrong guess (five cancel the code, KI-175); a run begun and never ended tells its caller nothing and is not counted; the code is ended in one SQL statement, so of two requests sealed with the same code one goes on. The old route answers "update the other device" and reads nothing. The `/api/identity/verify-sync-code` and `/api/identity/consume-sync-code` routes, their three Tauri commands and `sync_codes.rs` are removed: unused by any page, and they took a code in the request.
+
+**What it costs.** A device on this version and one on an older version cannot pair with each other; each says which to update. Paired devices are untouched.
+
+**What is not claimed.** The `spake2` crate has had no independent audit (its README says so); it is the implementation Magic Wormhole uses. None of the mathematics is this project's own. Six digits give a party who takes part in a run one guess in a million, five times per code. ZynkLink between two people was a separate item, closed the same day as KI-181.
+
+**Tests.** `pair_exchange::tests` (nine: the right code, a wrong one, a party in between with a guessed code, a passer-on, a changed byte, a message played back, the two purposes, the same side twice, spaces); `sync_harness_tests` p1 to p4 and the rewritten s2, s4 and s6, over real HTTPS between two services; every other two-device test pairs through the new exchange.
+
 ### KI-178 — Database review: four findings left for after beta 3 (2026-12-10; open)
 
 None loses data in ordinary use; each is a weakness that has been in every release.
