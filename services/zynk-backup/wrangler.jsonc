@@ -12,8 +12,7 @@
     {
       "binding": "DB",
       "database_name": "zynk-backup",
-      // Filled in once, after `wrangler d1 create zynk-backup`.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "457271e0-29c7-4520-a7fa-d2f3511c0e36",
       "migrations_dir": "migrations"
     }
   ],
@@ -21,9 +20,10 @@
   // Once a day: clear out expired codes and unfinished uploads.
   "triggers": { "crons": ["17 4 * * *"] },
   "vars": {
-    // Stripe price ids, filled in after the two prices exist in Stripe.
-    "PRICE_MONTHLY": "",
-    "PRICE_YEARLY": "",
+    // Stripe price ids. These two are on Stripe's test side (no real money); the
+    // real ones replace them on the day the service opens.
+    "PRICE_MONTHLY": "price_1UldddIJpFMkFekpN6bG7uKw",
+    "PRICE_YEARLY": "price_1UldddIJpFMkFekprWCmb6ha",
     "CHECKOUT_SUCCESS_URL": "https://containai.ai/zynkbot/backup/thanks/",
     "CHECKOUT_CANCEL_URL": "https://containai.ai/zynkbot/backup/",
     "PORTAL_RETURN_URL": "https://containai.ai/zynkbot/backup/",
@@ -31,6 +31,9 @@
     "SITE_ORIGIN": "https://containai.ai",
     "EMAIL_FROM": "Zynk Backup <backup@containai.ai>",
     "EMAIL_PROVIDER": "resend",
+    // "1": before the service opens to everyone, only invited addresses (the invites
+    // table, filled by scripts/invite.sh) and existing accounts may sign in. "0": open.
+    "INVITE_ONLY": "1",
     "TRIAL_DAYS": "0",
     // After a subscription ends: restoring still works for this many days.
     "GRACE_DAYS": "30",
@@ -42,6 +45,8 @@
     "KEEP_BACKUPS": "3",
     "MAX_UPLOADS_PER_DAY": "24",
     // A stop on sign-in emails for the whole service in one day.
-    "MAX_CODES_PER_DAY": "3000"
+    "MAX_CODES_PER_DAY": "3000",
+    // A stop on problem reports passed on by email in one day.
+    "MAX_REPORTS_PER_DAY": "200"
   }
 }

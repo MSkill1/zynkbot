@@ -2,6 +2,7 @@ import React from 'react';
 import Icon, { hasIcon } from './Icon';
 import '../styles/ControlsPage.css';
 import PageIntro from './PageIntro';
+import { TOURS, playTour } from './FeatureTour';
 
 /**
  * One System Controls section, shown on a page of its own on top of the sidebar.
@@ -24,7 +25,7 @@ import PageIntro from './PageIntro';
  *   560px card, full screen on a phone.
  */
 export default function ControlsPage({ icon, title, subtitle, accent = '#44475a', onClose, intro, introKey, children,
-  zIndex, closeLabel = 'Back to System Controls', dismissOnOutside = true, size }) {
+  zIndex, closeLabel = 'Back to System Controls', dismissOnOutside = true, size, tour }) {
   const sizeClass = size === 'small' || size === 'wide' ? ` ${size}` : '';
   return (
     <div className={`controls-page-overlay${sizeClass}`} style={zIndex != null ? { zIndex } : undefined} onClick={dismissOnOutside ? onClose : undefined}>
@@ -41,6 +42,8 @@ export default function ControlsPage({ icon, title, subtitle, accent = '#44475a'
             <b style={{ color: accent === '#44475a' ? '#f8f8f2' : accent }}>{title}</b>
             {subtitle && <small>{subtitle}</small>}
           </div>
+          {/* The page's own tour, when it has one (Matt, 2026-12-11: "the button on each page"). */}
+          {tour && TOURS[tour] && <button className="controls-page-tour" onClick={() => playTour(tour)} title={`Play the tour: ${TOURS[tour].title}`}><Icon name="play" /> Tour</button>}
           {onClose && <button className="controls-page-close" onClick={onClose} title={closeLabel} aria-label={closeLabel}><Icon name="close" /></button>}
         </div>
         <div className="controls-page-body">

@@ -1282,6 +1282,15 @@ error: could not compile `app` (bin "import_persona_collection") due to 1 previo
 
 ## Chat & Responses
 
+### KI-186 — The first real payment for Zynk Backup: the page after paying was missing, and the app still asked for payment (Matt, 2026-12-11; both fixed the same day)
+
+The first run of Zynk Backup against the deployed service and the payment company's test side: sign in by emailed code, pay, back up. All three worked, and the backup was stored whole. Two faults showed.
+
+- **Fixed: the page shown after paying did not exist.** The payment page returns the person to `containai.ai/zynkbot/backup/thanks/`, and the website had no such page, nor the Zynk Backup page the cancel link and the card page return to. The person paid and saw "404". Both pages were published the same evening, at Matt's word, with their draft wording for him to review. Until the service opens nothing on the site links to them and search engines are told to skip them.
+- **Fixed: the line "The payment page is open in your browser…" stayed on an account that was already paid.** It was cleared only by pressing "Check again", and the panel learned of the payment another way (a backup was pressed). Now the panel looks again by itself when the person comes back to the window, and every five seconds for five minutes while that line shows; the line goes when the payment is seen. Test: `ZynkBackupPanel.test.jsx`, the return from paying.
+
+Not a fault, but it read as one: the app said "Backed up 27 memories" on a copy holding 43 rows. The other 16 are Zynkbot's own notes about itself, which every copy carries and a backup leaves out on purpose.
+
 ### KI-185 — What one of a person's own devices could do to the others, and two faults in file sharing (a second reading of the code, 2026-12-11; fixed the same day)
 
 On 11 December the pairing, sync and file-sharing code was read a second time by a different model (OpenAI's gpt-5.5, the public source only), and each of its findings was then checked against the code. Three of its guesses were wrong: no stranger on the network and no device linked for file sharing gets into a sync route. What held up is below. In all but the last three, the one who misbehaves is a device already paired for sync, that is, one of the person's own devices that has been taken over. Such a device can already read and write everything that syncs, so none of this opened the person's data to anyone new; it is what that device could do beyond that.

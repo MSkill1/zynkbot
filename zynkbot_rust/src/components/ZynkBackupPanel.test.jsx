@@ -69,10 +69,12 @@ test('a person signs in with the code from the email, and is then offered the tw
   fireEvent.click(screen.getByText('$29 a year'));
   await screen.findByText(/The payment page is open in your browser/);
   expect(mockOpen).toHaveBeenCalledWith('https://pay.example/yearly');
-  // Back from paying.
+  // Back from paying: coming back to the window is enough, and the line that asked for
+  // the payment goes (2026-12-11: it stayed on a paid account).
   app.zynk_backup_state = { ...app.zynk_backup_state, account: active };
-  fireEvent.click(screen.getByText('Check again'));
+  fireEvent.focus(window);
   await screen.findByText(/Backup and Restore on this device now use Zynk Backup/);
+  await waitFor(() => expect(screen.queryByText(/The payment page is open in your browser/)).not.toBeInTheDocument());
   expect(screen.getByText('On')).toBeInTheDocument();
   expect(screen.getByText(/Nothing is stored yet: press Backup/)).toBeInTheDocument();
   expect(screen.getByText(/Paid until January 9, 2027; it renews by itself/)).toBeInTheDocument();
@@ -237,3 +239,42 @@ test('a note from the app is shown: the device was signed out elsewhere', async 
   expect(await screen.findByRole('status')).toHaveTextContent('This device is no longer signed in to Zynk Backup. Sign in again.');
   expect(screen.getByLabelText('Your email address')).toHaveValue('someone@example.com');
 });
+
+// Before the service opens to everyone (Matt, 2026-12-11): greyed, with one line.
+test('before it opens the box is greyed with one line, and an invited person signs in to a free account', async () => {
+  app.zynk_backup_state = { available: true, open: false, signed_in: false, email: null, pay_here: true };
+  const onChange = jest.fn();
+  render(<ZynkBackupPanel onChange={onChange} />);
+  await screen.findByText('Opens with version 1.0.');
+  // Nothing to type into, no price, and to the rest of the panel it is not there.
+  expect(screen.queryByLabelText('Your email address')).not.toBeInTheDocument();
+  expect(screen.queryByText(/\$2\.99/)).not.toBeInTheDocument();
+  expect(onChange).toHaveBeenLastCalledWith({ offered: false, payHere: false, signedIn: false, on: false });
+  // Nothing was asked of the service but what this device already knows.
+  expect(mockInvoke.mock.calls.map((c) => c[0])).toEqual(['zynk_backup_state']);
+
+  fireEvent.click(screen.getByText('I have an invitation'));
+  expect(screen.getByText(/Invited to try Zynk Backup before it opens/)).toBeInTheDocument();
+  expect(screen.queryByText(/\$2\.99/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Your email address'), { target: { value: 'someone@example.com' } });
+  fireEvent.click(screen.getByText('Send me a code'));
+  fireEvent.change(await screen.findByLabelText('The code from the email'), { target: { value: '1234 5678' } });
+  app.zynk_backup_sign_in = () => {
+    app.zynk_backup_state = { available: true, open: false, signed_in: true, email: 'someone@example.com', pay_here: true, account: { status: 'free', can_upload: true, can_download: true, latest: null } };
+  };
+  fireEvent.click(screen.getByText('Sign in'));
+  await screen.findByText(/Backup and Restore on this device now use Zynk Backup/);
+  expect(screen.getByText(/This account is free/)).toBeInTheDocument();
+  expect(onChange).toHaveBeenLastCalledWith({ offered: true, payHere: true, signedIn: true, on: true });
+});
+
+test('someone not invited is told it is not open yet, in the service\'s own words', async () => {
+  app.zynk_backup_state = { available: true, open: false, signed_in: false, email: null, pay_here: true };
+  render(<ZynkBackupPanel />);
+  fireEvent.click(await screen.findByText('I have an invitation'));
+  fireEvent.change(screen.getByLabelText('Your email address'), { target: { value: 'stranger@example.com' } });
+  app.zynk_backup_send_code = new Error('Zynk Backup is not open yet. It opens with Zynkbot version 1.0.');
+  fireEvent.click(screen.getByText('Send me a code'));
+  expect(await screen.findByRole('status')).toHaveTextContent('Zynk Backup is not open yet. It opens with Zynkbot version 1.0.');
+});
+

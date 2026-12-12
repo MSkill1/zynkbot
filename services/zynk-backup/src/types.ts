@@ -4,6 +4,8 @@ export interface Email {
 	to: string;
 	subject: string;
 	text: string;
+	/** Where an answer goes, when it is not the sender. Only a problem report has one. */
+	replyTo?: string;
 }
 
 /** Everything the service reaches outside itself for, so the tests can stand in for it. */

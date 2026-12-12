@@ -60,6 +60,7 @@ until the policy is decided.
 | `POST /v1/signin/start` | anyone | email a code to an address |
 | `POST /v1/signin/verify` | anyone | trade the code for a pass |
 | `POST /v1/stripe/webhook` | Stripe | news of payments, signed |
+| `POST /v1/report` | anyone | a problem report from the app's Report window, passed on by email and kept nowhere |
 | `GET /v1/account` | signed in | the subscription, the salt, the newest backup |
 | `POST /v1/checkout` | signed in | a payment page, monthly or yearly |
 | `POST /v1/portal` | signed in | Stripe's page for the card and cancelling |
@@ -104,7 +105,13 @@ A passphrase on a signed-in device is at least four words and is turned into the
 
 ## Putting it on Cloudflare
 
-Not done yet. In order:
+Done on 11 December 2026 against Stripe's test side (no real money): the database, the
+bucket, the deploy, the test product with its two prices, the webhook and the customer
+portal. The service answers, and Stripe's signed messages are accepted. Still to do:
+the email provider's key (`EMAIL_API_KEY`), so that a sign-in code can be sent;
+`REPORT_TO`; then the whole flow from the app. On the day the service opens, the live
+Stripe key, the live webhook secret and the two live price ids replace the test ones,
+and the app's `SERVICE` address is set. The steps, in order:
 
 1. `npx wrangler login`
 2. `npx wrangler d1 create zynk-backup`, and put the id it prints into `wrangler.jsonc`.
@@ -116,13 +123,23 @@ Not done yet. In order:
    a person signs in, so it is changed by hand, on request.
 6. Secrets, each with `npx wrangler secret put <NAME>`: `STRIPE_SECRET_KEY`,
    `STRIPE_WEBHOOK_SECRET`, `PEPPER` (a long random value, made once and never
-   changed), `EMAIL_API_KEY`.
+   changed), `EMAIL_API_KEY`, and `REPORT_TO`, the address problem reports are passed
+   on to (a secret so that it is in no file; while it is unset no reports are received).
 7. `npx wrangler deploy`
 8. In Stripe, add the webhook `https://<the service>/v1/stripe/webhook` for these
    events: `checkout.session.completed`, `customer.subscription.created`,
    `customer.subscription.updated`, `customer.subscription.deleted`,
    `customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid`,
    `invoice.payment_failed`, `customer.updated`, `customer.deleted`.
+
+**Before it opens: by invitation.** While `INVITE_ONLY` is `"1"` in `wrangler.jsonc`, only
+an invited address, or one that has an account already, may ask for a sign-in code;
+anyone else is told "Zynk Backup is not open yet." An invited person's account is free.
+`scripts/invite.sh /path/to/addresses.txt` adds addresses from a file, one per line, and
+prints only how many. For those few weeks the answer to a sign-in request tells whether
+an address is on the list; once `INVITE_ONLY` is `"0"` every address is treated alike
+again and the list is not read. The app's own switch is `OPEN` in
+`zynkbot_rust/src-tauri/src/commands/zynk_backup.rs`: false greys the box.
 
 A free account, for a tester: after they have signed in once,
 `scripts/grant_free.sh their@address` marks the account free.

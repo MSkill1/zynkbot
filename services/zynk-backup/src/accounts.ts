@@ -24,6 +24,27 @@ export function normalEmail(v: unknown): string | null {
 	return e;
 }
 
+/**
+ * Before the service opens to everyone (INVITE_ONLY = "1") only invited addresses, and
+ * accounts that exist already, may sign in. An invited address's account is free.
+ */
+export const inviteOnly = (env: Env): boolean => env.INVITE_ONLY === "1";
+
+export async function isInvited(env: Env, email: string): Promise<boolean> {
+	return (await env.DB.prepare("SELECT 1 AS one FROM invites WHERE email = ?").bind(email).first()) !== null;
+}
+
+/**
+ * Whether this address may ask for a code now. While the service is invitation-only the
+ * answer tells an asker whether an address is on the list or has an account. That is
+ * accepted for the few weeks it lasts: the list is a handful of testers, and nothing else
+ * about them can be learned. Once open, every address is treated alike again.
+ */
+export async function mayEnter(env: Env, email: string): Promise<boolean> {
+	if (!inviteOnly(env)) return true;
+	return (await isInvited(env, email)) || (await accountByEmail(env, email)) !== null;
+}
+
 export function accountById(env: Env, id: string): Promise<Account | null> {
 	return env.DB.prepare("SELECT * FROM accounts WHERE id = ?").bind(id).first<Account>();
 }
@@ -206,7 +227,7 @@ export async function startSignIn(env: Env, deps: Deps, email: string, now: numb
  */
 export async function finishSignIn(env: Env, email: string, code: string, now: number): Promise<Account> {
 	const pepper = requirePepper(env);
-	const wrong = () => new HttpError(400, "bad_code", "That code is not right, or it has run out. Ask for a new one.");
+	const wrong = () => new HttpError(400, "bad_code", "That code is not right, or it has run out. If you asked more than once, only the newest email's code works. Or ask for a new one.");
 	const digits = code.replace(/[\s-]/g, "");
 	if (!/^\d{8}$/.test(digits)) throw wrong();
 	// Guessing is bounded by the codes themselves: five tries each, ten codes a day, so at
@@ -230,6 +251,12 @@ export async function finishSignIn(env: Env, email: string, code: string, now: n
 	)
 		.bind(randomHex(16), email, randomHex(32), now, now)
 		.run();
+	// An invited person, before the service opens, has a free account. One who has paid keeps theirs.
+	if (inviteOnly(env) && (await isInvited(env, email))) {
+		await env.DB.prepare("UPDATE accounts SET status = 'free', plan = 'free', grace_until = NULL, updated_at = ? WHERE email = ? AND status = 'none'")
+			.bind(now, email)
+			.run();
+	}
 	const account = await accountByEmail(env, email);
 	if (!account) throw wrong();
 	return account;

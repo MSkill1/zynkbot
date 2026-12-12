@@ -408,6 +408,92 @@ pub async fn get_api_keys() -> Result<serde_json::Value, String> {
     Ok(serde_json::json!(keys))
 }
 
+/// What a check of a newly pasted OpenAI key found (the first-run walk, 2026-12-11).
+/// `models` is the status of a request for the model list, which only needs a key that
+/// OpenAI accepts. `chat` is the status and body of one tiny chat request, which also
+/// needs credit on the account. Ok("ok"): accepted and able to answer. Ok("no_credit"):
+/// the key is right and the account has no credit yet. Err: a sentence for the person.
+/// A chat answer that is neither success nor "no credit" does not fail the check: the
+/// key was accepted, and the cause (a model not offered to this account, a busy
+/// minute) is not one a newcomer can act on here.
+pub(crate) fn openai_key_verdict(models: u16, chat: Option<(u16, &str)>) -> Result<&'static str, String> {
+    match models {
+        200..=299 => {}
+        401 | 403 => return Err("OpenAI did not accept this key. Copy it again, whole, from the page where you made it.".to_string()),
+        429 => return Err("OpenAI is busy or limiting requests just now. Try again in a minute.".to_string()),
+        other => return Err(format!("OpenAI answered with an error (status {}). Try again in a minute.", other)),
+    }
+    match chat {
+        Some((429, body)) if body.contains("insufficient_quota") || body.contains("billing") => Ok("no_credit"),
+        _ => Ok("ok"),
+    }
+}
+
+/// Check an OpenAI key before it is saved: one request for the model list and one chat
+/// request of two words. Nothing of the person's is sent, and the key is never logged.
+#[tauri::command]
+pub async fn check_openai_key(value: String) -> Result<String, String> {
+    let key = value.trim();
+    if key.is_empty() {
+        return Err("Paste the key first.".to_string());
+    }
+    let unreachable = |_| "Could not reach OpenAI. Check the internet connection and try again.".to_string();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let models = client.get("https://api.openai.com/v1/models").bearer_auth(key).send().await.map_err(unreachable)?;
+    let models_status = models.status().as_u16();
+    if !(200..=299).contains(&models_status) {
+        return openai_key_verdict(models_status, None).map(str::to_string);
+    }
+    let chat = client
+        .post("https://api.openai.com/v1/chat/completions")
+        .bearer_auth(key)
+        .json(&serde_json::json!({
+            "model": "gpt-6-luna",
+            "messages": [{ "role": "user", "content": "Say OK" }],
+            "max_completion_tokens": 16
+        }))
+        .send()
+        .await;
+    let chat = match chat {
+        Ok(r) => {
+            let status = r.status().as_u16();
+            let body = r.text().await.unwrap_or_default();
+            Some((status, body))
+        }
+        Err(_) => None,
+    };
+    println!("[API Keys] OpenAI key check: models {}, chat {:?}", models_status, chat.as_ref().map(|c| c.0));
+    openai_key_verdict(models_status, chat.as_ref().map(|(s, b)| (*s, b.as_str()))).map(str::to_string)
+}
+
+#[cfg(test)]
+mod key_check_tests {
+    use super::openai_key_verdict;
+
+    #[test]
+    fn a_key_openai_refuses_is_said_plainly_and_nothing_else_is_asked() {
+        let e = openai_key_verdict(401, None).unwrap_err();
+        assert!(e.contains("did not accept this key"));
+        assert!(openai_key_verdict(500, None).unwrap_err().contains("status 500"));
+        assert!(openai_key_verdict(429, None).unwrap_err().contains("Try again"));
+    }
+
+    #[test]
+    fn an_accepted_key_with_no_credit_is_told_apart_from_one_that_can_answer() {
+        let no_credit = r#"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}"#;
+        assert_eq!(openai_key_verdict(200, Some((429, no_credit))), Ok("no_credit"));
+        assert_eq!(openai_key_verdict(200, Some((200, "{}"))), Ok("ok"));
+        // A busy minute, a model this account is not offered, or no answer at all: the key
+        // was accepted, so the walk goes on.
+        assert_eq!(openai_key_verdict(200, Some((429, r#"{"error":{"type":"rate_limit_exceeded"}}"#))), Ok("ok"));
+        assert_eq!(openai_key_verdict(200, Some((404, "{}"))), Ok("ok"));
+        assert_eq!(openai_key_verdict(200, None), Ok("ok"));
+    }
+}
+
 /// Set an API key in the .env file and current session
 #[tauri::command]
 pub async fn set_api_key(key: String, value: String) -> Result<(), String> {

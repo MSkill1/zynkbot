@@ -17,6 +17,8 @@ export default defineConfig(async () => {
 						STRIPE_WEBHOOK_SECRET: "whsec_stand_in",
 						PEPPER: "a-pepper-for-tests-only",
 						EMAIL_API_KEY: "stand-in",
+						// The tests run the open service; the invitation tests switch this themselves.
+						INVITE_ONLY: "0",
 						PRICE_MONTHLY: "price_month",
 						PRICE_YEARLY: "price_year",
 						// The smallest part the storage allows, so a two-part backup stays small.
@@ -26,6 +28,7 @@ export default defineConfig(async () => {
 				},
 			}),
 		],
-		test: { setupFiles: ["./test/apply-migrations.ts"] },
+		// One test that fills and empties storage ran past the default five seconds on a busy machine.
+		test: { setupFiles: ["./test/apply-migrations.ts"], testTimeout: 20_000 },
 	};
 });

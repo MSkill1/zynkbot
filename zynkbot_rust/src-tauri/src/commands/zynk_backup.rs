@@ -6,16 +6,34 @@
 //! parts and brings one back. It never sees an unlocked backup: locking and unlocking stay
 //! in `backup.rs`, and the key never leaves the person's own devices.
 //!
-//! Out of sight until the service has an address. While `SERVICE` is empty every command
-//! here answers that Zynk Backup is not available, backups go where they always went, and
-//! the Storage panel shows none of it.
+//! Before the service opens to everyone (`OPEN` false) the Storage panel shows the box
+//! greyed, with one line, and nothing here is called until a person with an invitation
+//! signs in: the app makes no request to the service on its own. Backups go where they
+//! always went. With an empty `SERVICE` every command answers that Zynk Backup is not
+//! available and the panel shows none of it.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-/// Where the service lives. Empty until it is on the internet.
-const SERVICE: &str = "";
+/// Where the service lives.
+const SERVICE: &str = "https://zynk-backup.zynk-backup.workers.dev";
+
+/// Whether Zynk Backup is open to everyone in this build. False until version 1.0: the
+/// box is greyed ("Opens with version 1.0") and only an invited person signs in.
+const OPEN: bool = false;
+
+/// Whether "Send to ContainAI" shows in Report a problem. False until the service has a
+/// mailbox to pass reports on to.
+const REPORTS_OPEN: bool = false;
+
+/// A debug build may switch either on for a trial (ZYNK_BACKUP_OPEN=1, ZYNK_REPORTS_OPEN=1).
+fn switched(built: bool, name: &str) -> bool {
+    if cfg!(debug_assertions) {
+        if let Ok(v) = std::env::var(name) { return v.trim() == "1"; }
+    }
+    built
+}
 
 /// What a signed-in device keeps: the address it signed in with, and the pass. Both are
 /// stored like the app's other keys and travel to the person's paired devices the same
@@ -140,6 +158,18 @@ impl Service {
         let v = self.ask(reqwest::Method::POST, "/v1/signin/verify", Some(json!({ "email": email.trim(), "code": digits }))).await?;
         let pass = v.get("token").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).ok_or_else(Refusal::unreadable)?;
         Ok((pass.to_string(), v.get("account").cloned().unwrap_or(Value::Null)))
+    }
+
+    /// Pass a problem report on to ContainAI, with an address for an answer if the person
+    /// gave one. Sent without this device's pass, whatever `self` holds: a report is not
+    /// tied to an account.
+    pub async fn send_report(&self, report: &str, contact: Option<&str>) -> Result<(), Refusal> {
+        let mut body = json!({ "report": report });
+        if let Some(c) = contact.map(str::trim).filter(|c| !c.is_empty()) {
+            body["contact"] = json!(c);
+        }
+        let r = self.http.post(format!("{}/v1/report", self.base)).timeout(Duration::from_secs(30)).json(&body);
+        read(r.send().await.map_err(|_| Refusal::unreachable())?).await.map(|_| ())
     }
 
     /// The subscription, the account's own salt for a passphrase, and the newest backup.
@@ -355,7 +385,7 @@ fn pay_here() -> bool {
 pub async fn zynk_backup_state() -> Result<Value, String> {
     let Some(svc) = Service::here() else { return Ok(json!({ "available": false })) };
     let email = stored(EMAIL_KEY);
-    let base = |signed_in: bool| json!({ "available": true, "signed_in": signed_in, "email": email, "pay_here": pay_here() });
+    let base = |signed_in: bool| json!({ "available": true, "open": switched(OPEN, "ZYNK_BACKUP_OPEN"), "signed_in": signed_in, "email": email, "pay_here": pay_here() });
     if !svc.signed_in() {
         return Ok(base(false));
     }
@@ -378,6 +408,31 @@ pub async fn zynk_backup_state() -> Result<Value, String> {
             Ok(v)
         }
     }
+}
+
+/// Whether the Report window may offer "Send to ContainAI": only while the service has
+/// an address. Until then the window is as it was, and nothing can be sent from it.
+#[tauri::command]
+pub async fn problem_report_can_send() -> bool {
+    address().is_some() && switched(REPORTS_OPEN, "ZYNK_REPORTS_OPEN")
+}
+
+/// What the person is told when a report could not be sent. The service's own sentences
+/// are about the report; the two of ours that name Zynk Backup are replaced.
+fn report_refusal(r: Refusal) -> String {
+    match r.code.as_str() {
+        "unreachable" => "ContainAI could not be reached. Check the internet connection, or save the report as a file and send it yourself.".to_string(),
+        "refused" | "bad_answer" => format!("The report was not accepted (error {}). Save it as a file and send it yourself.", r.status),
+        _ => r.message,
+    }
+}
+
+/// Send the report shown in the Report window to ContainAI. Called only by the person's
+/// own press of Send; nothing else in the app calls it.
+#[tauri::command]
+pub async fn send_problem_report(report: String, contact: Option<String>) -> Result<(), String> {
+    let base = address().ok_or_else(|| "Reports cannot be sent from the app yet. Save the report as a file and send it yourself.".to_string())?;
+    Service::at(&base, None).send_report(&report, contact.as_deref()).await.map_err(report_refusal)
 }
 
 #[tauri::command]
@@ -459,6 +514,9 @@ mod tests {
         code_given: Option<String>,
         salt: String,
         signed_out: bool,
+        /// Problem reports received: whether a pass came with it, and the body.
+        reports: Vec<(bool, Value)>,
+        refuse_report: Option<(u16, &'static str, &'static str)>,
     }
     type Shared = Arc<Mutex<Stand>>;
     const PASS: &str = "pass-for-the-test";
@@ -541,6 +599,12 @@ mod tests {
         let portal = || async { axum::Json(json!({ "url": "http://not-https.example/manage" })) };
         let signout = |State(s): State<Shared>| async move { s.lock().unwrap().signed_out = true; axum::Json(json!({ "ok": true })) };
         let not_ours = || async { (StatusCode::BAD_GATEWAY, axum::response::Html("<html><body>502 Bad Gateway</body></html>")) };
+        let report = |State(s): State<Shared>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
+            let mut s = s.lock().unwrap();
+            if let Some((status, code, message)) = s.refuse_report.take() { return refuse(status, code, message); }
+            s.reports.push((h.contains_key("authorization"), b));
+            axum::Json(json!({ "ok": true })).into_response()
+        };
         let app = axum::Router::new()
             .route("/v1/signin/start", axum::routing::post(start))
             .route("/v1/signin/verify", axum::routing::post(verify))
@@ -552,6 +616,8 @@ mod tests {
             .route("/v1/checkout", axum::routing::post(checkout))
             .route("/v1/portal", axum::routing::post(portal))
             .route("/v1/signout", axum::routing::post(signout))
+            .route("/v1/report", axum::routing::post(report))
+            .route("/gone/v1/report", axum::routing::post(not_ours))
             .route("/gone/v1/account", axum::routing::get(not_ours))
             .with_state(shared.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind the stand-in");
@@ -568,9 +634,12 @@ mod tests {
         for no in ["", "https://", "http://backup.containai.ai", "http://10.0.0.5:8787", "ftp://backup.containai.ai", "backup.containai.ai", "http://127.0.0.1.evil.example:80"] {
             assert_eq!(usable(no), None, "{no}");
         }
-        // Zynk Backup has no address in this build: it is out of sight, and backups go where they always went.
-        assert_eq!(SERVICE, "");
-        assert_eq!(usable(SERVICE), None);
+        // The built-in address is one the app will talk to.
+        assert!(usable(SERVICE).is_some_and(|u| u.starts_with("https://")));
+        // Until version 1.0: the box is greyed for everyone but an invited person, and
+        // "Send to ContainAI" is not shown. Opening either is a deliberate change here.
+        assert!(!OPEN);
+        assert!(!REPORTS_OPEN);
     }
 
     #[tokio::test]
@@ -679,6 +748,30 @@ mod tests {
         let svc = Service::at(&base, Some(PASS));
         assert_eq!(svc.pay_url("yearly").await.unwrap(), "https://pay.example/yearly");
         assert_eq!(svc.manage_url().await.unwrap_err().code, "bad_answer");
+    }
+
+    #[tokio::test]
+    async fn a_problem_report_goes_without_the_pass_and_a_refusal_is_a_sentence_about_the_report() {
+        let (base, shared) = stand(1000).await;
+        // Signed in or not, the pass does not travel with a report; an empty address is left out.
+        Service::at(&base, Some(PASS)).send_report("the report", Some("  sam@example.com ")).await.unwrap();
+        Service::at(&base, None).send_report("another", Some("   ")).await.unwrap();
+        {
+            let s = shared.lock().unwrap();
+            assert_eq!(s.reports.len(), 2);
+            assert_eq!(s.reports[0], (false, json!({ "report": "the report", "contact": "sam@example.com" })));
+            assert_eq!(s.reports[1], (false, json!({ "report": "another" })));
+        }
+        // The service's own sentence is passed on as it is.
+        shared.lock().unwrap().refuse_report = Some((400, "bad_email", "That does not look like an email address. Correct it, or leave the box empty."));
+        let said = report_refusal(Service::at(&base, None).send_report("x", Some("sam at example")).await.unwrap_err());
+        assert_eq!(said, "That does not look like an email address. Correct it, or leave the box empty.");
+        // Ours never name Zynk Backup: the person was sending a report.
+        let gone = report_refusal(Service::at(&format!("{base}/gone"), None).send_report("x", None).await.unwrap_err());
+        assert_eq!(gone, "The report was not accepted (error 502). Save it as a file and send it yourself.");
+        let nobody = report_refusal(Service::at("http://127.0.0.1:9", None).send_report("x", None).await.unwrap_err());
+        assert!(nobody.starts_with("ContainAI could not be reached."), "{nobody}");
+        assert!(!nobody.contains("Zynk Backup") && !gone.contains("Zynk Backup"));
     }
 
     #[test]

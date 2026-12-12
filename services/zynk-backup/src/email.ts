@@ -9,7 +9,7 @@ export async function sendEmail(env: Env, fetcher: (input: string, init?: Reques
 		const r = await fetcher(`${env.EMAIL_API_BASE || "https://api.resend.com"}/emails`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${env.EMAIL_API_KEY}`, "content-type": "application/json" },
-			body: JSON.stringify({ from: env.EMAIL_FROM, to: [msg.to], subject: msg.subject, text: msg.text }),
+			body: JSON.stringify({ from: env.EMAIL_FROM, to: [msg.to], subject: msg.subject, text: msg.text, ...(msg.replyTo ? { reply_to: msg.replyTo } : {}) }),
 		});
 		// The status only: a provider's error text can repeat the address.
 		if (!r.ok) throw new Error(`email refused with status ${r.status}`);
@@ -27,7 +27,8 @@ export function codeEmail(to: string, code: string): Email {
 			`Your code for Zynk Backup is ${spaced}\n\n` +
 			// The same email serves the app and the website's page, so it names neither as the
 			// only place (2026-12-09: it said "Type it into Zynkbot" to a person on the page).
-			"Type it in where you asked for it: in Zynkbot, or on the Zynk Backup page. It works for ten minutes, and only once.\n\n" +
+			"Type it in where you asked for it: in Zynkbot, or on the Zynk Backup page. It works for ten minutes, and only once. " +
+			"If you asked more than once, only the newest code works.\n\n" +
 			"If you did not ask for a code, you can ignore this message. Nobody can sign in without it.\n",
 	};
 }

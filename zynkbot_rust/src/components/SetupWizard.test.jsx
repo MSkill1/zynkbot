@@ -1,0 +1,85 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import SetupWizard from './SetupWizard';
+
+const mockInvoke = jest.fn();
+const mockOpen = jest.fn();
+jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
+jest.mock('@tauri-apps/api/event', () => ({ listen: () => Promise.resolve(() => {}) }));
+jest.mock('@tauri-apps/plugin-opener', () => ({ openUrl: (...a) => mockOpen(...a) }));
+
+// Through the downloads to the last screen without a model for this device: Continue,
+// then Skip (the desktop's choice of models, none chosen).
+async function toLastScreen(props = {}) {
+  render(<SetupWizard onComplete={props.onComplete || jest.fn()} onAddKey={props.onAddKey} />);
+  fireEvent.click(screen.getByText('Continue'));
+  fireEvent.click(await screen.findByText(/^Skip/));
+  await screen.findByText('Setup complete');
+}
+
+beforeEach(() => {
+  mockInvoke.mockReset();
+  mockOpen.mockReset();
+  mockOpen.mockImplementation(() => Promise.resolve());
+});
+
+test('the walk checks a pasted key with OpenAI and saves it only when OpenAI accepts it', async () => {
+  const onComplete = jest.fn();
+  let verdict = () => Promise.reject('OpenAI did not accept this key. Copy it again, whole, from the page where you made it.');
+  mockInvoke.mockImplementation((cmd) => {
+    if (cmd === 'check_openai_key') return verdict();
+    return Promise.resolve();
+  });
+  await toLastScreen({ onComplete });
+  fireEvent.click(screen.getByText('Add a key, step by step'));
+
+  // The steps open OpenAI's own pages.
+  fireEvent.click(screen.getByText("Open OpenAI's key page"));
+  expect(mockOpen).toHaveBeenCalledWith('https://platform.openai.com/api-keys');
+
+  // Nothing pasted: nothing is asked of OpenAI.
+  fireEvent.click(screen.getByText('Check and save'));
+  expect(await screen.findByText('Paste the key first.')).toBeInTheDocument();
+  expect(mockInvoke).not.toHaveBeenCalledWith('check_openai_key', expect.anything());
+
+  // A key OpenAI refuses: the sentence is shown and nothing is saved.
+  fireEvent.change(screen.getByLabelText('OpenAI key'), { target: { value: '  sk-wrong  ' } });
+  fireEvent.click(screen.getByText('Check and save'));
+  expect(await screen.findByText(/did not accept this key/)).toBeInTheDocument();
+  expect(mockInvoke).toHaveBeenCalledWith('check_openai_key', { value: 'sk-wrong' });
+  expect(mockInvoke).not.toHaveBeenCalledWith('set_api_key', expect.anything());
+
+  // A key that works: saved, said so, and the box is emptied.
+  verdict = () => Promise.resolve('ok');
+  fireEvent.change(screen.getByLabelText('OpenAI key'), { target: { value: 'sk-right' } });
+  fireEvent.click(screen.getByText('Check and save'));
+  expect(await screen.findByText(/The key works/)).toBeInTheDocument();
+  expect(mockInvoke).toHaveBeenCalledWith('set_api_key', { key: 'OPENAI_API_KEY', value: 'sk-right' });
+  expect(screen.queryByLabelText('OpenAI key')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Launch Zynkbot'));
+  expect(onComplete).toHaveBeenCalled();
+});
+
+test('a right key on an account with no credit is saved, and the person is sent to add credit', async () => {
+  mockInvoke.mockImplementation((cmd) => Promise.resolve(cmd === 'check_openai_key' ? 'no_credit' : undefined));
+  await toLastScreen();
+  fireEvent.click(screen.getByText('Add a key, step by step'));
+  fireEvent.change(screen.getByLabelText('OpenAI key'), { target: { value: 'sk-empty-account' } });
+  fireEvent.click(screen.getByText('Check and save'));
+  expect(await screen.findByText(/has no credit\s+yet/)).toBeInTheDocument();
+  expect(mockInvoke).toHaveBeenCalledWith('set_api_key', { key: 'OPENAI_API_KEY', value: 'sk-empty-account' });
+  fireEvent.click(screen.getByText("Open OpenAI's billing page"));
+  expect(mockOpen).toHaveBeenCalledWith('https://platform.openai.com/settings/organization/billing/overview');
+});
+
+test('someone who has a key already goes to the Current Model page, and nobody has to add one', async () => {
+  const onComplete = jest.fn();
+  const onAddKey = jest.fn();
+  mockInvoke.mockResolvedValue(undefined);
+  await toLastScreen({ onComplete, onAddKey });
+  fireEvent.click(screen.getByText('I have a key already'));
+  expect(onAddKey).toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Launch without a key'));
+  await waitFor(() => expect(onComplete).toHaveBeenCalled());
+});

@@ -44,3 +44,15 @@ test('with no kit on there is no button', () => {
   render(<Host onPrompt={jest.fn()} on={[]} />);
   expect(screen.queryByLabelText('Your kits and snap-ins')).not.toBeInTheDocument();
 });
+
+test('on a phone the opener is a full button that says Kits, and opens the same sheet', () => {
+  const onPrompt = jest.fn();
+  function Big() { const [open, setOpen] = useState(null); return <KitRow big kitsOn={kits} kitOpen={open} setKitOpen={setOpen} onPrompt={onPrompt} />; }
+  render(<Big />);
+  const opener = screen.getByLabelText('Your kits and snap-ins');
+  expect(opener).toHaveTextContent('Kits');
+  expect(opener).toHaveStyle({ width: '100%', height: '100%' });
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByText(/Grocery/));
+  expect(onPrompt).toHaveBeenCalledWith(kits[0], kits[0].prompts[0]);
+});

@@ -16,6 +16,7 @@ import ReportProblemModal from "./components/ReportProblemModal";
 import { lastExchanges } from "./utils/reportThread";
 import { localModelLine } from "./utils/localModelLine";
 import GettingStartedModal from "./components/GettingStartedModal";
+import FeatureTour from "./components/FeatureTour";
 import WhyZynkbotModal from "./components/WhyZynkbotModal";
 import APIKeyModal from "./components/APIKeyModal";
 import ZynkSyncPanel from "./components/ZynkSyncPanel";
@@ -650,6 +651,15 @@ export default function App() {
   const [isLoadingEinstein, setIsLoadingEinstein] = useState(false);
   const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768);
   const memoryManagerRef = useRef(null);
+  const sidebarRef = useRef(null);   // System Controls: opened by the phone's Settings button
+  // The tour being played, if any. A page's Tour button, the Getting Started window and
+  // the last screen of setup all ask for one through the 'zynk-tour' window event.
+  const [tourId, setTourId] = useState(null);
+  useEffect(() => {
+    const onTour = (e) => setTourId(typeof e.detail === 'string' ? e.detail : null);
+    window.addEventListener('zynk-tour', onTour);
+    return () => window.removeEventListener('zynk-tour', onTour);
+  }, []);
   const conversationEndRef = useRef(null);
   const chatContainerRef = useRef(null);
   const userScrolledUpRef = useRef(false);
@@ -2365,7 +2375,7 @@ export default function App() {
     };
     // "Add an API key" on the wizard's last screen: finish setup and open the Current
     // Model page, where the keys are (Matt, 2026-12-03).
-    return <SetupWizard onComplete={finishSetup} onAddKey={() => { setControlsPage('model'); finishSetup(); }} />;
+    return <SetupWizard onComplete={finishSetup} onAddKey={() => { setControlsPage('model'); finishSetup(); }} onTour={() => { setTourId('start'); finishSetup(); }} />;
   }
 
   // Wait for user identity to load before rendering
@@ -2405,6 +2415,8 @@ export default function App() {
 
       {/* Collapsible Settings Sidebar */}
       <CollapsibleSidebar
+        ref={sidebarRef}
+        hideOpener={isMobile}
         icon="settings"
         title="System Controls"
         onInfoClick={() => setShowUserIdentity(true)}
@@ -2437,6 +2449,15 @@ export default function App() {
         {/* One button per section; each opens a page of its own (ControlsPage below).
             Getting Started leads the list until onboarding has been completed on this
             device or the user unticks "keep at top" on its page; then it sits under More. */}
+        {/* The Memory Manager, first (Matt, 2026-12-11): on a phone its button beside Send
+            became the Settings button, and memory is what Zynkbot is for. */}
+        <ControlsMenuButton
+          icon="memory"
+          title="Memory Manager"
+          subtitle="See and correct what it remembers"
+          accent="#bd93f9"
+          onClick={() => { sidebarRef.current?.close(); memoryManagerRef.current?.open(); }}
+        />
         {gettingStartedOnTop && gettingStartedButton}
         <ContainmentModeSelector
           currentMode={containmentMode}
@@ -2446,7 +2467,7 @@ export default function App() {
           icon="🤖"
           title="Current Model"
           subtitle={(availableModels.find(m => m.id === modelType)?.name || 'Loading models…') + (containmentMode === 'child' ? ' · Child mode uses OpenAI' : '')}
-          accent="#bd93f9"
+          accent="#7aa2f7"
           onClick={() => setControlsPage('model')}
         />
         {/* Linking your own devices sits near the top and says plainly what it is for: it
@@ -2455,7 +2476,7 @@ export default function App() {
         <ControlsMenuButton
           icon="🔄"
           title="ZynkSync"
-          subtitle="The same memory on all your devices, no cloud"
+          subtitle="One memory on all your devices"
           accent="#50fa7b"
           onClick={() => setControlsPage('sync')}
         />
@@ -2493,6 +2514,7 @@ export default function App() {
           icon="❓"
           title="Help and documentation"
           subtitle="The Zynkbot guides, on the web"
+          accent="#f1fa8c"
           onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
         />
         {/* What a newcomer does not need sits behind one "Advanced" line (Matt, 2026-12-11;
@@ -2566,7 +2588,7 @@ export default function App() {
 
       {/* System Controls pages: one at a time, on top of the sidebar. */}
       {controlsPage === 'model' && (
-        <ControlsPage icon="🤖" title="Current Model" accent="#bd93f9" introKey="model" intro={<>Zynkbot answers with the model marked here. A cloud model needs a key from that company, entered below, and your messages go to it; under its API terms they are not used to train on or to profile you, which is why Zynkbot uses keys and not a subscription. A model file on this device works offline and nothing leaves the device. <b>Try this:</b> switch models and ask the same question twice.</>}
+        <ControlsPage icon="🤖" title="Current Model" tour="model" accent="#7aa2f7" introKey="model" intro={<>Zynkbot answers with the model marked here. A cloud model needs a key from that company, entered below, and your messages go to it; under its API terms they are not used to train on or to profile you, which is why Zynkbot uses keys and not a subscription. A model file on this device works offline and nothing leaves the device. <b>Try this:</b> switch models and ask the same question twice.</>}
           subtitle={(availableModels.find(m => m.id === modelType)?.name || 'No model selected').replace(/\.gguf$/i, '') + (containmentMode === 'child' ? ' · Child mode uses OpenAI' : '')}
           onClose={() => setControlsPage(null)}>
           {/* Child mode sends every answer to OpenAI whatever is marked (2026-11-01: the row
@@ -2782,7 +2804,7 @@ export default function App() {
       )}
 
       {controlsPage === 'sync' && (
-        <ControlsPage icon="🔄" title="ZynkSync" subtitle="Link your own devices: the same memory on each, no cloud in between" accent="#50fa7b" introKey="sync" intro={<>ZynkSync joins your own phones and computers into one memory: what you tell one, the others know. Devices pair once with a code and sync over your network. Need a password, a note or a message on your other device? The Chat button here sends it from your phone to your computer; for a file, link the two in ZynkLink. <b>Try this:</b> generate a code on the device that has your memories and enter it on the other.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🔄" title="ZynkSync" tour="sync" subtitle="Link your own devices: the same memory on each, no cloud in between" accent="#50fa7b" introKey="sync" intro={<>ZynkSync joins your own phones and computers into one memory: what you tell one, the others know. Devices pair once with a code and sync over your network. Need a password, a note or a message on your other device? The Chat button here sends it from your phone to your computer; for a file, link the two in ZynkLink. <b>Try this:</b> generate a code on the device that has your memories and enter it on the other.</>} onClose={() => setControlsPage(null)}>
         <ZynkSyncPanel
           apiBaseUrl={API_BASE_URL}
           userId={userId}
@@ -2798,7 +2820,7 @@ export default function App() {
       )}
 
       {controlsPage === 'link' && (
-        <ControlsPage icon="🔗" title="ZynkLink" subtitle="Other people's Zynkbots: files and chat" accent="#f1fa8c" introKey="link" intro={<>ZynkLink connects your Zynkbot with someone else's: each device shows the other a folder of its files, and there is a private chat, device to device. You exchange a code once. Either of you can unlink at any time; the other device is told and drops the link too. You can link your own devices as well, to move files easily between your phone and your computer or tablet. <b>Try this:</b> on a phone, use the Share button on a photo and pick Zynkbot; the linked device sees it under "Files from" this phone's name.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🔗" title="ZynkLink" tour="link" subtitle="Other people's Zynkbots: files and chat" accent="#f1fa8c" introKey="link" intro={<>ZynkLink connects your Zynkbot with someone else's: each device shows the other a folder of its files, and there is a private chat, device to device. You exchange a code once. Either of you can unlink at any time; the other device is told and drops the link too. You can link your own devices as well, to move files easily between your phone and your computer or tablet. <b>Try this:</b> on a phone, use the Share button on a photo and pick Zynkbot; the linked device sees it under "Files from" this phone's name.</>} onClose={() => setControlsPage(null)}>
         <ZynkLinkPanel
           apiBaseUrl={API_BASE_URL}
           onOpenUserIdentity={() => setShowUserIdentity(true)}
@@ -2808,21 +2830,21 @@ export default function App() {
       )}
 
       {controlsPage === 'kb' && (
-        <ControlsPage icon="kb" title="Knowledge Base" subtitle="Your documents, searched when you ask" accent="#ffb86c" introKey="kb" intro={<>The knowledge base is where you put files that matter to you or to a project: notes, manuals, papers, contracts. Index them and Zynkbot knows what is in them. Turn KB on in chat and it reads the parts that match your question before it answers, so you can discuss your own documents in plain conversation. <b>Try this:</b> add a text file, index it, turn on KB and ask about it.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="kb" title="Knowledge Base" tour="kb" subtitle="Your documents, searched when you ask" accent="#ffb86c" introKey="kb" intro={<>The knowledge base is where you put files that matter to you or to a project: notes, manuals, papers, contracts. Index them and Zynkbot knows what is in them. Turn KB on in chat and it reads the parts that match your question before it answers, so you can discuss your own documents in plain conversation. <b>Try this:</b> add a text file, index it, turn on KB and ask about it.</>} onClose={() => setControlsPage(null)}>
         <KnowledgeBasePanel userId={userId} />
         <KnowledgeBaseManager embedded isOpen={false} onClose={() => {}} userId={userId} />
         </ControlsPage>
       )}
 
       {controlsPage === 'kits' && (
-        <ControlsPage icon="🧰" title="Kits" subtitle="Give your memory a job" accent="#50fa7b" introKey="kits" onClose={() => setControlsPage(null)}
+        <ControlsPage icon="🧰" title="Kits" tour="kits" subtitle="Give your memory a job" accent="#50fa7b" introKey="kits" onClose={() => setControlsPage(null)}
           intro={<>A kit is a packaged use of Zynkbot's memory, switched on when you want it. The Grocery kit is free and keeps a shopping list you add to by voice and tick off in the store. The Kitchen kit is the first paid kit, a one-time purchase, free for 7 days from the day you first switch it on (and free while Zynkbot is in beta): it knows what is in your kitchen, from the lists you tick when it goes on and from what you buy, and tells you what you can make tonight. The Scanner kit, also paid, reads the barcode on a package. Until a paid kit is yours, tap its card to read what it does and what it costs. Grocery and Kitchen are a set of instructions and a place in memory, nothing more: no permissions, and nothing leaves the device. The Scanner is the one exception, and its page says so: it uses the phone's camera and looks the barcode's number up online, only when you scan. "How it works" under each kit says what it does and where its data lives. Zynkbot itself is free and stays free; buying a kit keeps the companion free for everyone. Turn a kit off and its buttons above the message box go away, but what it kept (the grocery list, for example) stays on your devices. To delete that too, use "Forget everything from this kit" next to the kit below.</>}>
           <KitsPanel userId={userId} notify={notify} onChanged={loadKits} />
         </ControlsPage>
       )}
 
       {controlsPage === 'snap' && (
-        <ControlsPage icon="snapins" title="Snap-ins" subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)}
+        <ControlsPage icon="snapins" title="Snap-ins" tour="diet" subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)}
           intro={<>A snap-in is a bigger piece than a kit: a tool of its own inside Zynkbot, with its own window. Diet is the first, a food log you keep by saying what you ate. Tick it to switch it on, answer its questions, and a Diet button appears above the message box. Snap-ins are paid; each is free for 7 days from the day you first switch it on, and all of them are free while Zynkbot is in beta. Zynkbot itself stays free.</>}>
           {/* Two families, as in the first plan for snap-ins (Matt, 2026-12-06). */}
           <h3 className="snapin-family">Personal <small>for your own life</small></h3>
@@ -3333,7 +3355,10 @@ export default function App() {
                 {/* Bottom-left button row — flex container so buttons always stay adjacent */}
                 <div style={{ position: 'absolute', bottom: '8px', left: '8px', display: 'flex', gap: '4px', zIndex: 10 }}>
                   {/* The Kits button, first (Matt, 2026-12-07): one button per kit, in a sheet above the box. */}
-                  <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} disabled={isLoading} />
+                  {/* On a phone the kits opener is a full button in the grid beside Send
+                      (Matt, 2026-12-11: "it's going to be used all the time and it's really
+                      small and at the very edge of the screen"). */}
+                  {!isMobile && <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} disabled={isLoading} />}
                   {/* KB Search Button — three states: off / on-next / locked */}
                   <button
                     onClick={() => {
@@ -3564,8 +3589,11 @@ export default function App() {
                   top-right cell (2026-11-12).
                   Ensemble left the grid for the Advanced line of System Controls (2026-12-11).
                   Desktop: Voice | Quick / Send across both columns
-                  Mobile:  MemoryManager | Send / Quick across both columns (the two most used
-                  on top, Send top right under where the text appears; Matt, 2026-11-12) */}
+                  Mobile:  Settings | Send / Quick | Kits (Send
+                  top right under where the text appears; Matt, 2026-11-12. Kits took the
+                  corner Ensemble left, 2026-12-11, on the right: the round gear floats over
+                  the bottom left corner and would cover the button and its sheet. With no
+                  kit on, Quick runs across) */}
               <div className="chat-button-grid" style={{
                 display: 'grid',
                 gridTemplateColumns: '85px 85px',
@@ -3622,7 +3650,7 @@ export default function App() {
                     justifyContent: 'center',
                     boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
                     flex: 'none',
-                    gridColumn: isMobile ? '1 / span 2' : 2,
+                    gridColumn: isMobile ? (kitsOn.length > 0 ? 1 : '1 / span 2') : 2,
                     gridRow: isMobile ? 2 : 1,
                   }}
                   onMouseOver={(e) => !isLoading && (e.target.style.transform = 'translateY(-2px)')}
@@ -3670,13 +3698,24 @@ export default function App() {
                   Send
                 </button>
 
-                {/* Mobile-only: Memory Manager — BL (2,1); opens the modal via ref. Never disabled
-                    while a reply is in progress (Matt, 2026-10-22): with a local model a reply
-                    can take a minute, and the memories are there to be read meanwhile. */}
+                {/* Mobile-only: the kits opener as a full button, bottom right under Send. Its
+                    sheet rises above it. Nothing is drawn while no kit is on. */}
+                {isMobile && kitsOn.length > 0 && (
+                  <div style={{ position: 'relative', gridColumn: 2, gridRow: 2 }}>
+                    <KitRow big kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} disabled={isLoading} />
+                  </div>
+                )}
+
+                {/* Mobile-only: Settings, top left: opens System Controls, in place of the round
+                    gear that floated over this corner (Matt, 2026-12-11: "maybe the settings
+                    panel should replace it. That would also be a bigger button for elderly
+                    fingers"). Until then this was the Memory Manager's button; that is now
+                    the first row of System Controls. Never disabled while a reply is in
+                    progress. */}
                 {isMobile && (
                   <button
-                    onClick={() => memoryManagerRef.current?.open()}
-                    title="Open Memory Manager"
+                    onClick={() => sidebarRef.current?.open()}
+                    title="Open System Controls"
                     style={{
                       width: '85px',
                       height: '42px',
@@ -3703,7 +3742,7 @@ export default function App() {
                       gridRow: 1,
                     }}
                   >
-                    Memories
+                    <Icon name="settings" />&nbsp;Settings
                   </button>
                 )}
               </div>
@@ -3738,6 +3777,7 @@ export default function App() {
         backend={modelType}
         threadText={lastExchanges(messages)}
       />
+      {tourId && <FeatureTour tourId={tourId} onGo={setTourId} onClose={() => setTourId(null)} />}
       <GettingStartedModal isOpen={showDemoGuide} onClose={() => setShowDemoGuide(false)} onOpenAPIKeys={() => setControlsPage('model')} />
       <UserIdentityModal isOpen={showUserIdentity} onClose={() => setShowUserIdentity(false)} apiBaseUrl={API_BASE_URL} sessionId={sessionId} />
       <ConversationHistoryPanel

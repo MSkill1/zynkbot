@@ -351,7 +351,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   );
 
   return (
-    <ControlsPage icon={kit.icon || '🍳'} title="Your kitchen" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
+    <ControlsPage icon={kit.icon || '🍳'} tour="kitchen" title="Your kitchen" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
       subtitle={(count ? `${count} things in it` : 'Nothing in it yet') + (outCount ? `, ${outCount} on the Grocery list` : '')}
       introKey="kitchen_window"
       intro={<>This is everything Zynkbot believes is in your kitchen when you ask what you can make. <b>Check a box when you run out of something.</b> It goes on your Grocery list and counts as out. <b>Uncheck it</b> if you have it after all, and it comes off the Grocery list. When you buy it and tap "Done shopping" on the Grocery list, the box unchecks by itself. The ✕ removes an item from your kitchen for good. Something new you add to the Grocery list, by voice or by typing, shows here under "From the Grocery list", checked until it is bought. Things bought there stay in your kitchen for two weeks. Under <b>Recipes</b> are the recipes you kept: say "save that as a recipe" after Zynkbot gives you one, or add your own.</>}>

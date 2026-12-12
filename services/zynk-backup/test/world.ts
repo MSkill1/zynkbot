@@ -186,7 +186,7 @@ export function pattern(size: number, seed = 1): Uint8Array {
 /** An empty database and empty storage for each test. */
 export async function freshStart(): Promise<void> {
 	// Children before parents, for the tables that refer to an account.
-	const tables = ["backup_parts", "backups", "tokens", "codes", "limits", "stripe_events", "accounts"];
+	const tables = ["backup_parts", "backups", "tokens", "codes", "limits", "stripe_events", "accounts", "invites"];
 	await env.DB.batch(tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 	for (;;) {
 		const listed = await env.BACKUPS.list();

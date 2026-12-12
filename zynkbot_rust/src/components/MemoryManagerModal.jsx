@@ -1099,7 +1099,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     return (
       <>
       {/* The shared page shell (ui-redo, 2026-11-18). */}
-      <ControlsPage icon="🧠" title="Memory Manager" subtitle={onDeviceModel ? onDeviceNote : undefined} accent="#bd93f9" onClose={closeOrBack} zIndex={2000} closeLabel="Close">
+      <ControlsPage icon="🧠" title="Memory Manager" tour="memory" subtitle={onDeviceModel ? onDeviceNote : undefined} accent="#bd93f9" onClose={closeOrBack} zIndex={2000} closeLabel="Close">
         {/* Buttons row (the Storage panel can be taller than the screen; the page scrolls, Matt, 2026-11-12) */}
         <div style={{ padding: '12px 16px', borderBottom: backupMsg ? 'none' : '1px solid #44475a', background: '#1e1f2e', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flexShrink: 0 }}>
           {selectedMemory ? (
@@ -1494,7 +1494,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   return (
     <>
     {/* The shared page shell (ui-redo, 2026-11-18). Wide: the body is three columns. */}
-    <ControlsPage icon="🧠" title="Memory Manager" subtitle={onDeviceModel ? onDeviceNote : undefined} accent="#bd93f9" onClose={closeOrBack} zIndex={2000} size="wide" closeLabel="Close">
+    <ControlsPage icon="🧠" title="Memory Manager" tour="memory" subtitle={onDeviceModel ? onDeviceNote : undefined} accent="#bd93f9" onClose={closeOrBack} zIndex={2000} size="wide" closeLabel="Close">
         {/* Buttons row under the shell head. Wraps so the Storage panel (flex-basis 100%)
             drops under the buttons instead of sitting beside them (2026-11-01). */}
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '10px' }}>

@@ -2,6 +2,7 @@ import React, { useState, useCallback } from 'react';
 import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { openUrl } from '@tauri-apps/plugin-opener';
 
 const SYSTEM_MODELS = [
   { id: 'minilm',     name: 'all-MiniLM-L6-v2', desc: 'Semantic embeddings for memory search',         size: '~90MB'  },
@@ -69,7 +70,7 @@ const S = {
 // platform signal; the width test stays only as the narrow-desktop-window fallback.
 const isMobile = !!window.AndroidPaths || window.innerWidth <= 768;
 
-export default function SetupWizard({ onComplete, onAddKey }) {
+export default function SetupWizard({ onComplete, onAddKey, onTour }) {
   const [screen, setScreen]           = useState('welcome');
   const [progress, setProgress]       = useState({ minilm: 0, 'bert-ner': 0, 'toxic-bert': 0 });
   const [done, setDone]               = useState({ minilm: false, 'bert-ner': false, 'toxic-bert': false });
@@ -81,6 +82,32 @@ export default function SetupWizard({ onComplete, onAddKey }) {
   const [llmQueue, setLlmQueue]       = useState([]);
   const [error, setError]             = useState(null);
   const [gotModel, setGotModel]       = useState(false);   // a local model finished downloading: no key needed to start
+  // The walk through one key (Matt, 2026-12-11): the pasted key, what the check is doing,
+  // and what it found ('ok', 'no_credit', or a sentence when it failed).
+  const [keyValue, setKeyValue]       = useState('');
+  const [keyBusy, setKeyBusy]         = useState(false);
+  const [keyResult, setKeyResult]     = useState(null);
+  const [keyError, setKeyError]       = useState(null);
+
+  const open = (url) => { openUrl(url).catch(() => { try { window.open(url, '_blank'); } catch (_) { /* nothing more to try */ } }); };
+
+  // Check the key with OpenAI, and save it only when OpenAI accepts it. A right key on an
+  // account with no credit is saved too: the person adds credit and nothing else is left.
+  const checkAndSaveKey = useCallback(async () => {
+    const value = keyValue.trim();
+    if (!value) { setKeyError('Paste the key first.'); return; }
+    setKeyBusy(true); setKeyError(null); setKeyResult(null);
+    try {
+      const verdict = await invoke('check_openai_key', { value });
+      await invoke('set_api_key', { key: 'OPENAI_API_KEY', value });
+      setKeyResult(verdict);
+      setKeyValue('');
+    } catch (e) {
+      setKeyError(String(e));
+    } finally {
+      setKeyBusy(false);
+    }
+  }, [keyValue]);
 
   const startRequired = useCallback(async () => {
     setScreen('downloading_required');
@@ -329,9 +356,96 @@ export default function SetupWizard({ onComplete, onAddKey }) {
     );
   }
 
-  // Without a local model nothing can answer until a key is added, so the key is the
-  // first button here and opens the Current Model page (Matt, 2026-12-03: before this
-  // the wizard ended with "Launch" and nothing led to the Keys page).
+  // The walk through one key (Matt, 2026-12-11: "if they're going to get an API key, they
+  // probably at least want to get OpenAI's ... it's billed monthly by usage"). OpenAI's
+  // first, because that key also serves dictation, reading aloud and Child mode. The
+  // amounts are OpenAI's own (help.openai.com, read 2026-12-11): 5 dollars is the least
+  // that can be added, credit lasts a year, and refilling by itself is on unless
+  // switched off.
+  if (screen === 'key_walk') {
+    const step = { ...S.body, marginBottom: '14px', color: '#bbb' };
+    const link = { ...S.btnGhost, marginTop: '6px', marginLeft: 0, padding: '7px 14px', fontSize: '13px', color: '#c9b8f0', borderColor: '#7c5cbf' };
+    return (
+      <div data-modal="" style={S.overlay}>
+        <div style={{ ...S.card, maxHeight: '92vh', overflowY: 'auto' }}>
+          <div style={S.title}>A key for a cloud model</div>
+          {keyResult ? (
+            <>
+              {keyResult === 'no_credit' ? (
+                <p style={S.body}>
+                  The key is right and it is saved on this device. The account has no credit
+                  yet, so OpenAI will not answer. Add credit on its billing page, 5 dollars
+                  is enough, and it works from then on.
+                </p>
+              ) : (
+                <p style={S.body}>
+                  The key works, and it is saved on this device and nowhere else. To use it,
+                  open System Controls, then Current Model, and choose a GPT model. Keys
+                  for other companies go in on that same page.
+                </p>
+              )}
+              {keyResult === 'no_credit' && (
+                <div><button style={link} onClick={() => open('https://platform.openai.com/settings/organization/billing/overview')}>Open OpenAI's billing page</button></div>
+              )}
+              <div><button style={S.btn} onClick={onComplete}>Launch Zynkbot</button></div>
+            </>
+          ) : (
+            <>
+              <p style={S.body}>
+                A key is a line of letters that lets Zynkbot ask a company's model on your
+                account. It is not a subscription. You put a little credit on the account
+                and pay only for what you use; a model you never ask costs nothing. A few
+                exchanges a day come to about 1.50 to 4 dollars a month.
+              </p>
+              <p style={step}>
+                <strong>1. Make an account with OpenAI.</strong> It opens in your browser.
+                This is OpenAI's page for developers, not the ChatGPT app, and a ChatGPT
+                subscription does not include it.
+                <br /><button style={link} onClick={() => open('https://platform.openai.com/api-keys')}>Open OpenAI's key page</button>
+              </p>
+              <p style={step}>
+                <strong>2. Add credit.</strong> On its Billing page add a card and 5 dollars,
+                the least it takes. It offers to refill by itself when the credit runs low:
+                switch that off if you would rather decide each time. Credit you do not use
+                within a year is lost.
+                <br /><button style={link} onClick={() => open('https://platform.openai.com/settings/organization/billing/overview')}>Open OpenAI's billing page</button>
+              </p>
+              <p style={step}>
+                <strong>3. Make the key.</strong> On the key page press "Create new secret
+                key", then copy it. It is shown once.
+              </p>
+              <p style={{ ...step, marginBottom: '6px' }}>
+                <strong>4. Paste it here.</strong> Zynkbot checks it with OpenAI by sending
+                two words, then saves it on this device only.
+              </p>
+              <input
+                type="password"
+                aria-label="OpenAI key"
+                placeholder="sk-..."
+                value={keyValue}
+                onChange={(e) => { setKeyValue(e.target.value); setKeyError(null); }}
+                autoComplete="off"
+                style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', background: '#111', color: '#eee', border: '1px solid #3a3a3a', borderRadius: '6px', fontFamily: 'monospace', fontSize: '14px' }}
+              />
+              {keyError && <div style={{ ...S.errorBanner, marginTop: '12px', marginBottom: 0 }}>{keyError}</div>}
+              <div>
+                <button style={{ ...S.btn, opacity: keyBusy ? 0.6 : 1 }} disabled={keyBusy} onClick={checkAndSaveKey}>{keyBusy ? 'Checking…' : 'Check and save'}</button>
+                <button style={S.btnGhost} disabled={keyBusy} onClick={() => setScreen('complete')}>Back</button>
+              </div>
+              <p style={{ ...S.body, marginTop: '18px', marginBottom: 0 }}>
+                This key also turns on dictation by OpenAI, reading replies aloud, and Child mode.
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // The last screen says first what works with nothing more (Matt, 2026-12-11): with a
+  // model on the device a person can stop here, and a cloud model is an offer, not a
+  // step. Without a local model nothing can answer until a key is added, so there the
+  // key is the first button (Matt, 2026-12-03). Both lead into the walk above.
   if (screen === 'complete') return (
     <div data-modal="" style={S.overlay}>
       <div style={S.card}>
@@ -339,28 +453,38 @@ export default function SetupWizard({ onComplete, onAddKey }) {
         {gotModel ? (
           <>
             <p style={S.body}>
-              Zynkbot is ready to use. All required models are downloaded and configured.
-              You can download additional local models at any time from Settings.
+              Zynkbot is ready. It answers with the model on this device, and what you say
+              to it goes to no AI company. That is all you need.
             </p>
-            <div><button style={S.btn} onClick={onComplete}>Launch Zynkbot</button></div>
+            <p style={S.body}>
+              A cloud model is stronger on hard questions. It needs a key from the company
+              that runs it, about 5 dollars to begin and then only what you use. You can
+              add one now or at any time later.
+            </p>
+            <div>
+              <button style={S.btn} onClick={onComplete}>Launch Zynkbot</button>
+              <button style={S.btnGhost} onClick={() => setScreen('key_walk')}>Add a cloud model</button>
+            </div>
+            {onTour && <div><button style={{ ...S.btnGhost, marginLeft: 0, marginTop: '10px' }} onClick={onTour}>Show me around first</button></div>}
           </>
         ) : (
           <>
             <p style={S.body}>
-              Zynkbot is ready, but has no model to answer with yet. Add an API key now
-              (OpenAI, Anthropic, xAI or Mistral), or download a local model later from the
-              Current Model page.
+              Zynkbot is ready, but has no model to answer with yet. Add a key for a cloud
+              model now, about 5 dollars to begin and then only what you use, or download
+              a model for this device later from the Current Model page.
             </p>
             <div>
-              <button style={S.btn} onClick={onAddKey || onComplete}>Add an API key</button>
-              <button style={S.btnGhost} onClick={onComplete}>Launch without a key</button>
+              <button style={S.btn} onClick={() => setScreen('key_walk')}>Add a key, step by step</button>
+              <button style={S.btnGhost} onClick={onAddKey || onComplete}>I have a key already</button>
             </div>
+            <div><button style={{ ...S.btnGhost, marginLeft: 0, marginTop: '10px' }} onClick={onComplete}>Launch without a key</button></div>
           </>
         )}
         {/* Matt, 2026-12-09: setup should say where the Report button is, for the day
             something goes wrong. */}
         <p style={{ ...S.body, marginTop: '18px', marginBottom: 0 }}>
-          If something goes wrong, open the gear and press Report. It builds a report on
+          If something goes wrong, open {isMobile ? 'Settings' : 'the gear'} and press Report. It builds a report on
           your device for you to send.
         </p>
       </div>

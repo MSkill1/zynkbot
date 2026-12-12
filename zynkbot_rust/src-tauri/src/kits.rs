@@ -128,7 +128,7 @@ const KIT_FILES: &[&str] = &[
 ];
 
 /// Kits that do not exist yet, shown greyed so the shape of the idea is visible.
-pub const FUTURE_KITS: &[(&str, &str)] = &[("Garden", "🌱"), ("Workouts", "🏃"), ("Reading", "📖"), ("Household", "🏠")];
+pub const FUTURE_KITS: &[(&str, &str)] = &[("Calendar", "📅"), ("Authenticator", "🔑"), ("Garden", "🌱"), ("Workouts", "🏃"), ("Reading", "📖"), ("Household", "🏠")];
 
 static KITS: Lazy<Vec<Kit>> = Lazy::new(|| {
     KIT_FILES.iter().filter_map(|s| match serde_json::from_str::<Kit>(s) {

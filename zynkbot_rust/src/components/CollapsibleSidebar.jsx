@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, forwardRef, useImperativeHandle } from 'react';
 import Icon, { hasIcon } from './Icon';
 
-export default function CollapsibleSidebar({ children, icon, title, onInfoClick, onVoiceClick, onReportClick, hideToggle, onOpen, onClose }) {
+// hideOpener (2026-12-11): on a phone the panel is opened by the Settings button of the
+// grid beside Send (ref.open()), so the round button is drawn only while the panel is
+// open, as its close button. On the desktop the round gear floats as before.
+const CollapsibleSidebar = forwardRef(function CollapsibleSidebar({ children, icon, title, onInfoClick, onVoiceClick, onReportClick, hideToggle, hideOpener, onOpen, onClose }, ref) {
   const [isOpen, setIsOpen] = useState(false);
 
   const handleToggle = () => {
@@ -9,6 +12,10 @@ export default function CollapsibleSidebar({ children, icon, title, onInfoClick,
     if (isOpen && onClose) onClose();
     setIsOpen(!isOpen);
   };
+  useImperativeHandle(ref, () => ({
+    open: () => { if (!isOpen) { if (onOpen) onOpen(); setIsOpen(true); } },
+    close: () => { if (isOpen) { if (onClose) onClose(); setIsOpen(false); } },
+  }));
 
   return (
     <>
@@ -18,7 +25,7 @@ export default function CollapsibleSidebar({ children, icon, title, onInfoClick,
           the mobile pass) silently overrides it — which resurrected the toggle
           under open modals and produced a second ✕ that closes the sidebar
           underneath (re-reported on API Keys, desktop, 2026-09-11). */}
-      {!hideToggle && (
+      {!hideToggle && (isOpen || !hideOpener) && (
       <button
         onClick={handleToggle}
         className={`sidebar-toggle-btn${isOpen ? ' sidebar-open' : ''}`}
@@ -202,4 +209,6 @@ export default function CollapsibleSidebar({ children, icon, title, onInfoClick,
       )}
     </>
   );
-}
+});
+
+export default CollapsibleSidebar;

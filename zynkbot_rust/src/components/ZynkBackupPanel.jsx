@@ -40,6 +40,9 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState(null); // { bad: boolean, text }
+  // Before the service opens to everyone (state.open false) the box is greyed, with one
+  // line. A person with an invitation opens the sign-in here (Matt, 2026-12-11).
+  const [invited, setInvited] = useState(false);
   const changed = useRef(onChange);
   changed.current = onChange;
 
@@ -48,8 +51,11 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
       const s = await invoke('zynk_backup_state');
       setState(s || { available: false });
       if (s?.email) setEmail((typed) => typed || s.email);
-      const offered = Boolean(s?.available);
+      // Not yet open and not signed in: to the rest of the Storage panel it is not there.
+      const offered = Boolean(s?.available) && (s?.open !== false || Boolean(s?.signed_in));
       const signedIn = offered && Boolean(s?.signed_in);
+      // The payment has arrived: the line that asked for it has nothing left to say.
+      if (s?.account?.can_upload) setNote((n) => (n?.pay ? null : n));
       changed.current?.({ offered, payHere: offered && Boolean(s?.pay_here), signedIn, on: signedIn && Boolean(s?.account?.can_upload) });
       return s;
     } catch (e) {
@@ -73,7 +79,34 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
     load();
   }, [stamp, load]);
 
+  // While the payment page is open in the browser, look again by itself: when the person
+  // comes back to this window, and every few seconds for a few minutes. Seen on the first
+  // real payment (2026-12-11): the account was paid and the line still asked for payment.
+  const paying = Boolean(note?.pay);
+  useEffect(() => {
+    if (!paying) return undefined;
+    let tries = 0;
+    const look = () => { load(); };
+    const timer = setInterval(() => { tries += 1; if (tries > 60) clearInterval(timer); else look(); }, 5000);
+    window.addEventListener('focus', look);
+    return () => { clearInterval(timer); window.removeEventListener('focus', look); };
+  }, [paying, load]);
+
   if (!state?.available) return null;
+  const closed = state.open === false && !state.signed_in;
+  if (closed && !invited) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', border: '1px solid #44475a', borderRadius: '8px', padding: '10px', background: '#21222c' }}>
+        <div style={{ opacity: 0.5 }}>
+          <strong style={{ color: '#f8f8f2', fontSize: '0.9rem' }}><Icon name="cloud" /> Zynk Backup</strong>
+          <div style={{ fontSize: '0.82rem', color: '#f8f8f2', lineHeight: 1.45, marginTop: '4px' }}>Opens with version 1.0.</div>
+        </div>
+        <div>
+          <button onClick={() => setInvited(true)} style={{ background: 'none', border: 'none', padding: 0, color: '#6272a4', fontSize: '0.78rem', textDecoration: 'underline', cursor: 'pointer', fontFamily: 'inherit' }}>I have an invitation</button>
+        </div>
+      </div>
+    );
+  }
 
   // One thing at a time; what the service or the app says back is shown as it is.
   const doing = async (what, work) => {
@@ -94,7 +127,7 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
   });
   const pay = (plan) => doing(plan, async () => {
     await openUrl(await invoke('zynk_backup_pay_url', { plan }));
-    setNote({ bad: false, text: 'The payment page is open in your browser. When you have paid, come back here and press "Check again".' });
+    setNote({ bad: false, pay: true, text: 'The payment page is open in your browser. When you have paid, come back here. If this page does not change by itself, press "Check again".' });
   });
   const manage = () => doing('manage', async () => { await openUrl(await invoke('zynk_backup_manage_url')); });
   const signOut = () => doing('out', async () => { await invoke('zynk_backup_sign_out'); await load(); });
@@ -146,7 +179,9 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
       {!state.signed_in ? (
         <>
           <div style={text}>
-            {state.pay_here
+            {closed
+              ? 'Invited to try Zynk Backup before it opens? Sign in with the email address your invitation went to: we send it a code. Your backup is locked on this device before it leaves, with a key only your devices have, so we cannot read it.'
+              : state.pay_here
               ? 'We keep your backup for you, so there is no storage to set up. It is locked on this device before it leaves, with a key only your devices have, so we cannot read it. $2.99 a month or $29 a year. Sign in with your email address: we send it a code. New here? Sign in the same way, then choose a plan.'
               : 'Already have Zynk Backup? Sign in with your email address: we send it a code. Your backup is locked on this device before it leaves, with a key only your devices have, so we cannot read it.'}
           </div>

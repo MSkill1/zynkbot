@@ -7,6 +7,8 @@ declare namespace Cloudflare {
 		/** A long random value: keys the hashes of sign-in codes and of rate-limit counters. */
 		PEPPER: string;
 		EMAIL_API_KEY: string;
+		/** Where problem reports from the app are passed on. Unset: none are received. Set with `wrangler secret put`, so the address is in no file. */
+		REPORT_TO?: string;
 		/** Only for a local run against a stand-in for Stripe. Never set in production. */
 		STRIPE_API_BASE?: string;
 		/** Only for a local run against a stand-in for the email provider. Never set in production. */

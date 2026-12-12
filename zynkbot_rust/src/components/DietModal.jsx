@@ -419,7 +419,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   };
 
   return (
-    <ControlsPage icon={kit.icon || '🥗'} title="Food log" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
+    <ControlsPage icon={kit.icon || '🥗'} tour="diet" title="Food log" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
       subtitle={view ? `${dayName(day)}: ${whole(total.kcal)}${goals.kcal ? ` of ${whole(goals.kcal)}` : ''} kcal` : 'Loading…'}
       introKey="diet_window"
       intro={<>This is what you have eaten, added up. <b>Say or type what you ate, and how much</b>: "Hey Zynk, I had two eggs, three slices of bacon and a cup of hash browns for breakfast", or use the box below. Without an amount, one usual serving is counted. The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI. <b>Tap an entry</b> to change the amount, pick a different food, type the numbers from a package, or remove it. <b>Set your goals</b> at the bottom, for example 25 grams of carbs on keto, and the bars show how much of the day is left.</>}>

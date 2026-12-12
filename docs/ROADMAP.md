@@ -466,9 +466,18 @@ The developer piece of the section above has a name and a place in the order. **
 
 The first job once beta 3 is up. Individual letters to people and groups who work on privacy, data protection, offline education, humanitarian aid and local-first software, asking for their judgement of the design and not for promotion. The documentation is audited first, because every letter points at it. The wording stays "Free. The code is public."
 
-### The first run walks a newcomer through one API key (Matt, 2026-12-11; not built)
+### Setting up for the first time, and a tour of each feature (Matt, 2026-12-11; before version 1.0; built the same day except the backup step)
 
-When the guided setup is reworked for newcomers, it takes them through getting and entering at least one key, OpenAI's first, because that one also serves dictation, reading aloud and Child mode. It then suggests taking a minute to add the others, and says why that costs nothing by itself: a key is billed by use, so a model that is never asked is never charged for. The on-device model stays the choice for someone who wants nothing to leave the device, and the walk says so.
+Matt, the same day he set version 1.0 at "what exists today": the setup a newcomer meets is one of the basics, and belongs before 1.0. Four parts.
+
+- **The first run says what works with nothing.** Zynkbot works with the model on the device, and nothing leaves it. That is said first, and a person can stop there.
+- **One key, if they want a cloud model.** The walk takes them through getting and entering one key, OpenAI's first, because that one also serves dictation, reading aloud and Child mode. It says what a key costs in plain words: about 5 dollars to open the account, and after that only what is used, so a model that is never asked is never charged for. It then suggests taking a minute to add the others, for the same reason.
+- **Backup, in the same walk. Not built:** it waits on Zynk Backup being live. Setting up where the backup goes is part of the first run, not something found later in the Memory Manager.
+- **A tour of each feature.** One button opens a slideshow: for each feature, what it is for, how to set it up and how to use it. The backup introduction of 8 December (ten screens of words that turn by themselves) is the pattern; this is the same thing for the whole app, a feature at a time, and it can be played again at any time.
+
+### A Calendar kit (Matt, 2026-12-11; later, not built)
+
+"I just found myself asking Zynkbot to do a reminder on the to-do list, but what it really needs is a schedule, a calendar." His case: a film still in theatres, and a reminder once a month to check whether it has reached streaming. The To-do kit can ring a repeating reminder today, but a list of tasks is the wrong home for it: this is a date and a rhythm, not a task. A kit of its own: appointments and repeating check-ins on a calendar the person can look at by day, week and month, set by voice or by hand in a form, ringing through the same alarms the To-do reminders use. A kit bought once, not a subscription (Matt).
 
 ### How the project speaks about AI regulation (Matt, 2026-12-11; to think about, nothing built)
 
@@ -659,6 +668,26 @@ Local model inference on phones is a distinct architectural problem from desktop
 ### Private video playback (later; Matt 2026-10-27)
 
 Play a YouTube video inside Zynkbot without leaving a trace, the way DuckDuckGo's Duck Player does: the video is loaded through YouTube's no-cookie embed inside the app's own view, so no watch history, no recommendations, no ads tied to a person, and nothing on a YouTube account. Two ways to build it, from cheap to thorough: (1) the no-cookie embed in the app's view, which still fetches the video from Google's servers (they see an address, not a person); (2) a privacy front end such as Piped or Invidious, self-hosted or a trusted public instance, which fetches the video on the user's behalf so Google sees the instance instead. A natural companion to web search: "play the video from that page". Not before 1.0.
+
+### Keeping track of things from other apps (Matt, 2026-12-11; later, not built)
+
+"YouTube is terrible at keeping track of what videos you've commented on ... What if I wanted to say, hey Zynkbot, remember this video I commented on so I can find it again?" Most of the pieces exist: Zynkbot is in every app's Share menu, and "remember this" keeps a memory on request. What is missing is the join. Today a link shared into Zynkbot becomes a text file in the share folder. To build: a shared link opens a small card, "What is this?", with a line to type or say ("a video I commented on"), and is kept as a memory with the link, the page's title and the day. Asking "which videos did I comment on?" then finds them, and each answer carries its link. It would be a kit, since it gives the memory a job; a name is not chosen. Nothing is fetched from the other app's account: Zynkbot keeps only what the person hands it.
+
+### A kit for loosening one company's hold on your devices (Matt, 2026-12-11; later, not built)
+
+Matt's case is Google: every device signed in to one account is tied to every other, and the account learns which devices are whose and where they are. The kit would be a guided walk, not a tool that reaches into anyone's account: which of your devices are signed in to what, how to give a household device (a television, a tablet that stays at home) an account of its own, which sign-in prompts and location links can be switched off and what each one costs you in convenience or in real security, and a list kept in memory of which device uses which account so the person does not have to remember. It says plainly which of these protections are worth keeping. It fits beside the phones without Google that some of the project's users already carry.
+
+### An Authenticator kit (Matt, 2026-12-11; later, not built)
+
+"Could we have an authenticator app instead of using Google Authenticator?" Yes. The six-digit sign-in codes are an open standard (TOTP, RFC 6238): any app can make them from the secret inside the QR code a website shows, and Zynkbot already scans codes with its own scanner. The kit would hold the secrets on the device, show the current code for each account, and work with no network. Two things the usual apps do badly would come from what is already here: ZynkSync carries the accounts to the person's other devices without a company in between, and Zynk Backup keeps an encrypted copy, so a lost phone does not lock anyone out. It belongs beside the kit for loosening one company's hold. Conditions before it is built: the secrets live in the system's protected key store and open only behind the screen lock; they are never a memory, never in a prompt and never sent to a model; a way in from other authenticator apps and a way out; and it waits for the outside security review, because a fault here costs a person their accounts. Listed greyed under "Later" on the Kits page from 11 December, with the Calendar kit.
+
+### A wider look (Matt, 2026-12-11; to go with Second opinion mode in v1.1, not built)
+
+"How can we use that? Some kind of extrapolate feature somewhere within Zynkbot?" The asks that opened the map on 11 December (`labs/collaboration_history/ASKING_FOR_WHAT_WAS_NOT_ASKED_2026-12-11.md`) can be one button under an answer, "Look wider", with three choices: ways forward that were not mentioned, each with its cost; what the person is not asking; and the same matter seen by two or three named others, chosen for the subject (a reviewer, the least technical person who will use it, a rival). Second opinion mode sets two models' answers side by side; this asks one model in other ways. Both give the person more than the one answer, so they belong together. Zynkbot has one advantage over a plain chat here: it remembers the person's project, so the unasked questions can be about their case. Conditions: every voice that is not Zynkbot's own is labelled as such on each line (the day's own failure was a rival's "I" taken for the assistant's opinion); it says that the list is not complete and that asking twice gives different paths; and it is measured first, because the on-device model may be too small to do it well, in which case the button shows only when a larger model is answering.
+
+### Branching a conversation (Matt, 2026-12-11; later, not built)
+
+Seen in another assistant: from any point in a conversation, start a second one that carries everything said up to there and goes its own way, leaving the first as it was. It is not the Quick window, which starts from nothing and keeps nothing. To build: "Branch from here" on a turn makes a new conversation holding a copy of the turns before it, named after the first; both are ordinary conversations afterwards. Open question: whether a memory made in a branch says which branch it came from.
 
 ### SDK Foundation (Co-primary Track)
 

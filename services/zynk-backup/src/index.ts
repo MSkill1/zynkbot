@@ -7,11 +7,12 @@
 
 import {
 	type SignedIn, allow, applySubscription, authenticate, callerKey, canDownload, canUpload, changeEmailForCustomer,
-	endForCustomer, finishSignIn, issueToken, normalEmail, revokeAllTokens, revokeToken, startSignIn,
+	endForCustomer, finishSignIn, issueToken, mayEnter, normalEmail, revokeAllTokens, revokeToken, startSignIn,
 } from "./accounts";
 import { beginUpload, completeUpload, download, latestBackup, listBackups, maxBytes, partBytes, uploadPart } from "./backups";
 import { cleanup } from "./cleanup";
 import { sendEmail } from "./email";
+import { receiveReport } from "./reports";
 import { createCheckout, createPortal, getSubscription, verifyWebhook } from "./stripe";
 import type { Account, Deps, Env } from "./types";
 import { HttpError, json, readJson, readText } from "./util";
@@ -66,6 +67,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, deps: De
 		const email = normalEmail(body.email);
 		if (!email) throw new HttpError(400, "bad_email", "That does not look like an email address.");
 		if (!(await allow(env, `signin-ip:${await callerKey(env, request)}`, 10, HOUR, now))) throw tooOften();
+		if (!(await mayEnter(env, email))) {
+			throw new HttpError(403, "not_open", "Zynk Backup is not open yet. It opens with Zynkbot version 1.0.");
+		}
 		await startSignIn(env, deps, email, now);
 		return json({ ok: true });
 	}
@@ -73,7 +77,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, deps: De
 		const body = await readJson(request);
 		const email = normalEmail(body.email);
 		if (!email || typeof body.code !== "string" || body.code.length > 40) {
-			throw new HttpError(400, "bad_code", "That code is not right, or it has run out. Ask for a new one.");
+			throw new HttpError(400, "bad_code", "That code is not right, or it has run out. If you asked more than once, only the newest email's code works. Or ask for a new one.");
 		}
 		if (!(await allow(env, `verify-ip:${await callerKey(env, request)}`, 30, HOUR, now))) throw tooOften();
 		const account = await finishSignIn(env, email, body.code, now);
@@ -81,6 +85,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, deps: De
 		return json({ token, account: await accountView(env, account, now) });
 	}
 	if (path === "/v1/stripe/webhook" && method === "POST") return webhook(request, env, deps, now);
+	// A problem report from the app. No sign-in: the people who most need it have no account.
+	if (path === "/v1/report" && method === "POST") return receiveReport(request, env, deps, now);
 
 	// --- For a signed-in device ---
 	if (path === "/v1/account" || path === "/v1/checkout" || path === "/v1/portal" || path === "/v1/signout" || path === "/v1/signout-all" || path === "/v1/backups" || path.startsWith("/v1/backups/")) {

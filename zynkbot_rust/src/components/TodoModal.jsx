@@ -120,7 +120,7 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
   const box = { width: '22px', height: '22px', margin: 0, flexShrink: 0 };
 
   return (
-    <ControlsPage icon={kit.icon || '✅'} title="To-do list" subtitle={todo.length === 0 ? 'Nothing to do' : todo.length === 1 ? '1 thing to do' : `${todo.length} things to do`} onClose={onClose}
+    <ControlsPage icon={kit.icon || '✅'} tour="todo" title="To-do list" subtitle={todo.length === 0 ? 'Nothing to do' : todo.length === 1 ? '1 thing to do' : `${todo.length} things to do`} onClose={onClose}
       introKey="todo_list"
       intro={<>This is your to-do list. Add a task in the box, or say it: "Hey Zynk, add call the dentist to my to-do list." <b>Tick a task when it is done.</b> It moves to "Done", where "Put back" returns it to the list. The ✕ takes a task off; "Taken off the list" keeps it for a week in case that was a mistake. Things to buy belong on the Grocery list. <b>Give a task a time and Zynkbot reminds you:</b> "walk at 1 pm today". Say how often and it comes back: "write the blog post every Friday at nine".</>}>
       <KitVoiceButton section="Your to-do list" />

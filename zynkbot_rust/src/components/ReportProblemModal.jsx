@@ -9,7 +9,12 @@ const ISSUES_URL = 'https://github.com/MSkill1/zynkbot/issues/new';
 // device, model backend, the user's description, optionally the last ten exchanges of
 // the current conversation, and the last few hundred log lines with credentials masked
 // and whatever they say of memories left out).
-// Nothing is sent anywhere. The person saves it as a file (a computer writes it to
+// Nothing is sent by itself. Once ContainAI's service is on the internet the window also
+// offers "Send to ContainAI" (Matt, 2026-12-09: "that one might actually be important";
+// built 2026-12-11): it sends the report shown on the page, and an address for an answer
+// if the person types one, when they press it, and at no other time. Until the service
+// has an address the button is not there and the window says what it always said.
+// The person can always save it as a file (a computer writes it to
 // Documents/Zynkbot/reports; a phone hands it to the share sheet) or copies it, and sends
 // it themselves (Matt, 2026-12-09: "Maybe it should generate a text file instead of just
 // a copy").
@@ -22,6 +27,10 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(null);   // { note, folder } after "save as a file"
+  const [canSend, setCanSend] = useState(false);   // the service has an address: "Send to ContainAI" is offered
+  const [contact, setContact] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
   const onPhone = !!window.AndroidPaths;
 
   useEffect(() => {
@@ -32,6 +41,11 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
     setCopied(false);
     setError('');
     setSaved(null);
+    setSent(false);
+    setSending(false);
+    let live = true;
+    invoke('problem_report_can_send').then(v => { if (live) setCanSend(v === true); }).catch(() => { if (live) setCanSend(false); });
+    return () => { live = false; };
   }, [isOpen, context]);
 
   if (!isOpen) return null;
@@ -101,6 +115,19 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
     window.open(ISSUES_URL, '_blank');
   };
 
+  const send = async () => {
+    if (!report || sending) return;
+    setSending(true); setError(''); setSent(false);
+    try {
+      await invoke('send_problem_report', { report, contact: contact.trim() || null });
+      setSent(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSending(false);
+    }
+  };
+
   const btn = {
     padding: '8px 14px', borderRadius: '6px', border: '1px solid #6272a4',
     background: 'rgba(98,114,164,0.25)', color: '#8be9fd', cursor: 'pointer', fontWeight: 600, fontSize: '0.85rem',
@@ -113,7 +140,9 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
           This builds a text report on your device: app version, build, device, the model in use,
           your description, and the last few hundred lines of Zynkbot's own log with any keys masked.
           What the log says of your memories is always left out.
-          Nothing is sent anywhere. You {onPhone ? 'share it as a file' : 'save it as a file'} or copy it, and send it yourself.
+          {canSend
+            ? <>Nothing is sent unless you press Send. You can also {onPhone ? 'share it as a file' : 'save it as a file'} or copy it, and send it yourself.</>
+            : <>Nothing is sent anywhere. You {onPhone ? 'share it as a file' : 'save it as a file'} or copy it, and send it yourself.</>}
         </p>
 
         <label style={{ display: 'block', fontSize: '0.85rem', color: '#9aa5c4', marginBottom: '4px' }}>
@@ -142,6 +171,26 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
           {report && <button style={btn} onClick={copy}>{copied ? '✓ Copied' : '📋 Copy report'}</button>}
           <button style={btn} onClick={openIssues} title={ISSUES_URL}>Open GitHub issues</button>
         </div>
+        {canSend && report && !sent && (
+          <div style={{ margin: '0 0 10px 0', padding: '10px', border: '1px solid #44475a', borderRadius: '8px' }}>
+            <label htmlFor="report-contact" style={{ display: 'block', fontSize: '0.85rem', color: '#9aa5c4', marginBottom: '4px' }}>
+              Your email address, if you want an answer. You can leave it empty.
+            </label>
+            <input
+              id="report-contact"
+              type="email"
+              value={contact}
+              onChange={(e) => setContact(e.target.value)}
+              autoComplete="email"
+              style={{ width: '100%', boxSizing: 'border-box', background: '#1e1f29', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '8px', fontSize: '0.9rem', marginBottom: '8px' }}
+            />
+            <button style={{ ...btn, background: 'rgba(80,250,123,0.18)', borderColor: '#50fa7b', color: '#50fa7b' }} onClick={send} disabled={sending}>
+              {sending ? 'Sending…' : 'Send to ContainAI'}
+            </button>
+            <span style={{ marginLeft: '10px', color: '#9aa5c4', fontSize: '0.8rem' }}>It sends the report below, as you see it, and nothing else.</span>
+          </div>
+        )}
+        {sent && <p role="status" style={{ color: '#50fa7b', fontSize: '0.85rem' }}>Sent to ContainAI. Thank you.{contact.trim() ? ' An answer will come to the address you gave.' : ''}</p>}
         {error && <p style={{ color: '#ff5555', fontSize: '0.85rem' }}>{error}</p>}
         {saved && (
           <p role="status" style={{ color: '#50fa7b', fontSize: '0.85rem', wordBreak: 'break-word' }}>

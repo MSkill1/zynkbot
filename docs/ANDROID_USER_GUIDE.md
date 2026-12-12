@@ -31,7 +31,9 @@ To grant the assistant role later: open the phone's Settings, then Apps, then De
 
 Zynkbot does not ask for "all files access" or for access to your photos. Files reach the app through the system file picker, which needs no permission.
 
-The Back gesture puts Zynkbot in the background instead of closing it, so "Hey Zynk" and sync keep running. System Controls (the ⚙️ button) has a "Help and documentation" row that opens these guides on the web. Getting Started is the first row until you have been through it or untick its box; after that it is under Advanced, with Ensemble, ZynkLink and the experiments.
+The Back gesture puts Zynkbot in the background instead of closing it, so "Hey Zynk" and sync keep running. **Tours.** A page that has a tour shows a **Tour** button in its heading: words on a screen, a sentence at a time, saying what the feature is for and how to use it. Pause it, step back and forth, and at the end pick one of the tours that follow from it. **Take the tour** in Getting Started begins with the basics.
+
+System Controls (the **Settings** button beside Send) has a "Help and documentation" row that opens these guides on the web. Getting Started is the first row until you have been through it or untick its box; after that it is under Advanced, with Ensemble, ZynkLink and the experiments.
 
 
 ## 3. Talking to it hands-free
@@ -42,7 +44,7 @@ Two things happen when you talk to Zynkbot: the phone listens for the words "Hey
 - Turning your speech into text (dictation) uses an offline engine called Vosk by default. It runs on the phone with no internet connection, and the audio never leaves the device.
 - If you prefer, you can switch dictation to OpenAI Whisper, an online service that returns better punctuation. Then, and only then, each recording is sent to OpenAI. OpenAI's published API data policy (read 2026-09-09) says API data is not used to train its models and lists the transcription service as keeping no audio for abuse monitoring; its general rule for other services is up to 30 days. Section 6 explains how to choose.
 
-Hands-free is off until you turn it on. In the app, open System Controls (the ⚙️ button), then the Voice page, and switch on the wake word under "Hey Zynk".
+Hands-free is off until you turn it on. In the app, open System Controls (the **Settings** button beside Send), then the Voice page, and switch on the wake word under "Hey Zynk".
 
 What happens, step by step:
 
@@ -160,7 +162,7 @@ Pictures put into the Zynkbot location do not appear in the gallery unless you a
 
 If you run Zynkbot on more than one device (another phone, a laptop), the devices can find each other on the same Wi-Fi and work together. This is included in the beta. Nothing in it uses the internet or any server; the devices talk to each other directly over an encrypted connection, and only devices you have paired are accepted.
 
-Pairing. On one device, open the sidebar (the ⚙️ System Controls button) and find ZynkSync; it shows that device's pairing code in the form address:code, for example 192.168.0.100:123456. On the other device, in the same panel, enter the address and the six-digit code and confirm. Pairing is done once per pair of devices.
+Pairing. On one device, open System Controls (the **Settings** button beside Send; the ⚙️ button on a computer) and find ZynkSync; it shows that device's pairing code in the form address:code, for example 192.168.0.100:123456. On the other device, in the same panel, enter the address and the six-digit code and confirm. Pairing is done once per pair of devices.
 
 ZynkSync. Once paired, memories, conversations and settings such as keys are copied between the devices in the background, so a fact you told the laptop is known to the phone. The sync was rebuilt in beta 4 around an outbox: each change is queued on the device that made it and delivered once to every paired device, in order, with nothing sent twice. A thread deleted on one device closes on the others. The thread you wrote to last is the current one on every device: a device you pick up lands in it, and one left open follows it once it has been quiet for 45 seconds, never while you are typing. If a pairing code is wrong, the app says so. Please report anything that does not arrive.
 
@@ -172,7 +174,7 @@ ZChat. A private text chat between two of your devices, or between two people wh
 
 How memories are made (since beta 5). Your message is not stored as a memory. After each reply, Zynkbot takes the personal facts out of what you said, up to three per message, and stores each as its own memory in the third person with a title and, when you said one, the day it happened. What you actually said is kept with the facts: the Memory Manager groups the facts from one message under "What I said", with the day above; tap the quote to read the whole message, and it is editable from any of its facts. "Remember:" still stores your words exactly. Translate, rewrite, reprint and proofread requests store nothing. The work happens in the background, in order, and finishes after a restart if it was interrupted; with the on-device model a new memory can take a few minutes to appear.
 
-Memory Manager. The Memory Manager (a button in the app; on a phone it sits in the bottom row of buttons) lists every memory. You can edit, delete or add memories there. A "Remembered on request" checkbox above the list shows only the memories you stored with "Remember:".
+Memory Manager. The Memory Manager lists every memory. On a phone it is the first row of System Controls (tap **Settings** beside Send); on a computer it also has a button on the main page. You can edit, delete or add memories there. A "Remembered on request" checkbox above the list shows only the memories you stored with "Remember:".
 
 Passing facts expire. A parking level, an errand, a trip, how this week is going: a fact like that leaves recall two weeks after its day. It stays in the Memory Manager tagged EXPIRED, with a Keep button that makes it permanent. A memory replaced by a newer one is tagged REPLACED, with "Undo replacement". A plan you told a check-in question was done is tagged DONE; open it and tap "Not done after all" if that was wrong.
 
@@ -263,7 +265,7 @@ Since 2026-12-09 the pictures of your five most recent threads are kept on the p
 
 ### The Kits button
 
-The kits and snap-ins that are on are behind one small button, **Kits**, first in the message box's own row before KB. Tap it and one button per kit rises above the box: My list, Kitchen, Diet, To-do, Scanner. Tap one and it opens, and the buttons go away. A kit with several ready-made messages shows them there, with a way back. Until 7 December this was a row of its own above the message box.
+The kits and snap-ins that are on are behind one button, **Kits**, under Send, beside Quick. Tap it and your kits rise above it in a column, one row each: My list, Kitchen, Diet, To-do, Scanner. Tap one and it opens, and the buttons go away. A kit with several ready-made messages shows them there, with a way back. Until 11 December it was a small button inside the message box, and on the desktop it still is.
 
 ### The Diet snap-in: a food log by voice
 
