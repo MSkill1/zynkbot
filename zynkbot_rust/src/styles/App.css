@@ -533,3 +533,25 @@ body.modal-open .conversation-history {
 @keyframes kit-row-slide { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
 .kit-row-slide { animation: kit-row-slide 180ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .kit-row-slide { animation: none; } }
+
+/* The Stop that is above the message box whenever Zynkbot is speaking (KI-187). One wide
+   red bar, so it is easy to hit on a phone held in one hand. */
+.stop-speaking-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid #ff5555;
+  border-radius: 8px;
+  background: #ff5555;
+  color: #fff;
+  font-weight: bold;
+  font-size: 1rem;
+  cursor: pointer;
+}
+.stop-speaking-bar:hover {
+  background: #ff6b6b;
+}

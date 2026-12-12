@@ -2101,9 +2101,11 @@ export default function App() {
   // tied to isLoading alone vanished exactly when Zynkbot began speaking.)
   const waitingShown = isLoading && (modelType?.endsWith('.gguf') || !messages.some(m => m.isStreaming && m.content));
   const speakingNow = voice.isTtsSpeaking || voice.isNativeSpeaking;
-  const speakingId = !speakingNow ? null
-    : (voice.isTtsSpeaking && messages.some(m => m.id === speakingMessageId)) ? speakingMessageId
-    : ([...messages].reverse().find(m => m.role === 'assistant' && !m.isStreaming)?.id ?? null);
+  // The reply that carries the red Stop in its own row: only one the app itself is reading.
+  // A hands-free reply spoken by the phone is not on screen until it has finished, and the
+  // Stop used to sit under the reply before it, where nobody looked (KI-187). Whatever is
+  // speaking, the Stop bar above the message box is there as well.
+  const speakingId = (voice.isTtsSpeaking && messages.some(m => m.id === speakingMessageId)) ? speakingMessageId : null;
   const stopSpeaking = () => { voice.stopTts(); setSpeakingMessageId(null); };
 
   // Stop the currently streaming generation and/or spoken playback.
@@ -3129,14 +3131,12 @@ export default function App() {
                     ));
                   })()
                 )}
-                {/* The waiting line, with its Stop. When something is being read aloud and no reply on
-                    screen carries the Stop (a locked-phone answer, an empty thread), the line says so. */}
-                {(waitingShown || (speakingNow && !isLoading && speakingId === null)) && (
+                {/* The waiting line, with its Stop. (Speech has its own Stop, above the message box.) */}
+                {waitingShown && (
                   <div className="message bot-message">
                     <div className="message-content" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        {!waitingShown ? <><Icon name="speak" /> Reading aloud…</> : null}
-                        {waitingShown && (modelType && modelType.endsWith('.gguf') ? (() => {
+                        {(modelType && modelType.endsWith('.gguf') ? (() => {
                             const total = localProgress?.total || 0;
                             const done = Math.min(localProgress?.done || 0, total);
                             const reading = total > 0 && done < total;
@@ -3153,9 +3153,9 @@ export default function App() {
                       </div>
                       <button
                         className="message-action-btn message-stop-btn"
-                        onClick={waitingShown ? handleStopGeneration : stopSpeaking}
-                        title={waitingShown ? 'Stop this reply' : 'Stop reading'}
-                        aria-label={waitingShown ? 'Stop this reply' : 'Stop reading'}
+                        onClick={handleStopGeneration}
+                        title="Stop this reply"
+                        aria-label="Stop this reply"
                       >
                         ■ Stop
                       </button>
@@ -3316,6 +3316,13 @@ export default function App() {
                   >Undo</button>
                 )}
               </div>
+            )}
+            {/* Whenever Zynkbot is speaking, by the app's own voice or the phone's hands-free
+                one, one Stop is here: always in the same place, whatever the thread shows (KI-187). */}
+            {speakingNow && (
+              <button type="button" className="stop-speaking-bar" onClick={stopSpeaking} aria-label="Stop speaking">
+                <Icon name="stop" /> Stop speaking
+              </button>
             )}
             {/* INPUT LAYOUT: Textarea + 2x2 Button Grid */}
             <div className="chat-input-wrapper" style={{ display: 'flex', gap: '10px', alignItems: 'stretch', marginTop: '8px' }}>

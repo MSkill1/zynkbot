@@ -1317,6 +1317,13 @@ class MainActivity : TauriActivity() {
         webView.addJavascriptInterface(WakeWordBridge(), "WakeWordBridge")
         webView.addJavascriptInterface(VoiceCommandBridge(), "VoiceCommandBridge")
         ZynkTimer.onChanged = { val wv = webView; wv.post { wv.evaluateJavascript("window.__timerChanged&&window.__timerChanged();", null) } }
+        // The page's Stop follows the phone's own voice from the moment the page exists, not
+        // only once the page has started the listener: a reply that begins in between, or with
+        // "Hey Zynk" off (a spoken timer line), would otherwise never show a Stop (KI-187).
+        NativeVoiceAnswerer.onSpeakingChanged = { on ->
+            val wv = webView
+            wv.post { wv.evaluateJavascript("window.__nativeSpeaking&&window.__nativeSpeaking(${if (on) "true" else "false"});", null) }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

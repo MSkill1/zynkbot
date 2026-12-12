@@ -571,6 +571,16 @@ Deletions are not propagated at all (no tombstones), which is #12.
 
 ## Mobile UI
 
+### KI-187 — A spoken reply could not be stopped from the app when the app was opened while it spoke (Matt, Pixel, 2026-12-12; fixed the same day, not yet seen on a phone)
+
+A "Hey Zynk" reply is being spoken, the app is then opened, and no Stop is to be seen; tapping the dictation button once does stop it.
+
+**Cause, read from the code.** A Stop was drawn only in the row of symbols under the latest reply already on screen, which during a spoken turn is the reply before it, or as a "Reading aloud…" line when the thread was empty. And the page learned that the phone was speaking from a push (`window.__nativeSpeaking`) and from a re-read on `visibilitychange`, never on its first load, so an app opened fresh during the reply showed no Stop at all. The push itself was registered only when the page started the listener, so a reply that began before that, or with "Hey Zynk" off, pushed to nothing.
+
+**Fix.** Whenever Zynkbot is speaking, by the app's own voice or the phone's, one red bar, **Stop speaking**, is just above the message box (`App.jsx`, `.stop-speaking-bar`); the "Reading aloud…" line is gone, and the reply before a hands-free one is no longer marked as the one being read. The page asks the phone once on load whether it is speaking, and while it is, asks again each second, so a lost "finished" cannot leave the bar on screen (`useVoiceSession.js`). The push is registered when the page is created (`MainActivity.onWebViewCreate`). The red Stop in a reply's own row stays for a reply the app itself is reading.
+
+Tests: six that run the whole page against a stand-in phone (`App.stopSpeaking.test.jsx`): opened while already speaking, begins and ends, the press, a lost "finished", an empty thread. Not yet seen on a phone.
+
 ### KI-040 — Black screen when returning to the app after a while away (fixed; third fix verified on both phones 2026-09-13)
 **Status:** Fixed. The second fix (visibility blink on first focus) worked on the GrapheneOS Pixel (fresh install 2026-09-12) but not on the OnePlus (OxygenOS, fresh install 2026-09-13): there, the next permission prompt lands on top 70 ms after the return and the WebView's renderer still produced no frame. Third fix (`670f411`): on the first focus after resume, pause/resume the WebView so its compositor re-attaches, blink it, and force a page paint from inside with a resize event — run immediately and again 400 ms later. Verified on the OnePlus (fresh onboarding, 2026-09-13 09:1x) and on the Pixel (fresh onboarding, 13:48). History below.
 **First fix (2026-09-11) was not enough:** on a fresh OnePlus install on 2026-09-12, coming back from the assistant-settings screen still showed black until the first tap. Second fix on `voice` (2026-09-12).

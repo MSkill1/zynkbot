@@ -322,6 +322,8 @@ export function useVoiceSession({ setMessages }) {
     ttsSourceRef.current = null;
     ttsAudioCtxRef.current = null;
     setIsTtsSpeaking(false);
+    // The Stop goes at the press, not up to a second later when the phone confirms.
+    setIsNativeSpeaking(false);
   };
 
   const speakResponse = async (text) => {
@@ -485,6 +487,9 @@ export function useVoiceSession({ setMessages }) {
       setWakeWordDownloadProgress(0);
     };
     window.__nativeSpeaking = (on) => setIsNativeSpeaking(!!on);
+    // The page may be opened while the phone is already speaking a hands-free reply:
+    // no push comes for a state that began before the page existed, so ask once (KI-187).
+    try { setIsNativeSpeaking(!!window.WakeWordBridge?.isNativeSpeaking?.()); } catch (_) {}
     // Native prefs may lag localStorage (older build, cleared app data): push the
     // current engine choice before arming so the session matches the selector.
     try { window.AndroidPaths?.setVoiceInputSource?.(localStorage.getItem('zynkbot_voice_input_source') || 'vosk'); } catch (_) {}
@@ -507,6 +512,17 @@ export function useVoiceSession({ setMessages }) {
       if (window.WakeWordBridge) window.WakeWordBridge.stop();
     };
   }, [heyZynkEnabled]);
+
+  // While the phone speaks, ask it once a second whether it still does. The push that says
+  // "finished" is lost when it is sent to a page that was paused or has been replaced, and
+  // a Stop that stays on screen after the voice has ended is worse than none (KI-187).
+  useEffect(() => {
+    if (!isNativeSpeaking || !window.WakeWordBridge?.isNativeSpeaking) return;
+    const t = setInterval(() => {
+      try { if (!window.WakeWordBridge.isNativeSpeaking()) setIsNativeSpeaking(false); } catch (_) {}
+    }, 1000);
+    return () => clearInterval(t);
+  }, [isNativeSpeaking]);
 
   // VoiceButton announces dictation active/inactive via custom event. Tracked here
   // because the wake detector is owned by this hook, and VoiceButton's internal
