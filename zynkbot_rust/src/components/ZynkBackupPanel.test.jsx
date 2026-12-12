@@ -124,7 +124,7 @@ test('an account that is paid says what is stored, and lets the card be changed 
   app.zynk_backup_manage_url = 'https://billing.example/manage';
   render(<ZynkBackupPanel />);
   await screen.findByText(/The newest backup stored is from December 9, 2026/);
-  expect(screen.getByText(/It is cancelled and ends on January 9, 2027/)).toBeInTheDocument();
+  expect(screen.getByText(/It is canceled and ends on January 9, 2027/)).toBeInTheDocument();
   fireEvent.click(screen.getByText('Change card or cancel'));
   await waitFor(() => expect(mockOpen).toHaveBeenCalledWith('https://billing.example/manage'));
   // Signing out.

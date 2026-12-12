@@ -2,7 +2,7 @@
 
 `build_food_table.py` turns USDA FoodData Central's **SR Legacy** release into the table the
 app carries (`zynkbot_rust/src-tauri/kits/foods_usda.tsv`, 7,793 foods, per 100 g: energy,
-protein, fat, carbohydrate, fibre, and USDA's household portions).
+protein, fat, carbohydrate, fiber, and USDA's household portions).
 
     python3 -I build_food_table.py <folder with the unzipped SR Legacy CSVs> ../../zynkbot_rust/src-tauri/kits/foods_usda.tsv
 

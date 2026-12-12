@@ -217,7 +217,7 @@ not skipped   and   gate passed   and   call 1 said yes
 - Cloud and custom: yes only when the reply carried `MEMORY: yes` or an old-style fact line. No marker at all means no.
 - On device: yes unless the model wrote an explicit `MEMORY: no`. Call 2 makes the real decision.
 
-**`Remember:`** `explicit_remember` recognises a message that starts with `Remember:` (any case) or the dictated form "remember colon" with its common mis-hearings. Such a message passes the gate and call 1 regardless, skips call 2, and its text after the keyword is stored as said. It is still not stored when the message is skipped for `skip_memory_storage` or HIPAA mode.
+**`Remember:`** `explicit_remember` recognizes a message that starts with `Remember:` (any case) or the dictated form "remember colon" with its common mis-hearings. Such a message passes the gate and call 1 regardless, skips call 2, and its text after the keyword is stored as said. It is still not stored when the message is skipped for `skip_memory_storage` or HIPAA mode.
 
 When no job is queued, the session's extraction outcome is recorded as `skipped`, `gate_skipped` or `model_declined`.
 
@@ -253,7 +253,7 @@ Failure handling:
 
 ### 6.1 Prompt and output
 
-The prompt gives today's date and the last exchange, then asks for the personal facts about the user stated in the message: at most three (`MAX_FACTS`), one sentence each in the third person, keeping the message's own words. What the user asks is not a fact. Text they quote, paste or ask to have translated is not a source of facts. The answer is `NONE` when the message holds no fact. Since 2026-11-12 three more rules, after an evening on which "has that serum thing" and "mentions Fructis stuff" were stored as memories: a thing the message calls only "that serum thing", with no name for it in the last exchange, gives no fact, even when the rest of the message does; a pronoun or "the new shampoo" takes its name from the last exchange, but facts that appear only there are not listed; a thing the user only mentions that is not theirs (a neighbour's new gadget) is not a fact about the user; three is a ceiling, not a target. Measured on the memory bench, three wordings and three runs each (`docs/BENCHMARKS.md`, section 1, cases e85 to e88, 2026-11-15).
+The prompt gives today's date and the last exchange, then asks for the personal facts about the user stated in the message: at most three (`MAX_FACTS`), one sentence each in the third person, keeping the message's own words. What the user asks is not a fact. Text they quote, paste or ask to have translated is not a source of facts. The answer is `NONE` when the message holds no fact. Since 2026-11-12 three more rules, after an evening on which "has that serum thing" and "mentions Fructis stuff" were stored as memories: a thing the message calls only "that serum thing", with no name for it in the last exchange, gives no fact, even when the rest of the message does; a pronoun or "the new shampoo" takes its name from the last exchange, but facts that appear only there are not listed; a thing the user only mentions that is not theirs (a neighbor's new gadget) is not a fact about the user; three is a ceiling, not a target. Measured on the memory bench, three wordings and three runs each (`docs/BENCHMARKS.md`, section 1, cases e85 to e88, 2026-11-15).
 
 Fields per fact:
 
@@ -284,7 +284,7 @@ Then `drop_near_duplicates` in `commands/chat.rs` embeds the facts and keeps onl
 
 ### 6.3 Name correction
 
-`memory_prompts::detect_name_correction` looks for a cue ("spelling", "should be", "correct name", "same person", "typo", "not ..." and others) plus two capitalised names in a pattern such as "X, not Y" or "X should be Y". It returns the wrong name and the right name.
+`memory_prompts::detect_name_correction` looks for a cue ("spelling", "should be", "correct name", "same person", "typo", "not ..." and others) plus two capitalized names in a pattern such as "X, not Y" or "X should be Y". It returns the wrong name and the right name.
 
 When it finds one, two things happen:
 
@@ -374,7 +374,7 @@ After the insert:
 
 - `provenance_json` is set to `{"annotated": "at write", "by": <backend>, "requested": <true for Remember:>}`.
 - `memory::set_memory_extras` writes `tags`, `sentiment_label` and `sentiment_score`.
-- `memory::insert_memory_entities` writes one `memory_entities` row per entity. The model's list is used when it gave one. Otherwise the name finder's words are used when they have three letters or more and a score of at least 0.6: person, place or org by label, and "thing" for any other capitalised word.
+- `memory::insert_memory_entities` writes one `memory_entities` row per entity. The model's list is used when it gave one. Otherwise the name finder's words are used when they have three letters or more and a score of at least 0.6: person, place or org by label, and "thing" for any other capitalized word.
 
 ### 7.8 Passing facts
 

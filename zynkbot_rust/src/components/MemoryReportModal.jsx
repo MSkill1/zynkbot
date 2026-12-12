@@ -35,7 +35,7 @@ export default function MemoryReportModal({ isOpen, onClose, userId, onOpenMemor
     lines.push('Tags: ' + list(report.tags, (x) => `${x.tag} ${x.count}`));
     lines.push('People: ' + list(report.entities?.person, (x) => `${x.name} (${x.count})`));
     lines.push('Places: ' + list(report.entities?.place, (x) => `${x.name} (${x.count})`));
-    lines.push('Organisations: ' + list(report.entities?.org, (x) => `${x.name} (${x.count})`));
+    lines.push('Organizations: ' + list(report.entities?.org, (x) => `${x.name} (${x.count})`));
     lines.push('Things: ' + list(report.entities?.thing, (x) => `${x.name} (${x.count})`));
     lines.push('');
     lines.push('Timeline (by when it happened):');
@@ -105,7 +105,7 @@ export default function MemoryReportModal({ isOpen, onClose, userId, onOpenMemor
     const [y, m] = ym.split('-').map(Number);
     return isNaN(m) ? ym : new Date(y, m - 1, 1).toLocaleString(undefined, { month: 'long', year: 'numeric' });
   };
-  const kindLabel = { person: 'People', place: 'Places', org: 'Organisations', thing: 'Things' };
+  const kindLabel = { person: 'People', place: 'Places', org: 'Organizations', thing: 'Things' };
 
   return (
     <ControlsPage icon="🧠" title="About me" subtitle="What Zynkbot knows about you" accent="#bd93f9" onClose={onClose} zIndex={2500} closeLabel="Close">
@@ -134,7 +134,7 @@ export default function MemoryReportModal({ isOpen, onClose, userId, onOpenMemor
           )}
 
           <Section id="timeline" title="Timeline, the most recent events" count={report.timeline?.length || 0} open>
-            <p style={muted}>This timeline is built from events you have discussed with your Zynkbot. If you mention you are travelling on a certain date, that date goes on your timeline. If you mention something you are doing that day, it goes on the timeline under that day. Memories with no day attached, such as facts about you and your preferences, are listed in the sections below instead.</p>
+            <p style={muted}>This timeline is built from events you have discussed with your Zynkbot. If you mention you are traveling on a certain date, that date goes on your timeline. If you mention something you are doing that day, it goes on the timeline under that day. Memories with no day attached, such as facts about you and your preferences, are listed in the sections below instead.</p>
             {report.timeline?.length ? byMonth(report.timeline).map((g) => (
               <div key={g.month}>
                 <p style={{ ...muted, margin: '8px 0 2px 0', fontWeight: 600 }}>{monthName(g.month)}</p>

@@ -139,7 +139,7 @@ The wording depends on what the search found:
 
 1. **Found** (at least one chunk above the threshold): the matching chunks are listed as `Document N`. The model is told to answer from these passages, to quote the exact row or line it relied on, and, if the passages do not contain the answer, to say plainly that the knowledge base has no record of it. It is told not to suggest a web search.
 2. **Weak only** (chunks returned, none above the threshold): the best few are listed as `Weak match N`. The model is told that nothing clearly matched, to answer from a weak match only if it contains the answer, and otherwise to say the knowledge base has no record of this. It must not answer from general knowledge as if it came from the documents.
-3. **Nothing** (no chunks returned): the model is told to say plainly that the knowledge base has no record of this, not to invent an answer, and to keep any general-knowledge addition short and labelled as not from the documents.
+3. **Nothing** (no chunks returned): the model is told to say plainly that the knowledge base has no record of this, not to invent an answer, and to keep any general-knowledge addition short and labeled as not from the documents.
 
 Every block opens with `=== KNOWLEDGE BASE SEARCH (user pressed the KB button) ===` and closes with `=== END OF KNOWLEDGE BASE SEARCH ===`. Only the first outcome counts as grounded. For the other two the reply carries a `kb_note` that the UI shows, and no memory is extracted from that reply (an explicit "Remember:" still stores).
 

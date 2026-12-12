@@ -23,9 +23,9 @@ const SERVICE: &str = "https://zynk-backup.zynk-backup.workers.dev";
 /// box is greyed ("Opens with version 1.0") and only an invited person signs in.
 const OPEN: bool = false;
 
-/// Whether "Send to ContainAI" shows in Report a problem. False until the service has a
-/// mailbox to pass reports on to.
-const REPORTS_OPEN: bool = false;
+/// Whether "Send to ContainAI" shows in Report a problem. True since the service was
+/// given a mailbox to pass reports on to (2026-12-11).
+const REPORTS_OPEN: bool = true;
 
 /// A debug build may switch either on for a trial (ZYNK_BACKUP_OPEN=1, ZYNK_REPORTS_OPEN=1).
 fn switched(built: bool, name: &str) -> bool {
@@ -636,10 +636,10 @@ mod tests {
         }
         // The built-in address is one the app will talk to.
         assert!(usable(SERVICE).is_some_and(|u| u.starts_with("https://")));
-        // Until version 1.0: the box is greyed for everyone but an invited person, and
-        // "Send to ContainAI" is not shown. Opening either is a deliberate change here.
+        // Until version 1.0 the box is greyed for everyone but an invited person; opening
+        // it is a deliberate change here. "Send to ContainAI" shows since 2026-12-11.
         assert!(!OPEN);
-        assert!(!REPORTS_OPEN);
+        assert!(REPORTS_OPEN);
     }
 
     #[tokio::test]

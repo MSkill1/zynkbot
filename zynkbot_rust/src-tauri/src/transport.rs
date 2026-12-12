@@ -686,7 +686,7 @@ pub const CODE_GUESSES: u32 = 5;
 pub const PAIR_RUN_LIFE: std::time::Duration = std::time::Duration::from_secs(120);
 pub const PAIR_RUNS_WAITING: usize = 8;
 /// What a caller is told when the last guess is spent.
-pub const TOO_MANY_GUESSES: &str = "Too many failed attempts — the code was cancelled. Generate a new code.";
+pub const TOO_MANY_GUESSES: &str = "Too many failed attempts — the code was canceled. Generate a new code.";
 
 /// Middleware: rejects requests that lack a VerifiedDevice extension (i.e. the peer did not
 /// present a cert that matches a paired device). Used on sensitive routes like push-api-key.

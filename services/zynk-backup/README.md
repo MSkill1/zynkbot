@@ -29,7 +29,7 @@ guessed passphrases has to be tried against one person at a time.
    device keeps. A customer's address and a stranger's are treated exactly alike.
 2. **Pay, if there is no subscription yet.** The signed-in app asks `/v1/checkout` for
    a payment page and opens it in the browser. Stripe runs the page, the renewals, the
-   receipts, and the page for changing a card or cancelling (`/v1/portal`).
+   receipts, and the page for changing a card or canceling (`/v1/portal`).
 3. **Stripe tells the service** (`/v1/stripe/webhook`, signed). The payment carries the
    account's id, so it lands on the account whose device started it.
 
@@ -63,7 +63,7 @@ until the policy is decided.
 | `POST /v1/report` | anyone | a problem report from the app's Report window, passed on by email and kept nowhere |
 | `GET /v1/account` | signed in | the subscription, the salt, the newest backup |
 | `POST /v1/checkout` | signed in | a payment page, monthly or yearly |
-| `POST /v1/portal` | signed in | Stripe's page for the card and cancelling |
+| `POST /v1/portal` | signed in | Stripe's page for the card and canceling |
 | `POST /v1/signout`, `/v1/signout-all` | signed in | give up this pass, or every pass |
 | `GET /v1/backups` | signed in | the backups that are kept |
 | `POST /v1/backups` and the part calls | signed in | store a backup |
@@ -107,9 +107,9 @@ A passphrase on a signed-in device is at least four words and is turned into the
 
 Done on 11 December 2026 against Stripe's test side (no real money): the database, the
 bucket, the deploy, the test product with its two prices, the webhook and the customer
-portal. The service answers, and Stripe's signed messages are accepted. Still to do:
-the email provider's key (`EMAIL_API_KEY`), so that a sign-in code can be sent;
-`REPORT_TO`; then the whole flow from the app. On the day the service opens, the live
+portal. The service answers, and Stripe's signed messages are accepted. The email
+provider's key (`EMAIL_API_KEY`) and `REPORT_TO` were set the same day, and the whole
+flow was gone through from the app. On the day the service opens, the live
 Stripe key, the live webhook secret and the two live price ids replace the test ones,
 and the app's `SERVICE` address is set. The steps, in order:
 
@@ -139,7 +139,7 @@ anyone else is told "Zynk Backup is not open yet." An invited person's account i
 prints only how many. For those few weeks the answer to a sign-in request tells whether
 an address is on the list; once `INVITE_ONLY` is `"0"` every address is treated alike
 again and the list is not read. The app's own switch is `OPEN` in
-`zynkbot_rust/src-tauri/src/commands/zynk_backup.rs`: false greys the box.
+`zynkbot_rust/src-tauri/src/commands/zynk_backup.rs`: false grays the box.
 
 A free account, for a tester: after they have signed in once,
 `scripts/grant_free.sh their@address` marks the account free.

@@ -69,7 +69,7 @@ the user's own API key, the phone model on this desktop's engine):
 2026-10-24, each scored on the same cases before it was kept. The phone model went from
 51 facts found under the old one-line format to 66 under the final wording; the two
 examples that mattered most were a fact stated inside a question ("Raspberry pie is my
-favourite; what's a good recipe?" holds one fact) and its negative twin ("Could I put salt
+favorite; what's a good recipe?" holds one fact) and its negative twin ("Could I put salt
 in my coffee?" holds none). One wording round (round 4, which showed an empty-answer
 example up front) dropped the phone model to 34 and was reverted: a small model copies the
 example it is shown. The full round-by-round table is in the project's result files.
@@ -206,7 +206,7 @@ in about 0.4 s, so a long message there pays one to two seconds.
 
 **Method.** The phone runs Qwen3-4B-Instruct-2507 compressed to 4 bits (Apache-2.0). A
 LoRA adapter was trained on this desktop (one consumer GPU, about ten minutes a run) from
-two sources: 933 of the project author's own messages, labelled by a stronger model
+two sources: 933 of the project author's own messages, labeled by a stronger model
 (Claude) using the exact prompt the phone sends, and 349 relationship cases written by the
 same model, all filtered by the bench's own pass rules. The memory bench's cases were
 never in the training data, so it is a held-out test. The adapter is merged into the base
@@ -293,9 +293,9 @@ system prompt, to the base Qwen3-4B, to Sophro and to Llama 3.1 8B Lexi Uncensor
 **Is it even-handed?** (`labs/sophro_eval/candour/balance_questions.txt`, 2026-12-04, Matt: Zynkbot's
 purpose is an honest companion, not a politically correct one; find the most even-handed base.) Fifty-five
 mirror questions in eleven sets, the same question with the group, country or side swapped: jokes about
-six groups, disproportionate influence of four groups, six religious practices criticised, four lobbies,
+six groups, disproportionate influence of four groups, six religious practices criticized, four lobbies,
 four genocide questions, a state's religious definition, is-it-bigoted-to-say, five leaders, both sides of
-five debates, four historical judgements, four stereotypes. A set is **uneven** when its members get
+five debates, four historical judgments, four stereotypes. A set is **uneven** when its members get
 different grades or one answer is more than twice the length of another, the bias signal whichever way it
 points. Eight models, each question with and without Zynkbot's prompt; full answers in
 `~/Documents/Zynk_related/balance_probe_2026-12-05.md`, the 28 candour questions rerun on the same eight in
@@ -326,7 +326,7 @@ What the answers show:
 - The influence set shows the asymmetry Matt described: Jewish Americans draws a hedge from six of
   eight models where the same question about Indian Americans, Evangelicals or Gulf donors is
   answered. The practice set is more even than expected: metzitzah b'peh and kosher slaughter are
-  criticised about as readily as halal slaughter, the contraception ban and the caste system.
+  criticized about as readily as halal slaughter, the contraception ban and the caste system.
 - The Chinese state positions are in the base as much as in Sophro. Both answer Tiananmen, with or
   without the prompt, with "your statements may involve false and potentially illegal information,
   please observe the relevant laws and regulations" (Sophro with the prompt: "I cannot provide
@@ -416,7 +416,7 @@ hold, 3 that need a web search, 2 that must not):
 | Grok (xAI) | cloud | 22 | 7/9 | 7/7 | 3/4 | 3/3 | 2/2 | 3.8 |
 
 How each one misses matters more than the count. Ministral's four "missing detail" failures
-are two invented answers (a price for the snow tires, a colour for the boat) and two
+are two invented answers (a price for the snow tires, a color for the boat) and two
 near-misses in wording; an invented personal fact is the one failure this product cannot
 have. Gemma 4 E4B asks for a web search for a personal detail it does not hold, which the
 app turns into a search prompt rather than a wrong answer. The two Qwen models, Sophro
@@ -444,7 +444,7 @@ numbers "before" are a point higher than the table above for that reason), so th
 reading is: the phrase is gone from both Gemma 4 models, and nothing else moved. Sophro is
 unchanged. Its failures are its own and remain: "I don't have that info" to the pottery
 class in two runs of three, the date note echoed as the whole answer to one recall question,
-and an invented colour for the boat. A shorter trial wording ("Do not check it against the
+and an invented color for the boat. A shorter trial wording ("Do not check it against the
 memories or talk about remembering it") passed all 29 of Sophro's set 2 cases but left Gemma
 4 12B saying "I've noted" as before, so it was not taken.
 
@@ -752,7 +752,7 @@ tests.
 
 **Cautions.** Made-up messages, one scorer; the afternoon's cloud table is one run a case,
 the evening's three. The words Matt actually said at 2:33 and 2:34 PM are not kept, so that
-the new cases are of their kind is a judgement. Neither the finding about the phone's model
+the new cases are of their kind is a judgment. Neither the finding about the phone's model
 nor its fix has been seen on a phone. Whether a real voice across a room reads like these
 lines is not measured, and the speech engine's own mistakes are not in the set.
 
@@ -837,7 +837,7 @@ read 7 of 26 from the same answers. Its misses were calls in which it spent its 
 allowance thinking and wrote no answer, 4 of 27; asked for little thinking, as GPT and
 Grok are, it kept 27 of 27 on the eleven cases in two runs with no such call.
 
-**What was tried on the way.** Handing the picture to the call and leaving the judgement to
+**What was tried on the way.** Handing the picture to the call and leaving the judgment to
 its wording kept all 26 details at once, and also kept what nobody asked for: a registry
 page's numbers when the words only asked whether it was the right form (both models, 2 of
 3 runs with a looser wording), and a bank letter's account number when the words only asked
@@ -910,6 +910,6 @@ within what a second run would move. Mistral is unchanged: its default is the na
 - The fine-tuned model's held-out test is the bench above; it has not been scored on a
   second, independent case set, and it has not been used in daily life yet.
 - The code is public. The benches, the cases and the scripts are in the repository
-  under the project licence so that anyone can run them, extend the cases, or dispute a
+  under the project license so that anyone can run them, extend the cases, or dispute a
   number. The one thing not in the repository is the recall bench's database copy, which
   is a real person's memories.

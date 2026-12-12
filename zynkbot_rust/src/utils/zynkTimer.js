@@ -160,9 +160,9 @@ export function cancelTimer(seconds = 0) {
     const t = list.find((x) => x.total === seconds);
     if (!t) return `There is no ${durationWords(seconds)} timer.`;
     removeTimer(t.id);
-    return `The ${durationWords(t.total)} timer is cancelled.`;
+    return `The ${durationWords(t.total)} timer is canceled.`;
   }
-  if (list.length === 1) { removeTimer(list[0].id); return 'Timer cancelled.'; }
+  if (list.length === 1) { removeTimer(list[0].id); return 'Timer canceled.'; }
   return `You have ${list.length} timers: ${joinWords(list.map((t) => durationWords(t.total)))}. Say cancel the ${durationWords(list[0].total)} timer.`;
 }
 export function secondsLeft(t) { return Math.max(0, Math.ceil((t.end - Date.now()) / 1000)); }

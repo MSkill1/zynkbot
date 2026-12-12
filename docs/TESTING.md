@@ -6,11 +6,11 @@
 
 A test earns its place only if it is one of three things:
 
-1. **A daily path** — something a user does every day, exercised end to end (a chat request through a fake model; two sync peers exchanging memories). One test per behaviour, not one per branch.
+1. **A daily path** — something a user does every day, exercised end to end (a chat request through a fake model; two sync peers exchanging memories). One test per behavior, not one per branch.
 2. **A regression** — a bug that actually happened. Named after its known-issue or GitHub number (`ki_065_new_starts_a_new_thread`); it must fail before the fix and pass after. Every fix from 0.9.6-beta2 onward ships with one.
 3. **A contract** — the shape of what crosses a boundary: sync payloads, the Tauri command wire contract, the database after migrations.
 
-Not in scope: imagined inputs nobody has produced, exhaustive branch coverage, UI layout, model judgement. The suite should stay a few thousand lines, not grow toward the size of the product.
+Not in scope: imagined inputs nobody has produced, exhaustive branch coverage, UI layout, model judgment. The suite should stay a few thousand lines, not grow toward the size of the product.
 
 ## Running the suites
 
@@ -28,9 +28,9 @@ Continuous integration (`.github/workflows/test.yml`) runs the first three on ev
 
 ## What is covered today (2026-10-02)
 
-- **ZynkSync, two real peers in one process** (`sync_harness_tests.rs`): pairing, memory add/delete/edit, history threads and the 300-row cap, the cursor survives a restart, device rename, unpinned client refused, chat between own devices, a contradiction resolved on one device, an offline device catching up without resurrecting a deletion, pre-outbox copies of a memory and of a message converging, first contact sending what predates the outbox, keys reaching a device that paired later and the newest key winning, a joining phone keeping and sharing its own memories, a message addressed to another device refused, a wiped phone restored from its backup being the same phone, a memory link travelling and dying with its memory. Twenty-four behaviours, none ignored: the sync rebuild's finish line (`cargo test --lib sync_harness -- --include-ignored` green) was reached on 2026-10-02.
+- **ZynkSync, two real peers in one process** (`sync_harness_tests.rs`): pairing, memory add/delete/edit, history threads and the 300-row cap, the cursor survives a restart, device rename, unpinned client refused, chat between own devices, a contradiction resolved on one device, an offline device catching up without resurrecting a deletion, pre-outbox copies of a memory and of a message converging, first contact sending what predates the outbox, keys reaching a device that paired later and the newest key winning, a joining phone keeping and sharing its own memories, a message addressed to another device refused, a wiped phone restored from its backup being the same phone, a memory link traveling and dying with its memory. Twenty-four behaviors, none ignored: the sync rebuild's finish line (`cargo test --lib sync_harness -- --include-ignored` green) was reached on 2026-10-02.
 - **The outbox triggers** (`sync_outbox_tests.rs`): every insert, update and delete on memories, sessions, messages, keys and memory links queues exactly one row naming the row's `sync_id`; nothing is queued under `sync_suppress`; existing rows are named by the migration. Seventeen tests.
-- **The chat path end to end** (`chat_harness_tests.rs`): `generate_reply` runs exactly as the app runs it, against a pretend OpenAI-compatible model on a loopback port, in its own data directory. Five behaviours: a backend with no credentials falls back to one that can answer (the tester's phone bug of 2026-09-22), the reply streams token by token, a stored memory reaches the prompt, "Remember:" stores verbatim regardless of the model's decision, a marked fact becomes a memory and the marker is hidden. Uses the system models beside the source, as CI does.
+- **The chat path end to end** (`chat_harness_tests.rs`): `generate_reply` runs exactly as the app runs it, against a pretend OpenAI-compatible model on a loopback port, in its own data directory. Five behaviors: a backend with no credentials falls back to one that can answer (the tester's phone bug of 2026-09-22), the reply streams token by token, a stored memory reaches the prompt, "Remember:" stores verbatim regardless of the model's decision, a marked fact becomes a memory and the marker is hidden. Uses the system models beside the source, as CI does.
 - **Conversation history** (`conversation_history.rs`): open / log / count / rename, count repair at startup.
 - **Memory extras** (`memory_extras.rs`): event-date validation, namespace resolution, tag cleaning.
 - **Prompt pieces**: KB fabrication guard, question extraction, NLP helpers, conversation-engine prompt assembly.
@@ -45,13 +45,13 @@ Continuous integration (`.github/workflows/test.yml`) runs the first three on ev
 
 In order of evidence (where the known issues came from):
 
-1. **ZynkSync** — covered. The outbox rebuild (`sync-rebuild`, 2026-09-29 to 2026-10-02, steps 1–5) replaced the immediate push and the whole-table compare with a queue drained to each peer; every behaviour below passes in the harness and was seen on the desktop, the Pixel and the OnePlus. What remains is the full manual pass (`~/Documents/Zynk_related/claude_notes/SYNC_REBUILD_changes_and_test_protocol_2026-10-02.md`, 46 checks across four devices) before `sync-rebuild` merges to `v1`. Still untested by machine: mDNS discovery (not built).
-2. **Chat pipeline end to end** — five behaviours covered by the chat harness (above). Still not covered: Child Mode's moderation step (it calls OpenAI's moderation endpoint directly, so it needs the real service), the hands-free path through `android_jni`, Ensemble, and the KB-grounding decision. Original plan: a fake model backend so `generate_reply` runs in-process.
+1. **ZynkSync** — covered. The outbox rebuild (`sync-rebuild`, 2026-09-29 to 2026-10-02, steps 1–5) replaced the immediate push and the whole-table compare with a queue drained to each peer; every behavior below passes in the harness and was seen on the desktop, the Pixel and the OnePlus. What remains is the full manual pass (`~/Documents/Zynk_related/claude_notes/SYNC_REBUILD_changes_and_test_protocol_2026-10-02.md`, 46 checks across four devices) before `sync-rebuild` merges to `v1`. Still untested by machine: mDNS discovery (not built).
+2. **Chat pipeline end to end** — five behaviors covered by the chat harness (above). Still not covered: Child Mode's moderation step (it calls OpenAI's moderation endpoint directly, so it needs the real service), the hands-free path through `android_jni`, Ensemble, and the KB-grounding decision. Original plan: a fake model backend so `generate_reply` runs in-process.
 3. **Memory pipeline** — dedupe, contradiction, dates/tags. Mostly reached through (2).
 4. **Android Kotlin** — pure logic (command parsing, verifier scoring, speech cleanup) as JVM unit tests; everything else is manual (below).
-5. Deliberately untested: local GGUF model loading (hardware), the safety classifier's judgement (model behaviour), UI layout, the R2 upload itself (network).
+5. Deliberately untested: local GGUF model loading (hardware), the safety classifier's judgment (model behavior), UI layout, the R2 upload itself (network).
 
-## Sync behaviours the harness must cover
+## Sync behaviors the harness must cover
 
 Each is one test. Those marked *rebuild* are expected to fail on the pre-rebuild code and are kept `#[ignore]`d with the known-issue number until the rebuild makes them pass.
 

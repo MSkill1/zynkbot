@@ -565,7 +565,7 @@ pub async fn download_to_knowledge_base(
                     "relative_path": &relative_path,
                     "bytes_written": bytes_written,
                 }));
-                return Err("Cancelled by user".to_string());
+                return Err("Canceled by user".to_string());
             }
 
             // A failed transfer leaves no half file behind (2026-10-23: a model transfer
@@ -764,7 +764,7 @@ pub async fn download_to_custom_location(
                     "relative_path": &relative_path,
                     "bytes_written": bytes_written,
                 }));
-                return Err("Cancelled by user".to_string());
+                return Err("Canceled by user".to_string());
             }
 
             // A failed transfer leaves no half file behind (2026-10-23: a model transfer

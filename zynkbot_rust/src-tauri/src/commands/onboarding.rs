@@ -275,7 +275,7 @@ pub async fn seed_system_memories() -> Result<String, String> {
         ),
         (
             "Public links and project status",
-            "Zynkbot's source code is public, and the app is free for personal, internal business, nonprofit, educational, research and humanitarian use; the licence is in the repository. Source code and documentation: https://github.com/MSkill1/zynkbot . Downloads for Linux, Windows and Android: https://github.com/MSkill1/zynkbot/releases . A 90-second demo of contradiction detection and four-device sync: https://www.youtube.com/shorts/VDSyvSMLUo0 . Website: https://containai.ai . Zynkbot is in beta; version 1.0 is planned for early 2027. Project contact: matt@containai.ai."
+            "Zynkbot's source code is public, and the app is free for personal, internal business, nonprofit, educational, research and humanitarian use; the license is in the repository. Source code and documentation: https://github.com/MSkill1/zynkbot . Downloads for Linux, Windows and Android: https://github.com/MSkill1/zynkbot/releases . A 90-second demo of contradiction detection and four-device sync: https://www.youtube.com/shorts/VDSyvSMLUo0 . Website: https://containai.ai . Zynkbot is in beta; version 1.0 is planned for early 2027. Project contact: matt@containai.ai."
         ),
         (
             "Memory System",
@@ -295,7 +295,7 @@ pub async fn seed_system_memories() -> Result<String, String> {
         ),
         (
             "Ensemble Mode",
-            "Ensemble Mode runs your question through several cloud models at once and synthesises their answers, pointing out where they agree, where they are unsure and where they differ. It can run a web search when a question needs current information. It needs cloud models, so it is greyed out while a model on the device is selected."
+            "Ensemble Mode runs your question through several cloud models at once and synthesises their answers, pointing out where they agree, where they are unsure and where they differ. It can run a web search when a question needs current information. It needs cloud models, so it is grayed out while a model on the device is selected."
         ),
         (
             "ZynkSync — Device Memory Sync",

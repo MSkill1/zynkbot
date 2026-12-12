@@ -4,7 +4,7 @@
 
 ## The problem this solves
 
-The memory graph is the core of Zynkbot and, to a new user, the least legible part of it. People see a graph and ask what it is for. A kit is a packaged, opt-in use of the memory system that answers that question with a job anyone recognises. The first one is the kitchen.
+The memory graph is the core of Zynkbot and, to a new user, the least legible part of it. People see a graph and ask what it is for. A kit is a packaged, opt-in use of the memory system that answers that question with a job anyone recognizes. The first one is the kitchen.
 
 ## What a kit is
 
@@ -34,7 +34,7 @@ The point in each case is the same: the author supplies the knowledge once, the 
 ## How a user opts in
 
 - **End of onboarding:** one card. "Want to try Zynkbot in the kitchen? It will remember what you cook and what you like, and help you plan meals. Everything stays on this device." Buttons: *Turn on* / *Skip*. Skip is the default and nothing is created.
-- **System Controls panel:** a **Kits** section between Snap-ins and Knowledge Base (**decided**). It lists every kit with a switch. Kits that do not exist yet are shown greyed with a "future" tag so the shape of the idea is visible from day one: Kitchen (on/off), Grocery (future), Garden (future), Workouts (future), Reading (future), Household (future). The greyed rows are labels only; nothing behind them.
+- **System Controls panel:** a **Kits** section between Snap-ins and Knowledge Base (**decided**). It lists every kit with a switch. Kits that do not exist yet are shown grayed with a "future" tag so the shape of the idea is visible from day one: Kitchen (on/off), Grocery (future), Garden (future), Workouts (future), Reading (future), Household (future). The grayed rows are labels only; nothing behind them.
 - **Turning a kit off** removes its instructions and its buttons above the message box immediately. Its memories stay unless the user presses *Forget everything from this kit*, which deletes the namespace.
 
 ### "Make it forget and start again"
@@ -58,11 +58,11 @@ Zero-trust is unchanged: a kit never routes anything through ContainAI; purchase
 
 ## Selling kits without a store in the app
 
-**Proposal:** the app shows the catalogue (name, description, price, "available at zynkbot.com"); the purchase happens on the website; the buyer receives a small signed licence file (or a code) and drops it into the app, which verifies the signature offline and unlocks the kit. No account, no server call from the app, consistent with the rest of the product.
+**Proposal:** the app shows the catalog (name, description, price, "available at zynkbot.com"); the purchase happens on the website; the buyer receives a small signed license file (or a code) and drops it into the app, which verifies the signature offline and unlocks the kit. No account, no server call from the app, consistent with the rest of the product.
 
 **Google Play constraint, stated plainly.** Play's rules require digital goods bought inside an app distributed on Play to go through Google Play Billing, and historically forbade steering users to an outside payment. A US court order in *Epic v. Google* (injunction in force from late 2025, upheld on appeal in 2025) requires Google to permit links to outside purchases in the US for a period, and Google has published conditions and fees for that. The situation is live and must be re-checked at the moment of Play submission. Safe design regardless:
-- The desktop builds show the full catalogue with buy links.
-- The Android build shows the catalogue and the "enter licence" screen; whether it shows a buy link depends on the policy in force when it ships. Worst case, Android says "available at zynkbot.com" with no link, which Play has always allowed for content the user obtains elsewhere.
+- The desktop builds show the full catalog with buy links.
+- The Android build shows the catalog and the "enter license" screen; whether it shows a buy link depends on the policy in force when it ships. Worst case, Android says "available at zynkbot.com" with no link, which Play has always allowed for content the user obtains elsewhere.
 - The beta (closed testing track) is unaffected; nothing is for sale in it.
 
 ## What the mechanism needs from the code
@@ -104,7 +104,7 @@ Estimate: two days for 1–5 with the Kitchen kit; 6–7 are shared with the mem
 
 ## The Grocery kit (noted 2026-10-20, Matt)
 
-A second kit, separate from the Kitchen kit. (First noted as a one-time purchase; since 2026-12-03 it is the free, built-in kit and Kitchen is the paid one.) Dictate your groceries to Zynkbot and it organises the list for you. Nothing designed yet beyond that; same four-part shape as above (standing instructions, a `grocery` namespace, opening questions, quick prompts) when it is written up.
+A second kit, separate from the Kitchen kit. (First noted as a one-time purchase; since 2026-12-03 it is the free, built-in kit and Kitchen is the paid one.) Dictate your groceries to Zynkbot and it organizes the list for you. Nothing designed yet beyond that; same four-part shape as above (standing instructions, a `grocery` namespace, opening questions, quick prompts) when it is written up.
 
 **Priority (2026-11-26):** Matt's mother wants the grocery kit most of all; Matt: build it first, or beside the Kitchen kit, if not too difficult. First sketch of its job: a running list added to by voice or text ("we're out of milk"), grouped by store section, read back or shown in the store, with what is usually bought and when it was last bought; the Kitchen kit's "what to make tonight" feeds it.
 

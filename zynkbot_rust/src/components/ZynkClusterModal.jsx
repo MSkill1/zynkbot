@@ -73,7 +73,7 @@ export default function ZynkClusterModal({ isOpen, onClose }) {
               network hops and arithmetic, so the speed of hardware you have not bought yet can be
               predicted to within a third.</li>
             <li><strong>Prompt caching and the expert split</strong>, in whichever order the
-              measurements favour.</li>
+              measurements favor.</li>
             <li><strong>A "think hard" path in Zynkbot:</strong> the question and its memory context go
               to the cluster, the model on this device keeps answering as usual in the meantime, and
               the result arrives as a notification. The cluster is an optional back end, never a

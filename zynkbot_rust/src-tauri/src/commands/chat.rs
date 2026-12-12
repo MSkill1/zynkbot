@@ -3381,6 +3381,8 @@ mod tests {
         assert_eq!(h("assistant", "⏰ Alarm set for 8 15 AM."), "[Zynkbot's own clock did this, not you: Alarm set for 8 15 AM.]");
         assert_eq!(h("assistant", "⏱️ Timer set for ten minutes."), "[Zynkbot's own clock did this, not you: Timer set for ten minutes.]");
         assert_eq!(h("assistant", "The 7 30 AM alarm is cancelled."), "[Zynkbot's own clock did this, not you: The 7 30 AM alarm is cancelled.]");
+        assert_eq!(h("assistant", "The 7 30 AM alarm is canceled."), "[Zynkbot's own clock did this, not you: The 7 30 AM alarm is canceled.]");
+        assert_eq!(h("assistant", "Timer canceled."), "[Zynkbot's own clock did this, not you: Timer canceled.]");
         assert_eq!(h("assistant", "Stopwatch started."), "[Zynkbot's own clock did this, not you: Stopwatch started.]");
         // The model's own words, and the user's, pass through untouched.
         assert_eq!(h("assistant", "You drive a blue Subaru Outback."), "You drive a blue Subaru Outback.");
@@ -3520,12 +3522,14 @@ pub(crate) fn history_turn_for_model(role: &str, content: &str) -> String {
     let text = content.trim();
     let after_icon = text.strip_prefix("⏰").or_else(|| text.strip_prefix("⏱️")).or_else(|| text.strip_prefix("⏱"));
     const PHRASES: &[&str] = &[
-        "Timer set for", "Alarm set for", "Timer cancelled", "Alarm cancelled", "No timer is running",
+        "Timer set for", "Alarm set for", "Timer canceled", "Alarm canceled", "Timer cancelled", "Alarm cancelled", "No timer is running",
         "No alarm is set", "There is no alarm", "There is no ", "One alarm, at", "Stopwatch ", "The stopwatch",
     ];
     let is_clock_line = after_icon.is_some()
         || PHRASES.iter().any(|p| text.starts_with(p))
-        || (text.starts_with("The ") && (text.ends_with(" timer is cancelled.") || text.ends_with(" alarm is cancelled.")))
+        || (text.starts_with("The ") && (text.ends_with(" timer is canceled.") || text.ends_with(" alarm is canceled.")
+            // The spelling these lines had until 2026-12-11: older conversations still hold it.
+            || text.ends_with(" timer is cancelled.") || text.ends_with(" alarm is cancelled.")))
         || (text.starts_with("You have ") && (text.contains(" timers:") || text.contains(" alarms:")));
     if !is_clock_line { return content.to_string(); }
     let plain = after_icon.unwrap_or(text).trim();

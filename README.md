@@ -293,7 +293,7 @@ As of two years ago, I had no experience with Rust and only an interest. When it
     </td>
     <td align="center" width="50%">
       <img src="assets/map_whole.png" alt="Memory map of the Einstein demo">
-      <br><em>The whole map of the Einstein demo: memories coloured by category, gathered around the people, places and things they mention.</em>
+      <br><em>The whole map of the Einstein demo: memories colored by category, gathered around the people, places and things they mention.</em>
     </td>
   </tr>
 </table>
@@ -615,4 +615,4 @@ Copyright (c) 2024-2026 Matthew Skillman / ContainAI
 
 *Memory without surveillance. Intelligence without manipulation.*
 
-Icons by [Lucide](https://lucide.dev), ISC licence.
+Icons by [Lucide](https://lucide.dev), ISC license.

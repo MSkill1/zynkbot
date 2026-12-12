@@ -45,7 +45,7 @@ The answer closes the loop:
 - Containment: not in Child mode. In HIPAA mode only if the memory is not health-related
   (the containment check already classifies text; reuse it).
 
-## How an intention is recognised
+## How an intention is recognized
 
 No new field is needed. Candidates are memories that:
 

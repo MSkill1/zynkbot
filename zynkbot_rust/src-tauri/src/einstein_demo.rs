@@ -139,8 +139,8 @@ pub static MESSAGES: &[Message] = &[
     Message { date: "1920-03-15", said: "I'm a passionate pipe smoker. Smoking contributes to a calm and objective judgment in all human affairs.", facts: &[
         fact!("pipe", "A passionate pipe smoker", "Albert is a passionate pipe smoker and believes smoking contributes to a calm and objective judgment in all human affairs.", "personal", ["pipe", "smoking"], []),
     ]},
-    Message { date: "1921-04-02", said: "I support Zionism, and I am travelling to America to raise funds for the Hebrew University in Jerusalem.", facts: &[
-        fact!("zionism", "Supports Zionism", "Albert supports Zionism and is travelling to America to raise funds for the Hebrew University in Jerusalem.", "politics", ["zionism"], [("Zionism", "thing"), ("America", "place"), ("Hebrew University", "org"), ("Jerusalem", "place")]),
+    Message { date: "1921-04-02", said: "I support Zionism, and I am traveling to America to raise funds for the Hebrew University in Jerusalem.", facts: &[
+        fact!("zionism", "Supports Zionism", "Albert supports Zionism and is traveling to America to raise funds for the Hebrew University in Jerusalem.", "politics", ["zionism"], [("Zionism", "thing"), ("America", "place"), ("Hebrew University", "org"), ("Jerusalem", "place")]),
     ]},
     Message { date: "1921-11-09", said: "I have been awarded the 1921 Nobel Prize in Physics, for my discovery of the law of the photoelectric effect, not for relativity.", facts: &[
         fact!("nobel", "Nobel Prize in Physics, 1921", "Albert won the 1921 Nobel Prize in Physics for his discovery of the law of the photoelectric effect, not for relativity.", "achievements", ["nobel prize"], [("Nobel Prize", "thing"), ("photoelectric effect", "thing")]),
@@ -294,7 +294,7 @@ pub static LINKS: &[Link] = &[
     Link { source: "letter", target: "escape", relation: "related", confidence: 0.8, note: "Fear of the Germany he fled building the bomb" },
     Link { source: "regret", target: "letter", relation: "related", confidence: 0.95, note: "The letter he regrets" },
     Link { source: "why_signed", target: "regret", relation: "related", confidence: 0.8, note: "The regret and the reason" },
-    Link { source: "civil", target: "pacifism", relation: "related", confidence: 0.7, note: "Both oppose organised violence and oppression" },
+    Link { source: "civil", target: "pacifism", relation: "related", confidence: 0.7, note: "Both oppose organized violence and oppression" },
     Link { source: "socialism", target: "civil", relation: "related", confidence: 0.7, note: "Economic and racial oppression" },
     Link { source: "fbi", target: "socialism", relation: "related", confidence: 0.85, note: "The FBI file follows his socialist writing" },
     Link { source: "fbi", target: "civil", relation: "related", confidence: 0.7, note: "His civil rights activism is in the file" },

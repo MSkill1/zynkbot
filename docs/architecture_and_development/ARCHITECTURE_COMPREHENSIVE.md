@@ -40,7 +40,7 @@ Zynkbot is a conversational assistant that keeps a memory of what the user tells
 1. **Local first.** Embeddings, entity extraction and safety classification run on the device. The database is a local file.
 2. **Rust backend.** The backend is Rust. It links two native libraries: llama.cpp (through `llama-cpp-2`) and, on desktop, Vosk.
 3. **Works without a network** when a local GGUF model is selected. Cloud backends, web search, weather, page reading and cloud backup need a connection.
-4. **Source available.** Community source licence plus commercial licensing. See [LICENSE](../../LICENSE) and [COMMERCIAL_LICENSE.md](../../COMMERCIAL_LICENSE.md).
+4. **Source available.** Community source license plus commercial licensing. See [LICENSE](../../LICENSE) and [COMMERCIAL_LICENSE.md](../../COMMERCIAL_LICENSE.md).
 
 ---
 
@@ -220,7 +220,7 @@ For each fact, `run_memory_background`:
 
 There are four link types (migration 0022): `related`, `contradicts`, `updates` and `resolves`. An `updates` link marks the older memory as superseded, and superseded memories are left out of recall. A `contradicts` link with confidence 0.65 or more produces a card for the user (`ConflictResolutionModal.jsx`); the card is saved in `memory_cards` (migration 0024) so it survives a restart. With a cloud backend the card is shown before the fact is stored. With a local model the fact is stored first and the question is asked afterwards. If call 3 fails, the fact is stored without links. There is no rule-based contradiction check in the code.
 
-Two more behaviours sit on top of storage:
+Two more behaviors sit on top of storage:
 
 - **Passing facts.** A fact that call 2 marks as passing (an errand, this week's trip) gets an `expires_at` date 14 days after its day (`memory_extras.rs`, `PASSING_DAYS`) and leaves recall after that.
 - **Check-ins.** A passing fact that was an intention can be asked about once, shortly before it leaves recall (`commands/checkin.rs`, migration 0026). The feature is marked experimental in the code and has a switch on the System Controls page.
@@ -321,7 +321,7 @@ User-facing description: [NETWORKING_FEATURES.md](../NETWORKING_FEATURES.md).
 - Uses the same server and mutual TLS as ZynkSync. Every request goes to `https://<ip>:57963/api/zynklink/...`.
 - Has its own pairing codes (`generate_zynklink_code`, `link_with_zynklink_code`).
 - A device shares a folder with read and write flags (`share_directory`).
-- A paired device can list and browse shared folders, download a file to a chosen location, or download it straight into the Knowledge Base (`download_to_knowledge_base`). Downloads can be paused and cancelled.
+- A paired device can list and browse shared folders, download a file to a chosen location, or download it straight into the Knowledge Base (`download_to_knowledge_base`). Downloads can be paused and canceled.
 - The ZynkLink code computes no file checksum. Integrity rests on the TLS connection.
 
 ### 7. ZChat (device-to-device messaging)

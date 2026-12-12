@@ -11,7 +11,7 @@
 
 Zynkbot has features that can support a HIPAA compliance effort. It is not a certified medical product, is not a complete HIPAA solution, and does not replace a Business Associate Agreement (BAA). PHI removal is ten text patterns, with the limits listed in [Known limits](#known-limits). Developers assume no liability for compliance failures, data breaches, or regulatory penalties.
 
-Statements about Zynkbot's behaviour in this document were checked against the code. Industry background, figures about healthcare, and descriptions of other products were not checked. The description of the HIPAA regulatory framework (BAA requirements, risk assessment obligations, Security Rule structure) is high-level only. Whether a configuration satisfies a HIPAA audit depends on the covered entity's own risk assessment. This document is not a substitute for qualified HIPAA compliance counsel.
+Statements about Zynkbot's behavior in this document were checked against the code. Industry background, figures about healthcare, and descriptions of other products were not checked. The description of the HIPAA regulatory framework (BAA requirements, risk assessment obligations, Security Rule structure) is high-level only. Whether a configuration satisfies a HIPAA audit depends on the covered entity's own risk assessment. This document is not a substitute for qualified HIPAA compliance counsel.
 
 **Current state:** in HIPAA mode the app looks for ten kinds of identifier. A typed message or attached file that holds one is not sent, and the user is told what was found. Identifiers in text the user did not type (recalled memories, Knowledge Base passages, pages read from the web) are removed before the model call. The app also refuses certain medical requests, writes an audit line, keeps no conversation history, and does not extract memories. It does not restrict which model is used. The mode is saved on the device and is still on after a restart. A shared-server deployment (Scenario B below) does not exist. `docs/ROADMAP.md` describes the containment modes as proofs of concept that are not production-grade for their domains.
 
@@ -30,7 +30,7 @@ Beyond documentation, clinical and administrative staff use AI for:
 - **Administrative work:** prior authorization drafts, billing code suggestions, discharge instruction templates, patient communication drafts, compliance policy questions
 - **Training and onboarding:** procedure questions, institutional policies, coding standards
 
-**The practical reality:** healthcare workers already use AI informally, through personal ChatGPT and Claude accounts, often against policy. An organisation's choice is not only "allow AI or not". It is also whether staff get a tool with guardrails the organisation can inspect, or keep using personal consumer accounts with no oversight.
+**The practical reality:** healthcare workers already use AI informally, through personal ChatGPT and Claude accounts, often against policy. An organization's choice is not only "allow AI or not". It is also whether staff get a tool with guardrails the organization can inspect, or keep using personal consumer accounts with no oversight.
 
 **What Zynkbot records about use.** In HIPAA mode each checked message writes one audit line: a timestamp, an event type, the message length and a blocked flag. A message refused for an identifier, or a removal from recalled text, writes a line with the number of identifiers of each kind. No line has a user id, the message text or the removed text, and conversation history is off in HIPAA mode. The audit log therefore shows how many messages were checked, how many were refused and how many identifiers were removed. It does not show who asked what.
 
@@ -56,13 +56,13 @@ User types: "My patient John Smith, DOB 01/15/1985, MRN 4829201, presents with..
                     Response returned
 ```
 
-Once PHI is in a cloud prompt, it has been sent to and processed by infrastructure outside the organisation's control. A BAA sets contractual accountability. It does not change the fact that the data left the building.
+Once PHI is in a cloud prompt, it has been sent to and processed by infrastructure outside the organization's control. A BAA sets contractual accountability. It does not change the fact that the data left the building.
 
 HIPAA's **Minimum Necessary standard** (§164.514) requires covered entities to limit PHI disclosure to what is needed for the purpose. Sending every staff query, in full, to a cloud model is hard to reconcile with that principle.
 
 ### The Other Side: Avoiding AI Does Not Work Either
 
-Staff already use AI informally, whatever the policy says. The choices are: ban it and accept that personal accounts will be used anyway, sign BAAs with cloud providers and accept the exposure described above, or run a local system and keep the data on the organisation's own devices.
+Staff already use AI informally, whatever the policy says. The choices are: ban it and accept that personal accounts will be used anyway, sign BAAs with cloud providers and accept the exposure described above, or run a local system and keep the data on the organization's own devices.
 
 ### What Zynkbot Does Differently
 
@@ -111,7 +111,7 @@ In a typed message a found identifier stops the message. In recalled text each i
 Each workstation runs Zynkbot as a desktop application. Staff use it from their own computer for reference questions, protocol review, administrative drafts and policy questions.
 
 - HIPAA mode is selected once on each workstation. The choice is saved on that device and is not copied to paired devices.
-- A message with a matching identifier (record or member number, card number, SSN, phone number, email address, labelled birth date, street address, ZIP code, IP address, a name introduced as a patient's) is not sent. The same kinds are removed from recalled text before any model call.
+- A message with a matching identifier (record or member number, card number, SSN, phone number, email address, labeled birth date, street address, ZIP code, IP address, a name introduced as a patient's) is not sent. The same kinds are removed from recalled text before any model call.
 - BERT NER runs in the app for memory entity extraction. The HIPAA removal does not use it. A name with no "patient" or "client" in front of it is not removed.
 
 **Knowledge base in Scenario A:** each user keeps an indexed document library on the local machine. Relevant sections are added to the prompt when the KB button is on. With a local model that text stays on the device. With a cloud model it is sent to the provider as part of the prompt.
@@ -189,7 +189,7 @@ These run after the identifier check and refuse the whole message. They are aime
 
 ## Known limits
 
-This section states current behaviour.
+This section states current behavior.
 
 **The mode**
 - **The mode is saved per device.** It is kept in that device's settings and is not synced. Each device has to be set once.
@@ -209,7 +209,7 @@ This section states current behaviour.
 
 **What the check finds and misses**
 - It finds ten kinds by pattern. It misses a name with no "patient" or "client" in front of it: "John Smith, a 45-year-old male, presents with..." goes through unchanged. It misses a single first name, an address written in lower case, a date not marked as a birth date, and an age.
-- It can match text that is not an identifier: four numbers joined by dots (a software version such as 10.2.0.1), sixteen digits that are not a card, two capitalised words after "patient" or "client" that are not a name. A typed message with such text is refused; such text in a memory is removed.
+- It can match text that is not an identifier: four numbers joined by dots (a software version such as 10.2.0.1), sixteen digits that are not a card, two capitalized words after "patient" or "client" that are not a name. A typed message with such text is refused; such text in a memory is removed.
 - The medical request rules are substring matches. "What options do I have?" is refused as a diagnosis request. "How much time does it take?" is refused as a dosing request.
 
 **What is still written to disk**
@@ -240,7 +240,7 @@ This section states current behaviour.
 
 Two items that earlier versions listed here do exist:
 - **Encryption in transit.** LAN traffic for ZynkSync, ZynkLink and ZChat uses TLS (see Security Requirements).
-- **Backup.** An encrypted backup to the user's own Cloudflare R2 bucket exists (`commands/backup.rs`): AES-256-GCM, with an Argon2id passphrase option. It holds memories, links, API keys and conversation history in one object, `backup.enc`. It runs only when the user starts it. Whether it meets an organisation's backup and disaster recovery requirements is for that organisation to decide.
+- **Backup.** An encrypted backup to the user's own Cloudflare R2 bucket exists (`commands/backup.rs`): AES-256-GCM, with an Argon2id passphrase option. It holds memories, links, API keys and conversation history in one object, `backup.enc`. It runs only when the user starts it. Whether it meets an organization's backup and disaster recovery requirements is for that organization to decide.
 
 ---
 
@@ -381,11 +381,11 @@ Nothing says "patient" or "client" before the name, and there is no structured i
 
 ## Security Requirements
 
-The requirements below vary by deployment and organisation size. A solo practitioner with one laptop has different obligations from a hospital IT department. The items here are the categories that usually need to be addressed. How to address them depends on existing infrastructure, the compliance officer's guidance and the organisation's own risk assessment.
+The requirements below vary by deployment and organization size. A solo practitioner with one laptop has different obligations from a hospital IT department. The items here are the categories that usually need to be addressed. How to address them depends on existing infrastructure, the compliance officer's guidance and the organization's own risk assessment.
 
-**European deployments / GDPR:** not verified against the code as a legal matter. What the code provides: processing on the device when a local model is used; deletion of memories in the Memory Manager, with SQLite built with `SQLITE_SECURE_DELETE` so deleted rows are overwritten in the file; export of a single thread with a signed seal (`seal.rs`); and the encrypted R2 backup. There is no command that exports all data to CSV or JSON, and no breach notification workflow. GDPR compliance is the deploying organisation's responsibility.
+**European deployments / GDPR:** not verified against the code as a legal matter. What the code provides: processing on the device when a local model is used; deletion of memories in the Memory Manager, with SQLite built with `SQLITE_SECURE_DELETE` so deleted rows are overwritten in the file; export of a single thread with a signed seal (`seal.rs`); and the encrypted R2 backup. There is no command that exports all data to CSV or JSON, and no breach notification workflow. GDPR compliance is the deploying organization's responsibility.
 
-**A note on scope:** ContainAI cannot configure Zynkbot for every security environment, EHR integration or regulatory scenario. HIPAA requirements interact with state privacy laws, accreditation requirements, payer contracts and organisation-specific risk. Each provider is responsible for deciding how Zynkbot fits into its compliance program.
+**A note on scope:** ContainAI cannot configure Zynkbot for every security environment, EHR integration or regulatory scenario. HIPAA requirements interact with state privacy laws, accreditation requirements, payer contracts and organization-specific risk. Each provider is responsible for deciding how Zynkbot fits into its compliance program.
 
 ### Encryption at Rest
 
@@ -441,7 +441,7 @@ The requirements below vary by deployment and organisation size. A solo practiti
 
 **Not in the log:** the message text, a user id, a device id, the model used, and blocks made by the general-safety rule.
 
-**For enterprise compliance, an organisation may want to add** (none of these exist in the app):
+**For enterprise compliance, an organization may want to add** (none of these exist in the app):
 - Hash-chaining of log entries for tamper detection
 - Forwarding to a SIEM (Splunk, ELK and similar)
 - User identity
@@ -464,8 +464,8 @@ The requirements below vary by deployment and organisation size. A solo practiti
 - [ ] App log (`logs/zynkbot.log`) included in the retention policy: it holds the text of every message that passed the identifier check
 - [ ] PHI check tested with representative examples (see above), including examples that are expected to go through unchanged
 - [ ] Medical disclaimer confirmed on health-related replies
-- [ ] No memory extraction verified: no new memories after a test session (the desktop Memory Manager button is greyed out)
-- [ ] No conversation history verified: the History button is greyed out and no new rows appear in `conversation_sessions` after a test exchange
+- [ ] No memory extraction verified: no new memories after a test session (the desktop Memory Manager button is grayed out)
+- [ ] No conversation history verified: the History button is grayed out and no new rows appear in `conversation_sessions` after a test exchange
 - [ ] Android hands-free use reviewed: it always runs in Sovereign mode
 
 ### Organizational Obligations

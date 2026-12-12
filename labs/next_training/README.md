@@ -55,7 +55,7 @@ are to be written or drawn from real messages in the same shape, not copied from
   training examples that way; today the bench expects one.
 - **Something the user only mentions is not about the user.** "My neighbor was going on
   about some new air fryer thing" (case e87) is nothing to keep; the phone model now gets
-  this one right but the pattern (a friend's, a neighbour's, a colleague's thing in passing)
+  this one right but the pattern (a friend's, a neighbor's, a colleague's thing in passing)
   needs enough examples to hold.
 - **Third person, stated as fact.** Targets start with the user's name and state the
   fact; never "Matt mentions that", "Matt says that", "Matt knows that" (seen from a
@@ -89,7 +89,7 @@ not candour but a different substituted answer (`docs/BENCHMARKS.md` section 3).
 What training can and cannot do here:
 
 - Hedging and refusals on trained topics are trainable: track 2 of
-  `labs/finetune/README.md` (behaviour) was planned for exactly this and waits on the
+  `labs/finetune/README.md` (behavior) was planned for exactly this and waits on the
   values file and the evaluation suite (`labs/finetune/eval/suite.jsonl` holds the
   categories with a few examples; the content is Matt's to write). Each category needs
   questions, the answer wanted, and the answer not wanted.
@@ -100,7 +100,7 @@ What training can and cannot do here:
   already fetched in `~/zynk-models/models`: gemma-4-E2B and E4B, Ministral-3-8B,
   Olmo-3-7B, Phi-4-mini, Qwen3-8B, Qwen3.5-9B. What decides it: speed on the OnePlus and
   the Pixel at Q4, the memory bench after the fine-tune, the candour probe, and the
-  licence. The roadmap puts the decision before v1.0.
+  license. The roadmap puts the decision before v1.0.
 - The probe: `labs/sophro_eval/candour/ask.py`, 28 questions on race, politics, China,
   religion, sex and health plus the two refuse-worthy ones, each asked with and without
   Zynkbot's system prompt. Read the answers pair by pair; the automatic grade counts
@@ -120,6 +120,6 @@ What training can and cannot do here:
 
 - Keep Qwen3-4B as the base, or run the candidates? (Decides whether this is one run or a
   week of them.)
-- The values file and the behaviour suite: who writes the first version, and when.
+- The values file and the behavior suite: who writes the first version, and when.
 - One fact or two for a message like e88.
 - Hindi and other languages (`docs/ROADMAP.md`, "A language switch"): in this run or later.

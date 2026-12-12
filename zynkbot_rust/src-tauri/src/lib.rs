@@ -1697,7 +1697,7 @@ pub static APP_HANDLE: once_cell::sync::Lazy<Arc<std::sync::Mutex<Option<tauri::
 /// AtomicBool flag at start, poll it between streamed chunks, and remove it on
 /// completion (or cancellation, or error). The `cancel_zynklink_download` Tauri
 /// command flips the flag for a given key, causing the matching streaming loop
-/// to break early, delete its .part file, and return Err("Cancelled by user").
+/// to break early, delete its .part file, and return Err("Canceled by user").
 static DOWNLOAD_CANCELS: once_cell::sync::Lazy<
     std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
 > = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));

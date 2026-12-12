@@ -4,7 +4,7 @@
 
 Zynkbot keeps more than a list of memories. Each memory can carry links to others: what it updates, what it contradicts, what it is related to, what came out of the same message. The chat uses these links to know that a memory was replaced or disputed. The Memory Manager shows them in words on each memory's panel. Together they record how your understanding changed, not only what you know.
 
-The Memory Manager's **memory map** draws them. It draws a hub for each person, place, organisation or thing that enough memories mention. On a map with fewer than 200 memories, two memories make a hub. On a larger map it takes three. At most 80 hubs are drawn, the biggest first. Memories sit around their hubs and are coloured by namespace. The links are drawn on top in colour. Facts from the same message keep a short tie to each other. A memory that has been replaced is drawn in grey.
+The Memory Manager's **memory map** draws them. It draws a hub for each person, place, organization or thing that enough memories mention. On a map with fewer than 200 memories, two memories make a hub. On a larger map it takes three. At most 80 hubs are drawn, the biggest first. Memories sit around their hubs and are colored by namespace. The links are drawn on top in color. Facts from the same message keep a short tie to each other. A memory that has been replaced is drawn in gray.
 
 The hubs come from the names stored for each memory in the `memory_entities` table. When a memory has no rows there, the map falls back to the name-finder's output in the memory's `entities_detected` column. A hub also takes in any memory whose text contains its name. `memory_entities` is not synced or backed up; `entities_detected` is. So the hubs can differ a little between devices. The code is `get_full_memory_graph()` in `zynkbot_rust/src-tauri/src/commands/memory.rs` and `zynkbot_rust/src/components/MemoryGraphModal.jsx`.
 
@@ -62,13 +62,13 @@ With a cloud or custom model, the card comes before the new fact is stored. With
 This is the most practical use of the graph today: keeping your companion's understanding of you accurate.
 
 ### Central Beliefs
-In a force-directed layout, highly connected nodes are pulled toward the centre of their group. On the memory map, the hubs with the most memories are the people, places and things you talk about most.
+In a force-directed layout, highly connected nodes are pulled toward the center of their group. On the memory map, the hubs with the most memories are the people, places and things you talk about most.
 
 ### Isolated Knowledge
 Memories with few or no links, and no hub, are things you mentioned once or areas where less has been said. These gaps can also be informative.
 
 ### Cluster Structure
-Groups of tightly connected nodes show how you organise a domain. Your memories about work might form one cluster and health another, with only a few bridge memories between them. Those bridges can hold important information about you. Sometimes a connection between memories surfaces that you had never considered.
+Groups of tightly connected nodes show how you organize a domain. Your memories about work might form one cluster and health another, with only a few bridge memories between them. Those bridges can hold important information about you. Sometimes a connection between memories surfaces that you had never considered.
 
 ### Causal Chains (an idea, not stored today)
 An earlier design had a `caused_by` link type. Following those links would trace your own account of why things happened. The type was folded into `related` in migration 0022, so the app does not record cause and effect as a separate kind of link today. A future version, or a snap-in, could add it back.
@@ -103,7 +103,7 @@ The memory relationship graph is a different kind of dataset from most knowledge
 
 **Personal causal narrative (would need a new link type).** How you connect events and consequences in your own life is hard to capture from outside. The app does not store causal links today. If a causal type were added, the chains would reflect your own explanatory model.
 
-**Knowledge topology.** The structure of your graph, which concepts are central, which are isolated, how clusters form and connect, is a map of how you organise a domain. Two experts in the same field may have very different graphs. Two people with the same education and different conclusions may show it in the structure.
+**Knowledge topology.** The structure of your graph, which concepts are central, which are isolated, how clusters form and connect, is a map of how you organize a domain. Two experts in the same field may have very different graphs. Two people with the same education and different conclusions may show it in the structure.
 
 **Implicit knowledge.** Surveys capture what people say they know. Conversation captures what they actually assume. The difference is significant and hard to study at scale.
 

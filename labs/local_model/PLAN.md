@@ -187,7 +187,7 @@ so it has no drain figure yet; its listener log shows the service alive all nigh
 line every five minutes from 22:04 to 07:00) with every chunk skipped by the no-voice gate, which
 is what the design intends. KI-110 (overnight crash) did not recur on the OnePlus with this build.
 
-**Listener behaviour on the OnePlus, 27 November 07:20 to 09:40:** 127 raw detections (something
+**Listener behavior on the OnePlus, 27 November 07:20 to 09:40:** 127 raw detections (something
 speaking in the room), 122 rejected by the verifier as not the owner, 5 accepted at verifier
 scores 0.50 to 0.69. Of the rejected, 60 scored under 0.05, 39 between 0.05 and 0.2, 23 at 0.2
 or more. Whether any of the 23 were Matt is for Matt to say. Trigger clips are capped at 20, so
@@ -236,7 +236,7 @@ to two and ten minutes, until it shows a sign of life (`77810d8`, `888ec30`).
 ## Measurements to keep taking
 
 Every change: the same two messages on the same phone, cold and warm — a short question
-and the "favourite breakfast" memory message — with `Prompt read in`, `Generated`,
+and the "favorite breakfast" memory message — with `Prompt read in`, `Generated`,
 `Local model inference` and `Total request time` from the log, and whether anything was
 killed for memory.
 

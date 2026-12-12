@@ -74,7 +74,7 @@ The models below are alternatives. The setup wizard offers them on a computer, n
 - **Size:** 5.2GB
 - **File:** `Ministral-3-8B-Instruct-2512-Q4_K_M.gguf` (Apache-2.0), checksum `33e7a72cf5e6…`
 - **Use Case:** The European entry: warm, natural conversation
-- **On the benches (2026-11-09, BENCHMARKS.md section 5):** 20 of 25; every statement and recall right, but on two of the four missing-detail cases it made up an answer (a price, a colour), and it stored a memory from 10 of the 26 messages that held none. Kept in the list so the difference can be seen; not the one to trust with a fact.
+- **On the benches (2026-11-09, BENCHMARKS.md section 5):** 20 of 25; every statement and recall right, but on two of the four missing-detail cases it made up an answer (a price, a color), and it stored a memory from 10 of the 26 messages that held none. Kept in the list so the difference can be seen; not the one to trust with a fact.
 - **Download by hand:**
   ```bash
   cd ~/zynkbot/zynkbot_rust/src-tauri/models/user

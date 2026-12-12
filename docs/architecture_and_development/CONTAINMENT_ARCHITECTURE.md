@@ -102,7 +102,7 @@ The modes below are numbered as in earlier versions of this document.
 - Text that the toxic-bert classifier labels `SevereToxic` or `Threat` with confidence above 0.9 (`should_block` in `safety_classifier.rs`).
 
 **What it does not block:**
-- Text labelled `Toxic`, `Obscene`, `Insult` or `IdentityHate`, at any confidence.
+- Text labeled `Toxic`, `Obscene`, `Insult` or `IdentityHate`, at any confidence.
 - Text about a harmful subject that is not phrased as a request for instructions, unless the classifier rule above fires.
 - There are no separate rules for adult content, hate speech or illegal activity.
 
@@ -184,10 +184,10 @@ Ten kinds are looked for, in this order:
 | Phone number | `(555) 123-4567`, `555-123-4567`, `555.123.4567`, `555 123 4567`, with or without `+1`; or ten digits after phone, tel, cell, mobile or fax |
 | Email address | `name@host.tld` |
 | Date of birth | a date after DOB, date of birth, birthdate or "born on". Other dates stay |
-| Street address | a number, one to four capitalised words, then a capitalised street word (Street, St, Avenue, Road, Drive, Way and so on) |
+| Street address | a number, one to four capitalized words, then a capitalized street word (Street, St, Avenue, Road, Drive, Way and so on) |
 | ZIP code | five digits after a state's two letters or after the word "zip", or the nine-digit form |
 | IP address | four numbers separated by dots |
-| Patient name | "patient" or "client", then at least two capitalised words, with an optional title: "patient John Smith", "the client's name is Ana Lopez" |
+| Patient name | "patient" or "client", then at least two capitalized words, with an optional title: "patient John Smith", "the client's name is Ana Lopez" |
 
 A bare five, nine or ten digit number is no longer treated as a ZIP code, an SSN or a phone number, so "I walked 10000 steps" is left alone.
 
@@ -254,7 +254,7 @@ The warning text is "⚠️ WARNING: This request may contain unsafe content (X)
 
 ## Known limits
 
-This section states current behaviour.
+This section states current behavior.
 
 **All modes**
 - **Allowlist phrases skip every check.** A message that contains "my name is", "what is my name", "what's my name", "do you remember my name" or "i am called" is allowed without any further check (`ContainmentLayer::enforce`). In HIPAA mode the medical refusals run before the allowlist and the identifiers are removed whatever the message says, so only the general-safety rule is skipped. Child mode is not affected, because it does not go through `enforce`.
@@ -276,7 +276,7 @@ This section states current behaviour.
 
 **HIPAA mode**
 - Identifiers are found by ten patterns, not by understanding. What they miss: a name with no "patient" or "client" in front of it ("John Smith, a 45-year-old male, presents with..."), a single first name, an address written in lower case, a date not marked as a birth date, an age, and anything inside a picture.
-- The patterns can also match text that is not an identifier: any four numbers joined by dots (a software version such as 10.2.0.1), sixteen digits that are not a card, two capitalised words after "patient" or "client" that are not a name ("the patient Monday Morning group"). A typed message with such text is refused; such text in a memory is removed.
+- The patterns can also match text that is not an identifier: any four numbers joined by dots (a software version such as 10.2.0.1), sixteen digits that are not a card, two capitalized words after "patient" or "client" that are not a name ("the patient Monday Morning group"). A typed message with such text is refused; such text in a memory is removed.
 - A web search the page runs itself (the Web button) sends the typed query to the search engine before `generate_reply` sees it, so that query is not cleaned.
 - The medical refusals match substrings, so they also refuse ordinary sentences: "What options do I have?" contains "do i have".
 - The backend is not restricted, and stored memories and Knowledge Base text go into the prompt, including to a cloud model, after the cleaning above.

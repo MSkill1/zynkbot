@@ -459,7 +459,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
       } else {
         selectedPath = await save({ defaultPath: filename, title: 'Save File' });
       }
-      if (!selectedPath) { setMessage('Cancelled'); setTimeout(() => setMessage(''), 2000); return; }
+      if (!selectedPath) { setMessage('Canceled'); setTimeout(() => setMessage(''), 2000); return; }
       setMessage(`Downloading ${filename}…`);
       const savedPath = await invoke('download_to_custom_location', { shareId, relativePath, deviceId, destinationPath: selectedPath });
       if (window.AndroidPaths) {

@@ -184,7 +184,7 @@ CREATE VIEW memory_relationships AS
 
 ### memory_entities
 
-One row per named person, place, organisation or thing in a memory (0011). The Memory
+One row per named person, place, organization or thing in a memory (0011). The Memory
 Map's hubs are built from this table. It does not sync and is not in the cloud backup,
 which is why `memories.entities_detected` keeps a copy of the names.
 

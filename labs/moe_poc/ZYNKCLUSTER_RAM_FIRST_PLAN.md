@@ -366,7 +366,7 @@ The session left three active-parameter counts unconfirmed. All three are now se
   model's own technical report (arXiv:2605.26494). The session's "~10B?" was right.
 - **GLM-5.3 — ~40B active** of 753B: 78 decoder layers (3 dense, 75 MoE), 256 routed
   experts with 8 chosen per token plus 1 shared expert. The session's "~40B?" was right.
-  One aggregator lists active parameters as 753.9B, which is a labelling error — its own
+  One aggregator lists active parameters as 753.9B, which is a labeling error — its own
   expert configuration implies ~40B.
 - **Kimi-K3 — ~104B active**, settling the session's "50–104B" at the top of the range.
   The published `config.json` gives 93 layers (1 dense), 896 experts with 16 chosen per
@@ -407,9 +407,9 @@ metadata, probably a carried-over config, and is a minor thing to re-check at so
 ## Sibling repository change
 
 `MiniMaxAI/MiniMax-H3` should come out of `zynk-models/tiers/runnable.txt`. It is an
-omni-modal video generator rather than a text model, and its licence grant excludes the
+omni-modal video generator rather than a text model, and its license grant excludes the
 United States by default — US deployment requires a separate application to MiniMax, with
-a content-compliance commitment, not a right under the community licence.
+a content-compliance commitment, not a right under the community license.
 
 Two consequences of that removal, both measured from the repository:
 
@@ -419,9 +419,9 @@ Two consequences of that removal, both measured from the repository:
   updating alongside. Measured as published rather than format-filtered, the tier goes
   from 1.06 TB to 0.56 TB — which also corrects the "~1.5 TB as published" header comment
   in `runnable.txt`, already high before this removal.
-- `tiers/frontier.txt` is a judgement call rather than a clear removal. That tier exists to
+- `tiers/frontier.txt` is a judgment call rather than a clear removal. That tier exists to
   preserve state-of-the-art capability across jurisdictions for the archive, and H3 is
-  genuinely frontier for video. Keeping it there with a licence annotation is defensible;
+  genuinely frontier for video. Keeping it there with a license annotation is defensible;
   keeping it in *runnable* is not.
 
 ---
@@ -435,7 +435,7 @@ Two consequences of that removal, both measured from the repository:
 - The footprint column assumes a 4-bit quantisation of the stated quality exists for each
   model and that 10% of overhead covers embeddings and KV cache. Long contexts will exceed
   that allowance.
-- Capability tiers ("80%", "90%") are the session's judgement from published benchmarks,
+- Capability tiers ("80%", "90%") are the session's judgment from published benchmarks,
   not measurements, and benchmark standing moves quickly.
 - Prices are October 2026 observations in a rising memory market and will not hold.
 
@@ -453,7 +453,7 @@ Two consequences of that removal, both measured from the repository:
 - GLM-5.3 model card (NVIDIA) — https://build.nvidia.com/z-ai/glm-5-3/modelcard
 - GLM-5.3 analysis — https://artificialanalysis.ai/models/glm-5-3
 - DeepSeek-V3.2 — https://www.modular.com/models/deepseek-v3-2
-- MiniMax H3 licence territory exclusion — https://we0.ai/articles/why-minimax-h3-s-open-weight
+- MiniMax H3 license territory exclusion — https://we0.ai/articles/why-minimax-h3-s-open-weight
   and MiniMax's own reply — https://x.com/MiniMax_AI/status/2084490811652333633
 
 **Runtime**

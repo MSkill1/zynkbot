@@ -150,7 +150,7 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
         {a.latest?.created_at ? `The newest backup stored is from ${day(a.latest.created_at)}.` : 'Nothing is stored yet: press Backup.'}{' '}
         {a.status === 'free' ? 'This account is free.'
           : a.status === 'past_due' ? 'The last payment did not go through; the card is being tried again.'
-          : a.ends_at_period_end && a.paid_until ? `It is cancelled and ends on ${day(a.paid_until)}.`
+          : a.ends_at_period_end && a.paid_until ? `It is canceled and ends on ${day(a.paid_until)}.`
           : a.paid_until ? `Paid until ${day(a.paid_until)}; it renews by itself.` : ''}
       </div>
       {state.pay_here && a.status !== 'free' && (

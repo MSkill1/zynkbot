@@ -20,7 +20,7 @@ const relationColors = {
 
 // Hub rings by kind
 const hubColors = { person: '#ffb86c', place: '#8be9fd', org: '#ff79c6', thing: '#f1fa8c' };
-const hubWords = { person: 'Person', place: 'Place', org: 'Organisation', thing: 'Thing' };
+const hubWords = { person: 'Person', place: 'Place', org: 'Organization', thing: 'Thing' };
 
 // Memory dots by namespace: named ones keep a colour, the rest take the next free one
 const namespaceColors = {

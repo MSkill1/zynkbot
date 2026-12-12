@@ -381,7 +381,7 @@ kill -9 <PID>
    START_ZYNKBOT.bat
    ```
 
-4. Every line the app prints is also written to `logs/zynkbot.log` in the app data folder (`~/.local/share/zynkbot/logs/zynkbot.log` on Linux, `%LOCALAPPDATA%\zynkbot\logs\zynkbot.log` on Windows). **Report a problem** (in the sidebar, or the ⚑ button on a reply) includes the last 300 lines of that log with credentials masked and whatever they say of your memories left out, and has a box to include the Hey Zynk log (the wakes it heard and why it ignored any). "Save as a file" writes the report to `Documents/Zynkbot/reports` on a computer; a phone hands the file to the share sheet.
+4. Every line the app prints is also written to `logs/zynkbot.log` in the app data folder (`~/.local/share/zynkbot/logs/zynkbot.log` on Linux, `%LOCALAPPDATA%\zynkbot\logs\zynkbot.log` on Windows). **Report a problem** (in the sidebar, or the ⚑ button on a reply) includes the last 300 lines of that log with credentials masked and whatever they say of your memories left out, and has a box to include the Hey Zynk log (the wakes it heard and why it ignored any). "Save as a file" writes the report to `Documents/Zynkbot/reports` on a computer; a phone hands the file to the share sheet. **Send to ContainAI** (since 2026-12-11) sends the report on the page to ContainAI when you press it, with an address for an answer if you type one; it is passed on by email and kept nowhere else, and nothing is sent unless you press it.
 
 ---
 

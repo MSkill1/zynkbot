@@ -20,8 +20,8 @@ switched on, and which buttons it puts above the message box.
   word of a kit's instructions is in its prompt on every message while the kit is on.
   Short instructions with one worked example do better than long ones, and three kits on
   at once is already a strain. Measure, do not guess (see "Measuring it" below).
-- **The licence.** Zynkbot is source-available: free for personal and noncommercial use,
-  with a commercial licence for commercial use (`LICENSE`, `COMMERCIAL_LICENSE.md`).
+- **The license.** Zynkbot is source-available: free for personal and noncommercial use,
+  with a commercial license for commercial use (`LICENSE`, `COMMERCIAL_LICENSE.md`).
   Contributions come under the agreement in `CLA.md`.
 
 ## The file

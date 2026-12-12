@@ -188,10 +188,10 @@ thin wrapper around `core::chat::send(ctx, request, sink)` where:
   wrapper implements it with `AppHandle::emit`; the JNI wrapper with a Java callback.
 
 This is the same seam the test suite has wanted: the brain becomes callable from a
-plain Rust test with a recording sink. No behaviour change on desktop.
+plain Rust test with a recording sink. No behavior change on desktop.
 
 **Open question (G4):** on Android, is Tauri's runtime alive when no Activity exists?
-If yes, the JNI door can share its state. If no, `core::` must initialise itself from
+If yes, the JNI door can share its state. If no, `core::` must initialize itself from
 `db::get_app_data_dir()` — which it can, since paths do not depend on Tauri.
 
 ### 4.4 Text to speech
@@ -226,7 +226,7 @@ full-screen-intent code and `USE_FULL_SCREEN_INTENT` are all deleted in Phase 4.
    - Phone on silent/vibrate → never speak.
 3. **The wake word works whenever the listener is running**, including with the app
    open. Rule 2 decides only how the reply is delivered, not whether "Hey Zynk" is heard.
-4. **Interrupt** by saying "Hey Zynk" or "stop", or tapping. Existing behaviour, kept.
+4. **Interrupt** by saying "Hey Zynk" or "stop", or tapping. Existing behavior, kept.
 
 ---
 
@@ -239,7 +239,7 @@ Each is a throwaway spike, not product code. Record results here.
 | **G1** | Can a sideloaded third-party app be selected as Digital assistant on ColorOS, and does the hardware gesture invoke it? | OEM restriction; the session overlay still works when opened by our own wake word — confirm that separately. |
 | **G2** | Does the `VoiceInteractionSession` overlay show over the lock screen (screen on, locked)? With the screen off, does TTS from the session play? | Speaking with the screen dark is the primary case; overlay-over-keyguard is secondary. |
 | **G3** | Can `WakeWordService` start its microphone foreground service from `ZynkAssistantService.onReady()` on Android 14 with no visible Activity? | Fallback A: does showing the session count as foreground-eligible? Fallback B: `BOOT_COMPLETED` receiver + `SYSTEM_ALERT_WINDOW` (must be declared **and** granted; today it is neither). |
-| **G4** | With `MainActivity` destroyed, is Tauri's Rust runtime still alive in the process? | `core::` initialises independently (§4.3). |
+| **G4** | With `MainActivity` destroyed, is Tauri's Rust runtime still alive in the process? | `core::` initializes independently (§4.3). |
 | **G5** | Android `TextToSpeech` from a service, screen off, speaker audible, interruptible? | Evaluate alternatives before Phase 3. |
 | **G6** | What does the user lose by displacing Gemini on this phone (gesture, "Hey Google")? Document for testers. | — |
 
@@ -250,7 +250,7 @@ Each is a throwaway spike, not product code. Record results here.
 | Phase | Work | Depends on |
 |---|---|---|
 | **0** | Fix the two UX defects in §2.4 in JS (remove the loop; reply rule + "Speak replies in the app" toggle). Run G1–G6 spikes. | nothing |
-| **1** | Extract the three Kotlin files into `tauri-plugin-zynk-android`, behaviour unchanged. Fix the OnePlus non-detection and the restart churn first so "unchanged" is checkable. | KI-023/024 understood |
+| **1** | Extract the three Kotlin files into `tauri-plugin-zynk-android`, behavior unchanged. Fix the OnePlus non-detection and the restart churn first so "unchanged" is checkable. | KI-023/024 understood |
 | **2** | Rust: `core::chat::send` + sink trait; Tauri wrapper; JNI door; Rust test with recording sink. | G4 |
 | **3** | `ZynkAssistantService` + `ZynkAssistantSession`; Kotlin command grammar; TTS. | Phase 1, 2; G1–G3, G5 |
 | **4** | Delete the notification/full-screen-intent launch path and the `onNewIntent` transcript hand-off. | Phase 3 verified on the OnePlus |
@@ -260,7 +260,7 @@ Each is a throwaway spike, not product code. Record results here.
 
 ## 8. Risks and open questions
 
-- **OEM behaviour.** ColorOS may restrict third-party assistants or kill background
+- **OEM behavior.** ColorOS may restrict third-party assistants or kill background
   services aggressively. G1/G3 are the early warning.
 - **Battery.** An always-open microphone is the cost of a custom wake word without DSP
   access. Unchanged from today; worth measuring once it starts at boot.

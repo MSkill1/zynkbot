@@ -273,7 +273,7 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
           `Continue?`
         );
         if (!confirmed) {
-          setMessage('✗ Pairing cancelled');
+          setMessage('✗ Pairing canceled');
           setPairingInput('');
           setShowAddDevice(false);
           setLoading(false);

@@ -121,7 +121,7 @@ Seven parts. A snap-in declares the ones it uses; the manifest below is the cont
 | **mode** | a prompt block and rules that shape every reply while the snap-in is active, listed in the Mode menu like Tool or Debate | no (modes are in `chat_modes.rs`, fixed list) |
 | **tools** | actions the model may call or the page offers: "add to timeline", "draft a letter from this template", "check this citation", "export the file" | no |
 | **check-in questions** | the one-question-a-day pattern from `labs/check_in`, with the snap-in's own rules on what to ask | no |
-| **policy** | containment interplay (a therapy snap-in forces HIPAA), consent text shown at install, and the licence | partly (containment modes exist) |
+| **policy** | containment interplay (a therapy snap-in forces HIPAA), consent text shown at install, and the license | partly (containment modes exist) |
 
 ### Manifest, extended
 
@@ -170,7 +170,7 @@ unlock = "receipt_file"                 # a signed receipt placed next to the ma
 - **Mode:** "Journal". Asks one open question per reply, reflects back without diagnosing,
   never suggests dependency on itself; the same restraint rules as Normal. This is where
   the "interview mode" idea from 2026-10-29 lives; it is not a general mode.
-- **Tools:** "summarise this month's sessions", "find the first mention of X", export.
+- **Tools:** "summarize this month's sessions", "find the first mention of X", export.
 - **Check-ins:** only about things the user set themselves in a session ("I said I would
   call my sister"), never about mood.
 - **Policy:** forces HIPAA containment; install text says notes never leave the device.
@@ -184,7 +184,7 @@ unlock = "receipt_file"                 # a signed receipt placed next to the ma
 - **Tools:** add to timeline, list deadlines, draft from a template (letter, notice),
   citation check against the indexed documents, export a matter as a folder.
 - **Check-ins:** "You said you would file the response by the 14th. Done?"
-- **Policy:** Guardian containment at least; network off; one-time licence.
+- **Policy:** Guardian containment at least; network off; one-time license.
 
 ### Worked example: music player snap-in
 
