@@ -7,7 +7,8 @@ import '../styles/ControlsPage.css';
  * exist (Diet, since 2026-12-06, listed by KitsPanel kind="snapin"). Since 2026-12-11 in
  * two groups, personal and professional (Matt), each plan with a description that opens
  * on tap: what it would look like and why it helps. Nothing here is built; the wording
- * says so. The full list these were chosen from is in docs/snap_ins.
+ * says so. The one exception is the Therapist row, which opens the early demo of a therapist
+ * journal (SnapInModal), labeled as a demo. The full list these were chosen from is in docs/snap_ins.
  */
 const PLANS = [
   {
@@ -17,7 +18,7 @@ const PLANS = [
   },
   {
     key: 'lookback', group: 'personal', icon: '🪞', name: 'Looking Back', color: '#8be9fd',
-    what: 'Reads your own memories and conversations over a time you choose and says what it sees: how your mood and priorities have shifted, subjects that keep returning, decisions left open.',
+    what: 'Reads your own memories and conversations over a time you choose and says what it sees: how your views, your habits and your life have changed, subjects that keep returning, goals you keep naming, and where what you do has drifted from what you said you wanted.',
     why: 'Only an assistant that holds your history can do this, and here that history never leaves your device. It runs when you ask, not in the background.',
   },
   {
@@ -36,7 +37,7 @@ const PLANS = [
     why: 'These are the notes people least want on a company\'s servers, so they stay on your device. It keeps your record and reminds you of your own words; it is not treatment and does not replace a sponsor, a counselor or a doctor.',
   },
   {
-    key: 'therapist', group: 'professional', icon: '🧠', name: 'Therapist', color: '#ff79c6',
+    key: 'therapist', group: 'professional', icon: '🧠', name: 'Therapist', color: '#ff79c6', demo: true,
     what: 'A workspace per client: dated session notes, kept and indexed on this device. Between sessions, ask what came up last time, which themes keep returning, what the homework was.',
     why: 'Clinical notes are the most sensitive text a person writes. With a model on the device nothing leaves it, and HIPAA containment mode keeps chat history off.',
   },
@@ -85,7 +86,7 @@ export default function SnapInPlans({ group = 'professional', onTrySample }) {
               <span className="controls-menu-icon">{hasIcon(p.icon) ? <Icon name={p.icon} size={20} /> : p.icon}</span>
               <span className="controls-menu-text">
                 <b>{p.name}</b>
-                <small>Planned</small>
+                <small>{p.demo && onTrySample ? 'Planned · a working demo is inside' : 'Planned'}</small>
               </span>
               <span className="controls-menu-chevron">{isOpen ? '▾' : '›'}</span>
             </div>
@@ -93,6 +94,15 @@ export default function SnapInPlans({ group = 'professional', onTrySample }) {
               <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #44475a', fontSize: '0.88rem', lineHeight: 1.55, color: '#e6e6e6' }}>
                 <p style={{ margin: '0 0 8px' }}><b style={{ color: p.color }}>What it looks like.</b> {p.what}</p>
                 <p style={{ margin: 0 }}><b style={{ color: p.color }}>Why it helps.</b> {p.why}</p>
+                {/* The therapist journal that was built first, as a demo of the idea (Matt,
+                    2026-12-12: it "should still be there, just labeled as a demo"). It was a
+                    button at the foot of the page, where he did not find it. */}
+                {p.demo && onTrySample && (
+                  <button onClick={(e) => { e.stopPropagation(); onTrySample(); }}
+                    style={{ width: '100%', marginTop: '12px', padding: '10px', background: 'none', border: `1px solid ${p.color}`, borderRadius: '8px', color: p.color, cursor: 'pointer', fontSize: '0.9rem', fontWeight: 'bold' }}>
+                    Demo: try the therapist journal
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -102,12 +112,6 @@ export default function SnapInPlans({ group = 'professional', onTrySample }) {
         <p style={{ fontSize: '0.85rem', color: '#9aa5c4', lineHeight: 1.55, margin: '14px 0 8px' }}>
           Anyone can build a snap-in for Zynkbot, to give away or to sell.
         </p>
-      )}
-      {professional && onTrySample && (
-        <button onClick={onTrySample}
-          style={{ width: '100%', marginTop: '6px', padding: '10px', background: 'none', border: '1px solid #6272a4', borderRadius: '8px', color: '#9aa5c4', cursor: 'pointer', fontSize: '0.85rem' }}>
-          Sample: therapist journal (early demo of the idea)
-        </button>
       )}
     </div>
   );

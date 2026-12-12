@@ -45,7 +45,7 @@ export default function SnapInModal({ isOpen, onClose, userId }) {
   return (
     <ControlsPage
       icon={view === 'intro' ? '🧪' : '📝'}
-      title={view === 'intro' ? 'Snap-in Ecosystem' : 'Therapist Journal (Sample)'}
+      title={view === 'intro' ? 'Snap-in Ecosystem' : 'Therapist Journal (Demo)'}
       accent="#ff79c6"
       onClose={onClose}
       closeLabel="Close"
@@ -174,7 +174,7 @@ export default function SnapInModal({ isOpen, onClose, userId }) {
               onMouseOver={(e) => e.target.style.transform = 'translateY(-2px)'}
               onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
             >
-              <Icon name="notes" /> Try Sample: Therapist Journal
+              <Icon name="notes" /> Try the demo: Therapist Journal
             </button>
           </>
         ) : (

@@ -99,6 +99,9 @@ Recognizes repeat avoidance patterns in your notes, journal, and conversations. 
 ### 🧠 Mood & Tone Drift
 Looks for subtle shifts in language, priorities, or emotional tone across a time window. Useful for noticing burnout, grief phases, or positive momentum you might not consciously register.
 
+### 🪞 Looking Back
+Planned. Reads your own memories and conversations over a time you choose, a month or a year or more, and shows how you have changed: how your views shifted, on politics as on anything else; how your habits and your life changed; which goals you keep naming; and where what you do has drifted from what you said you wanted, so it can help you stay consistent. It runs when you ask, on your device, and each thing it says points to the memories it came from, so you can check it and correct it.
+
 ### 🪞 Other Behavioral Patterns
 The retrospective model generalizes to any pattern worth surfacing: recurring topics, unresolved decisions, goals you keep mentioning but not acting on, relationship dynamics. These can be built as lightweight analysis prompts over existing memory with no new data collection required.
 

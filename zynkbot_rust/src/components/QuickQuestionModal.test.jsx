@@ -56,6 +56,36 @@ test('the choice is kept for the next open', () => {
   expect(screen.getByRole('button', { name: 'Fix' })).toBeInTheDocument();
 });
 
+test('Translate sends in Translate mode with the chosen language, and the choice of both is kept', async () => {
+  const { unmount } = open();
+  fireEvent.click(screen.getByRole('radio', { name: 'Translate' }));
+  expect(screen.getByLabelText('Translate to')).toHaveValue('Spanish');
+  expect(screen.getByText('Text already in Spanish comes back in English.')).toBeInTheDocument();
+  fireEvent.change(screen.getByPlaceholderText('Type, paste or dictate the text to translate…'), { target: { value: 'where is the station' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0].mode).toBe('translate:Spanish');
+  expect(sent()[0].message).toBe('where is the station');
+  expect(sent()[0].skipMemoryStorage).toBe(true);
+
+  fireEvent.change(screen.getByLabelText('Translate to'), { target: { value: 'French' } });
+  fireEvent.change(screen.getByPlaceholderText('Type, paste or dictate the text to translate…'), { target: { value: 'good morning' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1].mode).toBe('translate:French');
+
+  unmount();
+  open();
+  expect(screen.getByRole('radio', { name: 'Translate' })).toHaveAttribute('aria-checked', 'true');
+  expect(screen.getByLabelText('Translate to')).toHaveValue('French');
+});
+
+test('a device that had Fix the text chosen before there were three choices still opens on it', () => {
+  localStorage.setItem('zynk_quick_fix', '1');
+  open();
+  expect(screen.getByRole('radio', { name: 'Fix the text' })).toHaveAttribute('aria-checked', 'true');
+});
+
 test('a quick question makes no memories, and Quick History sits with the controls at the top', async () => {
   open();
   fireEvent.change(screen.getByPlaceholderText('Type or dictate a question…'), { target: { value: 'how far is the moon' } });

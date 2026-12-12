@@ -698,7 +698,7 @@ pub async fn get_namespaces(user_id: Option<String>) -> Result<serde_json::Value
 }
 
 /// Update an existing memory link
-/// Change the message a memory came from ("What I said"). Every fact that came from the
+/// Change the message a memory came from ("What you said"). Every fact that came from the
 /// same message shares that text and is grouped by it in the Memory Manager, so the new
 /// wording is written to all of them (2026-10-26). Returns how many rows changed.
 #[tauri::command]

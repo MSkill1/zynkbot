@@ -69,7 +69,7 @@ A kit has no permissions of its own, and what it tells Zynkbot is shown in full 
 - A paid kit that is off opens a page that says what it does, what it costs and why it is paid.
 - The only thing a kit ever sends to ContainAI is a purchase code, once, when you enter it.
 
-**The Kits button.** The kits that are on sit behind one **Kits** button by the message box. Tap it for one button per kit. A kit with one ready-made message runs it at once; a kit with several shows them.
+**The Kits and snap-ins button.** The kits and snap-ins that are on sit behind one **Kits and snap-ins** button by the message box. Tap it for one button each. One that is switched off is not in it. A kit with one ready-made message runs it at once; a kit with several shows them.
 
 **What a kit holds is not a memory.** List items, tasks, dishes, recipes and food log entries live in their kit's own window. They stay out of the Memory Manager and out of recall. They sync between your devices and are part of the backup.
 
@@ -352,7 +352,7 @@ Every exchange is saved in a database on your device. History is the record of w
 - **Resume** loads a past conversation back into the chat.
 - **Pin** keeps a conversation in the Pinned group at the top.
 - **Delete** removes one conversation. **Clear All**, at the foot of the list, removes every one, after asking.
-- **Titles.** A conversation names itself after the third exchange and keeps the title current. Only the model on the device does this, so nothing is sent anywhere to make a title. **Name it** in the header does it on demand. A title you typed is never changed.
+- **Titles.** A conversation names itself after the third exchange and keeps the title current. The title is a short list of the topics talked about, such as "Brake noise, dinner for six, passport renewal". Only the model on the device does this, so nothing is sent anywhere to make a title. **Name it** in the header does it on demand. A title you typed is never changed.
 
 **Where you left off.** Zynkbot opens to the conversation you were in last, on any of your devices. **New** closes that conversation: it is not opened again by itself on any device, and it stays in History.
 
@@ -379,10 +379,19 @@ A conversation mode changes how the model answers, not what it can see. The **Mo
 | Debate | Challenges weak reasoning and names the weakest point; argues the other side when asked. | Yes |
 | Premise | Takes what you state as true for this conversation and reasons from it, no fact-checking. | No |
 | Editing | Fixes grammar, spelling and clarity only; keeps your wording, tone and meaning. | No |
+| Translate | Translates what you send into the language you choose. Only the translation comes back. | No |
 
-- **Tool, Premise and Editing store nothing about you.** A pasted paragraph is someone's words to be fixed, and a premise is true only for the sake of the argument.
+- **Tool, Premise, Editing and Translate store nothing about you.** A pasted paragraph is someone's words to be fixed or translated, and a premise is true only for the sake of the argument.
 - `Remember:` still stores in every mode.
-- **Editing recalls no memories either.** The model gets the text and the instruction, which is also what makes it fast.
+- **Editing and Translate recall no memories either.** The model gets the text and the instruction, which is also what makes them fast.
+- **In Editing and Translate, what you send is text to work on, not a request to the app.** "Remind me to call the plumber" is corrected or translated; it is not put on your To-do list.
+
+**Translate.** Choose Translate and a **To:** picker appears under the Mode control. Pick the language once; the app keeps it on that device.
+
+- Text in any other language comes back in the language you picked.
+- Text already in that language comes back in English, so you can paste a reply you received and read it.
+- With a cloud model you can follow up: "more formal" or "shorter" changes the last translation.
+- The model on the device translates plain sentences, but less well than a cloud model. It returns some very short phrases unchanged, and it does not take follow-up instructions.
 - A conversation mode is not a containment mode. A mode is instructions to the model. Containment is enforced in code.
 
 ---
@@ -453,7 +462,7 @@ The Memory Manager is where you see and manage everything Zynkbot remembers abou
 
 - **Search and filter** by content, category or tag.
 - **Edit** a memory in place, or **delete** one or many at once.
-- **Grouped by message.** The facts taken from one message sit together under "What I said". Tap the quote to read the whole message.
+- **Grouped by message.** The facts taken from one message sit together under "What you said". Tap the quote to read the whole message.
 - **Relationships.** A memory's panel says in words what it updates, contradicts or relates to. The graph window shows the same as a picture. See [Memory Relationships](architecture_and_development/MEMORY_RELATIONSHIP_GRAPH.md).
 
 **Labels you will see:**
@@ -486,7 +495,6 @@ Tap **About me** in the Memory Manager for a report of what Zynkbot knows about 
 - a **timeline** of when things happened, by month
 - **categories** and **tags**. Tap a tag to see its memories
 - **people, places, organizations and things**
-- **belief changes**: where a memory contradicted or replaced another
 - **heard hands-free**: memories stored from "Hey Zynk", so a line the television said can be found and deleted
 - **tone**, and the **most recent** memories
 
@@ -595,6 +603,7 @@ A one-off question in its own window, apart from the conversation you have open.
 
 - **Ask** answers a question. Type or dictate it, and the answer comes with a Copy button.
 - **Fix the text** returns your text with grammar, spelling and clarity fixed and nothing else, ready to copy. Your wording and tone stay.
+- **Translate** returns your text in the language you pick beside it, and nothing else. Text already in that language comes back in English.
 - **Your open conversation is not touched,** and what you had typed in its box stays there.
 - **Nothing is recalled and nothing is remembered.** A quick question is answered without your memories, and no memory is made from it.
 - **A question that needs the web** is searched at once, and the answer comes with its sources.

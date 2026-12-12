@@ -56,6 +56,8 @@ import SnapInModal from "./components/SnapInModal";
 import CheckInCard from "./components/CheckInCard";
 import ConversationHistoryPanel from "./components/ConversationHistoryPanel";
 import VoiceModal from "./components/VoiceModal";
+import TranslateTo from './components/TranslateTo';
+import { translateMode } from './utils/translate';
 import { useVoiceSession, parseVoiceCommand, shouldSpeakReply, nativeTurnsToMessages } from './hooks/useVoiceSession';
 import useTodoReminders from './hooks/useTodoReminders';
 import { dueWords } from './utils/zynkTimer';
@@ -363,6 +365,7 @@ export default function App() {
     ['debate', 'Debate', 'Challenges weak reasoning and names the weakest point; argues the other side when asked.'],
     ['premise', 'Premise', 'Takes what you state as true for this conversation and reasons from it, no fact-checking. Remembers nothing about you.'],
     ['editing', 'Editing', 'Fixes grammar, spelling and clarity only; keeps your wording, tone and meaning. Remembers nothing about you.'],
+    ['translate', 'Translate', 'Translates what you send into the language you choose, and only the translation comes back. Remembers nothing about you.'],
   ];
   const MODE_HELP = Object.fromEntries(MODES.map(([k, name, blurb]) => [k, k === 'normal' ? '' : `${name}: ${blurb}`]));
   // Check-in question (labs/check_in, 2026-10-29): asked once a day at the start of a
@@ -1810,8 +1813,9 @@ export default function App() {
     if (cmd?.type === 'stop_tts') { voice.stopTts(); setInput(''); return; }
 
     // Clock commands run here, never through the model: ZynkTimer on the phone, the
-    // in-app timer on the desktop (2026-10-25).
-    if (cmd) {
+    // in-app timer on the desktop (2026-10-25). Not in Translate mode: there a typed
+    // "set a timer for five minutes" is a sentence to be translated.
+    if (cmd && !(chatMode === 'translate' && !triggeredByWake)) {
       voice.executeVoiceCommand(cmd, message); setInput(''); return;
     }
 
@@ -1967,7 +1971,7 @@ export default function App() {
         conversationHistory,
         kbEnabled,
         imageData,
-        mode: chatMode === 'normal' ? undefined : chatMode,
+        mode: chatMode === 'normal' ? undefined : chatMode === 'translate' ? translateMode() : chatMode,
       });
 
       unlisten(); // Stop listening for tokens — stream is complete
@@ -3068,6 +3072,7 @@ export default function App() {
               {chatMode !== 'normal' && (
                 <div style={{ fontSize: '0.75rem', color: '#f1fa8c', padding: '0 4px 6px', opacity: 0.9 }}>
                   {MODE_HELP[chatMode]} <span style={{ color: '#9aa5c4' }}>Set the mode back to Normal to switch it off.</span>
+                  {chatMode === 'translate' && <div style={{ marginTop: '6px', fontSize: '0.85rem' }}><TranslateTo /></div>}
                 </div>
               )}
               {backupReminder && (

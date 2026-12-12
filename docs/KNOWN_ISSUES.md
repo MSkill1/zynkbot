@@ -134,6 +134,10 @@ Matt kept one thread going for a day and a half. Early in it he asked for a reci
 
 ## Local Models
 
+### KI-188 — Translate with the model on the device: some short phrases come back unchanged, and a follow-up instruction is translated instead of followed (measured 2026-12-12; open, a limit of the 4B model)
+
+Measured with `translate_trial` and `translate_short_trial` in `chat_modes.rs`, made-up texts, three runs each. Given the one request a cloud model gets (translate into the language, or into English when the text is already in it), the on-device model returned the text unchanged for six of eight texts. So for a model on the device the app asks a yes-or-no question first (is this text in the language?) and then sends one plain request, "Translate to Spanish:" and the text. That way it went the right direction for all eight and translated six; of thirteen short phrases it translated eleven. What is left: "What time is it?" and "Stop" came back as they were under every wording tried; "more formal" after a translation is itself translated; and the translations are rougher than a cloud model's (a headache became a sore head). A cloud model, given the full request once per text, was right on all eight, the follow-up included. The guide says so.
+
 ### KI-171 — With the phone's own model, "what's on my grocery list" was answered from the kit's own example (found in measurement, 2026-12-09; the whole list and "a question changes nothing" fixed that night; what that model says about one item is still unreliable)
 **Status:** Partly fixed (found while reading the replies measured for KI-166, not reported by anyone; the fix seen in a test copy of the desktop app with the phone's model file chosen; not yet seen on a phone)  
 **Affected:** The Grocery kit with a model on the device, typed or by voice. A cloud model reads the list right: Claude and GPT, the same twelve questions on made-up lists, three runs each, 12 of 12 cases each, and none of the 72 replies named anything that was not on the list.

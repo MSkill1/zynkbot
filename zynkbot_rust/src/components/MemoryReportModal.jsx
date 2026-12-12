@@ -41,9 +41,6 @@ export default function MemoryReportModal({ isOpen, onClose, userId, onOpenMemor
     lines.push('Timeline (by when it happened):');
     (report.timeline || []).forEach((x) => lines.push(`  ${x.day}  ${x.title}`));
     lines.push('');
-    lines.push('Belief changes:');
-    (report.belief_changes || []).forEach((x) => lines.push(`  ${x.day}  ${x.kind}: "${x.new_title}" vs "${x.old_title}"${x.notes ? ' — ' + x.notes : ''}`));
-    lines.push('');
     lines.push('Tone: ' + list(report.tone, (x) => `${x.label} ${x.count}`));
     if (report.requested?.length) {
       lines.push('');
@@ -157,12 +154,6 @@ export default function MemoryReportModal({ isOpen, onClose, userId, onOpenMemor
               <p key={k} style={p}><strong style={{ color: '#9aa5c4' }}>{kindLabel[k]}:</strong>{' '}
                 {report.entities?.[k]?.length ? report.entities[k].map((x) => `${x.name} (${x.count})`).join(', ') : 'none yet'}</p>
             ))}
-          </Section>
-
-          <Section id="beliefs" title="Belief changes" count={report.belief_changes?.length || 0}>
-            {report.belief_changes?.length ? report.belief_changes.map((x, i) => (
-              <p key={i} style={p}><span style={{ color: '#9aa5c4' }}>{x.day}</span>{'  '}<em>{x.kind}</em>: {link(x.new_id, `"${x.new_title}"`)} vs {link(x.old_id, `"${x.old_title}"`)}{x.notes ? <span style={{ color: '#9aa5c4' }}> — {x.notes}</span> : null}</p>
-            )) : <p style={muted}>No contradictions recorded yet.</p>}
           </Section>
 
           {report.kitchen?.length > 0 && (

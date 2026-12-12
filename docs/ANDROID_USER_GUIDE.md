@@ -73,7 +73,7 @@ Phone calls and other apps' recordings: during a phone call (a normal call, or a
 
 After a restart. If Hey Zynk was on, it comes back on its own about a minute after the phone boots, without opening the app (the Voice page switch "Start listening when the phone starts", on by default). If the phone refuses, a notification "Hey Zynk is off since the restart" offers a tap that starts it. Measured working on a Pixel 10 Pro XL and a OnePlus 12R, 2026-10-25.
 
-Conversation modes. The Mode control beside the conversation title (Normal, Tool, Debate, Premise, Editing) changes how the model answers for that conversation; tap it for a one-line description of each. It goes back to Normal when the app is reopened.
+Conversation modes. The Mode control beside the conversation title (Normal, Tool, Debate, Premise, Editing, Translate) changes how the model answers for that conversation; tap it for a one-line description of each. Translate shows a "To:" picker for the language and returns only the translation. It goes back to Normal when the app is reopened.
 
 ## 4. What it does without asking a model
 
@@ -172,7 +172,7 @@ ZChat. A private text chat between two of your devices, or between two people wh
 
 ## 9. Memory
 
-How memories are made (since beta 5). Your message is not stored as a memory. After each reply, Zynkbot takes the personal facts out of what you said, up to three per message, and stores each as its own memory in the third person with a title and, when you said one, the day it happened. What you actually said is kept with the facts: the Memory Manager groups the facts from one message under "What I said", with the day above; tap the quote to read the whole message, and it is editable from any of its facts. "Remember:" still stores your words exactly. Translate, rewrite, reprint and proofread requests store nothing. The work happens in the background, in order, and finishes after a restart if it was interrupted; with the on-device model a new memory can take a few minutes to appear.
+How memories are made (since beta 5). Your message is not stored as a memory. After each reply, Zynkbot takes the personal facts out of what you said, up to three per message, and stores each as its own memory in the third person with a title and, when you said one, the day it happened. What you actually said is kept with the facts: the Memory Manager groups the facts from one message under "What you said", with the day above; tap the quote to read the whole message, and it is editable from any of its facts. "Remember:" still stores your words exactly. Translate, rewrite, reprint and proofread requests store nothing. The work happens in the background, in order, and finishes after a restart if it was interrupted; with the on-device model a new memory can take a few minutes to appear.
 
 Memory Manager. The Memory Manager lists every memory. On a phone it is the first row of System Controls (tap **Settings** beside Send); on a computer it also has a button on the main page. You can edit, delete or add memories there. A "Remembered on request" checkbox above the list shows only the memories you stored with "Remember:".
 
@@ -245,7 +245,7 @@ A paid kit or snap-in that you have not bought, and that is off, shows no switch
 
 ### Threads name themselves
 
-After three exchanges a thread gets a title of a few words, written by the model on your phone, never a cloud one, and the title is rewritten every six exchanges as the subject moves. Tap **Name it** beside the title to do it now. A title you typed yourself is never changed.
+After three exchanges a thread gets a title, written by the model on your phone, never a cloud one: a short list of the topics talked about, such as "Brake noise, dinner for six, passport renewal". The title is rewritten every six exchanges as the subjects move. Tap **Name it** beside the title to do it now. A title you typed yourself is never changed.
 
 ### Finding a word in a conversation
 
@@ -265,9 +265,9 @@ Since 2026-12-09 the pictures of your five most recent threads are kept on the p
 
 **Keeping what a picture shows.** Send the picture with words that ask for it: "Save this", "Remember this for me", "Please keep these details". Zynkbot then reads the picture and stores what it shows about you as memories, with the names, addresses, dates and numbers as written: a business card, an appointment reminder, your company's registration page. It tells you it is being saved, and you find the result in the Memory Manager, where you can change or delete it. Without such a word nothing a picture shows goes into memory: a letter you only ask about is read for the answer and that is all. The picture itself is still in no memory; only the facts read from it are.
 
-### The Kits button
+### The Kits and snap-ins button
 
-The kits and snap-ins that are on are behind one button, **Kits**, under Send, beside Quick. Tap it and your kits rise above it in a column, one row each: My list, Kitchen, Diet, To-do, Scanner. Tap one and it opens, and the buttons go away. A kit with several ready-made messages shows them there, with a way back. Until 11 December it was a small button inside the message box, and on the desktop it still is.
+The kits and snap-ins that are on are behind one button, **Kits and snap-ins**, under Send, beside Quick. A kit or snap-in that is switched off is not in it: switch it on under Kits, or Snap-ins, in System Controls. Tap it and your kits rise above it in a column, one row each: My list, Kitchen, Diet, To-do, Scanner. Tap one and it opens, and the buttons go away. A kit with several ready-made messages shows them there, with a way back. Until 11 December it was a small button inside the message box, and on the desktop it still is.
 
 ### The Diet snap-in: a food log by voice
 

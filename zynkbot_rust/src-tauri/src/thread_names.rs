@@ -46,6 +46,70 @@ pub fn prompt(turns: &[(String, String)]) -> String {
     s
 }
 
+/// The first way of asking since 2026-12-12 (Matt: a thread "that has various topics" got a
+/// poor name; "maybe the name of the thread should just be a list of topics discussed"): the
+/// turns as they were said, then a request for the topics, a few words each. A thread about
+/// one thing comes back as its parts. Read with `clean_topics`. Measured with `title_trial` on
+/// the 4B on-device model: nine made-up threads of nine named at this first asking, the three
+/// that wander each by three of their subjects (of three, four and three), latest first
+/// whatever the request says about order. A shorter wording that added "if it is all about
+/// one thing, give that one topic" named one wandering thread "Cuisine, health, repair,
+/// storage" and still listed the parts of a one-subject thread, so it was not kept.
+pub fn prompt_topics(turns: &[(String, String)]) -> String {
+    let mut s = String::new();
+    for (role, content) in turns {
+        let who = if role == "user" { "Person" } else { "Assistant" };
+        let text: String = content.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(TURN_CHARS).collect();
+        s.push_str(&format!("{}: {}\n", who, text));
+    }
+    s.push_str("\nList the topics discussed in this thread, in the order they came up: two or three words for each topic, separated by commas, four topics at most. Reply with the list only.");
+    s
+}
+
+/// The model's answer to `prompt_topics` as a title: its topics, in order, joined by commas,
+/// as many as fit in the title's length. A list written one topic to a line, numbered or with
+/// dashes, is read the same way. A topic of more than five words is a sentence, not a topic,
+/// and is left out; so is one said twice. None when nothing is left, or one word is.
+pub fn clean_topics(raw: &str) -> Option<String> {
+    if raw.contains("</") { return None; }
+    let mut topics: Vec<String> = Vec::new();
+    for part in raw.split(|c: char| c == ',' || c == ';' || c == '\n' || c == '•') {
+        let t = part.trim().trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')' || c == '-' || c == '*' || c == '#' || c == ' ');
+        let low = t.to_lowercase();
+        let t = if low.starts_with("topics:") { &t[7..] } else if low.starts_with("title:") { &t[6..] } else { t };
+        let t = t.trim().trim_matches(|c: char| c == '"' || c == '\'' || c == '“' || c == '”' || c == '*').trim().trim_end_matches('.').trim();
+        let words = t.split_whitespace().count();
+        if words == 0 || words > 5 { continue; }
+        if topics.iter().any(|have| have.to_lowercase() == t.to_lowercase()) { continue; }
+        topics.push(t.to_string());
+    }
+    let mut title = String::new();
+    for (n, t) in topics.iter().take(4).enumerate() {
+        // The first begins with a capital; the rest are written small, as in a list: "Brake
+        // pads, dinner for six".
+        let t = if n == 0 { upper_first(t) } else { lower_first(t) };
+        let next = if title.is_empty() { t } else { format!("{}, {}", title, t) };
+        if next.chars().count() > MAX_CHARS { break; }
+        title = next;
+    }
+    if title.split_whitespace().count() < 2 { return None; }
+    Some(title)
+}
+
+fn upper_first(t: &str) -> String {
+    let mut c = t.chars();
+    match c.next() { Some(f) => f.to_uppercase().collect::<String>() + c.as_str(), None => String::new() }
+}
+
+/// The first letter small, unless the word is written in capitals or is "I" (USDA, I-9).
+fn lower_first(t: &str) -> String {
+    let first_word = t.split_whitespace().next().unwrap_or("");
+    let shouting = first_word.chars().filter(|c| c.is_alphabetic()).count() >= 2 && first_word.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_uppercase());
+    if shouting || first_word == "I" || first_word.starts_with("I'") || first_word.starts_with("I-") { return t.to_string(); }
+    let mut c = t.chars();
+    match c.next() { Some(f) => f.to_lowercase().collect::<String>() + c.as_str(), None => String::new() }
+}
+
 /// A second way, tried when the first gives nothing usable: the conversation fenced.
 pub fn prompt_fenced(turns: &[(String, String)]) -> String {
     // The task comes after the conversation and the conversation is fenced, each turn cut
@@ -82,11 +146,17 @@ pub fn prompt_again(turns: &[(String, String)]) -> String {
 /// How many times the model is asked at most.
 pub const STEPS: usize = 3;
 
-/// What to ask at each step: the plain request, the fenced wording, the list of what the
+/// What to ask at each step: the list of topics, the fenced wording, the list of what the
 /// person said. (A fourth idea, handing the model its own long sentence to shorten, was tried
-/// on Matt's thread of KI-141 and gave the same sentence back.)
+/// on Matt's thread of KI-141 and gave the same sentence back. The one-title request `prompt`
+/// was the first step until 2026-12-12.)
 pub fn next_prompt(turns: &[(String, String)], step: usize) -> Option<String> {
-    match step { 0 => Some(prompt(turns)), 1 => Some(prompt_fenced(turns)), 2 => Some(prompt_again(turns)), _ => None }
+    match step { 0 => Some(prompt_topics(turns)), 1 => Some(prompt_fenced(turns)), 2 => Some(prompt_again(turns)), _ => None }
+}
+
+/// The answer at a step read as a title: the first step's answer is a list of topics.
+pub fn clean_at(raw: &str, step: usize) -> Option<String> {
+    if step == 0 { clean_topics(raw) } else { clean(raw) }
 }
 
 /// The model's answer as a title, or None when it is not one: the first line, quotes and
@@ -165,7 +235,7 @@ pub async fn name_thread(pool: &SqlitePool, session_id: &str, user_id: &str, for
     for step in 0..STEPS {
         let Some(p) = next_prompt(&slice, step) else { break };
         let raw = crate::ask_local_model(&p).await?;
-        match clean(&raw) {
+        match clean_at(&raw, step) {
             Some(t) => { if step > 0 { println!("[Thread names] asking {} gave the title", step + 1); } title = Some(t); break; }
             None => println!("[Thread names] asking {}: the model's answer was not a title ({} characters)", step + 1, raw.chars().count()),
         }
@@ -231,7 +301,7 @@ mod tests {
         for n in 0..STEPS {
             let Some(p) = next_prompt(&slice, n) else { break };
             let r = crate::llm::local_models::generate_with_local_model(&model, vec![crate::llm::Message { role: "user".into(), content: p.clone() }], Some(4096), Some(0.3));
-            let named = r.as_ref().map(|r| clean(&r.content).is_some()).unwrap_or(false);
+            let named = r.as_ref().map(|r| clean_at(&r.content, n).is_some()).unwrap_or(false);
             match r {
                 Ok(r) => {
                     let first = r.content.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
@@ -262,13 +332,36 @@ mod tests {
         threads.push(short("How do I apply for a business number", "what else do they ask"));
         threads.push(short("what is a good way to learn to juggle", "how long does it take"));
         threads.push(short("my knee hurts when I run downhill", "should I see a doctor about it"));
+        // Threads that wander (2026-12-12): three and four subjects, none related to the last.
+        let say = |pairs: &[(&str, &str)]| -> Vec<(String, String)> { pairs.iter().flat_map(|(q, a)| [("user".to_string(), q.to_string()), ("assistant".to_string(), a.to_string())]).collect() };
+        threads.push(say(&[
+            ("My car is making a grinding noise when I brake", "That usually means the brake pads are worn down to the metal. Have them looked at this week."),
+            ("how much should pads and rotors cost", "Between 300 and 600 dollars at an independent shop for one axle."),
+            ("Different thing. I have six people coming for dinner Saturday, what can I make ahead", "A lasagna or a braised chicken both hold well. Make it Friday and reheat it covered."),
+            ("ok lasagna. how much pasta for six", "About twelve sheets, with a pound and a half of meat sauce."),
+            ("also my passport expires in March, how do I renew it", "If it is an adult passport issued in the last fifteen years you can renew by mail with form DS-82, a new photo and the fee."),
+            ("how long does that take", "Routine service is running six to eight weeks, so send it in January."),
+        ]));
+        threads.push(say(&[
+            ("what should I plant in a shady corner of the garden", "Hostas, ferns and astilbe do well in shade. Add compost first if the soil is clay."),
+            ("my phone bill went up again, is a prepaid plan worth it", "Often yes: the same network for about half the price, if you do not need a new phone on installments."),
+            ("what do I get my dad for his 70th birthday, he likes fishing", "A good fillet knife, a guided morning on a lake, or a framed chart of the lake he fishes."),
+            ("my knee hurts when I run downhill", "That is commonly the tendon below the kneecap. Shorten your stride downhill and see someone if it lasts two weeks."),
+        ]));
+        threads.push(say(&[
+            ("can you help me write a note to my landlord about the broken dishwasher", "Yes. Say when it stopped working, what you have tried, and ask for a repair date in writing."),
+            ("it stopped monday, it fills but does not drain", "Then write: The dishwasher stopped draining on Monday. It fills and runs but the water stays in the bottom. Please let me know by Friday when it can be repaired."),
+            ("thanks. unrelated, what is a good stretch for a stiff neck", "Tilt your ear toward your shoulder and hold twenty seconds each side, then slow chin tucks, ten times."),
+            ("and how many days does cooked rice keep in the fridge", "Three to four days in a closed container. Cool it within an hour of cooking."),
+        ]));
         let mut named = 0;
         for (i, t) in threads.iter().enumerate() {
             let mut got = None;
             for n in 0..STEPS {
                 let Some(p) = next_prompt(t, n) else { break };
                 let r = crate::llm::local_models::generate_with_local_model(&model, vec![crate::llm::Message { role: "user".into(), content: p }], Some(4096), Some(0.3));
-                if let Some(title) = r.ok().and_then(|r| clean(&r.content)) { got = Some((n + 1, title)); break; }
+                if std::env::var("THREAD_NAME_SHOW").is_ok() { if let Ok(r) = &r { println!("TRIAL thread {i} wording {} said: {}", n + 1, r.content.trim().replace('\n', " / ").chars().take(200).collect::<String>()); } }
+                if let Some(title) = r.ok().and_then(|r| clean_at(&r.content, n)) { got = Some((n + 1, title)); break; }
             }
             if got.is_some() { named += 1; }
             println!("TRIAL thread {i}: {:?}", got);
@@ -291,6 +384,28 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_topics_is_read_into_a_title() {
+        assert_eq!(clean_topics("Brake repair, Dinner for six, Passport renewal").as_deref(), Some("Brake repair, dinner for six, passport renewal"));
+        assert_eq!(clean_topics("Topics: \"Shade garden\", prepaid phone plan; Dad's birthday gift.\n").as_deref(), Some("Shade garden, prepaid phone plan, Dad's birthday gift").map(|_| "Shade garden, prepaid phone plan, dad's birthday gift"));
+        // One to a line, numbered or with dashes.
+        assert_eq!(clean_topics("1. Broken dishwasher\n2. Neck stretch\n3. Cooked rice").as_deref(), Some("Broken dishwasher, neck stretch, cooked rice"));
+        assert_eq!(clean_topics("- **Brake noise**\n- Brake noise\n- USDA food table\n- I-9 form").as_deref(), Some("Brake noise, USDA food table, I-9 form"));
+        // A thread about one thing is that one thing; one word alone is not a title.
+        assert_eq!(clean_topics("Learning to juggle").as_deref(), Some("Learning to juggle"));
+        assert_eq!(clean_topics("Juggling"), None);
+        assert_eq!(clean_topics(""), None);
+        // A sentence is not a topic, four topics at most, and the title keeps to its length.
+        assert_eq!(clean_topics("The person asked about juggling and the assistant answered it"), None);
+        assert_eq!(clean_topics("One thing, two things, three things, four things, five things").as_deref(), Some("One thing, two things, three things, four things"));
+        assert_eq!(clean_topics("Replacing the dishwasher drain hose, Renewing a passport by mail, Planting a shady clay corner").as_deref(), Some("Replacing the dishwasher drain hose, renewing a passport by mail"));
+        assert_eq!(clean_topics("Replacing the kitchen dishwasher drain hose today, brake pads").as_deref(), Some("Brake pads"), "six words are a sentence; the title begins with a capital");
+        assert_eq!(clean_at("Brake repair, Dinner", 0).as_deref(), Some("Brake repair, dinner"));
+        assert_eq!(clean_at("Title: Brake repair and dinner", 1).as_deref(), Some("Brake repair and dinner"));
+        assert!(prompt_topics(&[("user".to_string(), "what   can I make tonight".to_string())]).starts_with("Person: what can I make tonight\n\nList the topics discussed in this thread"));
+        assert!(next_prompt(&[("user".to_string(), "a b c".to_string())], 0).unwrap().ends_with("Reply with the list only."));
+    }
+
+    #[test]
     fn the_prompt_names_the_speakers_and_keeps_each_turn_short() {
         let turns = [("user".to_string(), "what   can I make tonight".to_string()), ("assistant".to_string(), "x ".repeat(500)), ("user".to_string(), "thanks".to_string())];
         let p = prompt(&turns);
@@ -299,8 +414,8 @@ mod tests {
         assert!(p.len() < 700);
         let f = prompt_fenced(&turns);
         assert!(f.starts_with("Below, between the lines of dashes") && !f.contains("thanks") && f.ends_with("The title is:"));
-        // The chain: the plain request, the fenced wording, the list.
-        assert_eq!(next_prompt(&turns, 0).as_deref(), Some(p.as_str()));
+        // The chain: the list of topics, the fenced wording, the list of what the person said.
+        assert_eq!(next_prompt(&turns, 0), Some(prompt_topics(&turns)));
         assert_eq!(next_prompt(&turns, 1).as_deref(), Some(f.as_str()));
         assert!(next_prompt(&turns, 2).unwrap().starts_with("These are the things one person asked"));
         assert_eq!(next_prompt(&turns, STEPS), None);

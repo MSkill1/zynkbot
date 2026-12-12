@@ -683,7 +683,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
 
       console.log('[Save] Update successful');
 
-      // "What I said" is shared by every fact from that message; the command rewrites all of them.
+      // "What you said" is shared by every fact from that message; the command rewrites all of them.
       const newOriginal = (editFormData.original || '').trim();
       if (newOriginal !== (selectedMemory.original_text || '').trim()) {
         await invoke('update_memory_original_text', { memoryId: selectedMemory.id, originalText: newOriginal });
@@ -1247,7 +1247,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       group.items.map((mem) => renderPhoneFact(mem, false))
                     ) : (
                       <div key={group.key} style={{ background: '#1e1f29', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', marginBottom: '10px' }}>
-                        <div style={{ color: '#6272a4', fontSize: '0.75rem', marginBottom: '2px' }}>What I said · {group.items.length} memories</div>
+                        <div style={{ color: '#6272a4', fontSize: '0.75rem', marginBottom: '2px' }}>What you said · {group.items.length} memories</div>
                         <div onClick={() => toggleSaid(group.key)} title={openSaid.has(group.key) ? 'Tap to shorten' : 'Tap to read the whole message'} style={{ color: '#f8f8f2', fontSize: '0.9rem', fontStyle: 'italic', lineHeight: 1.35, marginBottom: '8px', cursor: 'pointer', whiteSpace: openSaid.has(group.key) ? 'pre-wrap' : 'normal' }}>“{openSaid.has(group.key) ? group.said : oneLine(group.said, 110)}”</div>
                         {group.items.map((mem) => renderPhoneFact(mem, true))}
                       </div>
@@ -1306,7 +1306,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                         rows={8} />
                     </div>
                     <div className="detail-section">
-                      <strong>What I said:</strong>
+                      <strong>What you said:</strong>
                       <div style={{ color: '#6272a4', fontSize: '0.8rem', margin: '2px 0 4px' }}>Shared by every memory from this message; a change applies to all of them.</div>
                       <textarea className="edit-textarea" value={editFormData.original}
                         onChange={(e) => setEditFormData({ ...editFormData, original: e.target.value })}
@@ -1369,7 +1369,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                     </div>
                     {selectedMemory.original_text && (
                       <div className="detail-section">
-                        <strong>What I said:</strong>
+                        <strong>What you said:</strong>
                         <div className="content-box" style={{ color: '#9aa5c4', fontStyle: 'italic' }}>
                           {selectedMemory.original_text}
                         </div>
@@ -1654,7 +1654,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       group.items.map((mem) => renderDesktopFact(mem, false))
                     ) : (
                       <div key={group.key} className="memory-group">
-                        <div className="memory-group-said-label">What I said · {group.items.length} memories</div>
+                        <div className="memory-group-said-label">What you said · {group.items.length} memories</div>
                         <div className={`memory-group-said ${openSaid.has(group.key) ? 'open' : ''}`} onClick={() => toggleSaid(group.key)} title={openSaid.has(group.key) ? 'Click to shorten' : 'Click to read the whole message'}>“{openSaid.has(group.key) ? group.said : oneLine(group.said, 140)}”</div>
                         {group.items.map((mem) => renderDesktopFact(mem, true))}
                       </div>
@@ -1745,7 +1745,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       />
                     </div>
                     <div className="detail-section">
-                      <strong>What I said:</strong>
+                      <strong>What you said:</strong>
                       <div style={{ color: '#6272a4', fontSize: '0.8rem', margin: '2px 0 4px' }}>Shared by every memory from this message; a change applies to all of them.</div>
                       <textarea
                         className="edit-textarea"
@@ -1818,7 +1818,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                     </div>
                     {selectedMemory.original_text && (
                       <div className="detail-section">
-                        <strong>What I said:</strong>
+                        <strong>What you said:</strong>
                         <div className="content-box" style={{ color: '#9aa5c4', fontStyle: 'italic' }}>
                           {selectedMemory.original_text}
                         </div>

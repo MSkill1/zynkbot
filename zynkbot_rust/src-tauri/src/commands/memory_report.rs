@@ -3,7 +3,9 @@
 //! Everything here is a read over tables the app already keeps; nothing is
 //! inferred by a model and nothing leaves the device. First slice (2026-09-08):
 //! totals, categories, tags, people and places, a timeline of dated memories,
-//! the belief-change log, tone, and where extraction stopped.
+//! tone, and where extraction stopped. (A list of "belief changes", pairs of memories the
+//! contradiction check had linked, was here until 2026-12-12: the pairs were often wrong.
+//! How a person's views change over time is the planned Looking Back snap-in's job.)
 
 use sqlx::Row;
 
@@ -94,21 +96,6 @@ async fn build(pool: &sqlx::SqlitePool, user_id: &str) -> Result<serde_json::Val
         .bind(user_id).fetch_all(pool).await?
         .iter().map(|r| serde_json::json!({"id": n(r, "id"), "title": s(r, "title"), "day": s(r, "day"), "namespace": s(r, "namespace")})).collect();
 
-    let MINE_A = mine("a");
-    let belief_changes: Vec<serde_json::Value> = sqlx::query(&format!(
-        "SELECT l.relation_type AS kind, substr(l.created_at, 1, 10) AS day, l.notes AS notes,
-                a.title AS new_title, b.title AS old_title, a.id AS new_id, b.id AS old_id
-         FROM memory_links l
-         JOIN memories a ON a.id = l.source_memory_id
-         JOIN memories b ON b.id = l.target_memory_id
-         WHERE l.relation_type IN ('contradicts', 'resolves') AND {MINE_A}
-         ORDER BY l.created_at DESC LIMIT 15"))
-        .bind(user_id).fetch_all(pool).await?
-        .iter().map(|r| serde_json::json!({
-            "kind": s(r, "kind"), "day": s(r, "day"), "notes": s(r, "notes"),
-            "new_title": s(r, "new_title"), "old_title": s(r, "old_title"),
-            "new_id": n(r, "new_id"), "old_id": n(r, "old_id")})).collect();
-
     let tone: Vec<serde_json::Value> = sqlx::query(&format!(
         "SELECT m.sentiment_label AS label, COUNT(*) AS c FROM memories m WHERE {MINE} GROUP BY m.sentiment_label ORDER BY c DESC"))
         .bind(user_id).fetch_all(pool).await?
@@ -166,7 +153,6 @@ async fn build(pool: &sqlx::SqlitePool, user_id: &str) -> Result<serde_json::Val
         "tags": tags,
         "entities": entities,
         "timeline": timeline,
-        "belief_changes": belief_changes,
         "tone": tone,
         "recent": recent,
         "extraction": extraction,

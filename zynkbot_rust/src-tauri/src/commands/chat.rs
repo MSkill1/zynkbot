@@ -403,6 +403,10 @@ pub async fn generate_reply(
     };
     // Editing mode sends its own short prompt (chat_modes::editing_prompt, 2026-11-17):
     // no memory recall, no companion prompt, no earlier pictures, no MEMORY line.
+    // Translate (2026-12-12) is lean in the same way (chat_modes::translate_prompt). In both,
+    // what is sent is text to be worked on, not something said to the app: "remind me to call
+    // the plumber" is corrected or translated, not put on the To-do list, and "what time is
+    // it" is not answered from the clock. "Save that as a document" still works.
     let lean_editing = crate::chat_modes::is_lean(mode.as_deref());
     // The Quick window answers on its own: nothing about the person is recalled for it, as
     // nothing is remembered from it (Matt, 2026-12-08: "I think you might confuse quick
@@ -473,7 +477,7 @@ pub async fn generate_reply(
     // with no model call. Matt had asked for two recipes to be saved far down a thread; the
     // model said they were, and nothing was (KI-170). Here the sentence is written after the
     // row is, and when no reply reads like a recipe the app says so and saves nothing.
-    if image_data.is_none() && !skip_containment.unwrap_or(false) && crate::recipes::may_answer(&query) {
+    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && crate::recipes::may_answer(&query) {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             if crate::kits::is_enabled(&pool, "kitchen").await {
                 let turns: Vec<(String, String)> = conversation_history.as_ref().map(|h| h.iter().map(|t| (t.role.clone(), t.content.clone())).collect()).unwrap_or_default();
@@ -502,7 +506,7 @@ pub async fn generate_reply(
     // like add to the to-do list, if that makes it easier"). Anything said more loosely
     // still goes to the model with the kit's instructions.
     // "We finished the brisket": its leftovers are done (meals.rs, 2026-12-07), by the app.
-    if image_data.is_none() && !skip_containment.unwrap_or(false) {
+    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
         if let Some(dish) = crate::meals::finished_dish(&query) {
             if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
                 if crate::kits::is_enabled(&pool, "kitchen").await {
@@ -532,7 +536,7 @@ pub async fn generate_reply(
     }
     // "Add marinara to my kitchen", "I have brisket in the fridge": the kitchen's own lists, by
     // the app (KI-131, 2026-12-07; the model had put the marinara on the Grocery list).
-    if image_data.is_none() && !skip_containment.unwrap_or(false) {
+    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
         if let Some((list, things)) = crate::kits::kitchen_have(&query) {
             if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
                 if crate::kits::is_enabled(&pool, "kitchen").await {
@@ -583,7 +587,7 @@ pub async fn generate_reply(
     }
     // "I took a chili out of the freezer", "thawed a pound of hamburger": the freezer's count goes
     // down by the app (freezer.rs, 2026-12-08). A thing the freezer does not hold goes to the model.
-    if image_data.is_none() && !skip_containment.unwrap_or(false) {
+    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
         if let Some((name, n)) = crate::freezer::took(&query) {
             if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
                 if crate::kits::is_enabled(&pool, "kitchen").await {
@@ -631,7 +635,7 @@ pub async fn generate_reply(
     // entry already in the food log are put right by the app (diet::kcal_fix, KI-143, Matt,
     // 2026-12-08). Left to the model, the correction was written as a second `log` line and the
     // day's count went up by the corrected number.
-    if image_data.is_none() && !skip_containment.unwrap_or(false) {
+    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
         if let Some(fix) = crate::diet::kcal_fix(&query) {
             if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
                 if crate::kits::is_enabled(&pool, "diet").await {
@@ -664,7 +668,7 @@ pub async fn generate_reply(
             }
         }
     }
-    let plain_task = if image_data.is_none() && !skip_containment.unwrap_or(false) { crate::kits::todo_asked(&query) } else { None };
+    let plain_task = if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) { crate::kits::todo_asked(&query) } else { None };
     if let Some(task) = plain_task {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             // "Remind me to get bread" with the Grocery kit on: the app puts bread on the Grocery
@@ -735,7 +739,7 @@ pub async fn generate_reply(
     // "What's on my to-do list?" (kits.rs, 2026-12-06): the app reads the list itself. No model
     // call: the phone's model, asked, read back a task from the kit's own example that was
     // not on the list.
-    if image_data.is_none() && !skip_containment.unwrap_or(false) && crate::kits::asks_about_todo(&query) {
+    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && crate::kits::asks_about_todo(&query) {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             if crate::kits::is_enabled(&pool, "todo").await {
                 let text = crate::kits::todo_reading(&crate::kits::list_items(&pool, &user_id, "todo").await);
@@ -771,7 +775,7 @@ pub async fn generate_reply(
     // reads the list itself, as it does for the To-do list. The phone's model, asked, wrote the
     // kit's own example lines or read the example's items out as if they were on the list. A
     // cloud model reads the list right and is still asked.
-    if image_data.is_none() && !skip_containment.unwrap_or(false) && is_local_backend(&forced_backend) && crate::kits::asks_about_grocery(&query) {
+    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && is_local_backend(&forced_backend) && crate::kits::asks_about_grocery(&query) {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             if crate::kits::is_enabled(&pool, "grocery").await {
                 let text = crate::kits::grocery_reading(&crate::kits::list_items(&pool, &user_id, "grocery").await);
@@ -806,7 +810,7 @@ pub async fn generate_reply(
     // "What time is it?", "What's the date?" (clock.rs, 2026-12-09, after KI-160): the app
     // reads the device's clock itself. No model call, so the answer is instant and cannot be
     // a minute the model copied from an earlier answer in the thread.
-    if image_data.is_none() && explicit_remember(&query).is_none() && !skip_containment.unwrap_or(false) {
+    if image_data.is_none() && !lean_editing && explicit_remember(&query).is_none() && !skip_containment.unwrap_or(false) {
         if let Some(ask) = crate::clock::asked(&query) {
             let text = crate::clock::answer(ask, chrono::Local::now().naive_local(), hands_free);
             println!("[Clock] answered by the app ({:?}{})", ask, if hands_free { ", spoken" } else { "" });
@@ -1113,7 +1117,7 @@ pub async fn generate_reply(
     let query_hints = crate::memory::query_hints(&query);
     println!("[RUST] Query hints: namespaces {:?}, words {:?}", query_hints.namespaces, query_hints.words);
     let recalled_memories = if no_recall {
-        println!("[Mode] {}: no memory recall", if lean_editing { "editing" } else { "quick question" });
+        println!("[Mode] {}: no memory recall", if crate::chat_modes::is_translate(mode.as_deref()) { "translate" } else if lean_editing { "editing" } else { "quick question" });
         Vec::new()
     } else {
         crate::memory::hybrid_search_multi(
@@ -1377,11 +1381,35 @@ pub async fn generate_reply(
 
     // Build full prompt (user_display_name was fetched before the pool was closed)
     let mut full_prompt = if lean_editing {
-        println!("[Mode] editing: lean prompt, no memories or earlier turns");
+        let translate = crate::chat_modes::is_translate(mode.as_deref());
+        println!("[Mode] {}: lean prompt, no memories or earlier turns", if translate { "translate" } else { "editing" });
         let last_reply = conversation_history.as_ref()
             .and_then(|h| h.iter().rev().find(|t| t.role == "assistant").map(|t| t.content.clone()));
         let with_picture = image_data.as_ref().map_or(false, |v| !v.is_empty());
-        crate::chat_modes::editing_prompt(&message, last_reply.as_deref(), with_picture)
+        if translate {
+            let language = crate::chat_modes::translate_to(mode.as_deref());
+            if is_local_backend(&forced_backend) {
+                // A model on the device: the app asks it which way to go, then for one plain
+                // translation (chat_modes::translate_check_prompt has the measurements).
+                let mut target = language.clone();
+                if language != "English" {
+                    let path = if forced_backend.ends_with(".gguf") { Ok(forced_backend.clone()) } else { crate::llm::local_models::resolve_default_model_path().map_err(|e| e.to_string()) };
+                    if let Ok(path) = path {
+                        let check = crate::chat_modes::translate_check_prompt(&message, &language);
+                        let said = tokio::task::spawn_blocking(move || crate::llm::local_models::generate_with_local_model(&path, vec![crate::llm::Message { role: "user".to_string(), content: check }], Some(8), Some(0.0))).await;
+                        if let Ok(Ok(r)) = said {
+                            if crate::chat_modes::says_yes(&r.content) { target = "English".to_string(); }
+                        }
+                    }
+                }
+                println!("[Mode] translate: on-device model, into {}", if target == language { "the chosen language" } else { "English (the text is in the chosen language)" });
+                crate::chat_modes::translate_prompt_plain(&message, &target)
+            } else {
+                crate::chat_modes::translate_prompt(&message, &language, last_reply.as_deref(), with_picture)
+            }
+        } else {
+            crate::chat_modes::editing_prompt(&message, last_reply.as_deref(), with_picture)
+        }
     } else {
         // With the marks where a cloud prompt may be cut for a provider's cache; they are
         // taken out again below, before the call (conversation_engine::CACHE_CUT).
