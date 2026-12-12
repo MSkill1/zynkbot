@@ -9,7 +9,7 @@
   "includes": [
     "scanner"
   ],
-  "bonus": "The Scanner kit comes with it, as a thank you. Buy Diet once and the Scanner kit is yours for good, also if you stop Diet later. On its own the Scanner kit is $3.99.",
+  "bonus": "The Scanner kit comes with it, as a thank you. Buy Diet once and the Scanner kit is yours for good, also if you stop Diet later. Switching Diet on switches the Scanner kit on too. On its own the Scanner kit is $4.99.",
   "kind": "snapin",
   "family": "personal",
   "tagline": "A food log you keep by saying what you ate, with the day's calories and carbs against your own goals.",

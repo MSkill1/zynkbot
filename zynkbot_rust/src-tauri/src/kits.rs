@@ -55,7 +55,7 @@ pub struct Kit {
     /// stays off until a purchase code is entered on the Kits page, or while the kit store
     /// is not live yet (KIT_STORE_LIVE), when it is free for the beta.
     #[serde(default)] pub paid: bool,
-    /// What it costs, as the page that describes it before buying says it ("$3.99, one
+    /// What it costs, as the page that describes it before buying says it ("$4.99, one
     /// time"); empty for a free kit (2026-12-06).
     #[serde(default)] pub price: String,
     /// Kits that come with this one for good when it is bought (Matt, 2026-12-06: buying
@@ -178,6 +178,23 @@ pub async fn switched_on(pool: &SqlitePool, id: &str) -> bool {
 
 pub async fn set_enabled(pool: &SqlitePool, id: &str, on: bool) -> Result<(), String> {
     put_shared_setting(pool, &enabled_key(id), if on { "1" } else { "0" }).await
+}
+
+/// Switching a kit on switches on the kits that come with it: Diet brings the Scanner kit
+/// (Matt, 2026-12-12: "we say the scanner kit comes with Diet", and it was nowhere, because
+/// `includes` only decided who owns it). One that is on already, or that may not be
+/// switched on, is left as it is. Switching the first kit off leaves the others alone.
+/// Returns the ids that were switched on.
+pub async fn bring_along(pool: &SqlitePool, kit: &Kit) -> Result<Vec<String>, String> {
+    let mut brought = Vec::new();
+    for id in &kit.includes {
+        let Some(k) = get(id) else { continue };
+        if switched_on(pool, id).await || !is_unlocked(pool, k).await { continue; }
+        set_enabled(pool, id, true).await?;
+        start_trial_if_due(pool, k).await?;
+        brought.push(id.clone());
+    }
+    Ok(brought)
 }
 
 /// A kit's on/off switch and its answers are the same on every one of the user's
@@ -1395,6 +1412,13 @@ pub fn kitchen_have(message: &str) -> Option<(&'static str, Vec<String>)> {
 /// The list name for "the kitchen" with no shelf said: kitchen_add files each thing by kitchen_place.
 pub const KITCHEN: &str = "kitchen";
 
+/// A name as the kitchen's lists can hold it: they are kept as one line with commas between
+/// the entries, so a comma inside a name ("Planters, deluxe mixed nuts", as a barcode
+/// lookup gives it) becomes a space.
+pub fn kitchen_name(name: &str) -> String {
+    name.replace(',', " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Where a thing added "to the kitchen" is kept: the list of the Kitchen kit that already
 /// offers it by name (potatoes and onions are in its cupboard list), else by the Grocery
 /// kit's section for it: meat, fish, dairy and produce in the fridge, frozen things in the
@@ -2556,6 +2580,33 @@ mod tests {
             sqlx::raw_sql(&m.sql).execute(&pool).await.unwrap_or_else(|e| panic!("migration {} failed: {}", m.version, e));
         }
         pool
+    }
+
+    #[tokio::test]
+    async fn switching_diet_on_brings_the_scanner_kit() {
+        let pool = pool().await;
+        assert!(!switched_on(&pool, "scanner").await);
+        set_enabled(&pool, "diet", true).await.unwrap();
+        assert_eq!(bring_along(&pool, get("diet").unwrap()).await.unwrap(), vec!["scanner"]);
+        assert!(is_enabled(&pool, "scanner").await);
+        // On already: nothing more to bring. Diet off leaves the Scanner kit on.
+        assert!(bring_along(&pool, get("diet").unwrap()).await.unwrap().is_empty());
+        set_enabled(&pool, "diet", false).await.unwrap();
+        assert!(is_enabled(&pool, "scanner").await);
+        // A kit that brings nothing brings nothing.
+        assert!(bring_along(&pool, get("grocery").unwrap()).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_scanned_package_goes_in_the_kitchen_where_it_is_kept() {
+        let pool = pool().await;
+        set_enabled(&pool, "kitchen", true).await.unwrap();
+        // A name from the lookup can hold a comma, which would split it into two entries.
+        assert_eq!(kitchen_name("Planters, deluxe mixed nuts "), "Planters deluxe mixed nuts");
+        let thing = vec![kitchen_name("whole almonds")];
+        assert_eq!(kitchen_add(&pool, KITCHEN, &thing).await.unwrap(), vec!["whole almonds in your cupboard"]);
+        assert_eq!(kitchen_already(&pool, KITCHEN, &thing).await, vec!["whole almonds in your cupboard"]);
+        assert!(kitchen_add(&pool, KITCHEN, &thing).await.unwrap().is_empty());
     }
 
     #[tokio::test]

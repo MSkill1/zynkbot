@@ -18,8 +18,9 @@ import Icon, { KitIcon } from './Icon';
  * onPrompt(kit, prompt) when a ready-made message or window is chosen; disabled while a
  * reply is being written; big for the phone, where the opener is a full button of the grid
  * beside Send (Matt, 2026-12-11) and fills the cell it is put in. Since 2026-12-12 the button
- * says "Kits and snap-ins" on the phone and the desktop (Matt: "since we have the space now"):
- * two lines in the phone's 85 by 42 cell, without the symbol; one line after it on the desktop.
+ * says "Kits & snap-ins" on the phone and the desktop (Matt: "since we have the space now";
+ * later that day: "use the and symbol ... the cube and then next to it kits over snap-ins"):
+ * on the phone the symbol, then "Kits &" over "snap-ins"; on the desktop one line after it.
  */
 /** The colour of each kit's edge in the phone's column; any other kit gets the slate one. */
 const KIT_EDGE = { todo: '#8be9fd', grocery: '#50fa7b', kitchen: '#ffb86c', diet: '#ff79c6', scanner: '#bd93f9' };
@@ -50,8 +51,8 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, disabled
           : { height: '28px', padding: '0 10px', display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', background: open ? 'linear-gradient(135deg, #8be9fd 0%, #50fa7b 100%)' : 'linear-gradient(135deg, #6272a4 0%, #44475a 100%)',
               color: open ? '#282a36' : '#f8f8f2', border: 'none', borderRadius: '6px', cursor: disabled ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '0.7rem', transition: 'all 0.2s' }}>
         {big
-          ? <span style={{ lineHeight: 1.15, textAlign: 'center', padding: '0 4px' }}>Kits and snap-ins</span>
-          : <><Icon name="kits" /> Kits and snap-ins</>}
+          ? <><Icon name="kits" /><span style={{ lineHeight: 1.15, textAlign: 'left' }}>Kits &amp;<br />snap-ins</span></>
+          : <><Icon name="kits" /> Kits &amp; snap-ins</>}
       </button>
       {open && (
         <>

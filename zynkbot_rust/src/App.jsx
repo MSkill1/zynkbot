@@ -356,6 +356,7 @@ export default function App() {
   // Conversation mode (2026-10-28): a short instruction block in front of the prompt, for this
   // page session; 'normal' sends nothing. The names and blocks live in chat_modes.rs.
   const [chatMode, setChatMode] = useState('normal');
+  const [titleOpen, setTitleOpen] = useState(false);   // the header's title shown whole
   // The modes, in menu order: key, name, one line on what it does. The menu is drawn by the
   // page (2026-10-29, Matt): a standard drop-down's open list is a native GTK menu on Linux,
   // which ignores the page colours and shows no description per entry.
@@ -2997,7 +2998,7 @@ export default function App() {
               </div>
             )}
             <div className={isMobile ? 'mobile-conv-history-wrap' : undefined} style={{ position: 'relative' }}>
-<div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '2px 4px 8px', borderBottom: '1px solid #44475a', marginBottom: '4px', minHeight: '28px' }}>
+<div style={{ display: 'flex', alignItems: 'center', flexWrap: titleOpen ? 'wrap' : 'nowrap', gap: '6px', padding: '2px 4px 8px', borderBottom: '1px solid #44475a', marginBottom: '4px', minHeight: '28px' }}>
                 {editingThreadTitle !== null ? (
                   <input
                     autoFocus
@@ -3009,10 +3010,15 @@ export default function App() {
                     style={{ flex: 1, fontSize: '0.9rem', padding: '2px 6px', borderRadius: '4px', border: '1px solid #6272a4', background: '#282a36', color: '#f8f8f2' }}
                   />
                 ) : (
+                  // A tap shows the whole title, on lines of its own, and a second tap folds it back
+                  // (Matt, 2026-12-12: a title of several topics "ran off the edge"). The pencil renames.
                   <span
-                    onClick={() => setEditingThreadTitle(threadTitle)}
-                    title="Tap to rename this conversation"
-                    style={{ flex: '0 1 auto', minWidth: 0, fontSize: '0.95rem', fontWeight: threadTitle ? 700 : 400, color: threadTitle ? '#8be9fd' : '#6272a4', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'text' }}
+                    onClick={() => setTitleOpen((v) => !v)}
+                    title={titleOpen ? 'Tap to fold the title back' : 'Tap to see the whole title'}
+                    aria-expanded={titleOpen}
+                    style={titleOpen
+                      ? { flex: '1 0 100%', minWidth: 0, fontSize: '0.95rem', fontWeight: threadTitle ? 700 : 400, color: threadTitle ? '#8be9fd' : '#6272a4', whiteSpace: 'normal', overflowWrap: 'anywhere', cursor: 'pointer' }
+                      : { flex: '0 1 auto', minWidth: 0, fontSize: '0.95rem', fontWeight: threadTitle ? 700 : 400, color: threadTitle ? '#8be9fd' : '#6272a4', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' }}
                   >
                     {threadTitle || 'New conversation'}
                   </span>
@@ -3923,7 +3929,7 @@ export default function App() {
       {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
       {todoKit && <TodoModal kit={todoKit} userId={userId} notify={notify} onClose={() => setTodoKit(null)} />}
       {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onClose={() => setKitchenKit(null)} />}
-      {scanOpen && <ScanModal userId={userId} notify={notify} groceryOn={kitsOn.some((k) => k.id === 'grocery')} dietOn={kitsOn.some((k) => k.id === 'diet')} onClose={() => setScanOpen(false)} />}
+      {scanOpen && <ScanModal userId={userId} notify={notify} groceryOn={kitsOn.some((k) => k.id === 'grocery')} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} dietOn={kitsOn.some((k) => k.id === 'diet')} onClose={() => setScanOpen(false)} />}
       {dietKit && <DietModal kit={kitsOn.find((k) => k.id === dietKit.id) || dietKit} userId={userId} notify={notify} backend={modelType} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} onChanged={loadKits} onClose={() => setDietKit(null)} />}
 
       {/* Einstein demo loading screen: the shared page shell (ui-redo, 2026-11-18); no ✕

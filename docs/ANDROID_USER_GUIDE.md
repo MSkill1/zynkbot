@@ -231,13 +231,13 @@ A kit gives the memory a job. Open System Controls, tap Kits, and check Grocery;
 
 ### The Scanner kit: what is this package?
 
-Switch on **Scanner** under Kits and a **Scan** button joins the row above the message box. Tap it, tap **Scan a barcode**, and point the phone at the bars on a package. The page shows what it is and, for food, the calories, carbs, fiber, protein and fat in one serving. **Add to the Grocery list** puts it on your list under the name shown, which you can change first. With the Diet snap-in on, **Add to the Food log** logs what you ate of it.
+Switch on **Scanner** under Kits and a **Scan** button joins the row above the message box. Tap it, tap **Scan a barcode**, and point the phone at the bars on a package. The page shows what it is and, for food, the calories, carbs, fiber, protein and fat in one serving. **Add to the Grocery list** puts it on your list under the name shown, which you can change first. With the Kitchen kit on, **I have it: add to the Kitchen** puts it in your kitchen instead, on the shelf where such a thing is kept. With the Diet snap-in on, **Add to the Food log** logs what you ate of it.
 
 The barcode's number is looked up at Open Food Facts, a free public database of packaged food from most countries, so a jar bought abroad is usually there. It is a food database: soap, batteries and most other things are not in it. When it does not have a barcode, type what the thing is. Zynkbot keeps that name on your devices, and the next scan of that barcode is answered from the phone with nothing sent.
 
 What a scan sends: the barcode number and, as every internet request does, your internet address. Nothing else, and nothing at any other time. The camera's picture is read inside Zynkbot and is never saved or sent. On a computer there is no camera, so the page has a box for the number printed under the bars.
 
-The Scanner kit is a paid kit, bought once, after 7 free days; the app shows its price. It comes free, for good, with the Diet snap-in.
+The Scanner kit is a paid kit, bought once, after 7 free days; the app shows its price. It comes free, for good, with the Diet snap-in, and switching Diet on switches it on.
 
 ### Before you buy: the description page
 
@@ -245,7 +245,7 @@ A paid kit or snap-in that you have not bought, and that is off, shows no switch
 
 ### Threads name themselves
 
-After three exchanges a thread gets a title, written by the model on your phone, never a cloud one: a short list of the topics talked about, such as "Brake noise, dinner for six, passport renewal". The title is rewritten every six exchanges as the subjects move. Tap **Name it** beside the title to do it now. A title you typed yourself is never changed.
+After three exchanges a thread gets a title, written by the model on your phone, never a cloud one: a short list of the topics talked about, such as "Brake noise, dinner for six, passport renewal". The title is rewritten every six exchanges as the subjects move. Tap **Name it** beside the title to do it now. A title you typed yourself is never changed. A title too long for its line ends in three dots: tap it to see all of it, and tap again to fold it back. The pencil beside it renames. In History every title is shown whole.
 
 ### Finding a word in a conversation
 
@@ -265,9 +265,9 @@ Since 2026-12-09 the pictures of your five most recent threads are kept on the p
 
 **Keeping what a picture shows.** Send the picture with words that ask for it: "Save this", "Remember this for me", "Please keep these details". Zynkbot then reads the picture and stores what it shows about you as memories, with the names, addresses, dates and numbers as written: a business card, an appointment reminder, your company's registration page. It tells you it is being saved, and you find the result in the Memory Manager, where you can change or delete it. Without such a word nothing a picture shows goes into memory: a letter you only ask about is read for the answer and that is all. The picture itself is still in no memory; only the facts read from it are.
 
-### The Kits and snap-ins button
+### The Kits & snap-ins button
 
-The kits and snap-ins that are on are behind one button, **Kits and snap-ins**, under Send, beside Quick. A kit or snap-in that is switched off is not in it: switch it on under Kits, or Snap-ins, in System Controls. Tap it and your kits rise above it in a column, one row each: My list, Kitchen, Diet, To-do, Scanner. Tap one and it opens, and the buttons go away. A kit with several ready-made messages shows them there, with a way back. Until 11 December it was a small button inside the message box, and on the desktop it still is.
+The kits and snap-ins that are on are behind one button, **Kits & snap-ins**, under Send, beside Quick. A kit or snap-in that is switched off is not in it: switch it on under Kits, or Snap-ins, in System Controls. Tap it and your kits rise above it in a column, one row each: My list, Kitchen, Diet, To-do, Scanner. Tap one and it opens, and the buttons go away. A kit with several ready-made messages shows them there, with a way back. Until 11 December it was a small button inside the message box, and on the desktop it still is.
 
 ### The Diet snap-in: a food log by voice
 

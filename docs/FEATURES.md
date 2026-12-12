@@ -69,7 +69,7 @@ A kit has no permissions of its own, and what it tells Zynkbot is shown in full 
 - A paid kit that is off opens a page that says what it does, what it costs and why it is paid.
 - The only thing a kit ever sends to ContainAI is a purchase code, once, when you enter it.
 
-**The Kits and snap-ins button.** The kits and snap-ins that are on sit behind one **Kits and snap-ins** button by the message box. Tap it for one button each. One that is switched off is not in it. A kit with one ready-made message runs it at once; a kit with several shows them.
+**The Kits & snap-ins button.** The kits and snap-ins that are on sit behind one **Kits & snap-ins** button by the message box. Tap it for one button each. One that is switched off is not in it. A kit with one ready-made message runs it at once; a kit with several shows them.
 
 **What a kit holds is not a memory.** List items, tasks, dishes, recipes and food log entries live in their kit's own window. They stay out of the Memory Manager and out of recall. They sync between your devices and are part of the backup.
 
@@ -170,10 +170,10 @@ The Kitchen kit knows what is in your kitchen and helps you decide what to cook.
 
 #### The Scanner kit
 
-The Scanner kit reads a barcode and tells you what the product is. It is a paid kit, bought once, and it comes with the Diet snap-in.
+The Scanner kit reads a barcode and tells you what the product is. It is a paid kit, bought once, and it comes with the Diet snap-in: switching Diet on switches the Scanner kit on too.
 
 - On a phone it uses the app's own scanner. On a computer you type the number.
-- From the result you can put the product on the Grocery list, add it to the Food log, or give it a name of your own.
+- From the result you can put the product on the Grocery list, put it in the Kitchen if you already have it, add it to the Food log, or give it a name of your own.
 - A lookup makes one request to Open Food Facts, a free public database kept by a non-profit. Only the barcode number is sent, along with your internet address, as with every internet request.
 - The camera's frames are read inside the app. They are never saved and never sent.
 - A barcode you named before is answered from the device, with no request.
@@ -352,7 +352,7 @@ Every exchange is saved in a database on your device. History is the record of w
 - **Resume** loads a past conversation back into the chat.
 - **Pin** keeps a conversation in the Pinned group at the top.
 - **Delete** removes one conversation. **Clear All**, at the foot of the list, removes every one, after asking.
-- **Titles.** A conversation names itself after the third exchange and keeps the title current. The title is a short list of the topics talked about, such as "Brake noise, dinner for six, passport renewal". Only the model on the device does this, so nothing is sent anywhere to make a title. **Name it** in the header does it on demand. A title you typed is never changed.
+- **Titles.** A conversation names itself after the third exchange and keeps the title current. The title is a short list of the topics talked about, such as "Brake noise, dinner for six, passport renewal". Only the model on the device does this, so nothing is sent anywhere to make a title. **Name it** in the header does it on demand. A title you typed is never changed. Tap a long title to see all of it; tap again to fold it back. History shows every title whole.
 
 **Where you left off.** Zynkbot opens to the conversation you were in last, on any of your devices. **New** closes that conversation: it is not opened again by itself on any device, and it stays in History.
 

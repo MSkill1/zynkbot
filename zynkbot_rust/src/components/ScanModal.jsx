@@ -22,7 +22,7 @@ import { KitVoiceButton } from './VoiceCommands';
 const whole = (x) => Math.round(x).toLocaleString('en-US');
 const one = (x) => String(Math.round(x * 10) / 10);
 
-export default function ScanModal({ userId, groceryOn, dietOn, notify, onClose }) {
+export default function ScanModal({ userId, groceryOn, kitchenOn, dietOn, notify, onClose }) {
   const canScan = typeof window !== 'undefined' && !!window.AndroidBarcode;
   const [typed, setTyped] = useState('');
   const [res, setRes] = useState(null);       // { busy, code } | the answer | { error, code }
@@ -62,6 +62,15 @@ export default function ScanModal({ userId, groceryOn, dietOn, notify, onClose }
       await keepName();
       await invoke('kit_add_item', { kitId: 'grocery', userId, name: n, section: null, quantity: null });
       setDone(`${n} is on your Grocery list.`); setRes(null);
+    } catch (e) { notify?.(`Could not add it: ${e}`); }
+  };
+  // "I have it": into the kitchen, on the shelf where such a thing is kept (Matt, 2026-12-12).
+  const toKitchen = async () => {
+    const n = name.trim();
+    if (!n) { notify?.('Type what it is called first.'); return; }
+    try {
+      await keepName();
+      setDone(await invoke('scan_to_kitchen', { name: n })); setRes(null);
     } catch (e) { notify?.(`Could not add it: ${e}`); }
   };
   const remember = async () => {
@@ -127,6 +136,7 @@ export default function ScanModal({ userId, groceryOn, dietOn, notify, onClose }
               </label>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
                 {groceryOn && <button type="button" style={btn} onClick={toList}>Add to the Grocery list</button>}
+                {kitchenOn && <button type="button" style={groceryOn ? plain : btn} onClick={toKitchen}>I have it: add to the Kitchen</button>}
                 {!groceryOn && res.from !== 'online' && <button type="button" style={btn} onClick={remember}>Keep this name</button>}
                 <button type="button" style={plain} onClick={() => setRes(null)}>Close</button>
               </div>

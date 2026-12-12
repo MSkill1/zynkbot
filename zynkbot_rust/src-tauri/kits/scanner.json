@@ -5,11 +5,11 @@
   "icon": "📷",
   "lucide": "scanner",
   "paid": true,
-  "price": "$3.99, one time",
-  "tagline": "Point the phone at a barcode to see what the package is and what is in it, and put it on your grocery list.",
+  "price": "$4.99, one time",
+  "tagline": "Point the phone at a barcode to see what the package is and what is in it, and put it on your grocery list or in your kitchen.",
   "intro": [
     "Tap Scan above the message box and point the phone at the barcode on a package. You see what it is, and for food the calories, carbs, protein and fat in one serving.",
-    "From there one tap puts it on your Grocery list, or in your Food log if you have the Diet snap-in.",
+    "From there one tap puts it on your Grocery list, in your kitchen if you have the Kitchen kit, or in your Food log if you have the Diet snap-in.",
     "A scan sends the barcode number and, as every internet request does, your internet address to Open Food Facts, a public food database run by volunteers. Nothing else is sent, and nothing at any other time.",
     "If they do not have it, type what it is once. Zynkbot keeps that name on your devices, and the next scan of that barcode asks nobody."
   ],

@@ -9,6 +9,11 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 ## Unreleased <!-- branch v1 -->
 
 ### Changed
+- **Switching Diet on switches the Scanner kit on too (Matt, 2026-12-12).** The app and the guides said the Scanner kit comes with Diet, but that only decided who owns it: the kit stayed off, and out of the Kits & snap-ins window, until someone found its own switch. Switching Diet off leaves it on.
+- **A scanned package can go in the kitchen (Matt, 2026-12-12: "it might be something that you have and are not buying").** With the Kitchen kit on, the Scanner page has "I have it: add to the Kitchen" beside "Add to the Grocery list". It goes on the shelf where such a thing is kept.
+- **A long thread title can be read whole (Matt, 2026-12-12).** A title that lists a thread's topics "ran off the edge". A tap on it in the conversation header shows all of it and a second tap folds it back; the pencil renames. History shows every title on as many lines as it takes.
+- **The kits button says "Kits & snap-ins" with its symbol (Matt, 2026-12-12).** On the phone the symbol, then "Kits &" over "snap-ins".
+- **Tours (Matt's notes, 2026-12-12).** The Hey Zynk tour starts with teaching it your voice and says to wait for the green dot. The Conversations tour says what Editing fixes, that Tool gives no commentary, and that Debate keeps what was debated in your memories.
 - **The therapist journal demo opens from the Therapist row, labeled as a demo (Matt, 2026-12-12).** It was a button at the foot of the Snap-ins page, called a sample, and easy to miss. The Therapist row now says "Planned · a working demo is inside", and its description has the button.
 - **The button for kits says "Kits and snap-ins" (Matt, 2026-12-12),** on the phone and on a computer, since Diet and other snap-ins are behind it too.
 - **A thread's name is a list of the topics talked about (Matt, 2026-12-12).** A thread that wandered over several subjects got one summary title that fitted none of them. The model on the device is now asked for the topics, two or three words each, and the name is that list: "Stiff neck, cooked rice, broken dishwasher". Measured on nine made-up threads, three of them wandering: all nine named at the first asking. The earlier two wordings remain as the fallbacks.

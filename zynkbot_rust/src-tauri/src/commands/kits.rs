@@ -55,7 +55,11 @@ pub async fn set_kit_enabled(kit_id: String, enabled: bool, answers: Option<serd
     let pool = pool().await?;
     if enabled && !crate::kits::is_unlocked(&pool, kit).await { pool.close().await; return Err("The free days are over. Enter a purchase code to switch it on again.".into()); }
     crate::kits::set_enabled(&pool, &kit_id, enabled).await?;
-    if enabled { crate::kits::start_trial_if_due(&pool, kit).await?; }
+    if enabled {
+        crate::kits::start_trial_if_due(&pool, kit).await?;
+        // Diet brings the Scanner kit with it (kits::bring_along).
+        for id in crate::kits::bring_along(&pool, kit).await? { println!("[Kits] {} on, with {}", id, kit_id); }
+    }
     if let Some(a) = answers { crate::kits::set_answers(&pool, &kit_id, &a).await?; }
     pool.close().await;
     println!("[Kits] {} {}", kit_id, if enabled { "on" } else { "off" });
@@ -709,6 +713,25 @@ pub async fn scan_lookup(user_id: String, code: String) -> Result<ScanAnswer, St
         Some(s) => ScanAnswer { code, from: "online", name: s.name, brand: s.brand, product: s.product },
         None => ScanAnswer { code, from: "none", name: String::new(), brand: String::new(), product: None },
     })
+}
+
+/// A scanned package the person already has goes in the kitchen, on the shelf where such a
+/// thing is kept (Matt, 2026-12-12: "it might be something that you have and are not
+/// buying"). Returns the sentence the Scanner page shows.
+#[tauri::command]
+pub async fn scan_to_kitchen(name: String) -> Result<String, String> {
+    let name = crate::kits::kitchen_name(&name);
+    if name.is_empty() { return Err("Type what it is called first.".into()); }
+    let pool = pool().await?;
+    if !crate::kits::is_enabled(&pool, "kitchen").await { pool.close().await; return Err("The Kitchen kit is off. Switch it on under Kits first.".into()); }
+    let things = vec![name.clone()];
+    let already = crate::kits::kitchen_already(&pool, crate::kits::KITCHEN, &things).await;
+    let added = crate::kits::kitchen_add(&pool, crate::kits::KITCHEN, &things).await;
+    pool.close().await;
+    let added = added?;
+    Ok(if let Some(a) = added.first() { format!("In your kitchen now: {}.", a) }
+       else if let Some(a) = already.first() { format!("Already in your kitchen: {}.", a) }
+       else { format!("{} is in your kitchen.", name) })
 }
 
 /// Keep the person's own name for a barcode, for the next scan of it.

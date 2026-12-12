@@ -436,7 +436,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
                 onClick={() => { setSelectedSession(null); setMessages([]); setFinding(false); }}
                 style={{ background: "none", border: "none", color: "#8be9fd", cursor: "pointer", fontSize: "0.9rem", padding: 0, flexShrink: 0 }}
               >← Back</button>
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span style={{ whiteSpace: "normal", overflowWrap: "anywhere", minWidth: 0 }}>
                 {selectedSession.title || "Conversation"}
               </span>
             </span>
@@ -603,7 +603,9 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
                           style={{ width: "100%", boxSizing: "border-box", padding: "3px 6px", background: "#21222c", border: "1px solid #8be9fd", borderRadius: "4px", color: "#f8f8f2", fontSize: "0.9rem", outline: "none" }}
                         />
                       ) : (
-                        <div style={{ color: "#f8f8f2", fontSize: "0.9rem", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        // The whole title, on as many lines as it takes (Matt, 2026-12-12: a title
+                        // that lists a thread's topics ran off the edge of the row).
+                        <div style={{ color: "#f8f8f2", fontSize: "0.9rem", whiteSpace: "normal", overflowWrap: "anywhere", lineHeight: 1.3 }}>
                           {session.title || `Voice conversation · ${new Date(session.started_at).toLocaleDateString()}`}
                         </div>
                       )}

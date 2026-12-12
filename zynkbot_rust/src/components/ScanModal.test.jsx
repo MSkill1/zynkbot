@@ -19,6 +19,7 @@ beforeEach(() => {
     if (cmd === 'scan_lookup') return answers[args.code] || { code: args.code, from: 'none', name: '', brand: '', product: null };
     if (cmd === 'scan_remember') { answers[args.code] = { code: args.code, from: 'yours', name: args.name, brand: '', product: null }; return null; }
     if (cmd === 'kit_add_item') return 1;
+    if (cmd === 'scan_to_kitchen') return `In your kitchen now: ${args.name} in your cupboard.`;
     if (cmd === 'diet_log_product') return { food: 'Planters, deluxe mixed nuts', amount: '2', numbers: { kcal: 340 } };
     throw new Error('unexpected ' + cmd);
   });
@@ -76,4 +77,24 @@ test('without the Grocery kit a name can still be kept, and a wrong number is re
   fireEvent.click(screen.getByText('Keep this name'));
   await screen.findByText('Kept: the next scan of this barcode is dish soap.');
   expect(screen.getByText(/A scan sends the barcode number and, as every internet request does,/)).toBeInTheDocument();
+});
+
+test('with the Kitchen kit on, a scanned package you already have goes in the kitchen', async () => {
+  render(<ScanModal userId="u" groceryOn kitchenOn onClose={() => {}} />);
+  fireEvent.change(screen.getByLabelText('The number under a barcode'), { target: { value: '029000020771' } });
+  fireEvent.click(screen.getByText('Look up'));
+  await screen.findByText('Barcode 029000020771');
+  fireEvent.change(screen.getByLabelText('What to call it'), { target: { value: 'mixed nuts' } });
+  fireEvent.click(screen.getByText('I have it: add to the Kitchen'));
+  await screen.findByText('In your kitchen now: mixed nuts in your cupboard.');
+  expect(mockInvoke).toHaveBeenCalledWith('scan_to_kitchen', { name: 'mixed nuts' });
+  expect(mockInvoke).not.toHaveBeenCalledWith('kit_add_item', expect.anything());
+});
+
+test('without the Kitchen kit there is no Kitchen button', async () => {
+  render(<ScanModal userId="u" groceryOn onClose={() => {}} />);
+  fireEvent.change(screen.getByLabelText('The number under a barcode'), { target: { value: '029000020771' } });
+  fireEvent.click(screen.getByText('Look up'));
+  await screen.findByText('Barcode 029000020771');
+  expect(screen.queryByText('I have it: add to the Kitchen')).toBeNull();
 });
