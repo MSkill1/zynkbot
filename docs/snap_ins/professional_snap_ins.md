@@ -111,6 +111,12 @@ These are among the most privacy-sensitive use cases imaginable. Cloud-synced to
 
 ---
 
+## 🛠️ Build your own, and sell it if you like
+
+Anyone may build a snap-in, for any trade or interest, and give it away or sell it. A paid snap-in is sold through Zynkbot's store, and ContainAI keeps a small percentage of each sale; a free one costs its maker nothing. The percentage is not set yet, the store is not open, and nothing can be submitted today. The full statement is in [Personal Snap-ins](./personal_snap_ins.md#-build-your-own-and-sell-it-if-you-like).
+
+---
+
 ## 🤝 Third-Party Integration (Future)
 
 Once the snap-in SDK is stable, the goal is to support integrations from privacy-respecting external services — tools like ProtonMail, Standard Notes, Obsidian, or Bitwarden that share Zynkbot's local-first values. These integrations are not possible yet. When the SDK is ready, contribution guidelines will be published separately.

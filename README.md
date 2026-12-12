@@ -2,6 +2,8 @@
 
 **An AI assistant with a memory that lives on your own devices, not on a company's servers**
 
+**Free. The code is public.** Anyone can read it, build it, and check for themselves what it does. ([License](#license))
+
 *By [ContainAI](https://containai.ai) – Building ethical AI infrastructure*
 
 Zynkbot is a private AI assistant for your phone and computer, built in Rust. The same Rust backend — memory system, ML inference, and encrypted device sync — runs on Android and desktop. It runs its own local model, or connects to Claude, GPT, Grok, or Mistral through your own API keys; your conversations and memory stay on your devices and sync privately between them over encrypted LAN. No subscriptions required — for typical conversational use, expect an estimated $5–15/month in API costs, versus $20/month per provider for subscription apps ([cost breakdown](API_COSTS.md)). Local GGUF models give fully offline, zero-cost use on every platform: Sophro, Zynkbot's own 4B model, is downloaded at first run on phones and computers alike. Android can also use cloud API models, or Ollama proxied from a paired desktop over your home network.
@@ -18,7 +20,7 @@ Zynkbot wasn't built to be anti-surveillance software by ideology. But when main
 
 The memory system is the core. Every conversation is processed into structured memories — facts, preferences, context, and the relationships between them — stored locally and retrieved semantically. Over time, that accumulated structure *is* your Zynkbot: the understanding you've built together. The underlying AI model is just the face — swap it for a different local model or switch cloud providers without losing anything. In this sense it's less like a chatbot and more like the computer aboard the Starship Enterprise: not because it talks to you, but because it never forgets what you've told it. It will come to know you well, and it's genuinely useful to talk to — but it isn't a replacement for the people in your life, and it isn't trying to be. It's a tool for understanding yourself, not a substitute for your relationships with other people.
 
-The kitchen is the plainest example of what that memory is for. Tell Zynkbot what you cooked and how it went, in whatever words you like. Ask it later what to make, and it remembers what you liked, what you refused, and how you are trying to eat. If you fall off a diet, tell it to forget those weeks and start again, because the memory is yours to edit. This is the Kitchen kit: a packaged, opt-in use of the memory system that also knows what is in your kitchen, from the lists you tick when it goes on and from what you buy on the free Grocery kit's list. Kits run on your device, stay off unless you turn them on, and can be deleted as a group. Grocery is free and built in; Kitchen is the first paid kit, a one-time purchase that keeps Zynkbot itself free (decided 2026-12-03).
+The kitchen is the plainest example of what that memory is for. Tell Zynkbot what you cooked and how it went, in whatever words you like. Ask it later what to make, and it remembers what you liked, what you refused, and how you are trying to eat. If you fall off a diet, tell it to forget those weeks and start again, because the memory is yours to edit. This is the Kitchen kit: a packaged, opt-in use of the memory system that also knows what is in your kitchen, from the lists you check when it goes on and from what you buy on the Grocery kit's list. Kits run on your device, stay off unless you turn them on, and can be deleted as a group.
 
 Zynkbot also runs a networking layer entirely on your local network. ZynkSync keeps your memories, conversation history and settings the same on every device you own — changes queue on the device that made them and reach the others when they're on, so a phone that was off all day catches up when it's back, and a reinstalled phone can become itself again from its backup. ZynkLink enables direct file transfers between paired users. ZChat provides device-to-device messaging with no cloud relay. Download a colleague's project directly into your knowledge base and Zynkbot is instantly familiar with it — without any of it touching a third-party server.
 
@@ -50,7 +52,7 @@ And because the entire stack is offline-first — no cloud dependency, no subscr
 ## Key Features
 
 - **Persistent Semantic Memory** - Transparent, editable recall with hybrid entity + semantic search
-- **Kits** *(in the v1.0 betas)* - Opt-in packaged uses of the memory system. A To-do list is on from the first day. Grocery is free and built in. Kitchen ($9.99) and Scanner ($3.99) are one-time purchases, and the Diet snap-in is $4.99 a month or $39 a year. All of them are free while Zynkbot is in beta, and after the beta each is free for its first 7 days
+- **Kits** *(in the v1.0 betas)* - Opt-in packaged uses of the memory system. A To-do list is on from the first day. Grocery, Kitchen and Scanner are kits you switch on, and Diet is a snap-in: a food log you keep by saying what you ate.
 - **Privacy-First** - Local-first architecture, no telemetry, optional API use
 - **Safety Modes** - Guardian, Child, HIPAA, Sovereign, Witness containment modes
 - **Pure Rust ML** - Embeddings, NER, and safety classification run on the Candle framework — no Python runtime

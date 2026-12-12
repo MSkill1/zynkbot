@@ -4,37 +4,70 @@ import '../styles/ControlsPage.css';
 
 /**
  * The planned snap-ins on the Snap-ins page (ui-redo, 2026-10-25), under the ones that
- * exist (Diet, since 2026-12-06, listed by KitsPanel kind="snapin"). Three are named here,
- * each with a description that opens on tap: what it would look like and why it helps in
- * that profession. Nothing here is built; the wording says so.
+ * exist (Diet, since 2026-12-06, listed by KitsPanel kind="snapin"). Since 2026-12-11 in
+ * two groups, personal and professional (Matt), each plan with a description that opens
+ * on tap: what it would look like and why it helps. Nothing here is built; the wording
+ * says so. The full list these were chosen from is in docs/snap_ins.
  */
 const PLANS = [
   {
-    key: 'therapist', icon: '🧠', name: 'Therapist', color: '#ff79c6',
+    key: 'loops', group: 'personal', icon: '⏳', name: 'Procrastination Loop Breaker', color: '#ffb86c',
+    what: 'Finds the things you keep saying you will do and have not done, from your own notes and conversations. It shows them without judgment and helps you see what is in the way.',
+    why: 'It can only work from a long memory of what you have said. That is what Zynkbot keeps, and it stays on your device.',
+  },
+  {
+    key: 'lookback', group: 'personal', icon: '🪞', name: 'Looking Back', color: '#8be9fd',
+    what: 'Reads your own memories and conversations over a time you choose and says what it sees: how your mood and priorities have shifted, subjects that keep returning, decisions left open.',
+    why: 'Only an assistant that holds your history can do this, and here that history never leaves your device. It runs when you ask, not in the background.',
+  },
+  {
+    key: 'caregiver', group: 'personal', icon: '🩺', name: 'Caregiver', color: '#50fa7b',
+    what: 'For someone you look after: their medicines and times, allergies, appointments, and what the doctor said. Ask what changed since the last visit, or what to tell the next person helping.',
+    why: 'Another person\'s health details stay on your own device. It records and reminds; it does not give medical advice.',
+  },
+  {
+    key: 'therapist', group: 'professional', icon: '🧠', name: 'Therapist', color: '#ff79c6',
     what: 'A workspace per client: dated session notes, kept and indexed on this device. Between sessions, ask what came up last time, which themes keep returning, what the homework was.',
     why: 'Clinical notes are the most sensitive text a person writes. With a model on the device nothing leaves it, and HIPAA containment mode keeps chat history off.',
   },
   {
-    key: 'legal', icon: '⚖️', name: 'Legal', color: '#bd93f9',
+    key: 'legal', group: 'professional', icon: '⚖️', name: 'Legal', color: '#bd93f9',
     what: 'A workspace per matter: its documents in the knowledge base, a timeline, deadlines, and your own precedents to draft from. Ask across a matter in plain words: what the lease says about renewal, when notice was served.',
     why: 'Privileged material stays on your own machine instead of a vendor\'s servers, and answers point at your documents, not the open internet.',
   },
   {
-    key: 'journalist', icon: '📰', name: 'Journalist', color: '#8be9fd',
+    key: 'journalist', group: 'professional', icon: '📰', name: 'Journalist', color: '#8be9fd',
     what: 'Sources, interview notes and documents organized by story, with a timeline to check claims against. Ask what a source said in March, or which documents mention a name.',
     why: 'A reporter\'s notes protect the people in them. Kept on your device, no third-party account holds them. In a hostile environment or country, an AI assistant that runs on your own device and keeps no account anywhere may be the only one you can use.',
   },
+  {
+    key: 'fieldwork', group: 'professional', icon: '🔧', name: 'Field Work', color: '#f1fa8c',
+    what: 'A record per job site and per piece of equipment: what was done, what was flagged, what the client said. Before a visit, ask what happened last time at this address, or when this unit was last serviced.',
+    why: 'It works with no signal, in a basement or on a roof, and your clients\' details stay on your own phone.',
+  },
+  {
+    key: 'clients', group: 'professional', icon: '📇', name: 'Client Log', color: '#ffb86c',
+    what: 'A page per client or student: goals, history, what you covered last time, what they prefer. For trainers, music teachers, tutors and freelancers. Before a session, ask where you left off.',
+    why: 'Your clients\' details stay with you, not in another company\'s account, and nothing is lost between sessions.',
+  },
+  {
+    key: 'research', group: 'professional', icon: '🔬', name: 'Research Log', color: '#50fa7b',
+    what: 'Hypotheses, experiment notes and sources for one long project, kept in order. Ask what you concluded in March, which sources disagree, or what is still open.',
+    why: 'Unpublished work stays on your own machine, and the memory keeps the thread across months.',
+  },
 ];
-
-export default function SnapInPlans({ onTrySample }) {
+/** `group` is "personal" or "professional": the page has a heading for each (App.jsx). */
+export default function SnapInPlans({ group = 'professional', onTrySample }) {
   const [open, setOpen] = useState(null);
+  const professional = group === 'professional';
   return (
     <div>
       <p style={{ fontSize: '0.9rem', color: '#e6e6e6', lineHeight: 1.6, margin: '0 0 14px' }}>
-        Planned, after version 1.0: a workspace for one kind of work, built on Zynkbot's memory
-        and knowledge base. Tap one to see what it will do.
+        {professional
+          ? <>Planned, after version 1.0: each one is a workspace built on Zynkbot's memory and knowledge base. Tap one to see what it will do.</>
+          : <>Planned, after version 1.0. Tap one to see what it will do.</>}
       </p>
-      {PLANS.map(p => {
+      {PLANS.filter(p => p.group === group).map(p => {
         const isOpen = open === p.key;
         return (
           <div key={p.key} className="controls-menu-btn controls-menu-row" style={{ borderColor: p.color, flexDirection: 'column', alignItems: 'stretch', cursor: 'pointer' }} onClick={() => setOpen(isOpen ? null : p.key)}>
@@ -55,7 +88,12 @@ export default function SnapInPlans({ onTrySample }) {
           </div>
         );
       })}
-      {onTrySample && (
+      {professional && (
+        <p style={{ fontSize: '0.85rem', color: '#9aa5c4', lineHeight: 1.55, margin: '14px 0 8px' }}>
+          Anyone can build a snap-in for Zynkbot, to give away or to sell.
+        </p>
+      )}
+      {professional && onTrySample && (
         <button onClick={onTrySample}
           style={{ width: '100%', marginTop: '6px', padding: '10px', background: 'none', border: '1px solid #6272a4', borderRadius: '8px', color: '#9aa5c4', cursor: 'pointer', fontSize: '0.85rem' }}>
           Sample: therapist journal (early demo of the idea)

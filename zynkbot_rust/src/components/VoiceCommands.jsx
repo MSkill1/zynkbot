@@ -39,9 +39,9 @@ export const COMMAND_SECTIONS = [
     items: [
       { cmd: '"Remind me to renew my passport"', desc: 'Goes on the list at once. "Add call the dentist to my to-do list" and "don\'t let me forget to call the dentist" do the same.' },
       { cmd: '"Remind me to walk at 1 pm"', desc: 'A task with a time rings at that time, like an alarm, with a Stop button, over the lock screen too, on every device you have paired. "Tomorrow at 9", "on Friday at noon" and "in 20 minutes" work. A day with no clock time sets no reminder.' },
-      { cmd: '"Remind me every Friday at nine to write the blog post"', desc: 'A task that comes back. It rings every Friday at nine on every device you have paired; tick it and it returns to the list at its next time. "Every day at 8 am", "every weekday at 7:30" and "every Monday and Thursday at 6 pm" work. By the month, every other week or several times a day does not: the task goes on the list with no reminder, and Zynkbot says so.' },
+      { cmd: '"Remind me every Friday at nine to write the blog post"', desc: 'A task that comes back. It rings every Friday at nine on every device you have paired; check it off and it returns to the list at its next time. "Every day at 8 am", "every weekday at 7:30" and "every Monday and Thursday at 6 pm" work. By the month, every other week or several times a day does not: the task goes on the list with no reminder, and Zynkbot says so.' },
       { cmd: '"Call my mechanic at 3, can you set an alarm?"', desc: 'A task asked for as an alarm or timer is the same thing: the task goes on the list and the reminder is set. "I need to call the vet at 4 pm, set me an alarm" too.' },
-      { cmd: '"I called the dentist"', desc: 'Ticks the task off. "Take renew my passport off the list" removes it; "put it back" undoes that.' },
+      { cmd: '"I called the dentist"', desc: 'Checks the task off. "Take renew my passport off the list" removes it; "put it back" undoes that.' },
       { cmd: '"What\'s on my to-do list?"', desc: 'Read back by the app from the list itself, in the fewest words.' },
       { cmd: 'Things to buy', desc: '"Remind me to buy bread" goes on the Grocery list, not the to-do list, when that kit is on.' },
     ],
@@ -52,14 +52,14 @@ export const COMMAND_SECTIONS = [
     items: [
       { cmd: '"We\'re out of milk"', desc: 'Milk goes on the list. "Add bananas and dish soap", "we need coffee", "pick up eggs" do the same. Zynkbot answers with one line: "Added milk to your grocery list."' },
       { cmd: '"Add 2 Powerade zero"', desc: 'Say the number with the item and the list shows "Powerade zero ×2". "A dozen eggs" and "2 pounds of chicken" keep the amount in words.' },
-      { cmd: '"Got the eggs"', desc: 'Ticks eggs off. "Take bread off the list" removes it, and Zynkbot says what it took off; "put bread back" undoes it.' },
+      { cmd: '"Got the eggs"', desc: 'Checks eggs off. "Take bread off the list" removes it, and Zynkbot says what it took off; "put bread back" undoes it.' },
       { cmd: '"What\'s on my grocery list?"', desc: 'Reads it back. "What do I usually buy?" and "when did I last buy coffee?" are answered from the list\'s history.' },
       { cmd: '"I had milk with breakfast"', desc: 'Changes nothing. Only being out of something, needing it, or having bought it touches the list.' },
     ],
   },
   {
     title: 'Kitchen kit',
-    intro: 'When the Kitchen kit is on. It knows what is in your kitchen from the tick lists you gave it and from what you bought lately.',
+    intro: 'When the Kitchen kit is on. It knows what is in your kitchen from the checklists you gave it and from what you bought lately.',
     items: [
       { cmd: '"What can I make tonight?"', desc: 'One or two dishes from what you have, within how you eat, with what is missing named. With the Grocery kit on, the missing things go straight onto the list.' },
       { cmd: '"We\'re out of eggs"', desc: 'Takes eggs out of the kitchen and puts them on the Grocery list. If the freezer held them, they come off the freezer too.' },

@@ -122,7 +122,7 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
   return (
     <ControlsPage icon={kit.icon || '✅'} tour="todo" title="To-do list" subtitle={todo.length === 0 ? 'Nothing to do' : todo.length === 1 ? '1 thing to do' : `${todo.length} things to do`} onClose={onClose}
       introKey="todo_list"
-      intro={<>This is your to-do list. Add a task in the box, or say it: "Hey Zynk, add call the dentist to my to-do list." <b>Tick a task when it is done.</b> It moves to "Done", where "Put back" returns it to the list. The ✕ takes a task off; "Taken off the list" keeps it for a week in case that was a mistake. Things to buy belong on the Grocery list. <b>Give a task a time and Zynkbot reminds you:</b> "walk at 1 pm today". Say how often and it comes back: "write the blog post every Friday at nine".</>}>
+      intro={<>This is your to-do list. Add a task in the box, or say it: "Hey Zynk, add call the dentist to my to-do list." <b>Check a task off when it is done.</b> It moves to "Done", where "Put back" returns it to the list. The ✕ takes a task off; "Taken off the list" keeps it for a week in case that was a mistake. Things to buy belong on the Grocery list. <b>Give a task a time and Zynkbot reminds you:</b> "walk at 1 pm today". Say how often and it comes back: "write the blog post every Friday at nine".</>}>
       <KitVoiceButton section="Your to-do list" />
       {/* The quick box steps aside while the form is open: one place to type at a time. */}
       <div style={{ display: form === null ? 'flex' : 'none', gap: '8px', marginBottom: '6px' }}>

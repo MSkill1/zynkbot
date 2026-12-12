@@ -15,7 +15,7 @@
   "tagline": "A food log you keep by saying what you ate, with the day's calories and carbs against your own goals.",
   "intro": [
     "Say what you ate and how much, typed or with \"Hey Zynk\": \"I had two eggs, three slices of bacon and a cup of hash browns for breakfast\". Each food goes in the log with its calories, carbs, protein and fat. Without an amount, one usual serving is counted, so say the amount when it matters.",
-    "The numbers come from the USDA food table inside the app, not from the AI. Nothing is looked up online unless you tick \"Look up packaged foods online\" in the Food log, which is for brands and packaged foods and says what a lookup sends. A food the table does not have is logged without numbers, and you can type them in.",
+    "The numbers come from the USDA food table inside the app, not from the AI. Nothing is looked up online unless you check \"Look up packaged foods online\" in the Food log, which is for brands and packaged foods and says what a lookup sends. A food the table does not have is logged without numbers, and you can type them in.",
     "Open the Food log from the Diet button above the message box to see today against your goals. Tap any entry there to change the amount, pick a different food, type the numbers from a package, or remove it. Numbers you type are kept for the next time you log that food.",
     "Said it wrong? Say so: \"I didn't have the hash browns after all\" takes the entry out, and \"actually it was half a cup\" changes the amount.",
     "It works on its own. With the Kitchen kit on as well, \"what can I make tonight?\" stays within what you have left for the day."

@@ -139,7 +139,7 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
         <p style={{ margin: '0 0 12px 0', color: '#9aa5c4', fontSize: '0.9rem', lineHeight: 1.5 }}>
           This builds a text report on your device: app version, build, device, the model in use,
           your description, and the last few hundred lines of Zynkbot's own log with any keys masked.
-          What the log says of your memories is always left out.
+          What the log says of your memories is always left out.{' '}
           {canSend
             ? <>Nothing is sent unless you press Send. You can also {onPhone ? 'share it as a file' : 'save it as a file'} or copy it, and send it yourself.</>
             : <>Nothing is sent anywhere. You {onPhone ? 'share it as a file' : 'save it as a file'} or copy it, and send it yourself.</>}
@@ -162,7 +162,7 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '10px 0', fontSize: '0.85rem', color: '#f8f8f2' }}>
           <input type="checkbox" checked={includeWake} onChange={(e) => setIncludeWake(e.target.checked)} />
-          Include the Hey Zynk log (wakes it heard and why it ignored any; what you said is left out unless the box above is ticked)
+          Include the Hey Zynk log (wakes it heard and why it ignored any; what you said is left out unless the box above is checked)
         </label>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>

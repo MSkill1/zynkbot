@@ -156,7 +156,7 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
               <strong><Icon name="web" /> Web Search</strong>
               <p>Ask questions requiring current information (e.g., "What is in the news today?").
               Zynkbot will detect the need and offer to search the web. Review and edit the
-              search query before it runs. If you would rather it searched straight away, untick
+              search query before it runs. If you would rather it searched straight away, uncheck
               "Show me the search before it runs" on that card.</p>
             </div>
 

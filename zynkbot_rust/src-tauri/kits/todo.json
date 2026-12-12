@@ -4,17 +4,17 @@
   "version": 2,
   "icon": "✅",
   "lucide": "todo",
-  "tagline": "A list of things to do that you add to by voice and tick off when they are done.",
+  "tagline": "A list of things to do that you add to by voice and check off when they are done.",
   "starts_on": true,
   "loose_match": true,
   "intro": [
     "Just say it, typed or with \"Hey Zynk\": \"add call the dentist to my to-do list\", \"remind me to renew my passport\". It goes on the list.",
-    "When it is done, say so: \"I called the dentist\", or \"the passport is done\". Or open the list from the button above the message box and tick it.",
+    "When it is done, say so: \"I called the dentist\", or \"the passport is done\". Or open the list from the button above the message box and check it off.",
     "Ask \"what's on my to-do list?\" and Zynkbot reads it to you.",
     "The list is the same on every device you have paired."
   ],
   "how": [
-    "A list of tasks that lives in Zynkbot's memory. Say or type what you have to do and it goes on the list; say it is done and it is ticked off.",
+    "A list of tasks that lives in Zynkbot's memory. Say or type what you have to do and it goes on the list; say it is done and it is checked off.",
     "Things to buy belong on the Grocery list, not here. A task with a time reminds you: \"remind me to walk at 1 pm\" rings at one, like an alarm, on every device you have paired. Say how often and it comes back: \"remind me every Friday at nine to write the blog post\". Every other week, a day of every month and a date every year work too: \"remind me on the 1st of every month at nine to pay the rent\".",
     "The list is on every device you have paired and nowhere else. No account, no server, nothing leaves your devices."
   ],
@@ -52,6 +52,7 @@
       "chore",
       "cross off",
       "tick off",
+      "check off",
       "list of things",
       "get done"
     ]

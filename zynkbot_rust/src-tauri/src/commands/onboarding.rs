@@ -327,7 +327,7 @@ pub async fn seed_system_memories() -> Result<String, String> {
         ),
         (
             "Getting started",
-            "First steps: System Controls → Getting Started offers the Einstein demo, which loads 67 of Einstein's memories so you can see how memory and relationships work (it loads only while I hold nothing of your own; clear them in the Memory Manager afterwards), and a five-minute onboarding in which I ask a few questions and remember the answers. Then just talk: tell me what you cooked tonight and ask tomorrow what to make. The Memory Manager (the Memories button) shows everything I kept, with an About me report that reads it all back. The Report button at the top of System Controls builds a problem report, with your conversation only if you tick the box. Each section of System Controls explains itself the first time you open it, and keeps a 'What is this?' link after."
+            "First steps: System Controls → Getting Started offers the Einstein demo, which loads 67 of Einstein's memories so you can see how memory and relationships work (it loads only while I hold nothing of your own; clear them in the Memory Manager afterwards), and a five-minute onboarding in which I ask a few questions and remember the answers. Then just talk: tell me what you cooked tonight and ask tomorrow what to make. The Memory Manager (the Memories button) shows everything I kept, with an About me report that reads it all back. The Report button at the top of System Controls builds a problem report, with your conversation only if you check the box. Each section of System Controls explains itself the first time you open it, and keeps a 'What is this?' link after."
         ),
         (
             "Timers, alarms, stopwatch and weather",

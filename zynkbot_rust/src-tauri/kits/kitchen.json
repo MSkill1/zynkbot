@@ -37,7 +37,7 @@
     {
       "id": "cupboard",
       "label": "Cupboard",
-      "text": "What is in your cupboard? Tick what you usually have.",
+      "text": "What is in your cupboard? Check what you usually have.",
       "options": [
         "rice",
         "pasta",
@@ -171,7 +171,7 @@
     }
   ],
   "how": [
-    "A kitchen assistant that knows what you have. When it goes on you tick what is in your cupboard, fridge, freezer and spice rack; from then on what you buy on the Grocery list counts as in the kitchen for two weeks, and \"we're out of eggs\" takes eggs out. The Kitchen button above the message box opens the list: check a box when you run out of something and it goes on the Grocery list, uncheck it if you have it after all, ✕ removes it for good, and you can add what the lists missed.",
+    "A kitchen assistant that knows what you have. When it goes on you check what is in your cupboard, fridge, freezer and spice rack; from then on what you buy on the Grocery list counts as in the kitchen for two weeks, and \"we're out of eggs\" takes eggs out. The Kitchen button above the message box opens the list: check a box when you run out of something and it goes on the Grocery list, uncheck it if you have it after all, ✕ removes it for good, and you can add what the lists missed.",
     "Ask what you can make tonight and it suggests from what is there, within your way of eating, allergies and refusals, and names what is missing. With the Grocery kit on, the missing items go straight onto the list.",
     "Give it a recipe and ask for it keto, vegetarian or for two. It never comments on your weight.",
     "Meals you made: type a dish after you cook it. The top of the Kitchen asks how the last one went, Good, OK or Not again, and then for anything to change next time, such as \"less paprika\". Zynkbot is told your last eight dishes and how each went, and the note for a dish when you name that dish. You can change an answer or a note, or take a dish off, in the same place.",

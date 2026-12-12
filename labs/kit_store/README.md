@@ -45,7 +45,7 @@ pages are in the containai_site repo under `zynkbot/kits/` and
 
 7. **Webhook.** Stripe, Developers, Webhooks, "Add endpoint":
    URL `https://kits.containai.ai/webhook`, event
-   `checkout.session.completed` (also tick
+   `checkout.session.completed` (also check
    `checkout.session.async_payment_succeeded` for the odd delayed payment
    method). Reveal the signing secret and give it to the worker:
 

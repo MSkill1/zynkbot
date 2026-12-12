@@ -388,7 +388,7 @@ pub async fn diet_log(app: tauri::AppHandle, user_id: String, text: String, meal
     let pool = pool().await?;
     // The number under a barcode is not a food: the window looks it up before it comes here
     // (Matt typed one into the box, 2026-12-06, and got an entry named after the number).
-    if crate::diet_online::barcode_in(&text).is_some() { return Err("That is a barcode number. With \"Look up packaged foods online\" ticked, the food log looks it up.".into()); }
+    if crate::diet_online::barcode_in(&text).is_some() { return Err("That is a barcode number. With \"Look up packaged foods online\" checked, the food log looks it up.".into()); }
     let stated = crate::diet::stated_numbers(&text);
     // With stated numbers the food is what comes before the first of them.
     let food_part = if stated.is_some() { crate::diet::before_numbers(&text) } else { text.clone() };
@@ -569,7 +569,7 @@ pub async fn diet_online_search(text: String) -> Result<Vec<crate::diet_online::
     let allowed = crate::diet::online_allowed(&crate::kits::answers(&pool, "diet").await);
     pool.close().await;
     // The box is the permission: without it nothing leaves the device, whatever asked.
-    if !allowed { return Err("Online lookup is off. Tick \"Look up packaged foods online\" in the Food log first.".into()); }
+    if !allowed { return Err("Online lookup is off. Check \"Look up packaged foods online\" in the Food log first.".into()); }
     match crate::diet_online::barcode_in(&text) {
         Some(code) => Ok(crate::diet_online::by_barcode(&code).await?.into_iter().collect()),
         None => crate::diet_online::search(&text, 6).await,

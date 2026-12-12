@@ -128,7 +128,10 @@ const KIT_FILES: &[&str] = &[
 ];
 
 /// Kits that do not exist yet, shown greyed so the shape of the idea is visible.
-pub const FUTURE_KITS: &[(&str, &str)] = &[("Calendar", "📅"), ("Authenticator", "🔑"), ("Garden", "🌱"), ("Workouts", "🏃"), ("Reading", "📖"), ("Household", "🏠")];
+pub const FUTURE_KITS: &[(&str, &str)] = &[
+    ("Calendar", "📅"), ("Medications", "💊"), ("Journal", "📓"), ("Gifts and Birthdays", "🎁"),
+    ("Home Log", "🏠"), ("Pets", "🐾"), ("Garden", "🌱"), ("Workouts", "🏃"),
+];
 
 static KITS: Lazy<Vec<Kit>> = Lazy::new(|| {
     KIT_FILES.iter().filter_map(|s| match serde_json::from_str::<Kit>(s) {
@@ -560,7 +563,7 @@ fn parse_action(line: &str) -> Option<KitAction> {
 }
 
 /// A sentence for the user when the model wrote only the action lines (small models do):
-/// "Added milk and eggs. Ticked off bread." Removals are not here: `removal_note` says
+/// "Added milk and eggs. Checked off bread." Removals are not here: `removal_note` says
 /// them after every reply that took something off, whatever else the model wrote.
 /// What a message says the household is out of: "we're out of chicken" gives ["chicken"],
 /// "we ran out of milk and eggs" gives both. Empty for a question, for "we're not out of
@@ -1814,7 +1817,7 @@ pub fn describe(actions: &[KitAction]) -> String {
         let a = join(names(&|k| k == kit, ADD)); if !a.is_empty() { parts.push(added_to(&a, list)); }
     }
     let a = join(names(&|k| k != "grocery" && k != "todo", ADD)); if !a.is_empty() { parts.push(format!("Added {}.", a)); }
-    let b = join(names(&|_| true, &["bought", "got", "done"])); if !b.is_empty() { parts.push(format!("Ticked off {}.", b)); }
+    let b = join(names(&|_| true, &["bought", "got", "done"])); if !b.is_empty() { parts.push(format!("Checked off {}.", b)); }
     let planned = actions.iter().filter(|a| a.kit == "kitchen" && a.verb == "plan").count();
     if planned == 1 { parts.push("Planned one dinner. It is in the Kitchen window.".into()); }
     else if planned > 1 { parts.push(format!("Planned {} dinners. They are in the Kitchen window.", planned)); }
@@ -3540,7 +3543,7 @@ mod tests {
         let mut reply = "[kit:grocery add | bread | bakery]\n[kit:grocery add | chicken thighs | meat and fish]\n[kit:grocery bought | milk]".to_string();
         let acts = take_actions(&mut reply);
         assert_eq!(reply, "");
-        assert_eq!(describe(&acts), "Added bread and chicken thighs to your grocery list. Ticked off milk.");
+        assert_eq!(describe(&acts), "Added bread and chicken thighs to your grocery list. Checked off milk.");
     }
 
     #[test]

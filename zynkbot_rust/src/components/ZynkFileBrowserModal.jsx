@@ -644,7 +644,7 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
             <span className="zfb-count">{files.length} file{files.length !== 1 ? 's' : ''}</span>
           )}
           {!loading && files.length > 1 && !selecting && (
-            <button className="zfb-sort-btn" onClick={() => startSelecting(null)} title="Tick several files and act on them together; on a phone, hold a file">Select</button>
+            <button className="zfb-sort-btn" onClick={() => startSelecting(null)} title="Check several files and act on them together; on a phone, hold a file">Select</button>
           )}
           {window.AndroidPaths && isOwnShare ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
