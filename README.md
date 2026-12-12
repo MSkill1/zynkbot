@@ -12,8 +12,6 @@ It runs on its own local model: Sophro, Zynkbot's own 4B model, is downloaded at
 
 **Current Status**: [![GitHub Release](https://img.shields.io/github/v/release/MSkill1/zynkbot?label=latest)](https://github.com/MSkill1/zynkbot/releases/latest) [![Release](https://img.shields.io/badge/main%20branch-v0.9.6-green)](https://github.com/MSkill1/zynkbot/releases) — desktop (Windows, Linux) + Android. The `main` branch holds the current release (0.9.6, 3 November 2026); releases are tagged. iOS planned.
 
-In development since 2024. Version 0.9.6 is the current release, and 0.9.7 is in beta. This repository's history starts in June 2026; the reason is in the [note at the bottom](#about-this-repository).
-
 <img src="assets/main.png" alt="Zynkbot main interface" width="800">
 
 Most tools that remember things for you either store facts (notes, journals) or store conversations (AI assistants). Zynkbot does something different: it builds a structured, relational memory of not just *what* you've thought and decided, but *how* your understanding changed over time — which beliefs shifted, which ideas connected, where new information contradicted the old. It's closer in spirit to Obsidian or Roam than to a chatbot, but where those hold static notes, Zynkbot maintains a living memory graph that tracks the evolution of your own thinking.
