@@ -56,7 +56,8 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
       const signedIn = offered && Boolean(s?.signed_in);
       // The payment has arrived: the line that asked for it has nothing left to say.
       if (s?.account?.can_upload) setNote((n) => (n?.pay ? null : n));
-      changed.current?.({ offered, payHere: offered && Boolean(s?.pay_here), signedIn, on: signedIn && Boolean(s?.account?.can_upload) });
+      // `soon`: the service exists and has not opened, so the box above is greyed.
+      changed.current?.({ offered, soon: Boolean(s?.available) && !offered, payHere: offered && Boolean(s?.pay_here), signedIn, on: signedIn && Boolean(s?.account?.can_upload) });
       return s;
     } catch (e) {
       console.debug('[Zynk Backup] state:', e);

@@ -188,7 +188,9 @@ export default function CloudBackupSettings({ onShowKey, onClearAll, stamp, onZy
       )}
       <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
         Backups are encrypted before they leave this device, with a key that stays on your own devices.
-        {!zynk.offered && <>{' '}They are stored in a Cloudflare R2 bucket of your own: a free account, set up once, in about ten minutes.</>}
+        {!zynk.offered && (zynk.soon
+          ? <>{' '}Zynk Backup, where ContainAI keeps the backup for you, opens with version 1.0. Until then a backup goes to storage of your own: a Cloudflare R2 bucket, set up once, in about ten minutes.</>
+          : <>{' '}They are stored in a Cloudflare R2 bucket of your own: a free account, set up once, in about ten minutes.</>)}
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
           <button onClick={() => setShowIntro(true)} title="A short introduction: what the backup is and why to have one" style={tutorialButton}>
             <Icon name="play" /> Play the introduction

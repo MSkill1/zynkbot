@@ -274,6 +274,16 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
             {access === 'trial' && kit.enabled && <div style={para}>Free trial: {days} {days === 1 ? 'day' : 'days'} left.</div>}
             {access === 'ended' && <div style={{ ...para, color: '#ffb86c' }}>Your 7 free days are over. What it kept is still here.</div>}
 
+            {kit.paid && (
+              <>
+                <div style={head}>Why it is paid</div>
+                <div style={para}>
+                  Zynkbot is free, and one person builds it. A few optional {snap ? 'snap-ins and kits' : 'kits and snap-ins'} like this one are paid,
+                  and that money is what pays for the work. Nothing you need is among them: memory, sync, voice and everything else in Zynkbot stay free.
+                </div>
+              </>
+            )}
+
             {!kit.enabled && access !== 'ended' && (
               <button type="button" style={{ ...btn, background: '#50fa7b', color: '#282a36', padding: '10px 16px', fontSize: '0.95rem', fontWeight: 600 }} onClick={start}>
                 {access === 'trial' ? `Try it free for ${days} ${days === 1 ? 'day' : 'days'}` : 'Turn it on'}

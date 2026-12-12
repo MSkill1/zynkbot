@@ -45,7 +45,7 @@ The line for the kitchen: *if you fall off your diet, you never have to feel gui
 
 ## Pricing tiers (decided by Matt, 2026-09-07; Kitchen and Grocery changed places 2026-12-03)
 
-*As of 2026-12-06: Grocery is the free, built-in kit. Kitchen is the first paid kit ($9.99, one time), Scanner is $3.99 one time, and the Diet snap-in is $4.99 a month or $39 a year. Every paid one is free for its first 7 days.*
+*As of 2026-12-06: Grocery is the free, built-in kit. Kitchen is the first paid kit, bought one time; Scanner is bought one time; the Diet snap-in is paid by the month or the year. The app shows the prices. Every paid one is free for its first 7 days.*
 
 | Tier | Model | Notes |
 |---|---|---|

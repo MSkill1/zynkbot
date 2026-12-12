@@ -44,7 +44,7 @@ test('a person signs in with the code from the email, and is then offered the tw
   render(<ZynkBackupPanel onChange={onChange} />);
   await screen.findByText(/We keep your backup for you/);
   expect(screen.getByText(/\$2\.99 a month or \$29 a year/)).toBeInTheDocument();
-  expect(onChange).toHaveBeenLastCalledWith({ offered: true, payHere: true, signedIn: false, on: false });
+  expect(onChange).toHaveBeenLastCalledWith({ offered: true, soon: false, payHere: true, signedIn: false, on: false });
   // No code box until a code has been asked for.
   expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
   expect(screen.getByText('Send me a code')).toBeDisabled();
@@ -63,7 +63,7 @@ test('a person signs in with the code from the email, and is then offered the tw
   expect(called('zynk_backup_sign_in')).toEqual([{ email: 'someone@example.com', code: '1234 5678' }]);
   expect(screen.getByText('someone@example.com')).toBeInTheDocument();
   // Signed in, and nothing can be stored yet: not "on".
-  expect(onChange).toHaveBeenLastCalledWith({ offered: true, payHere: true, signedIn: true, on: false });
+  expect(onChange).toHaveBeenLastCalledWith({ offered: true, soon: false, payHere: true, signedIn: true, on: false });
   // Paying is on the payment company's page, in the browser.
   app.zynk_backup_pay_url = ({ plan }) => `https://pay.example/${plan}`;
   fireEvent.click(screen.getByText('$29 a year'));
@@ -79,7 +79,7 @@ test('a person signs in with the code from the email, and is then offered the tw
   expect(screen.getByText(/Nothing is stored yet: press Backup/)).toBeInTheDocument();
   expect(screen.getByText(/Paid until January 9, 2027; it renews by itself/)).toBeInTheDocument();
   expect(screen.queryByText('$29 a year')).not.toBeInTheDocument();
-  expect(onChange).toHaveBeenLastCalledWith({ offered: true, payHere: true, signedIn: true, on: true });
+  expect(onChange).toHaveBeenLastCalledWith({ offered: true, soon: false, payHere: true, signedIn: true, on: true });
 });
 
 // Seen in the trial of 2026-12-09: "Nothing is stored yet: press Backup" stood under
@@ -153,7 +153,7 @@ test('a build for the Play Store shows no price and no way to pay', async () => 
   expect(view.container).not.toHaveTextContent('$');
   expect(view.container).not.toHaveTextContent(/plan/i);
   expect(view.container).not.toHaveTextContent(/New here/);
-  expect(onChange).toHaveBeenLastCalledWith({ offered: true, payHere: false, signedIn: false, on: false });
+  expect(onChange).toHaveBeenLastCalledWith({ offered: true, soon: false, payHere: false, signedIn: false, on: false });
   view.unmount();
   // Signed in to an account with nothing paid: it says so and offers only another look.
   app.zynk_backup_state = { available: true, signed_in: true, email: 'someone@example.com', pay_here: false, account: { status: 'none', can_upload: false, can_download: false } };
@@ -177,7 +177,7 @@ test('signed in, the Storage panel says the storage of your own is kept and not 
   render(<CloudBackupSettings onZynk={onZynk} />);
   await screen.findByText(/the storage of your own below is kept and not used/);
   expect(screen.getByText('Set up')).toBeInTheDocument();
-  expect(onZynk).toHaveBeenLastCalledWith({ offered: true, payHere: true, signedIn: true, on: true });
+  expect(onZynk).toHaveBeenLastCalledWith({ offered: true, soon: false, payHere: true, signedIn: true, on: true });
   // A paired device signed this one in: the introduction is not played at it.
   expect(screen.queryByText('This is your cloud backup.')).not.toBeInTheDocument();
   expect(screen.queryByText(/Or use storage of your own, free/)).not.toBeInTheDocument();
@@ -241,6 +241,14 @@ test('a note from the app is shown: the device was signed out elsewhere', async 
 });
 
 // Before the service opens to everyone (Matt, 2026-12-11): greyed, with one line.
+test('under the greyed box the Storage card says who will keep the backup and where it goes until then', async () => {
+  app.zynk_backup_state = { available: true, open: false, signed_in: false, email: null, pay_here: true };
+  render(<CloudBackupSettings />);
+  await screen.findByText('Opens with version 1.0.');
+  expect(await screen.findByText(/Zynk Backup, where ContainAI keeps the backup for you, opens with version 1\.0\. Until then a backup goes to storage of your own/)).toBeInTheDocument();
+  expect(screen.queryByText(/a free account/)).not.toBeInTheDocument();
+});
+
 test('before it opens the box is greyed with one line, and an invited person signs in to a free account', async () => {
   app.zynk_backup_state = { available: true, open: false, signed_in: false, email: null, pay_here: true };
   const onChange = jest.fn();
@@ -249,7 +257,7 @@ test('before it opens the box is greyed with one line, and an invited person sig
   // Nothing to type into, no price, and to the rest of the panel it is not there.
   expect(screen.queryByLabelText('Your email address')).not.toBeInTheDocument();
   expect(screen.queryByText(/\$2\.99/)).not.toBeInTheDocument();
-  expect(onChange).toHaveBeenLastCalledWith({ offered: false, payHere: false, signedIn: false, on: false });
+  expect(onChange).toHaveBeenLastCalledWith({ offered: false, soon: true, payHere: false, signedIn: false, on: false });
   // Nothing was asked of the service but what this device already knows.
   expect(mockInvoke.mock.calls.map((c) => c[0])).toEqual(['zynk_backup_state']);
 
@@ -265,7 +273,7 @@ test('before it opens the box is greyed with one line, and an invited person sig
   fireEvent.click(screen.getByText('Sign in'));
   await screen.findByText(/Backup and Restore on this device now use Zynk Backup/);
   expect(screen.getByText(/This account is free/)).toBeInTheDocument();
-  expect(onChange).toHaveBeenLastCalledWith({ offered: true, payHere: true, signedIn: true, on: true });
+  expect(onChange).toHaveBeenLastCalledWith({ offered: true, soon: false, payHere: true, signedIn: true, on: true });
 });
 
 test('someone not invited is told it is not open yet, in the service\'s own words', async () => {

@@ -117,7 +117,7 @@ and the app's `SERVICE` address is set. The steps, in order:
 2. `npx wrangler d1 create zynk-backup`, and put the id it prints into `wrangler.jsonc`.
 3. `npx wrangler r2 bucket create zynk-backup-files`
 4. `npx wrangler d1 migrations apply zynk-backup --remote`
-5. In Stripe: one product, "Zynk Backup", with two prices, $2.99 a month and $29 a
+5. In Stripe: one product, "Zynk Backup", with two prices, one by the month and one by the
    year. Put the two price ids into `wrangler.jsonc`. Switch on the customer portal,
    and leave "customers can update their email address" off there: the address is how
    a person signs in, so it is changed by hand, on request.

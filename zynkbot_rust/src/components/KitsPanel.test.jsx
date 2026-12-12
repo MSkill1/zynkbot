@@ -75,6 +75,10 @@ test('until it is bought, a paid kit that is off shows its description, price an
   expect(page).toHaveTextContent('The scanner is part of Zynkbot.');
   expect(page).toHaveTextContent('Tap Scan above the message box.');
   expect(page).toHaveTextContent('$3.99, one time');
+  // A paid kit says why it is paid, and that nothing needed is among the paid ones.
+  expect(page).toHaveTextContent('Why it is paid');
+  expect(page).toHaveTextContent('Zynkbot is free, and one person builds it.');
+  expect(page).toHaveTextContent('everything else in Zynkbot stay free');
   expect(page).toHaveTextContent('This kit comes free with the Diet snap-in: buy Diet and it is yours for good.');
   expect(page).toHaveTextContent('containai.ai/zynkbot/kits');
   expect(screen.getByLabelText('Purchase code')).toBeInTheDocument();

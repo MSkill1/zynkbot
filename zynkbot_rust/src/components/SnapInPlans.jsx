@@ -26,6 +26,16 @@ const PLANS = [
     why: 'Another person\'s health details stay on your own device. It records and reminds; it does not give medical advice.',
   },
   {
+    key: 'parenting', group: 'personal', icon: '🧸', name: 'Parenting Companion', color: '#bd93f9',
+    what: 'For the long run of raising a child: what you agreed with them, what you said last time, what worked and what did not. Before a hard talk, ask what you promised, or have Zynkbot read your message back for tone.',
+    why: 'Children notice when the rules change from week to week. A memory that is only yours helps you stay consistent, and what it holds about your family never leaves your devices.',
+  },
+  {
+    key: 'recovery', group: 'personal', icon: '🌅', name: 'Recovery Companion', color: '#f1fa8c',
+    what: 'For someone leaving a habit behind: a daily check-in in your own words, the days counted, what set off a hard moment and what got you through it. On a difficult day, ask what has helped before.',
+    why: 'These are the notes people least want on a company\'s servers, so they stay on your device. It keeps your record and reminds you of your own words; it is not treatment and does not replace a sponsor, a counselor or a doctor.',
+  },
+  {
     key: 'therapist', group: 'professional', icon: '🧠', name: 'Therapist', color: '#ff79c6',
     what: 'A workspace per client: dated session notes, kept and indexed on this device. Between sessions, ask what came up last time, which themes keep returning, what the homework was.',
     why: 'Clinical notes are the most sensitive text a person writes. With a model on the device nothing leaves it, and HIPAA containment mode keeps chat history off.',
