@@ -459,9 +459,7 @@ If you're interested in being a companion tester, open an issue on GitHub or ema
 
 ## Support Development
 
-Zynkbot is developed and maintained by one person. If it's useful to you, [sponsoring development](https://ko-fi.com/mskill1) helps keep it going.
-
-Some kits and snap-ins are paid, and that is what keeps Zynkbot itself free. The app tells you which they are and what each is for when you open them.
+Zynkbot is free, and it is built and maintained by one person. It needs funding to keep going. There are two ways to help. You can [sponsor development on Ko-fi](https://ko-fi.com/mskill1). And inside the app, a few optional kits and snap-ins are paid: the app explains what each one is for, and the money goes to the project. Everything else in Zynkbot stays free.
 
 ---
 
