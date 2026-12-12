@@ -43,7 +43,7 @@ test('a person signs in with the code from the email, and is then offered the tw
   const onChange = jest.fn();
   render(<ZynkBackupPanel onChange={onChange} />);
   await screen.findByText(/We keep your backup for you/);
-  expect(screen.getByText(/\$2\.99 a month or \$29 a year/)).toBeInTheDocument();
+  expect(screen.getByText(/\$3 a month or \$30 a year/)).toBeInTheDocument();
   expect(onChange).toHaveBeenLastCalledWith({ offered: true, soon: false, payHere: true, signedIn: false, on: false });
   // No code box until a code has been asked for.
   expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
@@ -66,7 +66,7 @@ test('a person signs in with the code from the email, and is then offered the tw
   expect(onChange).toHaveBeenLastCalledWith({ offered: true, soon: false, payHere: true, signedIn: true, on: false });
   // Paying is on the payment company's page, in the browser.
   app.zynk_backup_pay_url = ({ plan }) => `https://pay.example/${plan}`;
-  fireEvent.click(screen.getByText('$29 a year'));
+  fireEvent.click(screen.getByText('$30 a year'));
   await screen.findByText(/The payment page is open in your browser/);
   expect(mockOpen).toHaveBeenCalledWith('https://pay.example/yearly');
   // Back from paying: coming back to the window is enough, and the line that asked for
@@ -78,7 +78,7 @@ test('a person signs in with the code from the email, and is then offered the tw
   expect(screen.getByText('On')).toBeInTheDocument();
   expect(screen.getByText(/Nothing is stored yet: press Backup/)).toBeInTheDocument();
   expect(screen.getByText(/Paid until January 9, 2027; it renews by itself/)).toBeInTheDocument();
-  expect(screen.queryByText('$29 a year')).not.toBeInTheDocument();
+  expect(screen.queryByText('$30 a year')).not.toBeInTheDocument();
   expect(onChange).toHaveBeenLastCalledWith({ offered: true, soon: false, payHere: true, signedIn: true, on: true });
 });
 
@@ -140,7 +140,7 @@ test('a subscription that has ended says until when the last backup can be resto
   render(<ZynkBackupPanel />);
   await screen.findByText(/The subscription has ended/);
   expect(screen.getByText(/Your last backup can still be restored until January 9, 2027/)).toBeInTheDocument();
-  expect(screen.getByText('$2.99 a month')).toBeInTheDocument();
+  expect(screen.getByText('$3 a month')).toBeInTheDocument();
   expect(screen.getByText('Signed in')).toBeInTheDocument();
 });
 
@@ -217,7 +217,7 @@ test('offered and not signed in, nothing calls other storage free: its settings 
   await screen.findByText('This is your cloud backup.');
   fireEvent.click(screen.getByLabelText('Pause'));
   for (let i = 0; i < 6; i += 1) fireEvent.click(screen.getByLabelText('Next screen'));
-  expect(screen.getByTestId('intro-words')).toHaveTextContent('With Zynk Backup we store it for you, for $2.99 a month or $29 a year. Nothing to set up.');
+  expect(screen.getByTestId('intro-words')).toHaveTextContent('With Zynk Backup we store it for you, for $3 a month or $30 a year. Nothing to set up.');
   fireEvent.click(screen.getByLabelText('Close the introduction'));
   const page = document.body.textContent;
   expect(page).not.toMatch(/free|two ways|Cloudflare|storage of your own/i);

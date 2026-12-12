@@ -30,7 +30,7 @@ export const INTRO_SCREENS = [
 export const INTRO_SCREENS_HOSTED = [
   ...INTRO_SCREENS.slice(0, 5),
   "Whoever stores it cannot read it. That includes us.",
-  "With Zynk Backup we store it for you, for $2.99 a month or $29 a year. Nothing to set up.",
+  "With Zynk Backup we store it for you, for $3 a month or $30 a year. Nothing to set up.",
   "One tap on Backup saves everything. One tap on Restore brings it back, on this device or a new one.",
 ];
 

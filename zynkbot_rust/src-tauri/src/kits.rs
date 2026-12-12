@@ -55,7 +55,7 @@ pub struct Kit {
     /// stays off until a purchase code is entered on the Kits page, or while the kit store
     /// is not live yet (KIT_STORE_LIVE), when it is free for the beta.
     #[serde(default)] pub paid: bool,
-    /// What it costs, as the page that describes it before buying says it ("$4.99, one
+    /// What it costs, as the page that describes it before buying says it ("$5, one
     /// time"); empty for a free kit (2026-12-06).
     #[serde(default)] pub price: String,
     /// Kits that come with this one for good when it is bought (Matt, 2026-12-06: buying

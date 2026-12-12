@@ -162,7 +162,7 @@ export default function VoiceModal({
       <ControlsPage
         icon="🎤"
         title="Voice"
-        tour="voice"
+        tour={enroll && !enroll.enforcing ? 'voiceteach' : 'voice'}
         accent="#8be9fd"
         zIndex={2000}
         closeLabel="Close"

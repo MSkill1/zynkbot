@@ -62,9 +62,9 @@ test('the free days are said before, during and after', async () => {
 test('until it is bought, a paid kit that is off shows its description, price and bonus, and is switched on from there', async () => {
   kits = [
     kit({ id: 'grocery', name: 'Grocery' }),
-    kit({ id: 'scanner', name: 'Scanner', paid: true, access: 'trial', trial_days_left: 7, price: '$4.99, one time', tagline: 'Point the phone at a barcode.', how: ['The scanner is part of Zynkbot.'], intro: ['Tap Scan above the message box.'] }),
-    kit({ id: 'diet', name: 'Diet', paid: true, kind: 'snapin', access: 'trial', trial_days_left: 7, price: '$4.99 a month, or $39 a year', includes: ['scanner'], bonus: 'The Scanner kit comes with it, as a thank you.', how: ['A food log.'] }),
-    kit({ id: 'kitchen', name: 'Kitchen', paid: true, access: 'owned', price: '$9.99, one time' }),
+    kit({ id: 'scanner', name: 'Scanner', paid: true, access: 'trial', trial_days_left: 7, price: '$5, one time', tagline: 'Point the phone at a barcode.', how: ['The scanner is part of Zynkbot.'], intro: ['Tap Scan above the message box.'] }),
+    kit({ id: 'diet', name: 'Diet', paid: true, kind: 'snapin', access: 'trial', trial_days_left: 7, price: '$5 a month, or $40 a year', includes: ['scanner'], bonus: 'The Scanner kit comes with it, as a thank you.', how: ['A food log.'] }),
+    kit({ id: 'kitchen', name: 'Kitchen', paid: true, access: 'owned', price: '$10, one time' }),
   ];
   const { unmount } = render(<KitsPanel userId="u" />);
   await screen.findByText(/Grocery/);
@@ -74,7 +74,7 @@ test('until it is bought, a paid kit that is off shows its description, price an
   const page = await screen.findByRole('dialog', { name: 'Scanner' });
   expect(page).toHaveTextContent('The scanner is part of Zynkbot.');
   expect(page).toHaveTextContent('Tap Scan above the message box.');
-  expect(page).toHaveTextContent('$4.99, one time');
+  expect(page).toHaveTextContent('$5, one time');
   // A paid kit says why it is paid, and that nothing needed is among the paid ones.
   expect(page).toHaveTextContent('Why it is paid');
   expect(page).toHaveTextContent('Zynkbot is free, and one person builds it.');
@@ -93,15 +93,15 @@ test('until it is bought, a paid kit that is off shows its description, price an
   const diet = await screen.findByRole('dialog', { name: 'Diet' });
   expect(diet).toHaveTextContent('Bonus');
   expect(diet).toHaveTextContent('The Scanner kit comes with it, as a thank you.');
-  expect(diet).toHaveTextContent('$4.99 a month, or $39 a year');
+  expect(diet).toHaveTextContent('$5 a month, or $40 a year');
   fireEvent.click(screen.getByText('Back to the snap-ins'));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
 test('in the beta the page says there is nothing to buy, and a kit that is on keeps a way to its price', async () => {
   kits = [
-    kit({ id: 'kitchen', name: 'Kitchen', paid: true, access: 'beta', price: '$9.99, one time', how: ['Cooks from what you have.'] }),
-    kit({ id: 'scanner', name: 'Scanner', paid: true, access: 'beta', enabled: true, price: '$4.99, one time' }),
+    kit({ id: 'kitchen', name: 'Kitchen', paid: true, access: 'beta', price: '$10, one time', how: ['Cooks from what you have.'] }),
+    kit({ id: 'scanner', name: 'Scanner', paid: true, access: 'beta', enabled: true, price: '$5, one time' }),
   ];
   render(<KitsPanel userId="u" />);
   fireEvent.click(await screen.findByLabelText('Kitchen: what it does and what it costs'));
@@ -113,6 +113,6 @@ test('in the beta the page says there is nothing to buy, and a kit that is on ke
   // Scanner is on: it is the kit itself, with its switch, and a link to the same page.
   expect(screen.getAllByRole('checkbox')).toHaveLength(1);
   fireEvent.click(screen.getByText('About and price'));
-  expect(await screen.findByRole('dialog', { name: 'Scanner' })).toHaveTextContent('$4.99, one time');
+  expect(await screen.findByRole('dialog', { name: 'Scanner' })).toHaveTextContent('$5, one time');
   expect(screen.queryByText('Turn it on')).not.toBeInTheDocument();
 });

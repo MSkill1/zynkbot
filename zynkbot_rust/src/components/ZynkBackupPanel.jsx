@@ -138,8 +138,8 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
   const on = Boolean(state.signed_in && a?.can_upload);
   const plans = state.pay_here && (
     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-      <button onClick={() => pay('monthly')} disabled={Boolean(busy)} style={off(button, Boolean(busy))}>{busy === 'monthly' ? 'Opening…' : '$2.99 a month'}</button>
-      <button onClick={() => pay('yearly')} disabled={Boolean(busy)} style={off(button, Boolean(busy))}>{busy === 'yearly' ? 'Opening…' : '$29 a year'}</button>
+      <button onClick={() => pay('monthly')} disabled={Boolean(busy)} style={off(button, Boolean(busy))}>{busy === 'monthly' ? 'Opening…' : '$3 a month'}</button>
+      <button onClick={() => pay('yearly')} disabled={Boolean(busy)} style={off(button, Boolean(busy))}>{busy === 'yearly' ? 'Opening…' : '$30 a year'}</button>
       <button onClick={again} disabled={Boolean(busy)} style={quiet}>{busy === 'again' ? 'Checking…' : 'Check again'}</button>
     </div>
   );
@@ -183,7 +183,7 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
             {closed
               ? 'Invited to try Zynk Backup before it opens? Sign in with the email address your invitation went to: we send it a code. Your backup is locked on this device before it leaves, with a key only your devices have, so we cannot read it.'
               : state.pay_here
-              ? 'We keep your backup for you, so there is no storage to set up. It is locked on this device before it leaves, with a key only your devices have, so we cannot read it. $2.99 a month or $29 a year. Sign in with your email address: we send it a code. New here? Sign in the same way, then choose a plan.'
+              ? 'We keep your backup for you, so there is no storage to set up. It is locked on this device before it leaves, with a key only your devices have, so we cannot read it. $3 a month or $30 a year. Sign in with your email address: we send it a code. New here? Sign in the same way, then choose a plan.'
               : 'Already have Zynk Backup? Sign in with your email address: we send it a code. Your backup is locked on this device before it leaves, with a key only your devices have, so we cannot read it.'}
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>

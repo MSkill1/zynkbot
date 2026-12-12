@@ -22,8 +22,8 @@
   "vars": {
     // Stripe price ids. These two are on Stripe's test side (no real money); the
     // real ones replace them on the day the service opens.
-    "PRICE_MONTHLY": "price_1UldddIJpFMkFekpN6bG7uKw",
-    "PRICE_YEARLY": "price_1UldddIJpFMkFekprWCmb6ha",
+    "PRICE_MONTHLY": "price_1UluIAIJpFMkFekpqEi3Fgcd",
+    "PRICE_YEARLY": "price_1UluIBIJpFMkFekptmNlHS4U",
     "CHECKOUT_SUCCESS_URL": "https://containai.ai/zynkbot/backup/thanks/",
     "CHECKOUT_CANCEL_URL": "https://containai.ai/zynkbot/backup/",
     "PORTAL_RETURN_URL": "https://containai.ai/zynkbot/backup/",

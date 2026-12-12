@@ -9,6 +9,9 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 ## Unreleased <!-- branch v1 -->
 
 ### Changed
+- **Prices are round numbers (Matt, 2026-12-12: "I think it's in the spirit of the project").** No price ends in .99 any more, in the kits' own pages and in the Zynk Backup box.
+- **Every tour screen says what a button or setting is before naming it (Matt, 2026-12-12: "you're just starting with the name of the setting as if the user should know what that is").** 65 screens rewritten across the 18 tours; where one grew too long it became two.
+- **Two voice tours where there was one (Matt, 2026-12-12):** "Teaching Zynkbot your voice" and "Using Hey Zynk and voice", each leading to the other. The Voice page plays the first until the voice is taught.
 - **Switching Diet on switches the Scanner kit on too (Matt, 2026-12-12).** The app and the guides said the Scanner kit comes with Diet, but that only decided who owns it: the kit stayed off, and out of the Kits & snap-ins window, until someone found its own switch. Switching Diet off leaves it on.
 - **A scanned package can go in the kitchen (Matt, 2026-12-12: "it might be something that you have and are not buying").** With the Kitchen kit on, the Scanner page has "I have it: add to the Kitchen" beside "Add to the Grocery list". It goes on the shelf where such a thing is kept.
 - **A long thread title can be read whole (Matt, 2026-12-12).** A title that lists a thread's topics "ran off the edge". A tap on it in the conversation header shows all of it and a second tap folds it back; the pencil renames. History shows every title on as many lines as it takes.

@@ -483,6 +483,26 @@ A button in conversation history that says what a long thread was about: its top
 
 What is settled if it is built: the model on the device does it by default, so a thread goes nowhere to be summarized. When the person has a cloud model selected and taps the button, that model does it, with one line saying the thread is being sent to it. Not yet measured: whether the model on the device can summarize a long thread well. If it cannot, the button says so.
 
+### A De-Google kit: a guide, before any integration (Matt's idea, 2026-12-12; held until the project has a large following; not designed)
+
+A kit that walks a person through relying less on Google, one step at a time, and keeps track of which steps are done. Matt: "A guide to de-Googling your life." Three parts, and only the first two are in the kit at the start:
+
+- **Keeping Google's services apart on your devices,** so they are not tied to each other unless you want them to be. This is the device-separation idea of 2026-11-18, further down this file, as written steps first.
+- **Setting up Proton and starting to use it:** mail, calendar, storage, passwords, in an order a person can follow over a few weeks.
+- **Zynkbot working with Proton** is the Proton section of this file and comes later. The kit only guides.
+
+How it would be built: a checklist kit with the guide's pages shipped in the app, so the model on the device answers questions from them. Every step that can lose something (purchases, photos, a mailbox) says to make a copy first.
+
+**When (Matt, the same day).** Not at version 1.0. It waits until Zynkbot has a significant following, a number not yet set, because it picks a fight worth picking only with people behind it. If the following levels off at a few thousand and stays there, the kit is offered then.
+
+**How it is paid for (Matt's thought, not decided).** Not a monthly charge: the guide does not change every month. Bought once, with a small charge for a new edition when Google's changes make one necessary, and the notice says why the edition was needed. The edition a person has keeps working.
+
+Rules for the wording, agreed the same day: steps and facts that can be checked, each with its source; opinion is marked as opinion; Google's name is used only to say what a step is about, never its logos; any tie to a company the guide recommends is stated. The pages need a date and a re-read twice a year, because the settings they describe move.
+
+### The Scanner kit for things that are not food (Matt, 2026-12-12; after version 1.0)
+
+The lookup asks a food database, so soap or batteries come back unknown and are named by hand once. The step agreed: when the food database does not have a barcode, ask the same non-profit's sister databases for household products, cosmetics and pet food, and Open Library for a book's number. Same privacy as today: only the barcode number is sent. Coverage is thin, and that is accepted. Ruled out: a commercial barcode service, which would charge per lookup and see every scan (Matt: "We don't want a barcode service that collects data").
+
 ### A Calendar kit (Matt, 2026-12-11; later, not built)
 
 "I just found myself asking Zynkbot to do a reminder on the to-do list, but what it really needs is a schedule, a calendar." His case: a film still in theaters, and a reminder once a month to check whether it has reached streaming. The To-do kit can ring a repeating reminder today, but a list of tasks is the wrong home for it: this is a date and a rhythm, not a task. A kit of its own: appointments and repeating check-ins on a calendar the person can look at by day, week and month, set by voice or by hand in a form, ringing through the same alarms the To-do reminders use. A kit bought once, not a subscription (Matt).
@@ -544,6 +564,7 @@ Matt cooked a meal with Zynkbot from what was in the kitchen: it found the main 
 
 Matt asked again the same night what I thought of it. What it would take, and an order:
 - **Two hard parts.** A front camera places the gaze to about a thumb's width at best, and less well with glasses or a shaky hand, so it can choose a paragraph or a row of buttons, not a word. And the enlarged text must not chase the eye: when a passage grows, the eye moves to read it. The known answer is to wait for a steady look, enlarge, and hold still until the person looks away or taps.
+- **Matt, 2026-12-12:** still keen on it, as a way to read a phone without reading glasses, and asked whether it could be patented. Not looked up yet: what is already patented or published. Steering a magnifier with the eyes is an old research subject, so the idea as a whole is unlikely to be new; a particular way of doing it might be. A search of what exists comes before any filing, and a patent attorney's word before any claim.
 - **Inside Zynkbot's own pages it is far easier** than across the phone: the app can enlarge its own text with no accessibility service, and the camera is on only while the app is open and the setting is on. Nothing from the camera would leave the phone, and the page has to say so.
 - **An order for Elder Mode.** First, tap a reply and it fills the screen in large type: no camera, and it answers most of the need. Second, the other magnifying glass: the back camera pointed at a pill bottle, a letter or a label, shown large and read aloud; a cloud model can already be asked about a picture, and reading print on the device itself would make it private. Third, "look to enlarge" inside Zynkbot as an experiment, measured with people who wear glasses before it is offered to anyone.
 

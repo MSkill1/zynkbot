@@ -51,7 +51,7 @@ test('where Zynk Backup can be bought the introduction speaks of it alone, and e
   expect(seen).toEqual(INTRO_SCREENS_HOSTED);
   // The same opening, so nothing jumps when the answer about the service arrives late.
   expect(seen.slice(0, 5)).toEqual(INTRO_SCREENS.slice(0, 5));
-  expect(seen.join(' ')).toMatch(/With Zynk Backup we store it for you, for \$2\.99 a month or \$29 a year\. Nothing to set up\./);
+  expect(seen.join(' ')).toMatch(/With Zynk Backup we store it for you, for \$3 a month or \$30 a year\. Nothing to set up\./);
   expect(seen.join(' ')).not.toMatch(/two ways|free|Cloudflare|of your own|fiddly|Either way/i);
   // Who stores it is no longer only "the company": that screen is reworded.
   expect(seen).not.toContain('The company that stores it cannot read it. Neither can we.');
