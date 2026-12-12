@@ -27,6 +27,31 @@ use regex::Regex;
 use serde::Serialize;
 use sqlx::SqlitePool;
 
+/// The recipe the Kitchen kit comes with (Matt, 2026-12-06: "maybe we ship with ... even one
+/// like that as an example"; chosen 2026-12-12, boneless at his word). Every ingredient is
+/// on the kit's own starting lists, so "what can I make?" can find it in a new kitchen.
+pub const EXAMPLE_NAME: &str = "One-pan chicken and potatoes";
+pub const EXAMPLE_TEXT: &str = "This recipe comes with the Kitchen kit, as an example. Remove it if you do not want it.
+
+Serves 2, with leftovers.
+
+Ingredients
+- 1 1/2 pounds boneless, skinless chicken thighs (about 6)
+- 4 medium potatoes, cut in chunks the size of a walnut
+- 1 onion, cut in wedges
+- 2 tablespoons olive oil
+- 1 teaspoon salt
+- 1 teaspoon paprika
+- 1 teaspoon garlic powder
+- 1/2 teaspoon black pepper
+
+Steps
+1. Heat the oven to 425°F (220°C).
+2. On a baking pan, toss the potatoes and onion with half the oil and half the seasoning. Roast for 20 minutes.
+3. Rub the chicken with the rest of the oil and seasoning.
+4. Take the pan out, stir the potatoes, and lay the chicken on top. Roast 20 to 25 minutes more.
+5. It is done when the chicken is 165°F (74°C) inside, or no longer pink in the middle, and the potatoes are brown at the edges.";
+
 pub const NAMESPACE: &str = "kitchen";
 const KIT_TAG: &str = "kit:kitchen";
 const RECIPE_TAG: &str = "recipe";

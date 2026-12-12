@@ -197,6 +197,17 @@ pub async fn bring_along(pool: &SqlitePool, kit: &Kit) -> Result<Vec<String>, St
     Ok(brought)
 }
 
+/// The Kitchen kit's example recipe (recipes::EXAMPLE_NAME), put among the person's recipes
+/// once: the first time the Kitchen window lists them. The mark that it was done travels to
+/// the person's other devices like the kit's switch, so a second device does not add it
+/// again, and removing the recipe does not bring it back. True when it was added now.
+pub async fn example_recipe_once(pool: &SqlitePool, user_id: &str) -> bool {
+    const KEY: &str = "kit_kitchen_example";
+    if setting(pool, KEY).await.is_some() || !is_enabled(pool, "kitchen").await { return false; }
+    if put_shared_setting(pool, KEY, "1").await.is_err() { return false; }
+    matches!(crate::recipes::add(pool, user_id, crate::recipes::EXAMPLE_NAME, crate::recipes::EXAMPLE_TEXT).await, Ok((_, crate::recipes::How::New)))
+}
+
 /// A kit's on/off switch and its answers are the same on every one of the user's
 /// devices (Matt, 2026-11-28: the list made on the Pixel was nowhere on the OnePlus,
 /// because the kit was off there). They ride the outbox's key channel: the row goes
@@ -225,7 +236,7 @@ pub async fn seed_shared_settings(pool: &SqlitePool) -> Result<usize, String> {
 /// True for the settings a kit shares with the user's other devices: `kit_<id>_enabled`,
 /// `kit_<id>_answers`, `kit_<id>_unlocked` and `kit_<id>_trial`.
 pub fn is_kit_setting(name: &str) -> bool {
-    name.starts_with("kit_") && ["_enabled", "_answers", "_unlocked", "_trial"].iter().any(|s| name.ends_with(s))
+    name.starts_with("kit_") && ["_enabled", "_answers", "_unlocked", "_trial", "_example"].iter().any(|s| name.ends_with(s))
 }
 
 // ── paid kits ────────────────────────────────────────────────────────────────
@@ -2580,6 +2591,25 @@ mod tests {
             sqlx::raw_sql(&m.sql).execute(&pool).await.unwrap_or_else(|e| panic!("migration {} failed: {}", m.version, e));
         }
         pool
+    }
+
+    #[tokio::test]
+    async fn the_kitchen_comes_with_one_recipe_added_once() {
+        let pool = pool().await;
+        // Kit off: nothing is added.
+        assert!(!example_recipe_once(&pool, "u").await);
+        set_enabled(&pool, "kitchen", true).await.unwrap();
+        assert!(example_recipe_once(&pool, "u").await);
+        let have = crate::recipes::list(&pool, "u").await;
+        assert_eq!(have.len(), 1);
+        assert_eq!(have[0].name, crate::recipes::EXAMPLE_NAME);
+        assert!(have[0].text.contains("boneless, skinless chicken thighs"));
+        // Not a second time, and not again after the person removed it.
+        assert!(!example_recipe_once(&pool, "u").await);
+        crate::recipes::forget(&pool, have[0].id).await.unwrap();
+        assert!(!example_recipe_once(&pool, "u").await);
+        assert!(crate::recipes::list(&pool, "u").await.is_empty());
+        assert!(is_kit_setting("kit_kitchen_example"));
     }
 
     #[tokio::test]

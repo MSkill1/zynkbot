@@ -285,6 +285,8 @@ pub async fn kitchen_meal_forget(memory_id: i32) -> Result<(), String> {
 #[tauri::command]
 pub async fn kitchen_recipes(user_id: String) -> Result<Vec<crate::recipes::Recipe>, String> {
     let pool = pool().await?;
+    // The recipe the kit comes with, the first time its recipes are listed.
+    if crate::kits::example_recipe_once(&pool, &user_id).await { println!("[Kits] kitchen: the example recipe was added"); }
     let r = crate::recipes::list(&pool, &user_id).await;
     pool.close().await;
     Ok(r)

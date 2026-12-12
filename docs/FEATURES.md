@@ -164,6 +164,7 @@ The Kitchen kit knows what is in your kitchen and helps you decide what to cook.
 - "Save that as a recipe" keeps the recipe from the conversation, word for word. Name it with "save that as a recipe called Sunday chili".
 - "Show me the chili recipe" or "read me the chili recipe" gives back the saved text itself, so no amount is ever reworded.
 - "What recipes do I have?" lists them.
+- The kit comes with one recipe, one-pan chicken and potatoes, made from things on its own starting lists. It shows how a saved recipe looks, and you can remove it.
 - The Recipes section of the Kitchen window lists them too, with Change, Remove, and **Add a recipe** for one you paste or type.
 - Saving the same recipe twice keeps one copy. A name already taken is never overwritten: the new one becomes "Chili 2".
 - Saving several at once ("save both recipes") needs a cloud model. If nothing was saved, the app says so under the reply.

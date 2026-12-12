@@ -503,6 +503,10 @@ Rules for the wording, agreed the same day: steps and facts that can be checked,
 
 The lookup asks a food database, so soap or batteries come back unknown and are named by hand once. The step agreed: when the food database does not have a barcode, ask the same non-profit's sister databases for household products, cosmetics and pet food, and Open Library for a book's number. Same privacy as today: only the barcode number is sent. Coverage is thin, and that is accepted. Ruled out: a commercial barcode service, which would charge per lookup and see every scan (Matt: "We don't want a barcode service that collects data").
 
+### Grocery items that repeat (Matt's idea, 2026-12-12; after version 1.0)
+
+"We should have a way to mark them repeating. Like, I almost always get some chicken." A mark on an item that puts it back on the list by itself after each shopping trip. What exists today: the list's "Bought before" section shows what was bought and when, and "what do I usually buy?" names the items bought most often. Open: whether a repeating item returns at once after "Done shopping" or after a number of days.
+
 ### A Calendar kit (Matt, 2026-12-11; later, not built)
 
 "I just found myself asking Zynkbot to do a reminder on the to-do list, but what it really needs is a schedule, a calendar." His case: a film still in theaters, and a reminder once a month to check whether it has reached streaming. The To-do kit can ring a repeating reminder today, but a list of tasks is the wrong home for it: this is a date and a rhythm, not a task. A kit of its own: appointments and repeating check-ins on a calendar the person can look at by day, week and month, set by voice or by hand in a form, ringing through the same alarms the To-do reminders use. A kit bought once, not a subscription (Matt).
