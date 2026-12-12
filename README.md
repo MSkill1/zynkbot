@@ -4,21 +4,25 @@
 
 **Free. The code is public.** Anyone can read it, build it, and check for themselves what it does. ([License](#license))
 
-**In development since 2024.** This public repository was started fresh in June 2026, because the original git history contained personal information. That is why the commit history here is only months old: it shows the period since the code was made public, not the years of work before it.
-
 *By [ContainAI](https://containai.ai) – Building ethical AI infrastructure*
 
 Zynkbot is a private AI assistant for your phone and computer, built in Rust. The same Rust backend — memory system, ML inference, and encrypted device sync — runs on Android and desktop. Your conversations and memory stay on your devices and sync privately between them over encrypted LAN.
 
-It costs nothing to use with its own local model: Sophro, Zynkbot's own 4B model, is downloaded at first run on phones and computers alike and runs fully offline. Cloud models are optional: connect Claude, GPT, Grok, or Mistral through your own API keys. No subscription is required.
+It runs on its own local model: Sophro, Zynkbot's own 4B model, is downloaded at first run on phones and computers alike and works fully offline. Cloud models are optional: connect Claude, GPT, Grok, or Mistral through your own API keys.
 
 **Current Status**: [![GitHub Release](https://img.shields.io/github/v/release/MSkill1/zynkbot?label=latest)](https://github.com/MSkill1/zynkbot/releases/latest) [![Release](https://img.shields.io/badge/main%20branch-v0.9.6-green)](https://github.com/MSkill1/zynkbot/releases) — desktop (Windows, Linux) + Android. The `main` branch holds the current release (0.9.6, 3 November 2026); releases are tagged. iOS planned.
+
+In development since 2024. Version 0.9.6 is the current release, and 0.9.7 is in beta. This repository's history starts in June 2026; the reason is in the [note at the bottom](#about-this-repository).
 
 <img src="assets/main.png" alt="Zynkbot main interface" width="800">
 
 Most tools that remember things for you either store facts (notes, journals) or store conversations (AI assistants). Zynkbot does something different: it builds a structured, relational memory of not just *what* you've thought and decided, but *how* your understanding changed over time — which beliefs shifted, which ideas connected, where new information contradicted the old. It's closer in spirit to Obsidian or Roam than to a chatbot, but where those hold static notes, Zynkbot maintains a living memory graph that tracks the evolution of your own thinking.
 
 There's no account to create. No email verification, no periodic login codes, no password resets — you install it and run it, the way software used to work. That's possible because there's no company in the middle: every memory Zynkbot builds lives in a database on your own device, and nothing leaves it unless you choose.
+
+Zynkbot wasn't built to be anti-surveillance software by ideology. But when mainstream AI assistants store your conversations on corporate servers, train future models on what you tell them, and show you nothing of what they've kept — a record of your thinking, held by someone else, working for someone else — then keeping your own memory on your own machine stops being a niche privacy preference. It's become ordinary self-defense, for ordinary people.
+
+The memory system is the core. Every conversation is processed into structured memories — facts, preferences, context, and the relationships between them — stored locally and retrieved semantically. Over time, that accumulated structure *is* your Zynkbot: the understanding you've built together. The underlying AI model is just the face — swap it for a different local model or switch cloud providers without losing anything. In this sense it's less like a chatbot and more like the computer aboard the Starship Enterprise: not because it talks to you, but because it never forgets what you've told it. It will come to know you well, and it's genuinely useful to talk to — but it isn't a replacement for the people in your life, and it isn't trying to be. It's a tool for understanding yourself, not a substitute for your relationships with other people.
 
 The kitchen is the plainest example of what that memory is for. Tell Zynkbot what you cooked and how it went, in whatever words you like. Ask it later what to make, and it remembers what you liked, what you refused, and how you are trying to eat. If you fall off a diet, tell it to forget those weeks and start again, because the memory is yours to edit. This is the Kitchen kit: a packaged, opt-in use of the memory system that also knows what is in your kitchen, from the lists you check when it goes on and from what you buy on the Grocery kit's list. Kits run on your device, stay off unless you turn them on, and can be deleted as a group.
 
@@ -30,7 +34,6 @@ The kitchen is the plainest example of what that memory is for. Tell Zynkbot wha
 
 - [Installation](#installation)
 - [Key Features](#key-features)
-- [Why your memory stays with you](#why-your-memory-stays-with-you)
 - [Open Beta — v0.9](#open-beta--v09)
 - [Architecture](#architecture)
 - [Memory System](#memory-system)
@@ -46,6 +49,7 @@ The kitchen is the plainest example of what that memory is for. Tell Zynkbot wha
 - [Acknowledgments](#acknowledgments)
 - [License](#license)
 - [Documentation](#documentation)
+- [About this repository](#about-this-repository)
 
 ---
 
@@ -105,12 +109,6 @@ Once Zynkbot is on both your phone and desktop, open System Controls → ZynkSyn
 - **Conversation History** - Persistent log of all conversations; browse by date, full-text search, resume past sessions
 
 **[→ Complete Features Guide](docs/FEATURES.md)**
-
----
-
-## Why your memory stays with you
-
-Zynkbot wasn't built to be anti-surveillance software by ideology. But when mainstream AI assistants store your conversations on corporate servers, train future models on what you tell them, and show you nothing of what they've kept — a record of your thinking, held by someone else, working for someone else — then keeping your own memory on your own machine stops being a niche privacy preference. It's become ordinary self-defense, for ordinary people.
 
 ---
 
@@ -200,8 +198,6 @@ As of two years ago, I had no experience with Rust and only an interest. When it
 ---
 
 ## Memory System
-
-The memory system is the core. Every conversation is processed into structured memories — facts, preferences, context, and the relationships between them — stored locally and retrieved semantically. Over time, that accumulated structure *is* your Zynkbot: the understanding you've built together. The underlying AI model is just the face — swap it for a different local model or switch cloud providers without losing anything. In this sense it's less like a chatbot and more like the computer aboard the Starship Enterprise: not because it talks to you, but because it never forgets what you've told it. It will come to know you well, and it's genuinely useful to talk to — but it isn't a replacement for the people in your life, and it isn't trying to be. It's a tool for understanding yourself, not a substitute for your relationships with other people.
 
 - **Semantic Search**: Vector similarity search (384-dim embeddings)
 - **Entity Extraction**: BERT NER for precise fact retrieval
@@ -530,6 +526,12 @@ Copyright (c) 2024-2026 Matthew Skillman / ContainAI
 - **[Database Schema](docs/architecture_and_development/DATABASE_SCHEMA.md)** - Database structure
 - **[Models](docs/MODELS.md)** - Model information and management
 - **[Model Bias](docs/MODEL_BIAS.md)** - What we measured about the leanings of the models Zynkbot can run, including the one it ships, and what we do about it
+
+---
+
+## About this repository
+
+Zynkbot has been in development since 2024. This public repository was started fresh in June 2026, because the original git history contained personal information. That is why the commit history here is only months old: it shows the period since the code was made public, not the years of work before it.
 
 ---
 
