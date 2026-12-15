@@ -38,7 +38,7 @@ Related documents, which this one links to instead of repeating:
 A message can cause up to three kinds of model call.
 
 - **Call 1 is the reply itself.** For cloud and custom backends the prompt asks the model to end its reply with a hidden line, `MEMORY: yes` or `MEMORY: no`. An on-device model is not asked for the line.
-- **Call 2 lists the facts.** It runs in the background after the reply has been returned. It returns up to three personal facts from the message, each with a title (`commands/chat.rs` `extract_facts`, prompt in `memory_prompts.rs`).
+- **Call 2 lists the facts.** It runs in the background after the reply has been returned. It returns up to three personal facts from the message with the on-device model and up to eight with a cloud model, each with a title (`commands/chat.rs` `extract_facts`, prompt in `memory_prompts.rs`).
 - **Call 3 classifies relationships.** For each fact it says how the fact relates to similar memories already stored (`lib.rs` `ask_llm_for_relationships` or `ask_llm_for_links_only`). It is skipped when nothing similar is found.
 
 Each fact becomes its own memory. The user's message is not stored as a memory. It is kept on each fact as `original_text`.
@@ -253,7 +253,7 @@ Failure handling:
 
 ### 6.1 Prompt and output
 
-The prompt gives today's date and the last exchange, then asks for the personal facts about the user stated in the message: at most three (`MAX_FACTS`), one sentence each in the third person, keeping the message's own words. What the user asks is not a fact. Text they quote, paste or ask to have translated is not a source of facts. The answer is `NONE` when the message holds no fact. Since 2026-11-12 three more rules, after an evening on which "has that serum thing" and "mentions Fructis stuff" were stored as memories: a thing the message calls only "that serum thing", with no name for it in the last exchange, gives no fact, even when the rest of the message does; a pronoun or "the new shampoo" takes its name from the last exchange, but facts that appear only there are not listed; a thing the user only mentions that is not theirs (a neighbor's new gadget) is not a fact about the user; three is a ceiling, not a target. Measured on the memory bench, three wordings and three runs each (`docs/BENCHMARKS.md`, section 1, cases e85 to e88, 2026-11-15).
+The prompt gives today's date and the last exchange, then asks for the personal facts about the user stated in the message: at most three for the on-device model and eight for a cloud model (`max_facts`, measured 2026-12-12), one sentence each in the third person, keeping the message's own words. What the user asks is not a fact. Text they quote, paste or ask to have translated is not a source of facts. The answer is `NONE` when the message holds no fact. Since 2026-11-12 three more rules, after an evening on which "has that serum thing" and "mentions Fructis stuff" were stored as memories: a thing the message calls only "that serum thing", with no name for it in the last exchange, gives no fact, even when the rest of the message does; a pronoun or "the new shampoo" takes its name from the last exchange, but facts that appear only there are not listed; a thing the user only mentions that is not theirs (a neighbor's new gadget) is not a fact about the user; three is a ceiling, not a target. Measured on the memory bench, three wordings and three runs each (`docs/BENCHMARKS.md`, section 1, cases e85 to e88, 2026-11-15).
 
 Fields per fact:
 
@@ -278,7 +278,7 @@ These run in order, so that a small model's inventions do not become memories.
 5. An exact repeat of an earlier fact is dropped.
 6. A fact that restates an earlier one is dropped (`restates`: four fifths of its content words, and at least two, are already in the earlier fact).
 7. A missing title becomes the opening of the fact (`clean_title`, 50 characters).
-8. Only the first three facts are kept.
+8. Only the first three facts are kept with the on-device model, the first eight with a cloud model.
 
 Then `drop_near_duplicates` in `commands/chat.rs` embeds the facts and keeps only the first of any two closer than cosine 0.86 (`SAME_MESSAGE_DUPLICATE_SIMILARITY`).
 
@@ -513,7 +513,7 @@ MESSAGE  (send_message_with_memory -> generate_reply)
 [8] "Remember:" job -> its text goes straight to [10], no call 2
    v
 [9] CALL 2  (extract_facts)
-   |   up to 3 facts: fact, title, event_date, passing (+ namespace, tags,
+   |   up to 3 facts (8 with a cloud model): fact, title, event_date, passing (+ namespace, tags,
    |   tone, entities on cloud and custom)
    |   guards: < 3 words, restated question, no shared word, repeats;
    |           cosine >= 0.86 between two facts keeps the first

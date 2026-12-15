@@ -11,8 +11,16 @@
 use chrono::NaiveDate;
 use crate::memory_extras::{self, MemoryExtras};
 
-/// Memories one message may produce at most.
-pub const MAX_FACTS: usize = 3;
+/// Memories one message may produce at most. Three with the model on the device, eight
+/// with a cloud model (Matt, 2026-12-12: "we limited memory extraction to 3 when we were
+/// first coming up with the system ... maybe set a much larger limit"). Measured that day
+/// on ten messages holding 45 facts: nothing was lost at three, but a cloud model squeezed
+/// five facts into one long memory; at eight it wrote one memory for each. The model on the
+/// device writes one long memory either way, and at eight it kept more that were not wanted
+/// (6 against 3 on the standing 88 messages), so its limit stays.
+pub const MAX_FACTS_ON_DEVICE: usize = 3;
+pub const MAX_FACTS_CLOUD: usize = 8;
+pub fn max_facts(on_device: bool) -> usize { if on_device { MAX_FACTS_ON_DEVICE } else { MAX_FACTS_CLOUD } }
 
 /// Call 2: the facts in `message` about `subject`, as JSON. `recent_turns` is the last
 /// exchange or two, so "she" and "it" resolve; facts are taken from the message only.
@@ -93,7 +101,7 @@ Answer with JSON only, in this shape:
 
 {subject}'s message: \"{message}\"",
         today = today.format("%Y-%m-%d"),
-        max = MAX_FACTS,
+        max = max_facts(slim),
         message = message.replace('"', "'"),
         extra_fields = if slim { String::new() } else { format!("- \"namespace\": one of {namespaces}; \"personal\" only when nothing more specific fits\n- \"tags\": 1 to 3 short lowercase topic words\n- \"tone\": {subject}'s tone in the message, one of \"positive\", \"neutral\", \"negative\", \"frustrated\", \"anxious\", \"excited\"\n- \"entities\": the people, places, organisations and named things in the fact, each as {{\"name\": \"...\", \"kind\": \"person|place|org|thing\"}}; [] if none\n") },
         shape = if slim { "{\"facts\": [{\"fact\": \"...\", \"title\": \"...\", \"event_date\": null, \"passing\": false}]}" } else { "{\"facts\": [{\"fact\": \"...\", \"title\": \"...\", \"event_date\": null, \"passing\": false, \"namespace\": \"personal\", \"tags\": [\"...\"], \"tone\": \"neutral\", \"entities\": []}]}" },
@@ -194,17 +202,17 @@ fn json_body(text: &str) -> &str {
 }
 
 /// The facts in call 2's answer that pass the guards: three or more words, at least one
-/// content word shared with the message, no duplicates, at most MAX_FACTS. Titles are
+/// content word shared with the message, no duplicates, at most `max`. Titles are
 /// trimmed to 50 characters; a missing title is the start of the fact. "NONE" or an
 /// empty list means nothing to store.
 pub fn parse_extraction(text: &str, message: &str) -> Vec<ExtractedFact> {
-    parse_extraction_from(text, message, false)
+    parse_extraction_from(text, message, false, MAX_FACTS_CLOUD)
 }
 
 /// `with_pictures`: the call had the message's pictures, so a fact may come from one and
 /// share no word with what was typed ("save this" beside a screenshot). That one guard is
 /// left out; the others stand.
-pub fn parse_extraction_from(text: &str, message: &str, with_pictures: bool) -> Vec<ExtractedFact> {
+pub fn parse_extraction_from(text: &str, message: &str, with_pictures: bool, max: usize) -> Vec<ExtractedFact> {
     if text.trim().eq_ignore_ascii_case("none") { return Vec::new(); }
     let body = json_body(text);
     let parsed: Vec<ExtractedFact> = if body.starts_with('[') {
@@ -238,7 +246,7 @@ pub fn parse_extraction_from(text: &str, message: &str, with_pictures: bool) -> 
         f.fact = fact + ".";
         f.title = Some(clean_title(f.title.as_deref(), &f.fact));
         out.push(f);
-        if out.len() == MAX_FACTS { break; }
+        if out.len() >= max { break; }
     }
     out
 }
@@ -460,12 +468,12 @@ mod tests {
     fn a_fact_read_from_a_picture_need_not_share_a_word_with_what_was_typed() {
         let text = r#"{"facts": [{"fact": "Sam's company Riverbend Bakery LLC is at 12 Mill Road, Dayton", "title": "Riverbend Bakery address"}]}"#;
         assert!(parse_extraction(text, "Save this please.").is_empty(), "typed words alone: the guard stands");
-        let kept = parse_extraction_from(text, "Save this please.", true);
+        let kept = parse_extraction_from(text, "Save this please.", true, MAX_FACTS_CLOUD);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].fact, "Sam's company Riverbend Bakery LLC is at 12 Mill Road, Dayton.");
         // The other guards stand with a picture too.
-        assert!(parse_extraction_from(r#"{"facts": [{"fact": "Sam asks what the sign says", "title": "t"}]}"#, "What does this say?", true).is_empty());
-        assert!(parse_extraction_from(r#"{"facts": [{"fact": "Two words", "title": "t"}]}"#, "Save this.", true).is_empty());
+        assert!(parse_extraction_from(r#"{"facts": [{"fact": "Sam asks what the sign says", "title": "t"}]}"#, "What does this say?", true, MAX_FACTS_CLOUD).is_empty());
+        assert!(parse_extraction_from(r#"{"facts": [{"fact": "Two words", "title": "t"}]}"#, "Save this.", true, MAX_FACTS_CLOUD).is_empty());
     }
 
     /// 2026-12-10: the app's rule for when a picture may be read for memory, held to the
@@ -491,6 +499,22 @@ mod tests {
             let by_the_way = c["keep_word_for_the_typed_words"].as_bool().unwrap_or(false);
             assert_eq!(asks_to_keep(message), !nothing_from_the_picture || by_the_way, "{id}: {message}");
         }
+    }
+
+
+    #[test]
+    fn a_cloud_model_may_make_eight_memories_and_the_device_three() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        assert!(extraction_prompt_with("hi", "Sam", None, day, true).contains("up to 3,"));
+        assert!(extraction_prompt_with("hi", "Sam", None, day, false).contains("up to 8,"));
+        let things = ["a beagle called Otis", "a tabby cat called Fig", "a blue pickup truck", "a cabin near Duluth", "a sister in Tucson",
+            "a job as an electrician", "a garden full of tomatoes", "a banjo from 1970", "a boat on the lake", "a brother called Carl"];
+        let ten: Vec<String> = things.iter().map(|t| format!(r#"{{"fact": "Sam has {}", "title": "{}"}}"#, t, t)).collect();
+        let text = format!(r#"{{"facts": [{}]}}"#, ten.join(", "));
+        let message = format!("I have {}.", things.join(", "));
+        let message = message.as_str();
+        assert_eq!(parse_extraction_from(&text, message, false, max_facts(true)).len(), 3);
+        assert_eq!(parse_extraction_from(&text, message, false, max_facts(false)).len(), 8);
     }
 
 }

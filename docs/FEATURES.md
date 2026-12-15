@@ -14,7 +14,7 @@ Zynkbot remembers what you tell it about yourself, in a database on your own dev
 
 **How it works:**
 1. After each reply, Zynkbot decides whether your message held a personal fact.
-2. If it did, a background step lists the facts, up to three per message. Each one becomes its own memory, with a title and the date it happened when you said one.
+2. If it did, a background step lists the facts: up to three per message with the model on your device, up to eight with a cloud model. Each one becomes its own memory, with a title and the date it happened when you said one.
 3. Your message is kept beside the memory, as what you said.
 4. Each new memory is linked to the memories it updates, contradicts or relates to.
 5. When a later question touches something you told it, the matching memories are handed to the model.
@@ -313,7 +313,7 @@ The keys are on the Current Model page: the gear, **Current Model**, then **Keys
 
 - Choose the model from the drop-down in the conversation. Your memories work with all of them.
 - A cloud model receives your message, the memories recalled for it, the recent conversation and the lists of any kit that is on. Your memory database itself stays on the device.
-- DeepSeek's cloud service is not offered, because of its data policy. A model from any country that runs on your device is a different matter: nothing leaves the device.
+- DeepSeek's cloud service is not offered, because of its data policy. A model from any country that runs on your device is a different matter: your messages go to no company.
 
 #### What the cloud models cost you
 
@@ -678,7 +678,7 @@ Personal facts are taken from your messages by a separate step after the reply, 
 
 **What each memory holds:** the fact in the third person, your own message, a title, the date it happened when you said one, a category, tags, your tone, and the people, places and things it names.
 
-**Guards for small models.** A fact that shares no word with your message is dropped, and so is a repeat of a fact already taken. One message makes at most three memories.
+**Guards for small models.** A fact that shares no word with your message is dropped, and so is a repeat of a fact already taken. One message makes at most three memories with the model on the device, and at most eight with a cloud model. A cloud model given room writes one memory for each fact; held to three, it squeezed several facts into one long sentence.
 
 **Older memories.** Memories stored before some of these details existed are filled in by a background pass after the app starts. About me shows how many are still waiting.
 

@@ -137,7 +137,7 @@ async fn memory_bench() {
             match answer {
                 Ok(text) => {
                     r.raw = text.clone();
-                    let facts = crate::memory_prompts::parse_extraction_from(&text, &c.message, with_pictures);
+                    let facts = crate::memory_prompts::parse_extraction_from(&text, &c.message, with_pictures, crate::memory_prompts::max_facts(slim));
                     r.facts = facts.iter().map(|f| f.fact.clone()).collect();
                     r.titles = facts.iter().map(|f| f.title.clone().unwrap_or_default()).collect();
                     r.dates = facts.iter().map(|f| f.extras.event_date.clone()).collect();
@@ -238,4 +238,51 @@ async fn memory_bench() {
         std::fs::write(&path, serde_json::to_string_pretty(&report).unwrap()).expect("write report");
         println!("    written to {}", path);
     }
+}
+
+
+/// A second look at each new memory (Matt, 2026-12-12: "would there be any value in having
+/// the onboard model check when memories are created if they are correct?"). Reads the
+/// reports the bench wrote, asks a judge about every fact in them, and counts: of the
+/// facts the case set wanted, how many the judge would drop; of the ones it did not want,
+/// how many the judge would drop.
+///
+///   SECOND_PASS_REPORTS=a.json,b.json SECOND_PASS_SET=cases.json SECOND_PASS_JUDGE=<gguf or provider> \
+///   SECOND_PASS_QUESTION=stated|keep cargo test --lib second_pass_trial -- --ignored --nocapture
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn second_pass_trial() {
+    load_desktop_env();
+    let set = std::env::var("SECOND_PASS_SET").expect("SECOND_PASS_SET");
+    let cases: Cases = serde_json::from_str(&std::fs::read_to_string(&set).expect("case file")).expect("case file parses");
+    let judge = std::env::var("SECOND_PASS_JUDGE").expect("SECOND_PASS_JUDGE");
+    let question = std::env::var("SECOND_PASS_QUESTION").unwrap_or_else(|_| "stated".into());
+    let on_device = judge.ends_with(".gguf");
+    // A cloud judge is sent a made-up name, never the one in the case file.
+    let name = |s: &str| if on_device { s.to_string() } else { s.replace(&cases.subject, "Sam") };
+    let subject = name(&cases.subject);
+    let (mut good_kept, mut good_dropped, mut bad_kept, mut bad_dropped) = (0, 0, 0, 0);
+    for path in std::env::var("SECOND_PASS_REPORTS").expect("SECOND_PASS_REPORTS").split(',') {
+        let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path.trim()).expect("report")).expect("report parses");
+        for r in report["extraction"].as_array().cloned().unwrap_or_default() {
+            let Some(case) = cases.extraction.iter().find(|c| Some(c.id.as_str()) == r["id"].as_str()) else { continue };
+            for fact in r["facts"].as_array().cloned().unwrap_or_default() {
+                let fact = fact.as_str().unwrap_or("").to_string();
+                let wanted = case.expected.iter().any(|e| matches(&fact, e));
+                let (m, f) = (name(&case.message).replace('"', "'"), name(&fact).replace('"', "'"));
+                let prompt = if question == "keep" {
+                    format!("{subject} wrote this message to an assistant:\n\"{m}\"\n\nThe assistant is about to keep this note about {subject} for good:\n\"{f}\"\n\nShould the note be kept? Answer no when the note is about something that will be over in a few days, when it only restates a question {subject} asked, when it comes from text {subject} quoted or asked about and is not about {subject}, or when it names a thing only vaguely, such as 'that thing'. Otherwise answer yes. Answer with one word: yes or no.")
+                } else {
+                    format!("{subject} wrote this message:\n\"{m}\"\n\nThis note was made from it:\n\"{f}\"\n\nDoes the message itself say everything that is in the note? Answer with one word: yes or no.")
+                };
+                let keep = match crate::call_backend_with_prompt(&prompt, &judge).await {
+                    Ok(a) => crate::chat_modes::says_yes(&a),
+                    Err(e) => { println!("  judge error: {}", e.chars().take(80).collect::<String>()); true }
+                };
+                match (wanted, keep) { (true, true) => good_kept += 1, (true, false) => good_dropped += 1, (false, true) => bad_kept += 1, (false, false) => bad_dropped += 1 }
+                if !wanted || !keep { println!("  {} {} {}: {}", r["id"].as_str().unwrap_or("?"), if wanted { "WANTED" } else { "unwanted" }, if keep { "kept" } else { "dropped" }, fact.chars().take(110).collect::<String>()); }
+            }
+        }
+    }
+    println!("--- second pass ({question}) by {}: wanted kept {good_kept}, wanted dropped {good_dropped}; unwanted dropped {bad_dropped}, unwanted kept {bad_kept}", short_name(&judge));
 }

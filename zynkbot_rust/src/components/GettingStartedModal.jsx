@@ -26,7 +26,7 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' }}>
             <div style={{ flex: '1', minWidth: '200px', background: '#21222c', borderRadius: '8px', padding: '12px', borderLeft: '3px solid #50fa7b' }}>
               <strong style={{ color: '#50fa7b' }}><Icon name="monitor" /> Local model (free)</strong>
-              <p style={{ margin: '6px 0 0', fontSize: '0.88rem', color: '#ececec' }}>Download the Zynkbot model and run it entirely on your device. No API key, no cost, and nothing leaves the device. Slower on most hardware.</p>
+              <p style={{ margin: '6px 0 0', fontSize: '0.88rem', color: '#ececec' }}>Download the Zynkbot model and run it entirely on your device. No API key, no cost, and your messages and memories stay on the device. Slower on most hardware.</p>
             </div>
             <div style={{ flex: '1', minWidth: '200px', background: '#21222c', borderRadius: '8px', padding: '12px', borderLeft: '3px solid #8be9fd' }}>
               <strong style={{ color: '#8be9fd' }}><Icon name="quick" /> API key (pay-per-use)</strong>

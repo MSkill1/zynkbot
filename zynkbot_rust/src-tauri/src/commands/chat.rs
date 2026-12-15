@@ -3772,7 +3772,7 @@ pub(crate) async fn extract_facts(bg: &MemoryBg) -> Result<Vec<crate::memory_pro
         crate::call_backend_with_schema(&prompt, &bg.bg_forced_backend, schema).await
     };
     let text = answer.map_err(|e| { println!("[RUST BACKGROUND] Call 2 failed: {}", e); e })?;
-    let facts = crate::memory_prompts::parse_extraction_from(&text, &bg.bg_message, with_pictures);
+    let facts = crate::memory_prompts::parse_extraction_from(&text, &bg.bg_message, with_pictures, crate::memory_prompts::max_facts(on_device));
     let facts = drop_near_duplicates(facts);
     println!("[RUST BACKGROUND] Call 2: {} fact(s)", facts.len());
     Ok(facts)

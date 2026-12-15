@@ -503,6 +503,61 @@ Rules for the wording, agreed the same day: steps and facts that can be checked,
 
 The lookup asks a food database, so soap or batteries come back unknown and are named by hand once. The step agreed: when the food database does not have a barcode, ask the same non-profit's sister databases for household products, cosmetics and pet food, and Open Library for a book's number. Same privacy as today: only the barcode number is sent. Coverage is thin, and that is accepted. Ruled out: a commercial barcode service, which would charge per lookup and see every scan (Matt: "We don't want a barcode service that collects data").
 
+### A second look at new memories, and a tidy of old ones (Matt's questions, 2026-12-12; measured, not built)
+
+"Would there be any value in having the onboard model check when memories are created if they are correct?" and "should we do some kind of audit ... and do a discard of all obviously irrelevant memories?" Measured the same day on the memories the on-device model wrote from the standing 88 messages, two runs of them together: 127 that the case set wants and 10 that it does not. A judge was asked about each one, with one wording per question and one run.
+
+| Judge | Question | Wanted, wrongly dropped | Unwanted, dropped |
+|---|---|---|---|
+| The on-device model | Does the message say this? | 121 of 127 | 10 of 10 |
+| The on-device model | Should it be kept? | 46 of 127 | 4 of 10 |
+| A cloud model | Does the message say this? | 23 of 127 | 6 of 10 |
+| A cloud model | Should it be kept? | 30 of 127 | 10 of 10 |
+
+- **No automatic second pass.** The on-device model cannot judge: it is tuned to write memories, not to grade them. A cloud model found every unwanted one, and also threw out about a quarter of the good ones. Most of those were short-lived things the app keeps on purpose, such as an appointment on Tuesday, so a better wording would narrow it; it has not been tried.
+- **The unwanted memories are not invented.** They are true to the message and not worth keeping (a passing detail, a thing only pointed at). A check for correctness passes them; only a check for worth catches them.
+- **A tidy by hand, after version 1.0.** A button in the Memory Manager that lists candidates for removal and deletes only what the person checks. A judge that is sometimes wrong is acceptable there, because the person decides. A cloud model only, said plainly on the button. The wording of its question is to be measured first (`second_pass_trial` in `memory_bench.rs`).
+
+### Several on-device models, each with a specialty (Matt's idea, 2026-12-12; after version 1.0, not measured)
+
+"We could have 2 or 3 [models] that have different specialties. Could that be used to make up for the lack of power the local models have?" Partly. A small model tuned for one narrow job does that job far better than the same model untuned; the memory-tuned model is already one such. It does not make a small model reason better in open conversation. Storage is not the limit, memory is: a phone holds one model loaded at a time, and loading another takes seconds. The lighter form is one base model with small add-on files, one per job (memory writing, judging a memory, a kit's own task), switched for each call; whether that switch is fast enough on a phone is to be measured before anything is built. Each specialty needs its own training set and its own bench. First candidate: a judge of memories, which the 2026-12-12 measurement showed the memory-tuned model cannot be.
+
+### A Memory Reconstruction snap-in (Matt's idea, 2026-12-12; after version 1.0, not designed)
+
+"Memory reconstruction, a discussion where you resolve what memories actually represent what happened and accurate biography." A guided conversation over a stretch of the person's life. Zynkbot lays out what it holds about that time in order, points to the gaps and to the memories that disagree, and asks. The person's answers correct the memories, date them, and settle the conflicts, and the result is a biography they can read and export. Most of the parts exist: event dates, the timeline in About me, the links between memories, and the window that settles a contradiction one pair at a time. What is new is doing it as one conversation with a written result. Two cautions for the design: it must never suggest what happened, only ask, because a suggested memory can become a false one; and it is not therapy, and says so. Close to Looking Back, and could be one snap-in with it.
+
+### A Music kit: your own songs, played in the app (Matt's idea, 2026-12-12; after version 1.0, to be assessed)
+
+Matt, listening to his own collection: playlists, keeping the MP3 files, and playing music in the app all need to be assessed. The idea is a kit for music a person owns as files, with no streaming service and no account. "Hey Zynk, play some dance music." "Make me a playlist for a long drive." "Skip this."
+
+- **Small, and useful by itself:** reading the artist, title, genre and year stored in each file, and making a playlist from a sentence. A playlist is a small file any player can open.
+- **Medium:** playing in the app. On the desktop that is modest. On Android it means a proper music service: playing with the screen off, controls on the lock screen, pausing for a call.
+- **Hard:** hearing "Hey Zynk" while music is playing from the same phone. The wake word would be listening to the music. To be measured before the kit is promised by voice.
+- **Large:** moving a collection between devices. Music is gigabytes; ZynkLink shares single files today. A first version could play what is already on each device.
+- **Where memory helps:** it knows what the person plays, skips and asks for, which is what makes a playlist personal. That stays on the device like everything else.
+
+**The order to build it in (analysis of 2026-12-12).** Zynkbot is the DJ first and a record player last.
+
+1. **The library.** Read the tags of the music folder into a table on the device. No model involved.
+2. **Playlists by sentence.** The app's own code picks by genre, year, artist and length; the model only turns the sentence into those choices, which a small model can do. Written as a playlist file.
+3. **Hand it to the player the person already has.** On a phone, open the playlist file in their music app and send the standard play, pause and next keys. On a computer, the same through the desktop's media controls. Tried by hand on 2026-12-12 on the desktop with two players.
+4. **Learning taste.** What was asked for, played through and skipped, kept as counts beside the library, not as memories.
+5. **Zynkbot's own player,** only if step 3 proves too limited. This is the large piece and the one with the wake word problem.
+
+**In the first-time setup and the tours (Matt, 2026-12-12: "what about working music into the onboarding process and the tours?").** When the snap-in exists it gets a tour of its own, like every kit. It is not a step of the setup, which stays short and holds only what everyone needs; the setup's last screen can name it among the things to try. Its best use is as the first thing a newcomer says aloud: "Hey Zynk, play something" gives a result anyone understands at once, so the voice tour could end on it.
+
+**For people who mix.** A playlist a DJ would accept is ordered, not only filtered: by tempo, by key, and by how the energy rises and falls. The library step should therefore also measure each song's tempo, and it must cope with a collection of thousands of files whose tags are untidy. How a set is ordered is to be designed with Matt before any of it is written.
+
+Open questions to measure: whether "Hey Zynk" is heard over music from the same phone's speaker; whether the phone's music apps accept a playlist file reliably; how a collection reaches a second device.
+
+### A dating snap-in about keeping your own standards (Matt's idea, 2026-12-13; after version 1.0, not designed)
+
+"A snap-in for men in dating to have standards." The person writes down, while clear-headed, what they want in a partner and what they will not accept. After a date or a stretch of messages they say how it went, and the snap-in holds it against what they wrote: what matched, what they are overlooking, and whether the same thing was overlooked before. Before a date it can remind them of their own list. It is the Looking Back idea applied to one part of life: where what a person does has drifted from what they said they wanted. Three rules for the design: it is about the person's own standards and conduct, never a score of the other person; what is said about other people stays on the device like everything else; and it gives no tactics for winning someone over. Matt's first audience is men; nothing in the mechanism is particular to them.
+
+### A Business Advisor snap-in (Matt's idea, 2026-12-12; after version 1.0, not designed)
+
+"You help me make good business decisions. How about a business decision or business advisor snap-in?" A snap-in for a person running a small business alone: it keeps the facts of the business (prices, costs, customers, what was tried), keeps a log of each decision with the reasons given at the time, and later asks how it turned out. What a general assistant lacks is exactly that memory. It would say plainly that it is not legal, tax or investment advice, and it belongs with the professional snap-ins. Close to Looking Back, which does the same for a person's own life.
+
 ### Grocery items that repeat (Matt's idea, 2026-12-12; after version 1.0)
 
 "We should have a way to mark them repeating. Like, I almost always get some chicken." A mark on an item that puts it back on the list by itself after each shopping trip. What exists today: the list's "Bought before" section shows what was bought and when, and "what do I usually buy?" names the items bought most often. Open: whether a repeating item returns at once after "Done shopping" or after a number of days.

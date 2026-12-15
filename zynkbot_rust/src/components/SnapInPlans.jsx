@@ -39,7 +39,7 @@ const PLANS = [
   {
     key: 'therapist', group: 'professional', icon: '🧠', name: 'Therapist', color: '#ff79c6', demo: true,
     what: 'A workspace per client: dated session notes, kept and indexed on this device. Between sessions, ask what came up last time, which themes keep returning, what the homework was.',
-    why: 'Clinical notes are the most sensitive text a person writes. With a model on the device nothing leaves it, and HIPAA containment mode keeps chat history off.',
+    why: 'Clinical notes are the most sensitive text a person writes. With a model on the device the notes go to no company, and HIPAA containment mode keeps chat history off.',
   },
   {
     key: 'legal', group: 'professional', icon: '⚖️', name: 'Legal', color: '#bd93f9',

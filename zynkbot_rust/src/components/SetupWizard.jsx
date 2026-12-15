@@ -185,7 +185,7 @@ export default function SetupWizard({ onComplete, onAddKey, onTour }) {
         <div style={S.title}>Welcome to Zynkbot</div>
         <p style={S.body}>
           Before first use, Zynkbot needs to download several files.
-          Everything runs locally — no data leaves your device.
+          Everything runs on your device, and your messages and memories stay on it.
         </p>
 
         <div style={S.label}>Required — downloads automatically (~970MB total)</div>

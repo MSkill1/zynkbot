@@ -342,9 +342,9 @@ export default function App() {
     if (seen) return;
     try { localStorage.setItem('zynkbot_local_model_intro_seen', '1'); } catch (_) {}
     messageDialog(
-      'You are now using the local model. It runs entirely on this device and nothing leaves it.\n\n' +
+      'You are now using the local model. It runs entirely on this device, and your messages and memories stay on it.\n\n' +
       'What to expect: replies take a few seconds on a phone, longer for a long answer. ' +
-      'Memories still save in the background. Web search works here too, just slower. Image questions need a cloud model, and so does Ensemble on a phone.\n\n' +
+      'Memories still save in the background. Web search works here too, just slower, and only the search words go out. Image questions need a cloud model, and so does Ensemble on a phone.\n\n' +
       'Switch back any time under Current Model.'
     );
   }, [modelType]);
@@ -2595,7 +2595,7 @@ export default function App() {
 
       {/* System Controls pages: one at a time, on top of the sidebar. */}
       {controlsPage === 'model' && (
-        <ControlsPage icon="🤖" title="Current Model" tour="model" accent="#7aa2f7" introKey="model" intro={<>Zynkbot answers with the model marked here. A cloud model needs a key from that company, entered below, and your messages go to it; under its API terms they are not used to train on or to profile you, which is why Zynkbot uses keys and not a subscription. A model file on this device works offline and nothing leaves the device. <b>Try this:</b> switch models and ask the same question twice.</>}
+        <ControlsPage icon="🤖" title="Current Model" tour="model" accent="#7aa2f7" introKey="model" intro={<>Zynkbot answers with the model marked here. A cloud model needs a key from that company, entered below, and your messages go to it; under its API terms they are not used to train on or to profile you, which is why Zynkbot uses keys and not a subscription. A model file on this device works offline. Your messages and memories stay on the device. The one thing that can go out is a web search: Zynkbot shows you the search words first, then sends only those words to DuckDuckGo, with no account and no key. It opens no way in to your device. <b>Try this:</b> switch models and ask the same question twice.</>}
           subtitle={(availableModels.find(m => m.id === modelType)?.name || 'No model selected').replace(/\.gguf$/i, '') + (containmentMode === 'child' ? ' · Child mode uses OpenAI' : '')}
           onClose={() => setControlsPage(null)}>
           {/* Child mode sends every answer to OpenAI whatever is marked (2026-11-01: the row

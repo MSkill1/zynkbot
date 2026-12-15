@@ -156,4 +156,37 @@ mod tests {
         assert!(block.contains("120 more characters not shown"));
         assert!(block.contains("https://down.example could not be read: the site answered 503"));
     }
+
+    /// A one-page PDF with one line of text, built by hand so that the test needs no file.
+    fn small_pdf(line: &str) -> Vec<u8> {
+        let stream = format!("BT /F1 12 Tf 72 720 Td ({}) Tj ET", line);
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{}\nendstream", stream.len(), stream),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        ];
+        let mut out = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for (i, body) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, body));
+        }
+        let xref = out.len();
+        out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+        for o in &offsets {
+            out.push_str(&format!("{:010} 00000 n \n", o));
+        }
+        out.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objects.len() + 1, xref));
+        out.into_bytes()
+    }
+
+    // The PDF library was moved up five versions on 2026-12-15 for a fault in the old one
+    // (a deeply nested file could stop the app). Nothing tested that a PDF is still read.
+    #[test]
+    fn a_small_pdf_gives_its_words() {
+        let text = pdf_extract::extract_text_from_mem(&small_pdf("Rutland has two banks")).expect("the PDF is read");
+        assert!(tidy(&text).contains("Rutland has two banks"), "got: {:?}", text);
+    }
 }
