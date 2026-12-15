@@ -334,3 +334,40 @@ jobs:
         if: steps.kt.outputs.changed == 'true'
         working-directory: zynkbot_rust
         run: npm run tauri android build -- --debug --apk --target aarch64
+
+  # The Kotlin unit tests: voice commands, reminders, the endpointer, the wake verifier's
+  # arithmetic and the rest under app/src/test (80 tests on 2026-12-15). Until then they
+  # ran only on the project's own machines, because Gradle needs files that a phone build
+  # writes while it compiles the Rust, and that build does not complete here (see the two
+  # jobs above). scripts/android_unit_test_setup.py writes the same files from the same
+  # sources without compiling any Rust, and no unit test loads the Rust library. Nothing
+  # is built to keep: no APK, no artifact, no signing key.
+  kotlin-unit-tests:
+    name: Kotlin unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      # Only to read the locked dependency list and fetch the sources it names.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Write the build files a phone build would write
+        run: python3 scripts/android_unit_test_setup.py
+
+      - name: Run the Kotlin unit tests
+        working-directory: zynkbot_rust/src-tauri/gen/android
+        run: ./gradlew :app:testUniversalDebugUnitTest
