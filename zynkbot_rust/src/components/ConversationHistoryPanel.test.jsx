@@ -6,7 +6,11 @@ import ConversationHistoryPanel from './ConversationHistoryPanel';
 
 // Made-up threads. "now" is the conversation on screen: the word at its start, in the reply
 // to that, and near its end, with other subjects between.
-const at = (h) => `2026-12-09T${String(h).padStart(2, '0')}:00:00Z`;
+// The day before the tests run, so the threads sit in a group that is open (Today, Yesterday
+// or This Week, by the time zone) whatever the date is. With a fixed date they slid into a
+// closed month group a week later, and the Ctrl+F test stopped finding one (2026-12-16).
+const DAY = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+const at = (h) => `${DAY}T${String(h).padStart(2, '0')}:00:00Z`;
 const session = (id, title, n, extra = {}) => ({
   id: n, session_id: id, user_id: 'u', title, started_at: at(8), last_active: at(9), message_count: n, model_backend: 'local',
   containment_mode: 'sovereign', pinned: false, ...extra,

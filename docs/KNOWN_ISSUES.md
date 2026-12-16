@@ -1108,6 +1108,39 @@ Matt, on his phone, the day "Meals you made" was built: he added a dish, typed a
 
 ## Voice & Dictation
 
+### KI-190 — "Hey Zynk" answers the owner's ordinary speech several times a day (Matt, Pixel, 2026-12-16; a first, cautious rule went in the same day, not yet heard on a device; still measured)
+
+**Seen.** Matt, after a day of ordinary use: "the wake word has fired several times over the last 24 hours when I was speaking and just started recording what I was saying and then answered a question when I wasn't speaking to it. I never said 'Hey Zynk.'"
+
+**What the phone's own logs show** (the wake log and the turn log, 15 December 10:00 to 16 December 10:49; times, scores and fixed wordings only).
+
+| | Count |
+|---|---|
+| The wake-word model fired | 611 |
+| Stopped by the owner's voice profile | 583 |
+| Let through, and a turn started | 28 |
+| of those, cancelled by a tap on the Z | 8 |
+| of those, the words judged "not for it" after the recording | 7 |
+| of those, recorded until the 30-second cap | 6 |
+| of those, answered aloud and not cancelled | 2 |
+| of those, came to nothing, or short with nothing noted | 5 |
+
+It is not new. On each day from 12 to 15 December between 4.4 and 5.7 percent of 330 to 570 firings got through: 15 to 25 turns a day, most of them not meant.
+
+**Why the voice profile does not stop them.** It is the owner's own voice. The profile is a line drawn through the wake-word model's own features, taught on the owner's real wakes against other sounds, and speech of the owner's that the wake-word model already took for the phrase lies close to the real ones. The 28 scored from 0.50 to 0.98. A higher line does not part them: at 0.80, 11 of the 28 still pass, and at 0.90, 6; and a higher line stops the owner at a distance (KI-103).
+
+**Two gaps in what it learns.** A wake the owner cancels, or whose words the app judges not for it, teaches nothing when the profile scored it 0.80 or more (`emptyTurnFilesFalse`, the rule that protects a real wake after which nothing was said): the mistakes it is surest of are the ones it never hears about. And a clip the app files as not the owner is looked at a second time and let go if it sounds like the owner (`secondLook`), which the owner's own speech always does.
+
+**What each one costs.** A turn that starts opens the microphone to the dictation in use. With a cloud dictation, what is being said goes to that provider until the turn ends, and the text then goes to the model for the check of whether it was meant for it.
+
+**A first rule, the same day (2026-12-16).** A real wake comes after a pause; the same sounds inside a sentence do not. A detection that passed the voice profile is now ignored when it lies in the middle of talking: the phrase ended an unbroken stretch of sound longer than 1.6 s, and more than half of the 1.6 s lead-in had sound (`WakeVerifierTrainer.midSpeech`, by loudness against the clip's own quietest tenth). On the labeled clips of three phones kept on the desktop this refuses 3 of 117 real wakes, 8 of the 19 newest false ones and 1 of 40 older false ones. So it is expected to stop something like four in ten of these, not all, and to turn away about one real wake in forty; said again after a moment's pause, that one is heard. It is not applied while the phone itself is playing or a timer rings, since that sound is not the owner talking, and not while the voice is being taught. An ignored clip is kept unlabeled among the newest twenty and teaches the profile nothing.
+
+**Fitted to each phone (Matt, the same day: "the microphones are different on every phone, you should be trying to code this in a way that adapts to different devices").** The measure is taken against each clip's own quiet level, so a near voice and a far one read alike. The line itself is fitted on each phone to its own real wakes, the clips its voice profile is taught on (`midSpeechLineFor`): it starts 1.1 s above how long a real wake reads there, never under 1.6 s, and moves out until it would have refused no more than one in ten of them. The rule is not used on a phone that holds fewer than ten real clips as sound, or where real wakes do not read as a short phrase after quiet (a median run over 1.2 s, or sound in more than 0.3 of the lead-in): such a microphone treats quiet or speech differently, and the measure does not read it. The line is fitted at each start of the listener and after each training of the profile, and the wake log says which one is in use ("Mid-speech line on this phone"). The three clip sets all fit the general line: a real wake reads as 0.34 to 0.42 s of sound with nothing before it.
+
+**Still measured, still open.** Every detection carries `run=`, `pause=` and `lead=` on the "Wake word detected!" line, a refusal by the rule is written as "Detection ignored: in the middle of talking", and once per start the measure of every clip stored on the phone is written. To decide from the owner's own numbers: where the line belongs, and how many real wakes it turned away (a refusal followed within seconds by an accepted wake). The two gaps in what the profile learns are not closed by this. The tour of "Hey Zynk" does not mention the pause yet; that waits until the line is settled. 90 Kotlin unit tests.
+
+---
+
 ### KI-166 — With the phone's own model almost nothing said after "Hey Zynk" was answered (measured on the desktop, 2026-12-09; fixed that night on Matt's decision: a question or a request is answered, a remark after a reply is not; not yet heard on a phone); and a "not for me" verdict was spoken as the words "no query" (heard by Matt on the Pixel; fixed 2026-12-09, not yet heard on a device)
 
 Two things found while measuring for KI-164. The first has not been seen on a phone: the Pixel's voice turns use a cloud model. The second is what Matt heard at 2:33 and 2:34 PM that day.
@@ -1324,6 +1357,14 @@ On 11 December the pairing, sync and file-sharing code was read a second time by
 **Tests.** `sync_harness_tests.rs`, r1 to r6: each sets up two or three synced devices and a friend's linked one, sends the request a taken-over device would send, and checks what the receiving device holds afterwards.
 
 **Open.** Not yet run between real devices: test 192 (pairing and linking on this build) covers the ordinary paths.
+
+### KI-189 — In Z chat, a selection that ran past the edge of the list took every message, and one message could not be copied alone (Matt, 2026-12-16; fixed and seen working the same day; Matt: "The ZChat fix is working")
+
+**Seen.** Matt, texting between his devices: "We are running into the same problem again ... if you scroll off of the page, the entire page gets highlighted and everything gets copied. Also, each message should also have the copy symbols, etc., if you just want to copy a message."
+
+**Cause.** The fault of KI-184, in a list that never got its fix: the guard was attached to the conversation and to nothing else. Z chat added a cause of its own. Every three seconds the window fetched the messages again, replaced the list with the same messages and scrolled to the end, also under a finger that was selecting text.
+
+**Fix.** `ZChatModal.jsx`. The selection guard (`attachSelectionPin`) is on the message list. The list is replaced only when a message differs (`sameMessages`), so when nothing arrived nothing is redrawn and nothing scrolls. The window does not scroll to the end while text in the list is selected. Every message has a Copy symbol beside its time, which shows a check mark for two seconds. Five tests in `ZChatModal.test.jsx`; the one about the three-second fetch fails with the fix taken out.
 
 ### KI-184 — Selecting text across more than one screen of the conversation took the whole conversation (Matt, 2026-12-11; fixed the same day, and seen fixed on the Pixel)
 

@@ -30,6 +30,8 @@ Thank you for your interest in contributing to Zynkbot!
 
 Email **matt@containai.ai** with a description of the issue, steps to reproduce, and the affected component. You will receive a response within 72 hours. Confirmed vulnerabilities will be prioritized and credited in the release notes unless you prefer anonymity.
 
+The private report form on GitHub, and what happens after a report, are described in [SECURITY.md](SECURITY.md).
+
 ---
 
 ## Getting Started

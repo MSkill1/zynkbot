@@ -3,6 +3,10 @@
 // It is passed on by email to the one address in REPORT_TO and kept nowhere here: not
 // in the database, not in the storage, and never in a log line. The address a person
 // may give for an answer goes into the email's reply-to and nowhere else.
+//
+// The Report window has one box, "This is a security problem". Checked, the app sends
+// `security: true`, and the email is titled as a security report so it is read first.
+// The title is one of two fixed sentences: no word of the report is ever in it.
 
 import { allow, callerKey, normalEmail } from "./accounts";
 import type { Deps, Env } from "./types";
@@ -33,14 +37,18 @@ export async function receiveReport(request: Request, env: Env, deps: Deps, now:
 		if (!e) throw new HttpError(400, "bad_email", "That does not look like an email address. Correct it, or leave the box empty.");
 		replyTo = e;
 	}
+	// Only the app's own `true` counts: anything else is an ordinary report.
+	const security = body.security === true;
 	// A stop for the whole service, should someone use it to fill the mailbox.
 	if (!(await allow(env, "reports-all", intVar(env.MAX_REPORTS_PER_DAY, 200), DAY, now))) {
 		console.error("the day's limit on problem reports was reached");
 		throw closed();
 	}
-	const lead = replyTo ? "The sender gave an address for an answer: use Reply.\n\n" : "The sender gave no address, so this cannot be answered.\n\n";
+	const lead = (security ? "The sender marked this as a security problem.\n" : "")
+		+ (replyTo ? "The sender gave an address for an answer: use Reply.\n\n" : "The sender gave no address, so this cannot be answered.\n\n");
+	const subject = security ? "A Zynkbot security report" : "A Zynkbot problem report";
 	try {
-		await deps.sendEmail(env, { to: env.REPORT_TO, subject: "A Zynkbot problem report", text: lead + report, ...(replyTo ? { replyTo } : {}) });
+		await deps.sendEmail(env, { to: env.REPORT_TO, subject, text: lead + report, ...(replyTo ? { replyTo } : {}) });
 	} catch (e) {
 		// The status only, as everywhere: never the report, never an address.
 		console.error("a problem report could not be passed on:", String((e as Error)?.message ?? e).slice(0, 80));

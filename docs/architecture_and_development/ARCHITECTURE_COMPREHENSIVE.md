@@ -422,6 +422,9 @@ Had the user typed "My favorite color is green now", the reply would end `MEMORY
 - The Diet snap-in's online lookup (`diet_online.rs`, Open Food Facts) sends a food's name or a barcode's digits, only while its checkbox is on (kit answer `online`), at most 8 requests a minute. The Scanner kit's lookup (`scan_lookup`) sends a barcode's digits to the same service while that kit is on, and nothing for a barcode the person has named. Every request carries the app's name, version and the developer's contact address in the User-Agent, the same in every copy.
 - Live dictation through OpenAI sends audio to OpenAI when the user chooses it.
 - Cloud backup uploads the encrypted `backup.enc` to the user's R2 bucket when the user sets it up.
+- Zynk Backup (`commands/zynk_backup.rs`, `services/zynk-backup`; by invitation until version 1.0) is the backup ContainAI hosts. The service holds an email address, whether the subscription is paid, and backup files that were locked on the device before they left it. The key stays on the person's own devices.
+- The once-a-day version check (`commands/update_check.rs`) fetches one small file from containai.ai. The request carries the running version and the platform and nothing else. It has a switch, and it does not run in HIPAA mode.
+- "Send to ContainAI" in Report a problem sends the report shown on the page, and an address for an answer if the person typed one, when the person presses it. The service passes the report on by email and keeps no copy.
 
 Keys are entered by the user. A search of the Rust and React sources for analytics or telemetry libraries finds none, and "Report a problem" sends nothing by itself. This is a statement about the source at this commit, not an audit of every dependency.
 

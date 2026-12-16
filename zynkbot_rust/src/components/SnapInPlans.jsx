@@ -19,7 +19,7 @@ const PLANS = [
   {
     key: 'lookback', group: 'personal', icon: '🪞', name: 'Looking Back', color: '#8be9fd',
     what: 'Reads your own memories and conversations over a time you choose and says what it sees: how your views, your habits and your life have changed, subjects that keep returning, goals you keep naming, and where what you do has drifted from what you said you wanted.',
-    why: 'Only an assistant that holds your history can do this, and here that history never leaves your device. It runs when you ask, not in the background.',
+    why: 'Only an assistant that holds your history can do this, and here that history is kept on your own device. It runs when you ask, not in the background.',
   },
   {
     key: 'caregiver', group: 'personal', icon: '🩺', name: 'Caregiver', color: '#50fa7b',
@@ -29,7 +29,7 @@ const PLANS = [
   {
     key: 'parenting', group: 'personal', icon: '🧸', name: 'Parenting Companion', color: '#bd93f9',
     what: 'For the long run of raising a child: what you agreed with them, what you said last time, what worked and what did not. Before a hard talk, ask what you promised, or have Zynkbot read your message back for tone.',
-    why: 'Children notice when the rules change from week to week. A memory that is only yours helps you stay consistent, and what it holds about your family never leaves your devices.',
+    why: 'Children notice when the rules change from week to week. A memory that is only yours helps you stay consistent, and what it holds about your family is kept on your own devices.',
   },
   {
     key: 'recovery', group: 'personal', icon: '🌅', name: 'Recovery Companion', color: '#f1fa8c',

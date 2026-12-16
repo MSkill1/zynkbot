@@ -15,6 +15,9 @@ import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import kotlin.math.exp
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -395,6 +398,7 @@ object WakeVerifierTrainer {
                     Locale.US, threshold, ownScores.count { it >= threshold }, ownScores.size, stopped, negRows.size) + heldOutLine +
                 (if (inUse == null) " — first profile" else if (keepOld >= 0f) " — in place of the profile that had %.0f%% and %.0f%% on record".format(Locale.US, keepOld * 100, stopOld * 100) else " — in place of the profile in use") +
                 (if (enforce) "; enforcing" else "; log-only (below the ${(AUTO_ENFORCE_KEEP * 100).toInt()}%/${(AUTO_ENFORCE_STOP * 100).toInt()}% bar)"))
+            refitMidSpeechLine(context)   // the real clips changed: the pause rule's line follows them
             return true
         } catch (e: Exception) {
             WakeLog.w(TAG, "Training failed: ${e.message}")
@@ -486,6 +490,162 @@ object WakeVerifierTrainer {
         readWav(wav)?.let { featuresAtFirePoint(it, env, mel, emb, null) }
 
     /** 16 kHz mono 16-bit PCM as floats in [-1, 1), or null for an empty file. */
+    // ── how the sound ran up to a detection (KI-190) ─────────────────────────────
+
+    /** In a clip that ends at a detection: `run` is the length in seconds of the last
+     *  unbroken stretch of sound (a break under 0.2 s does not end it), `pause` the quiet
+     *  just before that stretch, and `lead` the share of the clip's first 1.6 s that had
+     *  sound. "Hey Zynk" said after a pause gives a short run and a long pause; the same
+     *  sounds met in the middle of a sentence give a long run and a full lead. */
+    data class LeadIn(val run: Float, val pause: Float, val lead: Float)
+
+    /** "In the middle of talking" (the cautious rule of 2026-12-16, KI-190): the phrase
+     *  ended an unbroken stretch of sound longer than MID_SPEECH_RUN, and more than
+     *  MID_SPEECH_LEAD of the lead-in had sound. On the labeled clips of three phones this
+     *  refused 3 of 117 real wakes and 8 of the 19 newest false ones; a real "Hey Zynk"
+     *  takes about half a second and follows a pause. The numbers of every detection are
+     *  logged, so the line can be moved from the owner's own use. */
+    const val MID_SPEECH_RUN = 1.6f
+    const val MID_SPEECH_LEAD = 0.5f
+
+    /** The line as one phone uses it. Microphones differ (Matt, 2026-12-16: "code this in a
+     *  way that adapts to different devices"): some press quiet up, some cut it to nothing,
+     *  and a phrase that reads as 0.4 s of sound on one reads longer on another. So each
+     *  phone fits the line to its own real wakes, the same clips its voice profile is
+     *  taught on, and does not use the rule where they do not fit it. */
+    data class MidSpeechLine(val run: Float, val lead: Float, val inUse: Boolean, val why: String)
+
+    /** Fewer real clips held as sound than this: nothing to fit the line to, so the rule is
+     *  not used. A phone that was just taught has twenty. */
+    const val MID_SPEECH_MIN_CLIPS = 10
+    /** A real wake's own run on this microphone, plus this, is where the line starts. */
+    const val MID_SPEECH_MARGIN = 1.1f
+    /** Real wakes that mostly read longer than this, or with this much sound before them,
+     *  say the measure does not read this microphone: the rule is not used here. */
+    const val MID_SPEECH_MAX_REAL_RUN = 1.2f
+    const val MID_SPEECH_MAX_REAL_LEAD = 0.3f
+    /** The line may refuse no more than this share of the phone's own real wakes. */
+    const val MID_SPEECH_MAX_REFUSED = 0.10f
+    /** A clip is 3.2 s: past this a line catches nothing and the rule is not used. */
+    const val MID_SPEECH_RUN_CEILING = 2.8f
+
+    fun midSpeechLineFor(real: List<LeadIn>): MidSpeechLine {
+        if (real.size < MID_SPEECH_MIN_CLIPS)
+            return MidSpeechLine(MID_SPEECH_RUN, MID_SPEECH_LEAD, false, "not used: ${real.size} real clips are too few to fit it to this phone")
+        val runs = real.map { it.run }.sorted()
+        val leads = real.map { it.lead }.sorted()
+        val midRun = runs[runs.size / 2]
+        val midLead = leads[leads.size / 2]
+        if (midRun > MID_SPEECH_MAX_REAL_RUN || midLead > MID_SPEECH_MAX_REAL_LEAD)
+            return MidSpeechLine(MID_SPEECH_RUN, MID_SPEECH_LEAD, false,
+                "not used: on this microphone a real wake reads as %.2f s of sound with %.2f of the lead-in sounding".format(Locale.US, midRun, midLead))
+        var run = max(MID_SPEECH_RUN, midRun + MID_SPEECH_MARGIN)
+        fun refused(line: Float) = real.count { it.run > line && it.lead > MID_SPEECH_LEAD }
+        while (run <= MID_SPEECH_RUN_CEILING && refused(run) > real.size * MID_SPEECH_MAX_REFUSED) run += 0.2f
+        if (run > MID_SPEECH_RUN_CEILING)
+            return MidSpeechLine(MID_SPEECH_RUN, MID_SPEECH_LEAD, false, "not used: no line refuses fewer than one in ten of this phone's ${real.size} real wakes")
+        return MidSpeechLine(run, MID_SPEECH_LEAD, true,
+            "fitted to ${real.size} real clips (a real wake reads as %.2f s here; the line would have refused ${refused(run)} of them)".format(Locale.US, midRun))
+    }
+
+    /** The line in use on this phone. None until its stored clips have been read, a few
+     *  seconds after the listener starts. */
+    @Volatile var midSpeechLine = MidSpeechLine(MID_SPEECH_RUN, MID_SPEECH_LEAD, false, "not used: this phone's clips have not been read yet")
+        private set
+
+    fun midSpeech(li: LeadIn, line: MidSpeechLine = midSpeechLine): Boolean = line.inUse && li.run > line.run && li.lead > line.lead
+
+    /** Logged with every detection and, once per start, over the stored clips. Sound is
+     *  judged against the clip's own quietest tenth, so a far voice and a near one read
+     *  alike. Null for a clip under a second or one with no sound in it. */
+    fun leadIn(pcm: FloatArray, rate: Int = 16000): LeadIn? {
+        val fl = rate / 50                                  // 20 ms
+        val n = pcm.size / fl
+        if (n < 50) return null
+        val db = FloatArray(n) { i ->
+            var sum = 0.0; val o = i * fl
+            for (k in 0 until fl) { val v = pcm[o + k].toDouble(); sum += v * v }
+            (20.0 * log10(sqrt(sum / fl + 1e-12) + 1e-9)).toFloat()
+        }
+        val sorted = db.sortedArray()
+        val floor = sorted[((n - 1) * 0.10f).toInt()]
+        val line = max(floor + 12f, sorted[n - 1] - 28f)
+        val on = BooleanArray(n) { db[it] > line }
+        var end = n - 1
+        while (end >= 0 && !on[end]) end--
+        if (end < 0) return null
+        val gap = 10                                        // 0.2 s
+        var start = end; var quiet = 0; var i = end
+        while (i >= 0) {
+            if (on[i]) { start = i; quiet = 0 } else { quiet++; if (quiet > gap) break }
+            i--
+        }
+        var j = start - 1; var before = 0
+        while (j >= 0 && !on[j]) { before++; j-- }
+        val first = min(n, 80)                              // 1.6 s
+        var sounded = 0
+        for (k in 0 until first) if (on[k]) sounded++
+        return LeadIn((end - start + 1) * 0.02f, before * 0.02f, sounded.toFloat() / first)
+    }
+
+    /** The same over the microphone chunks the service holds at a detection. */
+    fun leadIn(chunks: List<ShortArray>): LeadIn? {
+        val total = chunks.sumOf { it.size }
+        val pcm = FloatArray(total)
+        var o = 0
+        for (c in chunks) for (v in c) pcm[o++] = v / 32768f
+        return leadIn(pcm)
+    }
+
+    /** The measure of every clip still held as sound: the owner's real ones, then the rest. */
+    private fun storedLeadIns(context: Context): Pair<List<LeadIn>, List<LeadIn>> {
+        val dir = clipDir(context)
+        val real = ArrayList<LeadIn>(); val other = ArrayList<LeadIn>()
+        for (w in (dir.listFiles { f -> f.name.endsWith(".wav") } ?: emptyArray()).sortedBy { it.name }) {
+            // A clip can be pruned while this reads: that one is skipped, not the whole count.
+            val pcm = try { readWav(w) } catch (_: Exception) { null } ?: continue
+            val li = leadIn(pcm) ?: continue
+            if (File(dir, w.name.removeSuffix(".wav") + ".real").exists()) real.add(li) else other.add(li)
+        }
+        return real to other
+    }
+
+    /** Fits the line to the real clips this phone holds now: at each start of the listener
+     *  and after each training of the voice profile, so a phone taught today has its line
+     *  today. Says so in the wake log when the line is new. */
+    fun refitMidSpeechLine(context: Context, real: List<LeadIn>? = null) {
+        try {
+            val line = midSpeechLineFor(real ?: storedLeadIns(context).first)
+            val was = midSpeechLine
+            midSpeechLine = line
+            if (line != was) WakeLog.i(TAG, "Mid-speech line on this phone (${Build.MODEL}): " +
+                (if (line.inUse) "run > %.2f s and lead > %.2f; ".format(Locale.US, line.run, line.lead) else "") + line.why)
+        } catch (e: Exception) {
+            WakeLog.w(TAG, "Mid-speech line not fitted: ${e.message}")
+        }
+    }
+
+    @Volatile private var leadInLogged = false
+
+    /** Once per start of the app: the measure over every clip still held as sound, the
+     *  owner's real ones and the newest others. The real ones fit the line to this phone
+     *  (`midSpeechLineFor`), and all of them go into the wake log as numbers (run/pause/lead
+     *  per clip, sixteen to a line). Nothing of the sound itself is written. */
+    fun logLeadInOfStoredClips(context: Context) {
+        if (leadInLogged) return
+        leadInLogged = true
+        try {
+            val (real, other) = storedLeadIns(context)
+            refitMidSpeechLine(context, real)
+            fun cell(li: LeadIn) = "%.2f/%.2f/%.2f".format(Locale.US, li.run, li.pause, li.lead)
+            WakeLog.i(TAG, "Lead-in of stored clips: ${real.size} real, ${other.size} other (run/pause/lead in seconds and share)")
+            real.chunked(16).forEachIndexed { k, part -> WakeLog.i(TAG, "Lead-in real ${k + 1}: ${part.joinToString(" ") { cell(it) }}") }
+            other.chunked(16).forEachIndexed { k, part -> WakeLog.i(TAG, "Lead-in other ${k + 1}: ${part.joinToString(" ") { cell(it) }}") }
+        } catch (e: Exception) {
+            WakeLog.w(TAG, "Lead-in of stored clips not measured: ${e.message}")
+        }
+    }
+
     private fun readWav(wav: File): FloatArray? {
         val bytes = wav.readBytes()
         if (bytes.size <= 44) return null

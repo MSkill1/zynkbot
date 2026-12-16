@@ -5,6 +5,11 @@ import { invoke } from '@tauri-apps/api/core';
 import VoiceButton from './VoiceButton';
 import { confirmDialog } from '../utils/confirmDialog';
 import ControlsPage from './ControlsPage';
+import { attachSelectionPin } from '../utils/selectionPin';
+
+// The poll brings the same list back every three seconds. Keeping the old list then means
+// nothing is redrawn and nothing scrolls under a finger that is selecting text.
+export const sameMessages = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export default function ZChatModal({
   isOpen,
@@ -19,6 +24,7 @@ export default function ZChatModal({
   const [isSending, setIsSending] = useState(false);
   const [showEmoticons, setShowEmoticons] = useState(false);
   const [clearActive, setClearActive] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState(null);   // the message whose Copy was just pressed
   const messagesEndRef = useRef(null);
   const messagesContainerRef = useRef(null);
   const userScrolledUpRef = useRef(false);
@@ -58,15 +64,31 @@ export default function ZChatModal({
       userScrolledUpRef.current = el.scrollHeight - el.scrollTop - el.clientHeight > 80;
     };
     el.addEventListener('scroll', onScroll);
-    return () => el.removeEventListener('scroll', onScroll);
+    // A selection that runs past the edge of this list took every message with it, as
+    // it did in the conversation (KI-184): the same guard, on this list.
+    const stopSelectionPin = attachSelectionPin(el);
+    return () => { el.removeEventListener('scroll', onScroll); stopSelectionPin(); };
   }, [isOpen]);
 
   // Auto-scroll to bottom on new messages — but not if the user has scrolled up to read history.
   // The 3-second poll replaces messages on every tick; without this guard it force-scrolls every 3s.
   useEffect(() => {
     if (userScrolledUpRef.current) return;
+    // Not while text in the list is selected: the list would move under the selection.
+    const sel = document.getSelection ? document.getSelection() : null;
+    if (sel && !sel.isCollapsed && messagesContainerRef.current?.contains(sel.anchorNode)) return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  const copyMessage = async (idx, text) => {
+    try {
+      await navigator.clipboard.writeText(text || '');
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx(cur => (cur === idx ? null : cur)), 2000);
+    } catch (error) {
+      console.error('[ZChat] Could not copy:', error);
+    }
+  };
 
   const fetchMessages = useCallback(async () => {
     if (!device || !currentDeviceId) return;
@@ -79,7 +101,7 @@ export default function ZChatModal({
       });
 
       if (data.messages) {
-        setMessages(data.messages);
+        setMessages(prev => (sameMessages(prev, data.messages) ? prev : data.messages));
       }
     } catch (error) {
       console.error('[ZChat] Failed to fetch messages:', error);
@@ -249,14 +271,31 @@ export default function ZChatModal({
                       {msg.message_text}
                     </div>
                     <div style={{
-                      fontSize: '0.7rem',
-                      opacity: 0.7,
-                      textAlign: 'right'
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      fontSize: '0.7rem'
                     }}>
-                      {new Date(msg.sent_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      })}
+                      {/* Copy this one message, as under a message in the conversation (Matt, 2026-12-16). */}
+                      <button
+                        onClick={() => copyMessage(idx, msg.message_text)}
+                        title={copiedIdx === idx ? 'Copied' : 'Copy message'}
+                        aria-label={copiedIdx === idx ? 'Copied' : 'Copy message'}
+                        style={{
+                          background: 'none', border: 'none', color: 'inherit', cursor: 'pointer',
+                          padding: '8px', margin: '-8px 0 -8px -8px', opacity: 0.75,
+                          display: 'inline-flex', alignItems: 'center', userSelect: 'none', WebkitUserSelect: 'none'
+                        }}
+                      >
+                        <Icon name={copiedIdx === idx ? 'check' : 'copy'} size={16} />
+                      </button>
+                      <span style={{ opacity: 0.7 }}>
+                        {new Date(msg.sent_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })}
+                      </span>
                     </div>
                   </div>
                 </div>

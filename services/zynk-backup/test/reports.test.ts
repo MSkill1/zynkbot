@@ -42,6 +42,27 @@ describe("a problem report sent from the app", () => {
 		expect(w.emails[0]!.text).toContain("gave no address");
 	});
 
+	it("is titled as a security report when the sender checked that box, and only then", async () => {
+		const marked = await w.call("POST", "/v1/report", { json: { report: REPORT, security: true }, headers: from("192.0.2.20") });
+		expect(marked.status).toBe(200);
+		// One of two fixed titles: still nothing of the report in it.
+		expect(w.emails[0]!.subject).toBe("A Zynkbot security report");
+		expect(w.emails[0]!.text.startsWith("The sender marked this as a security problem.\n")).toBe(true);
+		expect(w.emails[0]!.text).toContain("gave no address");
+		expect(w.emails[0]!.text).toContain(REPORT);
+		// Anything but the app's own `true` is an ordinary report: the word in the text of a report changes nothing.
+		const others = ["true", 1, "yes", null, false, {}];
+		for (let i = 0; i < others.length; i++) {
+			const r = await w.call("POST", "/v1/report", { json: { report: REPORT + "\nThis is a security problem.", security: others[i] }, headers: from(`192.0.2.${30 + i}`) });
+			expect(r.status).toBe(200);
+		}
+		expect(w.emails).toHaveLength(7);
+		for (const mail of w.emails.slice(1)) {
+			expect(mail.subject).toBe("A Zynkbot problem report");
+			expect(mail.text).not.toContain("The sender marked this");
+		}
+	});
+
 	it("refuses an empty report, a mistyped address and one far too large, and sends nothing", async () => {
 		const h = from("192.0.2.3");
 		expect((await w.call("POST", "/v1/report", { json: { report: "   " }, headers: h })).status).toBe(400);

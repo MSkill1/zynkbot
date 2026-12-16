@@ -977,6 +977,8 @@ class WakeWordService : Service() {
             WakeLog.i(TAG, "ONNX models loaded. mel inputs: ${mel.inputNames}, emb inputs: ${emb.inputNames}, kws inputs: ${kws.inputNames}")
             events.execute { apply(MicState.Event.ModelsLoaded) }
             trainVerifierInBackground()
+            // Once per start, a little later: the lead-in numbers of the stored clips (KI-190).
+            Thread { try { Thread.sleep(8_000) } catch (_: InterruptedException) {}; WakeVerifierTrainer.logLeadInOfStoredClips(this) }.start()
         } catch (e: Exception) {
             WakeLog.e(TAG, "Failed to load ONNX models: ${e.javaClass.simpleName}: ${e.message}")
             events.execute { apply(MicState.Event.ModelsFailed) }
@@ -1206,8 +1208,12 @@ class WakeWordService : Service() {
                     // have said about this same sound, and its own line (KI-158).
                     val old = oldProfile()
                     val oldNote = if (old == null) "" else " old=%.3f/%.2f".format(Locale.US, old.score(flatEmb, EMB_WINDOW, EMB_SIZE), old.threshold)
-                    WakeLog.i(TAG, "Wake word detected! score=$score threshold=$threshold level=%.1f dBFS vad=%.2f verifier=%.3f%s%s%s".format(
-                        level, voice, vScore, oldNote, if (strict) " (strict mode)" else "", if (playing) " (playback active)" else ""))
+                    // How the sound ran up to this detection (KI-190): logged with every one,
+                    // and used below where a turn would start.
+                    val li = WakeVerifierTrainer.leadIn(recentChunks.toList())
+                    val leadNote = if (li == null) "" else " run=%.2f pause=%.2f lead=%.2f".format(Locale.US, li.run, li.pause, li.lead)
+                    WakeLog.i(TAG, "Wake word detected! score=$score threshold=$threshold level=%.1f dBFS vad=%.2f verifier=%.3f%s%s%s%s".format(
+                        level, voice, vScore, oldNote, leadNote, if (strict) " (strict mode)" else "", if (playing) " (playback active)" else ""))
                     if (wouldReject) {
                         WakeLog.i(TAG, "Detection ignored: verifier says not the owner (%.3f <= %.2f)".format(vScore, v!!.threshold))
                         // "Surely not the owner" is the score's word only for a profile that has
@@ -1221,6 +1227,22 @@ class WakeWordService : Service() {
                         val autoFalse = surelyNot && !ask
                         saveTriggerClip(score, pooled, label = if (autoFalse) false else null, rejected = !autoFalse, ask = ask, sure = surelyNot)
                         if (autoFalse) trainVerifierInBackground(delayMs = 5_000)   // retrains only once enough new negatives have arrived
+                        consecutiveHighScores = 0
+                        cooldownRemaining = COOLDOWN_CHUNKS / 2
+                        embBuffer.clear()
+                        return
+                    }
+                    // In the middle of talking (KI-190). Said to the phone, "Hey Zynk" follows a
+                    // pause; the owner's own running speech passed the voice profile 15 to 25
+                    // times a day, and each pass opened the microphone to the dictation in use.
+                    // Not while this phone is playing or a timer rings: that sound is not the
+                    // owner talking. The line is fitted to this phone's own real wakes, and not
+                    // used where they do not fit it (WakeVerifierTrainer.midSpeechLineFor). The
+                    // clip is kept unlabeled and tied to no turn, so it teaches the profile
+                    // nothing either way until the rule has earned trust.
+                    if (li != null && !playing && !ZynkTimer.ringing && WakeVerifierTrainer.midSpeech(li)) {
+                        WakeLog.i(TAG, "Detection ignored: in the middle of talking (run=%.2f s, lead=%.2f, verifier=%.3f)".format(Locale.US, li.run, li.lead, vScore))
+                        saveTriggerClip(score, pooled, turn = false)
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2
                         embBuffer.clear()
@@ -1376,7 +1398,7 @@ class WakeWordService : Service() {
      *  rejected it) the label is written here, in the same thread as the clip, so the
      *  later "how did the turn end" report cannot race it. */
     private fun saveTriggerClip(score: Float, pooled: FloatArray? = null, label: Boolean? = null, rejected: Boolean = false,
-                                ask: Boolean = false, sure: Boolean = false, falseWhy: String = "auto") {
+                                ask: Boolean = false, sure: Boolean = false, falseWhy: String = "auto", turn: Boolean = true) {
         val snapshot = recentChunks.toList()
         val scoreSnap = recentScores.toList()
         if (snapshot.isEmpty()) return
@@ -1386,7 +1408,7 @@ class WakeWordService : Service() {
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
                 val file = File(dir, "$stamp-${"%.3f".format(Locale.US, score)}.wav")
                 val stem = file.name.removeSuffix(".wav")
-                if (label == null) lastClipStem = stem   // a gated-out clip is not "the newest turn"
+                if (label == null && turn) lastClipStem = stem   // a gated-out clip is not "the newest turn"
                 if (rejected) { lastRejectedStem = stem; lastRejectedAt = System.currentTimeMillis(); lastRejectedSure = sure }
                 if (pooled != null) WakeVerifierTrainer.saveFeatures(this, stem, pooled)
                 // `ask` and `sure` come with `rejected`. A sure clip the owner could not be

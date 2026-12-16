@@ -162,12 +162,14 @@ impl Service {
 
     /// Pass a problem report on to ContainAI, with an address for an answer if the person
     /// gave one. Sent without this device's pass, whatever `self` holds: a report is not
-    /// tied to an account.
-    pub async fn send_report(&self, report: &str, contact: Option<&str>) -> Result<(), Refusal> {
+    /// tied to an account. `security` is the box "This is a security problem": said only
+    /// when it was checked, and the service then titles its email as a security report.
+    pub async fn send_report(&self, report: &str, contact: Option<&str>, security: bool) -> Result<(), Refusal> {
         let mut body = json!({ "report": report });
         if let Some(c) = contact.map(str::trim).filter(|c| !c.is_empty()) {
             body["contact"] = json!(c);
         }
+        if security { body["security"] = json!(true); }
         let r = self.http.post(format!("{}/v1/report", self.base)).timeout(Duration::from_secs(30)).json(&body);
         read(r.send().await.map_err(|_| Refusal::unreachable())?).await.map(|_| ())
     }
@@ -430,9 +432,9 @@ fn report_refusal(r: Refusal) -> String {
 /// Send the report shown in the Report window to ContainAI. Called only by the person's
 /// own press of Send; nothing else in the app calls it.
 #[tauri::command]
-pub async fn send_problem_report(report: String, contact: Option<String>) -> Result<(), String> {
+pub async fn send_problem_report(report: String, contact: Option<String>, security: Option<bool>) -> Result<(), String> {
     let base = address().ok_or_else(|| "Reports cannot be sent from the app yet. Save the report as a file and send it yourself.".to_string())?;
-    Service::at(&base, None).send_report(&report, contact.as_deref()).await.map_err(report_refusal)
+    Service::at(&base, None).send_report(&report, contact.as_deref(), security.unwrap_or(false)).await.map_err(report_refusal)
 }
 
 #[tauri::command]
@@ -754,22 +756,25 @@ mod tests {
     async fn a_problem_report_goes_without_the_pass_and_a_refusal_is_a_sentence_about_the_report() {
         let (base, shared) = stand(1000).await;
         // Signed in or not, the pass does not travel with a report; an empty address is left out.
-        Service::at(&base, Some(PASS)).send_report("the report", Some("  sam@example.com ")).await.unwrap();
-        Service::at(&base, None).send_report("another", Some("   ")).await.unwrap();
+        Service::at(&base, Some(PASS)).send_report("the report", Some("  sam@example.com "), false).await.unwrap();
+        Service::at(&base, None).send_report("another", Some("   "), false).await.unwrap();
+        // "This is a security problem" travels only when the box was checked.
+        Service::at(&base, None).send_report("a third", None, true).await.unwrap();
         {
             let s = shared.lock().unwrap();
-            assert_eq!(s.reports.len(), 2);
+            assert_eq!(s.reports.len(), 3);
             assert_eq!(s.reports[0], (false, json!({ "report": "the report", "contact": "sam@example.com" })));
             assert_eq!(s.reports[1], (false, json!({ "report": "another" })));
+            assert_eq!(s.reports[2], (false, json!({ "report": "a third", "security": true })));
         }
         // The service's own sentence is passed on as it is.
         shared.lock().unwrap().refuse_report = Some((400, "bad_email", "That does not look like an email address. Correct it, or leave the box empty."));
-        let said = report_refusal(Service::at(&base, None).send_report("x", Some("sam at example")).await.unwrap_err());
+        let said = report_refusal(Service::at(&base, None).send_report("x", Some("sam at example"), false).await.unwrap_err());
         assert_eq!(said, "That does not look like an email address. Correct it, or leave the box empty.");
         // Ours never name Zynk Backup: the person was sending a report.
-        let gone = report_refusal(Service::at(&format!("{base}/gone"), None).send_report("x", None).await.unwrap_err());
+        let gone = report_refusal(Service::at(&format!("{base}/gone"), None).send_report("x", None, false).await.unwrap_err());
         assert_eq!(gone, "The report was not accepted (error 502). Save it as a file and send it yourself.");
-        let nobody = report_refusal(Service::at("http://127.0.0.1:9", None).send_report("x", None).await.unwrap_err());
+        let nobody = report_refusal(Service::at("http://127.0.0.1:9", None).send_report("x", None, false).await.unwrap_err());
         assert!(nobody.starts_with("ContainAI could not be reached."), "{nobody}");
         assert!(!nobody.contains("Zynk Backup") && !gone.contains("Zynk Backup"));
     }

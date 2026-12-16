@@ -5,6 +5,10 @@ import { reportFileName } from '../utils/reportThread';
 
 const ISSUES_URL = 'https://github.com/MSkill1/zynkbot/issues/new';
 
+// What a report begins with when the person checked "This is a security problem",
+// whichever way it leaves the device: sent, saved as a file or copied.
+export const SECURITY_MARK = 'Marked by the sender as a security problem.\n\n';
+
 // "Report a problem": builds a plain-text report on the device (version, build,
 // device, model backend, the user's description, optionally the last ten exchanges of
 // the current conversation, and the last few hundred log lines with credentials masked
@@ -18,6 +22,11 @@ const ISSUES_URL = 'https://github.com/MSkill1/zynkbot/issues/new';
 // Documents/Zynkbot/reports; a phone hands it to the share sheet) or copies it, and sends
 // it themselves (Matt, 2026-12-09: "Maybe it should generate a text file instead of just
 // a copy").
+// One checkbox, "This is a security problem" (Matt, 2026-12-16: "put the security checkbox in
+// Report a Problem"; one place to report, no second link). Checked, the report says so in its
+// first line, Send tells the service so (its email is then titled as a security report, to be
+// read first), and the button to the public GitHub issues is not shown: a security fault
+// described in public is known to everyone before there is a fix.
 export default function ReportProblemModal({ isOpen, onClose, context, threadText, backend }) {
   const [description, setDescription] = useState('');
   const [includeThread, setIncludeThread] = useState(false);
@@ -31,6 +40,7 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
   const [contact, setContact] = useState('');
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [security, setSecurity] = useState(false);
   const onPhone = !!window.AndroidPaths;
 
   useEffect(() => {
@@ -43,12 +53,17 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
     setSaved(null);
     setSent(false);
     setSending(false);
+    setSecurity(false);
     let live = true;
     invoke('problem_report_can_send').then(v => { if (live) setCanSend(v === true); }).catch(() => { if (live) setCanSend(false); });
     return () => { live = false; };
   }, [isOpen, context]);
 
   if (!isOpen) return null;
+
+  // The report as it leaves the device. The mark is put on here and not when the report is
+  // built, so the box can be checked or cleared after Build report.
+  const shown = security && report ? SECURITY_MARK + report : report;
 
   const deviceInfo = () => {
     try { if (window.AndroidPaths?.getDeviceInfo) return window.AndroidPaths.getDeviceInfo(); } catch (_) {}
@@ -76,7 +91,7 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(report);
+      await navigator.clipboard.writeText(shown);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (_) {
@@ -93,11 +108,11 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
     try {
       if (onPhone) {
         const sent = window.AndroidPaths.shareTextFile
-          && window.AndroidPaths.shareTextFile(name, report, 'text/plain', 'Zynkbot problem report');
+          && window.AndroidPaths.shareTextFile(name, shown, 'text/plain', security ? 'Zynkbot security report' : 'Zynkbot problem report');
         if (sent) setSaved({ note: '✓ Choose where to send it or save it.', folder: '' });
         else setError('The report could not be handed to the share sheet. Copy it instead.');
       } else {
-        const made = await invoke('save_problem_report', { fileName: name, text: report });
+        const made = await invoke('save_problem_report', { fileName: name, text: shown });
         setSaved({ note: `✓ Saved as ${made.path}`, folder: made.folder || '' });
       }
     } catch (e) {
@@ -119,7 +134,7 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
     if (!report || sending) return;
     setSending(true); setError(''); setSent(false);
     try {
-      await invoke('send_problem_report', { report, contact: contact.trim() || null });
+      await invoke('send_problem_report', { report: shown, contact: contact.trim() || null, ...(security ? { security: true } : {}) });
       setSent(true);
     } catch (e) {
       setError(String(e));
@@ -164,12 +179,24 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
           <input type="checkbox" checked={includeWake} onChange={(e) => setIncludeWake(e.target.checked)} />
           Include the Hey Zynk log (wakes it heard and why it ignored any; what you said is left out unless the box above is checked)
         </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '10px 0', fontSize: '0.85rem', color: '#f8f8f2' }}>
+          <input type="checkbox" checked={security} onChange={(e) => setSecurity(e.target.checked)} />
+          This is a security problem
+        </label>
+        {security && (
+          <p role="note" style={{ margin: '-4px 0 10px 28px', color: '#9aa5c4', fontSize: '0.8rem', lineHeight: 1.5 }}>
+            The report says so in its first line. A security problem does not belong in a public GitHub issue.{' '}
+            {canSend
+              ? <>Build the report and press Send to ContainAI: it arrives marked, and is read first.</>
+              : <>Build the report, {onPhone ? 'share it as a file' : 'save it as a file'}, and send it privately.</>}
+          </p>
+        )}
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
           <button style={btn} onClick={build} disabled={busy}>{busy ? 'Building…' : '🧾 Build report'}</button>
           {report && <button style={btn} onClick={saveAsFile}>{onPhone ? '📄 Share as a file' : '📄 Save as a file'}</button>}
           {report && <button style={btn} onClick={copy}>{copied ? '✓ Copied' : '📋 Copy report'}</button>}
-          <button style={btn} onClick={openIssues} title={ISSUES_URL}>Open GitHub issues</button>
+          {!security && <button style={btn} onClick={openIssues} title={ISSUES_URL}>Open GitHub issues</button>}
         </div>
         {canSend && report && !sent && (
           <div style={{ margin: '0 0 10px 0', padding: '10px', border: '1px solid #44475a', borderRadius: '8px' }}>
@@ -206,7 +233,7 @@ export default function ReportProblemModal({ isOpen, onClose, context, threadTex
             </p>
             <textarea
               readOnly
-              value={report}
+              value={shown}
               rows={14}
               style={{ width: '100%', boxSizing: 'border-box', background: '#1e1f29', color: '#ececec', border: '1px solid #44475a', borderRadius: '6px', padding: '8px', fontFamily: 'monospace', fontSize: '0.75rem' }}
             />

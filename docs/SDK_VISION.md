@@ -449,9 +449,9 @@ impl MedicalNotes {
 - SaaS products
 
 **Pricing (Estimated):**
-- **Starter**: $999/year - Single developer, up to $5M revenue
-- **Professional**: $4,999/year - Small team, up to $25M revenue
-- **Enterprise**: $24,999/year - Unlimited developers, custom terms
+- **Starter**: $1,000/year - Single developer, up to $5M revenue
+- **Professional**: $5,000/year - Small team, up to $25M revenue
+- **Enterprise**: $25,000/year - Unlimited developers, custom terms
 
 **Includes:**
 - Commercial use rights

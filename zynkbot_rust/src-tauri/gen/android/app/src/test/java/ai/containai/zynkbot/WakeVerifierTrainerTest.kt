@@ -148,4 +148,123 @@ class WakeVerifierTrainerTest {
         assertEquals(5, WakeVerifierTrainer.falseClipsToDrop(clips, 0).size)
         assertEquals("20261202-100000-0.9", WakeVerifierTrainer.falseClipsToDrop(clips, 0).last())
     }
+
+    // ── how the sound ran up to a detection (KI-190) ──
+
+    /** 16 kHz sound in pieces: each piece is seconds and a loudness (0 is the room's hush).
+     *  A loud piece is broken like syllables, 150 ms on and 50 ms off. */
+    private fun sound(vararg pieces: Pair<Float, Float>, seed: Int = 7): FloatArray {
+        val r = Random(seed)
+        val out = ArrayList<Float>()
+        for ((secs, loud) in pieces) {
+            val n = (secs * 16000).toInt()
+            for (k in 0 until n) {
+                val inSyllable = (k % 3200) < 2400
+                val amp = if (loud > 0f && inSyllable) loud else 0.0005f
+                out.add((r.nextFloat() * 2f - 1f) * amp)
+            }
+        }
+        return out.toFloatArray()
+    }
+
+    @Test fun `a wake said after a pause is a short run with quiet before it`() {
+        val li = WakeVerifierTrainer.leadIn(sound(2.5f to 0f, 0.6f to 0.2f, 0.1f to 0f))!!
+        assertEquals(0.6f, li.run, 0.1f)
+        assertTrue("pause ${li.pause}", li.pause >= 2.3f)
+        assertEquals(0f, li.lead, 0.01f)
+    }
+
+    @Test fun `the same sounds in the middle of talking are one long run`() {
+        val li = WakeVerifierTrainer.leadIn(sound(3.1f to 0.2f, 0.1f to 0f))!!
+        assertTrue("run ${li.run}", li.run >= 3.0f)
+        assertEquals(0f, li.pause, 0.01f)
+        assertTrue("lead ${li.lead}", li.lead >= 0.7f)
+    }
+
+    @Test fun `talk, a half second of quiet, then the wake`() {
+        val li = WakeVerifierTrainer.leadIn(sound(2.0f to 0.2f, 0.5f to 0f, 0.6f to 0.2f, 0.1f to 0f))!!
+        assertEquals(0.6f, li.run, 0.1f)
+        assertEquals(0.5f, li.pause, 0.1f)
+        assertTrue("lead ${li.lead}", li.lead >= 0.7f)
+    }
+
+    @Test fun `only a wake on the end of running talk counts as the middle of talking`() {
+        val afterPause = WakeVerifierTrainer.leadIn(sound(2.5f to 0f, 0.6f to 0.2f, 0.1f to 0f))!!
+        val running = WakeVerifierTrainer.leadIn(sound(3.1f to 0.2f, 0.1f to 0f))!!
+        val afterShortBreak = WakeVerifierTrainer.leadIn(sound(2.0f to 0.2f, 0.5f to 0f, 0.6f to 0.2f, 0.1f to 0f))!!
+        // A slow, drawn-out wake after quiet: long, but nothing came before it.
+        val drawnOut = WakeVerifierTrainer.leadIn(sound(1.3f to 0f, 1.8f to 0.2f, 0.1f to 0f))!!
+        val line = WakeVerifierTrainer.MidSpeechLine(1.6f, 0.5f, true, "")
+        assertEquals(false, WakeVerifierTrainer.midSpeech(afterPause, line))
+        assertEquals(true, WakeVerifierTrainer.midSpeech(running, line))
+        assertEquals(false, WakeVerifierTrainer.midSpeech(afterShortBreak, line))
+        assertEquals(false, WakeVerifierTrainer.midSpeech(drawnOut, line))
+        // The line itself: both numbers must be past it.
+        assertEquals(false, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(1.6f, 0f, 0.9f), line))
+        assertEquals(false, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(2.4f, 0f, 0.5f), line))
+        assertEquals(true, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(1.7f, 0f, 0.6f), line))
+        // A phone where the rule is not used refuses nothing.
+        assertEquals(false, WakeVerifierTrainer.midSpeech(running, WakeVerifierTrainer.MidSpeechLine(1.6f, 0.5f, false, "")))
+    }
+
+    /** `n` real wakes that read as `run` seconds of sound with `lead` of the lead-in sounding. */
+    private fun wakes(n: Int, run: Float, lead: Float = 0f) = List(n) { WakeVerifierTrainer.LeadIn(run + (it % 5) * 0.02f, 1.5f, lead) }
+
+    @Test fun `each phone fits the line to its own real wakes`() {
+        // Too few to fit: the rule is not used on this phone yet, and it starts that way.
+        assertEquals(false, WakeVerifierTrainer.midSpeechLineFor(wakes(9, 0.45f)).inUse)
+        assertEquals(false, WakeVerifierTrainer.midSpeechLineFor(emptyList()).inUse)
+        assertEquals(false, WakeVerifierTrainer.midSpeechLine.inUse)
+        assertEquals(false, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(3.0f, 0f, 1.0f)))
+        // A phone that was just taught has twenty clips: enough.
+        assertTrue(WakeVerifierTrainer.midSpeechLineFor(wakes(20, 0.45f)).inUse)
+        // Phones like the three it was measured on: the general line again.
+        val usual = WakeVerifierTrainer.midSpeechLineFor(wakes(40, 0.42f))
+        assertTrue(usual.inUse); assertEquals(1.6f, usual.run, 0.001f); assertEquals(0.5f, usual.lead, 0.001f)
+        // A microphone on which the phrase reads longer: the line moves out with it.
+        val longer = WakeVerifierTrainer.midSpeechLineFor(wakes(40, 0.9f))
+        assertTrue(longer.inUse); assertEquals(2.04f, longer.run, 0.03f)
+    }
+
+    @Test fun `a microphone the measure cannot read switches the rule off there`() {
+        // Quiet pressed up into sound: every real wake reads as one long run.
+        val pumped = WakeVerifierTrainer.midSpeechLineFor(wakes(30, 2.6f, 0.9f))
+        assertEquals(false, pumped.inUse)
+        // Sound all through the lead-in of most real wakes.
+        val noisy = WakeVerifierTrainer.midSpeechLineFor(wakes(30, 0.5f, 0.6f))
+        assertEquals(false, noisy.inUse)
+    }
+
+    @Test fun `the line never refuses more than one in ten of the phone's own real wakes`() {
+        // An owner who often wakes it on the end of a sentence: 8 of 40 run on for 2 s.
+        val mixed = wakes(32, 0.45f) + wakes(8, 2.0f, 0.8f)
+        val moved = WakeVerifierTrainer.midSpeechLineFor(mixed)
+        assertTrue(moved.inUse)
+        assertTrue("line ${moved.run}", moved.run >= 2.08f)
+        assertTrue(mixed.count { WakeVerifierTrainer.midSpeech(it, moved) } <= 4)
+        // And where they run the whole clip, no line is left: not used.
+        val whole = wakes(32, 0.45f) + wakes(8, 3.1f, 0.9f)
+        assertEquals(false, WakeVerifierTrainer.midSpeechLineFor(whole).inUse)
+    }
+
+    @Test fun `a far voice reads like a near one`() {
+        val near = WakeVerifierTrainer.leadIn(sound(2.5f to 0f, 0.6f to 0.3f, 0.1f to 0f))!!
+        val far = WakeVerifierTrainer.leadIn(sound(2.5f to 0f, 0.6f to 0.01f, 0.1f to 0f))!!
+        assertEquals(near.run, far.run, 0.05f)
+        assertEquals(near.pause, far.pause, 0.05f)
+    }
+
+    @Test fun `no sound, or under a second of it, gives no measure`() {
+        assertEquals(null, WakeVerifierTrainer.leadIn(FloatArray(16000 * 3)))
+        assertEquals(null, WakeVerifierTrainer.leadIn(sound(0.5f to 0.2f)))
+    }
+
+    @Test fun `the microphone's chunks give the same measure as the clip made of them`() {
+        val pcm = sound(2.5f to 0f, 0.6f to 0.2f, 0.1f to 0f)
+        val chunks = pcm.toList().chunked(1280).map { c -> ShortArray(c.size) { (c[it] * 32768f).toInt().toShort() } }
+        val a = WakeVerifierTrainer.leadIn(pcm)!!
+        val b = WakeVerifierTrainer.leadIn(chunks)!!
+        assertEquals(a.run, b.run, 0.021f)
+        assertEquals(a.pause, b.pause, 0.021f)
+    }
 }

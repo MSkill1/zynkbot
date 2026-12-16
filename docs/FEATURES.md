@@ -524,6 +524,7 @@ Nothing is sent to ContainAI's service unless you sign in to Zynk Backup, or pre
 "Hey Zynk" asks a question hands-free, one question per wake.
 
 - **Two checks, both on the phone.** A wake-word model decides whether the words were said, and a voice profile decides whether it was you. No audio leaves the phone for either check, so a television or another person does not set it off.
+- **Said after a pause.** "Hey Zynk" counts when it comes after a short break in your talking. In the middle of a sentence it is ignored, so your own conversation sets it off less often. If it does not answer, stop for a moment and say it again. Each phone learns from your own wakes how this sounds through its microphone.
 - **Teach it your voice** on the Voice page: say "Hey Zynk" twenty times. If twenty are not enough, it asks for ten more. Each phone is taught once, through its own microphone.
 - **"Was that you?"** When the phone hears the words but is not sure of the voice, and the screen is on, a card appears for ten seconds with Yes and No. Yes starts listening at once and teaches the profile that try. No teaches it what is not you.
 - **It gets better with use.** The card appears often in the first days on a new phone, and seldom once the phone knows you.

@@ -60,7 +60,7 @@ until the policy is decided.
 | `POST /v1/signin/start` | anyone | email a code to an address |
 | `POST /v1/signin/verify` | anyone | trade the code for a pass |
 | `POST /v1/stripe/webhook` | Stripe | news of payments, signed |
-| `POST /v1/report` | anyone | a problem report from the app's Report window, passed on by email and kept nowhere |
+| `POST /v1/report` | anyone | a problem report from the app's Report window, passed on by email and kept nowhere; with `security: true` (the window's "This is a security problem" box) the email is titled as a security report |
 | `GET /v1/account` | signed in | the subscription, the salt, the newest backup |
 | `POST /v1/checkout` | signed in | a payment page, monthly or yearly |
 | `POST /v1/portal` | signed in | Stripe's page for the card and canceling |
