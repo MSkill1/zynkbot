@@ -11,6 +11,7 @@ export default function TranslateTo({ disabled, showOtherWay = true }) {
       <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#c8d0e0' }}>
         To:
         <select
+          className="dark-select"
           aria-label="Translate to"
           value={language}
           disabled={disabled}

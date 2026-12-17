@@ -284,8 +284,15 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         stopListening()
         zView?.stop()
         // The turn is over: the service goes back to listening by itself. A session that
-        // only asked "Was that you?" never took the service out of listening.
-        if (wasTurn) try { WakeWordService.instance?.endTurn() } catch (e: Exception) { Log.w(TAG, "endTurn failed: ${e.message}") }
+        // only asked "Was that you?" never took the service out of listening. If this
+        // window closes while the answer is still being spoken (the phone was picked up,
+        // another app came to the front), the turn stays open until the speech ends:
+        // otherwise the listener opens on the phone's own voice (KI-195, OnePlus,
+        // 2026-12-16: window closed 21:02:57, a detection during the answer at 21:03:16).
+        if (wasTurn) try {
+            if (NativeVoiceAnswerer.endTurnWhenSpoken()) WakeLog.i(TAG, "The window closed while the answer is still being spoken: the turn ends with the speech")
+            else WakeWordService.instance?.endTurn()
+        } catch (e: Exception) { Log.w(TAG, "endTurn failed: ${e.message}") }
         super.onHide()
     }
 
@@ -356,13 +363,19 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
     private fun cancelByUser() {
         if (cancelled) return
         cancelled = true
+        // Still listening: nothing has gone to a model yet, so this tap is about the wake
+        // itself. Later, the same tap stops an answer the owner asked for.
+        val listening = dictation != null
         // In the file a problem report carries: a turn tapped away and a turn the phone
         // dropped look the same from outside (2026-12-09, nine such turns in one afternoon).
-        WakeLog.i(TAG, "Turn cancelled by a tap on the Z")
+        WakeLog.i(TAG, "Turn cancelled by a tap on the Z" + if (listening) " while listening" else "")
         // The strongest false-trigger signal there is: the user dismissed it. It used to
         // count for nothing, so tapping every TV firing away never started the back-off
-        // (2026-09-08). It is a miss, and the clip is labelled false for the verifier.
-        WakeWordService.reportOutcome(false)
+        // (2026-09-08). It is a miss. Tapped away while still listening, the clip is filed
+        // "not the owner" at the owner's word, whatever it scored (KI-190, 2026-12-17: four
+        // of seven such taps in a day had taught nothing). A tap that stops an answer is
+        // reported as before and leaves the label the turn earned.
+        if (listening) WakeWordService.reportTappedAway() else WakeWordService.reportOutcome(false)
         stopListening()
         NativeVoiceAnswerer.stopSpeaking()
         Thread {

@@ -109,12 +109,16 @@ object WakeVerifierTrainer {
      *  the television said last week still teaches, its noisy copies do not. */
     const val MAX_FALSE_CLIPS = 2000
     const val FALSE_CLIPS_WITH_COPIES = 300
-    /** The first words of the label of a clip the owner answered No to on "Was that you?". Every
+    /** The first words of the label of a clip the owner answered No to on "Was that you?", or
+     *  tapped away while its turn was still listening ([FALSE_TAPPED], 2026-12-17). Every
      *  other "not the owner" label is the app's own guess and goes through [secondLook]:
      *  "false auto" (a sure rejection, a card nobody answered), "false empty" (a turn that came
      *  to nothing), "false silence" (no voice in the audio), and the bare "false" of clips
      *  filed before 2026-12-09, whose reason is not on record. */
     const val FALSE_SAID = "false said"
+    /** The label of a wake the owner tapped away. It begins with [FALSE_SAID], so the trainer
+     *  takes it at its word and keeps it longest. */
+    const val FALSE_TAPPED = "$FALSE_SAID by a tap on the Z"
     /** The most of the owner's clips kept (Matt, 2026-12-06). There was no limit: every accepted
      *  wake stayed for good, about 75 KB each with its audio, so a year of daily use was some
      *  200 MB and a voice from a year ago weighed as much as last week's. 200 is about 15 MB
@@ -157,6 +161,31 @@ object WakeVerifierTrainer {
      *  beta 2, KI-158). Below that the clip is filed "not the owner", as the television's
      *  are (KI-112), and the second look decides whether it stays. */
     fun emptyTurnFilesFalse(ownerScore: Float): Boolean = ownerScore < WakeWordService.TRAIN_REAL_MIN_SCORE
+
+    /** What the end of a turn writes beside the clip of the wake that started it. */
+    enum class ClipVerdict { OWNER, NOT_OWNER_SAID, NOT_OWNER_GUESS, NOTHING_LOW_SCORE, NOTHING_SURE_OWNER }
+
+    /** How a turn's end labels the wake's clip. `ownerScore` is what the voice profile gave
+     *  the wake, under zero when there was none.
+     *  - `tappedAway`: the owner tapped the Z while the turn was still listening. That is the
+     *    owner's own word that the wake was not meant, whatever the profile scored: the clip
+     *    is "not the owner" and taken at its word, like a No on "Was that you?" (Matt,
+     *    2026-12-17: "I thought that had been happening." Of the seven wakes he tapped away
+     *    in a day on the OnePlus, four had scored 0.80 or more and taught nothing, and three
+     *    were filed as a guess, which the second look lets go when the clip sounds like the
+     *    owner. It does: it is the owner talking, KI-190). A tap later than that, on an
+     *    answer being spoken, only stops the answer and is not reported as this.
+     *  - an answer spoken (`real`): the owner's from TRAIN_REAL_MIN_SCORE up, else nothing.
+     *  - a clock command done (`real` and `proof`): the owner's at any score.
+     *  - a turn that came to nothing: a guess of "not the owner", and nothing at all when the
+     *    profile was sure of the owner ([emptyTurnFilesFalse]). */
+    fun clipVerdict(real: Boolean, proof: Boolean, tappedAway: Boolean, ownerScore: Float): ClipVerdict = when {
+        tappedAway -> ClipVerdict.NOT_OWNER_SAID
+        real && !proof && ownerScore >= 0f && ownerScore < WakeWordService.TRAIN_REAL_MIN_SCORE -> ClipVerdict.NOTHING_LOW_SCORE
+        real -> ClipVerdict.OWNER
+        ownerScore >= 0f && !emptyTurnFilesFalse(ownerScore) -> ClipVerdict.NOTHING_SURE_OWNER
+        else -> ClipVerdict.NOT_OWNER_GUESS
+    }
 
     /** The second look (see the class note): which of the `auto` clips, the ones the app filed
      *  "not the owner" on its own, a profile taught without them takes for the owner. `trusted`
@@ -499,61 +528,69 @@ object WakeVerifierTrainer {
      *  sounds met in the middle of a sentence give a long run and a full lead. */
     data class LeadIn(val run: Float, val pause: Float, val lead: Float)
 
-    /** "In the middle of talking" (the cautious rule of 2026-12-16, KI-190): the phrase
-     *  ended an unbroken stretch of sound longer than MID_SPEECH_RUN, and more than
-     *  MID_SPEECH_LEAD of the lead-in had sound. On the labeled clips of three phones this
-     *  refused 3 of 117 real wakes and 8 of the 19 newest false ones; a real "Hey Zynk"
-     *  takes about half a second and follows a pause. The numbers of every detection are
-     *  logged, so the line can be moved from the owner's own use. */
-    const val MID_SPEECH_RUN = 1.6f
-    const val MID_SPEECH_LEAD = 0.5f
+    /** "In the middle of talking" (KI-190): the phrase ended an unbroken stretch of sound
+     *  longer than this phone's line. A real "Hey Zynk" takes about 0.4 s and follows a
+     *  pause; the same sounds inside a sentence, or a longer phrase that sounds like it,
+     *  run on. The first line, of 2026-12-16, was 1.6 s and also asked for sound in more
+     *  than half of the lead-in. In a day on the OnePlus it cost no real wake and stopped
+     *  8 wakes nobody meant; of the 26 that still started a turn, 12 read as more than
+     *  0.6 s of sound, where the 11 meant ones read as 0.38 to 0.50 s. Most of those 12
+     *  followed a pause, so the lead-in is no longer asked about (Matt, 2026-12-17: "go
+     *  ahead"). The numbers of every detection are logged, so the line can be moved from
+     *  the owner's own use. */
+    const val MID_SPEECH_RUN = 0.6f
 
     /** The line as one phone uses it. Microphones differ (Matt, 2026-12-16: "code this in a
      *  way that adapts to different devices"): some press quiet up, some cut it to nothing,
      *  and a phrase that reads as 0.4 s of sound on one reads longer on another. So each
      *  phone fits the line to its own real wakes, the same clips its voice profile is
      *  taught on, and does not use the rule where they do not fit it. */
-    data class MidSpeechLine(val run: Float, val lead: Float, val inUse: Boolean, val why: String)
+    data class MidSpeechLine(val run: Float, val inUse: Boolean, val why: String)
 
     /** Fewer real clips held as sound than this: nothing to fit the line to, so the rule is
      *  not used. A phone that was just taught has twenty. */
     const val MID_SPEECH_MIN_CLIPS = 10
-    /** A real wake's own run on this microphone, plus this, is where the line starts. */
-    const val MID_SPEECH_MARGIN = 1.1f
+    /** A real wake's own run on this microphone, plus this, is the least the line can be. */
+    const val MID_SPEECH_MARGIN = 0.15f
     /** Real wakes that mostly read longer than this, or with this much sound before them,
      *  say the measure does not read this microphone: the rule is not used here. */
     const val MID_SPEECH_MAX_REAL_RUN = 1.2f
     const val MID_SPEECH_MAX_REAL_LEAD = 0.3f
-    /** The line may refuse no more than this share of the phone's own real wakes. */
+    /** The line may refuse no more than this share of the phone's own real wakes. Where
+     *  more of them run long it moves out, 0.2 s at a time. */
     const val MID_SPEECH_MAX_REFUSED = 0.10f
     /** A clip is 3.2 s: past this a line catches nothing and the rule is not used. */
     const val MID_SPEECH_RUN_CEILING = 2.8f
+    /** A run is counted in steps of 0.02 s. "Longer than the line" means by a whole step,
+     *  so that 0.60 s is not over a line of 0.6 s by the grace of rounding. */
+    private const val RUN_STEP_HALF = 0.01f
+    private fun runsPast(run: Float, line: Float) = run > line + RUN_STEP_HALF
 
     fun midSpeechLineFor(real: List<LeadIn>): MidSpeechLine {
         if (real.size < MID_SPEECH_MIN_CLIPS)
-            return MidSpeechLine(MID_SPEECH_RUN, MID_SPEECH_LEAD, false, "not used: ${real.size} real clips are too few to fit it to this phone")
+            return MidSpeechLine(MID_SPEECH_RUN, false, "not used: ${real.size} real clips are too few to fit it to this phone")
         val runs = real.map { it.run }.sorted()
         val leads = real.map { it.lead }.sorted()
         val midRun = runs[runs.size / 2]
         val midLead = leads[leads.size / 2]
         if (midRun > MID_SPEECH_MAX_REAL_RUN || midLead > MID_SPEECH_MAX_REAL_LEAD)
-            return MidSpeechLine(MID_SPEECH_RUN, MID_SPEECH_LEAD, false,
+            return MidSpeechLine(MID_SPEECH_RUN, false,
                 "not used: on this microphone a real wake reads as %.2f s of sound with %.2f of the lead-in sounding".format(Locale.US, midRun, midLead))
         var run = max(MID_SPEECH_RUN, midRun + MID_SPEECH_MARGIN)
-        fun refused(line: Float) = real.count { it.run > line && it.lead > MID_SPEECH_LEAD }
+        fun refused(line: Float) = real.count { runsPast(it.run, line) }
         while (run <= MID_SPEECH_RUN_CEILING && refused(run) > real.size * MID_SPEECH_MAX_REFUSED) run += 0.2f
         if (run > MID_SPEECH_RUN_CEILING)
-            return MidSpeechLine(MID_SPEECH_RUN, MID_SPEECH_LEAD, false, "not used: no line refuses fewer than one in ten of this phone's ${real.size} real wakes")
-        return MidSpeechLine(run, MID_SPEECH_LEAD, true,
+            return MidSpeechLine(MID_SPEECH_RUN, false, "not used: no line refuses fewer than one in ten of this phone's ${real.size} real wakes")
+        return MidSpeechLine(run, true,
             "fitted to ${real.size} real clips (a real wake reads as %.2f s here; the line would have refused ${refused(run)} of them)".format(Locale.US, midRun))
     }
 
     /** The line in use on this phone. None until its stored clips have been read, a few
      *  seconds after the listener starts. */
-    @Volatile var midSpeechLine = MidSpeechLine(MID_SPEECH_RUN, MID_SPEECH_LEAD, false, "not used: this phone's clips have not been read yet")
+    @Volatile var midSpeechLine = MidSpeechLine(MID_SPEECH_RUN, false, "not used: this phone's clips have not been read yet")
         private set
 
-    fun midSpeech(li: LeadIn, line: MidSpeechLine = midSpeechLine): Boolean = line.inUse && li.run > line.run && li.lead > line.lead
+    fun midSpeech(li: LeadIn, line: MidSpeechLine = midSpeechLine): Boolean = line.inUse && runsPast(li.run, line.run)
 
     /** Logged with every detection and, once per start, over the stored clips. Sound is
      *  judged against the clip's own quietest tenth, so a far voice and a near one read
@@ -619,7 +656,7 @@ object WakeVerifierTrainer {
             val was = midSpeechLine
             midSpeechLine = line
             if (line != was) WakeLog.i(TAG, "Mid-speech line on this phone (${Build.MODEL}): " +
-                (if (line.inUse) "run > %.2f s and lead > %.2f; ".format(Locale.US, line.run, line.lead) else "") + line.why)
+                (if (line.inUse) "run > %.2f s; ".format(Locale.US, line.run) else "") + line.why)
         } catch (e: Exception) {
             WakeLog.w(TAG, "Mid-speech line not fitted: ${e.message}")
         }

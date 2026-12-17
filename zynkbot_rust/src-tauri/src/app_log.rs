@@ -335,6 +335,12 @@ pub fn scrub_memory_text(line: &str) -> String {
             (r#"(Map hubs: ).*$"#, "${1}[titles omitted]"),
             (r#"(explanation: )Some\(".*"\)"#, "${1}[omitted]"),
             (r#"(?i)((?:remember|saved|title)\w*[:=] ?)"[^"]*""#, "${1}\"[omitted]\""),
+            // A weather line written before 2026-12-16 named the place asked about, which is
+            // often the person's home and may have come from a memory.
+            (r#"(\[Weather\] answered from Open-Meteo \([^,]*, place )Some\("[^"]*"\)"#, "${1}[omitted]"),
+            (r#"(\[Weather\] no place called ).*?( — asking the model instead)"#, "${1}[omitted]${2}"),
+            // A failed request named its address, and the address held the place or its coordinates.
+            (r#"(\[Weather\] (?:geocoding|forecast): ).*?( — asking the model instead)"#, "${1}[omitted]${2}"),
         ]
         .iter()
         .map(|(p, r)| (Regex::new(p).expect("scrub regex"), *r))
@@ -374,6 +380,65 @@ pub fn scrub_user_text(line: &str) -> String {
         out = re.replace_all(&out, *rep).to_string();
     }
     out
+}
+
+/// Cut an id down to its first characters for a problem report: the user's id and the
+/// device's (and any other id of that form), and the fingerprint of the device's
+/// certificate. They are not secrets, and the first characters still tell two devices apart
+/// in a report; whole, they tie every report to one device for good. The log on the device
+/// keeps them whole (Matt, 2026-12-16: "Go fix the problem reports").
+pub fn shorten_ids(line: &str) -> String {
+    use once_cell::sync::Lazy;
+    use regex::Regex;
+    static RULES: Lazy<Vec<(Regex, &'static str)>> = Lazy::new(|| {
+        [
+            // An id: 8-4-4-4-12 hex digits. The first eight stay.
+            (r"\b([0-9a-fA-F]{8})-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b", "${1}…"),
+            // A fingerprint: pairs of hex digits joined by colons, sixteen pairs or more (a
+            // time of day has three, a network card's address six). The first four stay.
+            (r"\b((?:[0-9a-fA-F]{2}:){3}[0-9a-fA-F]{2})(?::[0-9a-fA-F]{2}){12,}\b", "${1}…"),
+        ]
+        .iter()
+        .map(|(p, r)| (Regex::new(p).expect("id regex"), *r))
+        .collect()
+    });
+    let mut out = line.to_string();
+    for (re, rep) in RULES.iter() {
+        out = re.replace_all(&out, *rep).to_string();
+    }
+    out
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::shorten_ids;
+
+    #[test]
+    fn an_id_keeps_its_first_eight_characters_and_a_fingerprint_its_first_four_pairs() {
+        assert_eq!(shorten_ids("[Sync] user 3f2a9c1e-7b4d-4e8a-9c6f-0a1b2c3d4e5f paired"), "[Sync] user 3f2a9c1e… paired");
+        assert_eq!(
+            shorten_ids("[HTTP Server] Device: Test Box (9D8C7B6A-5F4E-4D3C-8B2A-1F0E9D8C7B6A)"),
+            "[HTTP Server] Device: Test Box (9D8C7B6A…)"
+        );
+        let fp = (0..32u32).map(|i| format!("{:02X}", (i * 7 + 3) % 256)).collect::<Vec<_>>().join(":");
+        assert_eq!(
+            shorten_ids(&format!("[TLS] Loaded existing certificate (fingerprint: {})", fp)),
+            "[TLS] Loaded existing certificate (fingerprint: 03:0A:11:18…)"
+        );
+    }
+
+    #[test]
+    fn what_is_not_an_id_passes_through() {
+        for keep in [
+            "[Sync] done at 16:33:40",
+            "card aa:bb:cc:dd:ee:ff seen",
+            "[Model] loaded in 1.2 s",
+            "build 7cf2c47",
+            "[Download] 2026-12-16 file part 0a1b2c3d-0001 of 4",
+        ] {
+            assert_eq!(shorten_ids(keep), keep);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -425,11 +490,14 @@ mod scrub_tests {
             ("[Memory] call 2: dropped a restatement of \"User parked on level 3\": User left the car on level 3", "call 2: dropped a restatement of : [fact omitted]"),
             ("[Rust] Map hubs: Parking (12), The red bicycle (9)", "Map hubs: [titles omitted]"),
             ("[Rust] resolve_conflict called - resolution: keep_both, explanation: Some(\"the bicycle was sold in May\")", "explanation: [omitted]"),
+            ("[Weather] answered from Open-Meteo (Now, place Some(\"Bicycle Bend\"))", "(Now, place [omitted])"),
+            ("[Weather] no place called Bicycle Bend — asking the model instead", "no place called [omitted] — asking the model instead"),
+            ("[Weather] geocoding: error sending request for url (https://geocoding-api.open-meteo.com/v1/search?name=Bicycle+Bend&count=1) — asking the model instead", "geocoding: [omitted] — asking the model instead"),
         ];
         for (line, expect) in gone {
             let got = scrub_memory_text(line);
             assert!(got.contains(expect), "{line} -> {got}");
-            for word in ["bicycle", "level 3", "dislike", "Testing code", "confirms test", "Both describe", "Parked on"] {
+            for word in ["bicycle", "Bicycle", "level 3", "dislike", "Testing code", "confirms test", "Both describe", "Parked on"] {
                 assert!(!got.contains(word), "{line} -> {got} still says {word}");
             }
         }

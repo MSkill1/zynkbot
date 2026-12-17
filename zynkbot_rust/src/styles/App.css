@@ -124,6 +124,20 @@ select option {
   color: #000000;
 }
 
+/* A dark drop-down. On Linux the open list is drawn by the system: it takes its background
+   from the option rule and its text color from the select itself, so a dark select with
+   light text over the white default above came out white on white (the containment modes
+   on 2026-11-01, Ensemble's "Combined answer written by" on 2026-12-16). Every select that
+   is dark carries this class; src/components/selectsReadable.test.js holds them to it. */
+select.dark-select {
+  color-scheme: dark;
+}
+
+select.dark-select option {
+  background: #1e1f29;
+  color: #f8f8f2;
+}
+
 .model-toggle label {
   margin-right: 1.5rem;
   font-size: 1.1rem;

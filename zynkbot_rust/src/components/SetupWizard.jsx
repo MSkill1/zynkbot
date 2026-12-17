@@ -23,6 +23,11 @@ const USER_MODELS = [
   { id: 'ministral3-8b', name: 'Ministral 3 8B (Mistral, France)', desc: 'Warm, natural conversation; in testing it sometimes made up a detail it did not have, and stored facts from text that held none', size: '5.2GB' },
 ];
 
+// "2.4 to 7.1 GB": the smallest and the largest model offered, read from the list above
+// (two sentences that gave the range by hand were both out of date on 2026-12-16).
+const SIZES_GB = USER_MODELS.map(m => parseFloat(m.size)).filter(n => !Number.isNaN(n));
+export const SIZE_RANGE = `${Math.min(...SIZES_GB)} to ${Math.max(...SIZES_GB)} GB`;
+
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return '';
   const gb = bytes / 1024 / 1024 / 1024;
@@ -32,13 +37,17 @@ function formatBytes(bytes) {
 }
 
 const S = {
+  // The card sits in the middle when it fits. When the window is shorter than the card the
+  // page scrolls and the card starts at the top. Centering alone cut the card at both ends:
+  // on a short window the model list lost its title and its Download and Skip buttons, with
+  // no way to scroll to them (seen 2026-12-16 at a height of 640).
   overlay: {
     position: 'fixed', inset: 0, background: '#0d0d0d',
-    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999,
+    display: 'flex', zIndex: 9999, overflowY: 'auto', padding: '16px 0', boxSizing: 'border-box',
   },
   card: {
     background: '#1a1a1a', border: '1px solid #333', borderRadius: '12px',
-    padding: '36px 40px', maxWidth: '520px', width: '90%',
+    padding: '36px 40px', maxWidth: '520px', width: '90%', margin: 'auto',
     color: '#e0e0e0', fontFamily: 'monospace',
   },
   title:    { fontSize: '20px', fontWeight: 'bold', marginBottom: '12px', color: '#fff' },
@@ -208,7 +217,7 @@ export default function SetupWizard({ onComplete, onAddKey, onTour }) {
           <>
             <div style={S.label}>Optional — local LLM for offline chat</div>
             <p style={{ ...S.body, marginBottom: 0 }}>
-              Choose one or more on the next screen (4.7–5.0GB each), or skip and connect
+              Choose one or more on the next screen ({SIZE_RANGE} each), or skip and connect
               an API key (OpenAI, Anthropic, xAI or Mistral) instead. Local models work without internet;
               API models require a connection. You can add local models at any time from Settings.
             </p>
@@ -249,7 +258,7 @@ export default function SetupWizard({ onComplete, onAddKey, onTour }) {
         <div style={S.title}>Choose a local model (optional)</div>
         <p style={S.body}>
           Local models run entirely on your device with no internet needed.
-          Select any you want to download now — 2.4 to 5 GB each.
+          Select any you want to download now — {SIZE_RANGE} each.
           You can skip this and use an API key instead — add yours after setup
           via the <strong style={{ color: '#ccc' }}><Icon name="settings" /></strong> button in the bottom-left corner (System Controls).
           Local models can also be added from there at any time.

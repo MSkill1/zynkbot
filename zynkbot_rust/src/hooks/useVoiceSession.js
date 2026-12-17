@@ -64,6 +64,14 @@ export function cleanForSpeech(raw) {
   t = t.replace(/```[\s\S]*?```/g, ' ');
   t = t.replace(/`([^`]*)`/g, '$1');
   t = t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  // A web address is not for the ear: the engine spells it out a character at a time.
+  // What is said is the name of the site; the chat keeps the whole address (KI-195).
+  // The phone's copy of this rule is SpeechText.withoutAddresses.
+  t = t.replace(/\b(?:https?:\/\/|www\.)([^\s/?#<>()[\]"']+)[^\s<>()[\]"']*/gi, (m, host) => {
+    const site = host.toLowerCase().replace(/^www\./, '').split(':')[0].replace(/[.,;:!?]+$/, '');
+    const tail = (m.match(/[.,;:!?]+$/) || [''])[0];
+    return site ? site + tail : ' ';
+  });
   t = t.replace(/^\s{0,3}#{1,6}\s+/gm, '');
   t = t.replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '');
   t = t.replace(/(\*\*|__)(.+?)\1/g, '$2');

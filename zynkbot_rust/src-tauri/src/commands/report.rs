@@ -42,17 +42,7 @@ pub async fn build_problem_report(
         Some(l) if !l.is_empty() => (l, "from the on-disk log"),
         _ => (crate::app_log::recent(n), "from memory; the on-disk log was not readable"),
     };
-    let logs: Vec<String> = lines
-        .into_iter()
-        .map(|l| crate::app_log::redact(&l))
-        // A line of binary read as text (a photo, 2026-10-25) is dropped, not pasted.
-        .map(drop_binary_looking)
-        // Without the conversation box ticked, the log tail must not carry the user's
-        // words either. What it says of memories (titles, snippets, linking reasons) is
-        // left out of every report: ticking the box shares the conversation, not the
-        // memory (Matt, 2026-12-09).
-        .map(|l| if include_conversation { crate::app_log::scrub_memory_text(&l) } else { crate::app_log::scrub_user_text(&l) })
-        .collect();
+    let logs: Vec<String> = lines.into_iter().map(|l| report_log_line(l, include_conversation)).collect();
 
     let mut out = String::new();
     out.push_str("## Zynkbot problem report\n\n");
@@ -74,7 +64,7 @@ pub async fn build_problem_report(
         out.push_str(&crate::app_log::redact(t.trim()));
         out.push_str("\n```\n\n");
     }
-    out.push_str(&format!("### Last {} log lines ({}, {})\n\n```\n", logs.len(), source, if include_conversation { "credentials masked; memory titles and contents omitted" } else { "credentials masked; message text, memory titles and contents omitted" }));
+    out.push_str(&format!("### Last {} log lines ({}, {})\n\n```\n", logs.len(), source, if include_conversation { "credentials masked; ids cut short; memory titles and contents omitted" } else { "credentials masked; ids cut short; message text, memory titles and contents omitted" }));
     out.push_str(&logs.join("\n"));
     out.push_str("\n```\n");
     // Hey Zynk's own log (Android; WakeLog.kt, 2026-10-24): every wake heard, kept or
@@ -86,6 +76,7 @@ pub async fn build_problem_report(
     if let (true, Some(wake)) = (include_wake.unwrap_or(false), crate::app_log::tail_lines(&wake_path, 200.min(n)).filter(|l| !l.is_empty())) {
         let wake: Vec<String> = wake.into_iter()
             .map(|l| crate::app_log::redact(&l))
+            .map(|l| crate::app_log::shorten_ids(&l))
             .map(|l| if include_conversation { l } else { mask_wake_transcript(&l) })
             .collect();
         out.push_str(&format!("\n### Hey Zynk: last {} lines\n\n```\n", wake.len()));
@@ -93,6 +84,47 @@ pub async fn build_problem_report(
         out.push_str("\n```\n");
     }
     Ok(out)
+}
+
+/// One line of the app's log as a report carries it.
+fn report_log_line(line: String, include_conversation: bool) -> String {
+    let l = crate::app_log::redact(&line);
+    // A line of binary read as text (a photo, 2026-10-25) is dropped, not pasted.
+    let l = drop_binary_looking(l);
+    // Without the conversation box ticked, the log tail must not carry the user's
+    // words either. What it says of memories (titles, snippets, linking reasons) is
+    // left out of every report: ticking the box shares the conversation, not the
+    // memory (Matt, 2026-12-09).
+    let l = if include_conversation { crate::app_log::scrub_memory_text(&l) } else { crate::app_log::scrub_user_text(&l) };
+    // The ids of the user and the device, and the certificate's fingerprint, are cut to
+    // their first characters (Matt, 2026-12-16).
+    crate::app_log::shorten_ids(&l)
+}
+
+#[cfg(test)]
+mod report_line_tests {
+    use super::report_log_line;
+
+    #[test]
+    fn a_report_line_carries_ids_cut_short_with_the_box_ticked_or_not() {
+        let user = "3f2a9c1e-7b4d-4e8a-9c6f-0a1b2c3d4e5f";
+        let device = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
+        let fp = (0..32u32).map(|i| format!("{:02X}", (i * 7 + 3) % 256)).collect::<Vec<_>>().join(":");
+        for ticked in [true, false] {
+            let a = report_log_line(format!("[HTTP Server] ✅ Identity: user_id={user}, device_id={device}"), ticked);
+            assert_eq!(a, "[HTTP Server] ✅ Identity: user_id=3f2a9c1e…, device_id=9d8c7b6a…");
+            let b = report_log_line(format!("[TLS] Loaded existing certificate (fingerprint: {fp})"), ticked);
+            assert_eq!(b, "[TLS] Loaded existing certificate (fingerprint: 03:0A:11:18…)");
+            assert!(!a.contains(&user[9..]) && !a.contains(&device[9..]) && !b.contains(&fp[12..]));
+        }
+    }
+
+    #[test]
+    fn a_report_line_still_loses_keys_and_message_text() {
+        let key = report_log_line("OPENAI_API_KEY=sk-test-0123456789abcdef".to_string(), true);
+        assert!(!key.contains("0123456789abcdef"), "{key}");
+        assert_eq!(report_log_line("▶ what is for dinner".to_string(), false), "▶ [message text omitted]");
+    }
 }
 
 /// Where a report saved as a file goes on a computer: `Zynkbot/reports` in the person's

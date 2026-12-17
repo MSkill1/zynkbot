@@ -50,6 +50,33 @@ object NativeVoiceAnswerer {
      *  app's Stop button lights up during native speech (it only knew about web TTS). */
     @Volatile var onSpeakingChanged: ((Boolean) -> Unit)? = null
 
+    /** The owner of the turn went away while the answer was still being spoken (KI-195):
+     *  the turn is then ended here, when the speech ends, and not by the owner. */
+    private val turnLock = Any()
+    private var ownerLeft = false
+
+    /** Called by the owner of a turn (the assistant's window) when it closes. True: an
+     *  answer is still being spoken, the turn stays open and this object ends it when the
+     *  speech is over, so the listener for "Hey Zynk" does not open on the phone's own
+     *  voice. False: nothing is being spoken, the owner ends the turn itself. */
+    fun endTurnWhenSpoken(): Boolean = synchronized(turnLock) { if (speaking) { ownerLeft = true; true } else false }
+
+    /** True while the engine is making the sound of an answer. Narrower than [speaking],
+     *  which is also true while the model is still thinking. */
+    fun soundNow(): Boolean = speaking && try { tts?.isSpeaking == true } catch (_: Exception) { false }
+
+    private fun speechBegins() {
+        synchronized(turnLock) { speaking = true; ownerLeft = false }
+        try { onSpeakingChanged?.invoke(true) } catch (_: Exception) {}
+    }
+
+    /** [began]: this call opened the turn. The turn is also ended here when its owner left. */
+    private fun speechEnds(began: Boolean) {
+        val left = synchronized(turnLock) { speaking = false; val l = ownerLeft; ownerLeft = false; l }
+        try { onSpeakingChanged?.invoke(false) } catch (_: Exception) {}
+        if (began || left) try { WakeWordService.instance?.endTurn() } catch (_: Exception) {}
+    }
+
     fun stopSpeaking() {
         abortRequested = true
         try { tts?.stop() } catch (_: Exception) {}
@@ -93,8 +120,7 @@ object NativeVoiceAnswerer {
      *  discipline as answer(): stop the wake-word loop first, re-arm afterwards. */
     fun say(context: Context, text: String) {
         abortRequested = false
-        speaking = true
-        try { onSpeakingChanged?.invoke(true) } catch (_: Exception) {}
+        speechBegins()
         // Inside a turn already (a wake, the session): nothing to do. Outside one (a
         // page question answered by voice): open a turn so the detector does not hear
         // this, and close it after.
@@ -106,9 +132,7 @@ object NativeVoiceAnswerer {
             speaker.speakNow(text)
             currentSpeaker = null
         } finally {
-            speaking = false
-            try { onSpeakingChanged?.invoke(false) } catch (_: Exception) {}
-            if (began) try { WakeWordService.instance?.endTurn() } catch (_: Exception) {}
+            speechEnds(began)
         }
     }
 
@@ -133,6 +157,7 @@ object NativeVoiceAnswerer {
         t = t.replace(Regex("```[\\s\\S]*?```"), " ")
         t = t.replace(Regex("`([^`]*)`"), "\$1")
         t = t.replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "\$1")
+        t = SpeechText.withoutAddresses(t)   // a web address is said as the site's name (KI-195)
         t = t.replace(Regex("(?m)^\\s{0,3}#{1,6}\\s+"), "")
         t = t.replace(Regex("(?m)^\\s*(?:[-*•]|\\d+[.)])\\s+"), "")
         t = t.replace(Regex("(\\*\\*|__)(.+?)\\1"), "\$2")
@@ -154,17 +179,14 @@ object NativeVoiceAnswerer {
     fun answer(context: Context, transcript: String): Boolean {
         if (transcript.isBlank()) return false
         abortRequested = false
-        speaking = true
-        try { onSpeakingChanged?.invoke(true) } catch (_: Exception) {}
+        speechBegins()
         // A wake or the assistant session has the turn open already; then this is a
         // no-op and the owner ends the turn. Otherwise this reply is its own turn.
         val began = try { WakeWordService.instance?.beginTurn() ?: false } catch (_: Exception) { false }
         try {
             return answerInner(context, transcript)
         } finally {
-            speaking = false
-            try { onSpeakingChanged?.invoke(false) } catch (_: Exception) {}
-            if (began) try { WakeWordService.instance?.endTurn() } catch (_: Exception) {}
+            speechEnds(began)
         }
     }
 
@@ -432,13 +454,16 @@ object NativeVoiceAnswerer {
         private var stopped = false   // a marker was seen; ignore everything after it
         private var dropped = false   // discard() ran, or the reply opened with the verdict: finish() takes nothing back
         private var spokeSomething = false
+        /** The last moment the engine began, finished or made sound for a sentence (KI-195). */
+        @Volatile private var lastSign = System.currentTimeMillis()
+        private fun sign() { lastSign = System.currentTimeMillis() }
 
         init {
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 /** A sentence of the answer, not the silent lead-in ahead of it. */
                 private fun ours(id: String?) = id != null && id != LEAD_IN
-                override fun onStart(utteranceId: String?) { if (ours(utteranceId)) record.begun() }
-                override fun onDone(utteranceId: String?) { if (ours(utteranceId)) record.finished(); settle(utteranceId) }
+                override fun onStart(utteranceId: String?) { sign(); if (ours(utteranceId)) record.begun() }
+                override fun onDone(utteranceId: String?) { sign(); if (ours(utteranceId)) record.finished(); settle(utteranceId) }
                 @Deprecated("required override") override fun onError(utteranceId: String?) { settle(utteranceId) }
                 override fun onError(utteranceId: String?, errorCode: Int) {
                     if (ours(utteranceId)) { record.error(errorCode); WakeLog.w(TAG, "The speech engine failed on a sentence: error code $errorCode") }
@@ -447,7 +472,7 @@ object NativeVoiceAnswerer {
                 override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
                     if (ours(utteranceId)) record.format(sampleRateInHz, audioFormat == android.media.AudioFormat.ENCODING_PCM_16BIT, channelCount)
                 }
-                override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) { if (ours(utteranceId) && audio != null) record.audio(audio) }
+                override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) { sign(); if (ours(utteranceId) && audio != null) record.audio(audio) }
                 // An utterance cut by tts.stop() ends with onStop, not onDone. Without
                 // this, Stop left the sentence "pending" and finish() waited the full
                 // 60 s with `speaking` still true — every mic re-arm refused meanwhile,
@@ -485,7 +510,7 @@ object NativeVoiceAnswerer {
                 buffer.append(SpokenReply.atFinish(fullReply, nothingStreamed = true, dropped = dropped))
             }
             drainSentences(force = true)
-            awaitIdle(60_000)
+            awaitIdle(SpeechWait.STALL_MS)
         }
 
         /** A sentence of the app's own, said after whatever of the model's reply was
@@ -574,14 +599,32 @@ object NativeVoiceAnswerer {
             if (r == TextToSpeech.SUCCESS) { utterances++; spokeSomething = true } else pending.remove(id)
         }
 
-        private fun awaitIdle(timeoutMs: Long) {
-            val deadline = System.currentTimeMillis() + timeoutMs
+        /** Waits until every sentence handed to the engine has been said. A long answer is
+         *  waited for as long as the engine gives signs of speech: the wait ends early only
+         *  after [stallMs] without one, or at SpeechWait.MAX_MS in all, and then the engine
+         *  is silenced, so that speech never goes on after the app has said it is over and
+         *  the page's Stop has gone (KI-195: a 60-second limit cut the Stop off an answer
+         *  that was still being read). */
+        private fun awaitIdle(stallMs: Long) {
+            val started = System.currentTimeMillis()
+            sign()
+            var gaveUp = false
             synchronized(allDone) {
                 while (pending.isNotEmpty() && !abortRequested) {
-                    val left = deadline - System.currentTimeMillis()
-                    if (left <= 0) { WakeLog.w(TAG, "The wait for the speech engine ran out with ${pending.size} ${if (pending.size == 1) "sentence" else "sentences"} still unsaid"); break }
-                    try { allDone.wait(left) } catch (_: InterruptedException) { break }
+                    val now = System.currentTimeMillis()
+                    if (try { engine.isSpeaking } catch (_: Exception) { false }) lastSign = now
+                    if (SpeechWait.givesUp(now, started, lastSign, stallMs)) {
+                        val why = if (now - started >= SpeechWait.MAX_MS) "the longest answer allowed was reached" else "no sign of speech for ${stallMs / 1000} s"
+                        WakeLog.w(TAG, "The wait for the speech engine ran out with ${pending.size} ${if (pending.size == 1) "sentence" else "sentences"} still unsaid ($why); the engine is silenced")
+                        gaveUp = true
+                        break
+                    }
+                    try { allDone.wait(1_000) } catch (_: InterruptedException) { break }
                 }
+            }
+            if (gaveUp) {
+                pending.clear()
+                try { engine.stop() } catch (_: Exception) {}
             }
         }
 

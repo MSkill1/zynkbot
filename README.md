@@ -1,6 +1,8 @@
 # Zynkbot
 
-**An AI assistant with a memory that lives on your own devices, not on a company's servers**
+**You no longer have to give your personal life to an AI company.**
+
+An AI assistant whose memory and model live on your own devices, not on a company's servers.
 
 **Free. The code is public.** Anyone can read it, build it, and check for themselves what it does. ([License](#license))
 
@@ -16,13 +18,17 @@ It runs on its own local model: Sophro, Zynkbot's own 4B model, is downloaded at
 
 Most tools that remember things for you either store facts (notes, journals) or store conversations (AI assistants). Zynkbot does something different: it builds a structured, relational memory of not just *what* you've thought and decided, but *how* your understanding changed over time — which beliefs shifted, which ideas connected, where new information contradicted the old. It's closer in spirit to Obsidian or Roam than to a chatbot, but where those hold static notes, Zynkbot maintains a living memory graph that tracks the evolution of your own thinking.
 
-There's no account to create. No email verification, no periodic login codes, no password resets — you install it and run it, the way software used to work. That's possible because there's no company in the middle: every memory Zynkbot builds lives in a database on your own device, and nothing leaves it unless you choose.
+There's no account to create. No email verification, no periodic login codes, no password resets — you install it and run it, the way software used to work. That's possible because there's no company in the middle: every memory Zynkbot builds lives in a database on your own device, and your messages and memories do not leave it unless you choose. The one thing the app sends by itself is a once-a-day check for a new version. It carries the version number and the kind of device, and no name or id. The server sees the network address it comes from, as any website does. The check can be switched off.
 
 Zynkbot wasn't built to be anti-surveillance software by ideology. But when mainstream AI assistants store your conversations on corporate servers, train future models on what you tell them, and show you nothing of what they've kept — a record of your thinking, held by someone else, working for someone else — then keeping your own memory on your own machine stops being a niche privacy preference. It's become ordinary self-defense, for ordinary people.
+
+The model is the last tie to a company, and that one is loosening too. Sophro, at 4 billion parameters, carries the personal side on an ordinary phone today: memory, reminders, lists, the kitchen. It is not flawless. In our own measurements it gets about nine in ten such requests right, and a cloud model does better. Its strongest side is the job it was trained for, turning what you say into memories: there it misses one or two facts in seventy, where the best cloud models miss none. Larger models with public weights now run at home as well. In November 2026 a 120-billion-parameter model answered across a desktop with 62 GB of memory and a laptop with 16 GB, joined by one network cable, at about 5 words a second. Neither machine could hold it alone, and no company was involved. That work is ZynkCluster ([the measurements](https://containai.ai/zynkcluster/measurements/), [the plan](labs/moe_poc/ZYNKCLUSTER_RAM_FIRST_PLAN.md)). It is research and not part of this release. For the hardest questions a cloud model is still the stronger choice today, which is why Zynkbot lets you connect one with your own key.
 
 The memory system is the core. Every conversation is processed into structured memories — facts, preferences, context, and the relationships between them — stored locally and retrieved semantically. Over time, that accumulated structure *is* your Zynkbot: the understanding you've built together. The underlying AI model is just the face — swap it for a different local model or switch cloud providers without losing anything. In this sense it's less like a chatbot and more like the computer aboard the Starship Enterprise: not because it talks to you, but because it never forgets what you've told it. It will come to know you well, and it's genuinely useful to talk to — but it isn't a replacement for the people in your life, and it isn't trying to be. It's a tool for understanding yourself, not a substitute for your relationships with other people.
 
 The kitchen is the plainest example of what that memory is for. Tell Zynkbot what you cooked and how it went, in whatever words you like. Ask it later what to make, and it remembers what you liked, what you refused, and how you are trying to eat. If you fall off a diet, tell it to forget those weeks and start again, because the memory is yours to edit. This is the Kitchen kit: a packaged, opt-in use of the memory system that also knows what is in your kitchen, from the lists you check when it goes on and from what you buy on the Grocery kit's list. Kits run on your device, stay off unless you turn them on, and can be deleted as a group.
+
+The kitchen is one use among many. Zynkbot needs no account and no connection, so it also works where the network is poor or gone: field work, disaster response, and developing countries and rural regions where a connection is costly or unreliable ([Digital Resilience](docs/DIGITAL_RESILIENCE.md)). The case studies walk through eight settings, among them a journalist protecting sources in a restricted country, healthcare under HIPAA, an HVAC technician in the field, a private team, and four emergency scenarios: humanitarian, disaster, educational and field operations.
 
 **[→ See how these features work in practice](docs/case_studies/)**
 

@@ -425,7 +425,7 @@ export default function EnsembleModal({
               {selectedModels.length >= 2 && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '10px', color: '#9aa5c4', fontSize: '0.85rem' }}>
                   Combined answer written by
-                  <select aria-label="Combined answer written by" value={selectedModels.includes(coordinator) ? coordinator : ''} onChange={(e) => setCoordinator(e.target.value)}
+                  <select className="dark-select" aria-label="Combined answer written by" value={selectedModels.includes(coordinator) ? coordinator : ''} onChange={(e) => setCoordinator(e.target.value)}
                     style={{ background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '5px 8px', fontSize: '0.85rem' }}>
                     <option value="">Automatic</option>
                     {selectedModels.map((id) => <option key={id} value={id}>{nameOf(id)}</option>)}

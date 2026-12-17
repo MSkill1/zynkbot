@@ -141,7 +141,7 @@ export default function ReminderForm({ userId, item, onSaved, onCancel, notify }
       </div>
 
       <label style={label} htmlFor="rf-repeat">Repeat</label>
-      <select id="rf-repeat" value={f.repeat} onChange={setRepeat} style={{ ...field, width: '100%' }}>
+      <select className="dark-select" id="rf-repeat" value={f.repeat} onChange={setRepeat} style={{ ...field, width: '100%' }}>
         <option value="none">Does not repeat</option>
         <option value="daily">Every day</option>
         <option value="weekly">Every week</option>

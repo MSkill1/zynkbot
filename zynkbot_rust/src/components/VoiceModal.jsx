@@ -502,6 +502,7 @@ export default function VoiceModal({
           </div>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0, marginLeft: '12px' }}>
             <select
+              className="dark-select"
               id="reply-voice"
               value={chosenVoice}
               onChange={(e) => setChosenVoice(setReplyVoice(e.target.value))}

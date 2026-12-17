@@ -118,6 +118,9 @@ class WakeWordService : Service() {
          *  ordinary use never produced (a rejected wake ends in nothing, so nothing labelled
          *  it; Matt, 2026-12-04). See labelRejectedIfJustAsked(). */
         const val REJECTED_ASK_WINDOW_MS = 10_000L
+        /** A wake that passes within this long of one the mid-sentence rule ignored is noted
+         *  in the wake log as a likely second try (KI-190: what the rule costs). */
+        const val MID_SPEECH_RETRY_MS = 20_000L
         /** "Was that you?" is asked at most this often, so a television that keeps landing
          *  in the unsure band cannot put the button up over and over. */
         const val CONFIRM_MIN_GAP_MS = 3_000L
@@ -138,6 +141,11 @@ class WakeWordService : Service() {
         /** Called by the session / answerer when a trigger ends: `useful` = a real
          *  question was answered or a command ran; false = nothing heard or NO_QUERY. */
         @JvmStatic fun reportOutcome(useful: Boolean) { instance?.noteOutcome(useful) }
+
+        /** The owner tapped the Z while the turn was still listening: the wake was not meant.
+         *  A miss like any other, and the clip is filed "not the owner" at the owner's word,
+         *  whatever the voice profile scored it (WakeVerifierTrainer.clipVerdict). */
+        @JvmStatic fun reportTappedAway() { instance?.noteOutcome(useful = false, tappedAway = true) }
 
         /** Label the newest clip without touching the back-off: an answered question is
          *  a real "Hey Zynk" for training purposes, but only clock commands count as
@@ -401,7 +409,8 @@ class WakeWordService : Service() {
                     events.execute { updateForeign() }
                 }
             }
-            MicState.State.TURN -> if (now - turnStartedAt > TURN_MAX_MS) {
+            // Not while the answer is still coming out of the speaker: a long answer is not a stuck turn (KI-195).
+            MicState.State.TURN -> if (SpeechWait.turnExpired(now - turnStartedAt, NativeVoiceAnswerer.soundNow(), TURN_MAX_MS)) {
                 WakeLog.w(TAG, "Watchdog: a turn has been open for ${(now - turnStartedAt) / 1000} s — closing it")
                 events.execute { apply(MicState.Event.Expired) }
             }
@@ -462,35 +471,49 @@ class WakeWordService : Service() {
     /** The newest rejected clip is one a mature profile was sure about, held back from the
      *  "false" label only because the owner is being asked; unanswered, it gets the label. */
     @Volatile private var lastRejectedSure = false
+    /** When the mid-sentence rule last ignored a detection, and how long its sound ran. */
+    @Volatile private var midSpeechIgnoredAt = 0L
+    @Volatile private var midSpeechIgnoredRun = 0f
 
     /** Records how the newest trigger ended, next to its clip: `.real` or `.false`.
      *  Labelled clips are the training set for the personal verifier (no upload;
      *  the files stay under files/zynkbot/wake_triggers). */
-    private fun labelLastClip(real: Boolean, proof: Boolean = false) {
+    private fun labelLastClip(real: Boolean, proof: Boolean = false, tappedAway: Boolean = false) {
         val stem = lastClipStem ?: return
         try {
             val dir = File(filesDir, "zynkbot/wake_triggers")
-            if (real && !proof && lastVerifierScore >= 0f && lastVerifierScore < TRAIN_REAL_MIN_SCORE) {
-                // Answered, but not surely the owner: left out of training either way
-                // (a stale "false" from an earlier report in the same session goes too).
-                File(dir, "$stem.false").delete()
-                WakeLog.i(TAG, "Clip not used for training: answered, but owner score %.3f < %.2f".format(lastVerifierScore, TRAIN_REAL_MIN_SCORE))
-                return
+            val realFile = File(dir, "$stem.real"); val falseFile = File(dir, "$stem.false")
+            // The owner's own word about this clip stands: no later report of the same clip
+            // (a turn's second report, an answer the page marks) takes it back.
+            if (!tappedAway && try { falseFile.readText().startsWith(WakeVerifierTrainer.FALSE_SAID) } catch (_: Exception) { false }) return
+            when (WakeVerifierTrainer.clipVerdict(real, proof, tappedAway, lastVerifierScore)) {
+                WakeVerifierTrainer.ClipVerdict.NOT_OWNER_SAID -> {
+                    // Tapped away while it was still listening (KI-190): until 2026-12-17 this
+                    // went the way of a turn that came to nothing, so a wake the profile had
+                    // scored 0.80 or more taught nothing however often it was tapped away.
+                    realFile.delete()
+                    falseFile.writeText("${WakeVerifierTrainer.FALSE_TAPPED}\n")
+                    WakeLog.i(TAG, "Clip filed as not the owner: the wake was tapped away while listening (owner score %.3f)".format(Locale.US, lastVerifierScore))
+                }
+                WakeVerifierTrainer.ClipVerdict.NOTHING_LOW_SCORE -> {
+                    // Answered, but not surely the owner: left out of training either way
+                    // (a stale "false" from an earlier report in the same session goes too).
+                    falseFile.delete()
+                    WakeLog.i(TAG, "Clip not used for training: answered, but owner score %.3f < %.2f".format(Locale.US, lastVerifierScore, TRAIN_REAL_MIN_SCORE))
+                }
+                WakeVerifierTrainer.ClipVerdict.NOTHING_SURE_OWNER ->
+                    // The turn came to nothing, but the profile was sure this was the owner: the
+                    // clip is not filed "not the owner" (KI-158). In a loud car the question is
+                    // not understood and every such wake was teaching the phone to reject its
+                    // owner there. A label the same turn already earned stays: a tap on the Z
+                    // to stop a spoken answer does not turn an answered wake into a negative.
+                    WakeLog.i(TAG, "Clip not filed as not the owner: the turn came to nothing, but owner score %.3f >= %.2f".format(Locale.US, lastVerifierScore, TRAIN_REAL_MIN_SCORE))
+                // A trigger reports its outcome more than once as it moves through the session
+                // (fruitless first, then answered), so the last report has to win. Without this
+                // 27 of 87 clips carried both labels and were useless for training (KI-076).
+                WakeVerifierTrainer.ClipVerdict.OWNER -> { falseFile.delete(); realFile.writeText("real\n") }
+                WakeVerifierTrainer.ClipVerdict.NOT_OWNER_GUESS -> { realFile.delete(); falseFile.writeText("false empty\n") }
             }
-            if (!real && lastVerifierScore >= 0f && !WakeVerifierTrainer.emptyTurnFilesFalse(lastVerifierScore)) {
-                // The turn came to nothing, but the profile was sure this was the owner: the
-                // clip is not filed "not the owner" (KI-158). In a loud car the question is
-                // not understood and every such wake was teaching the phone to reject its
-                // owner there. A label the same turn already earned stays: a tap on the Z
-                // to stop a spoken answer no longer turns an answered wake into a negative.
-                WakeLog.i(TAG, "Clip not filed as not the owner: the turn came to nothing, but owner score %.3f >= %.2f".format(Locale.US, lastVerifierScore, TRAIN_REAL_MIN_SCORE))
-                return
-            }
-            // A trigger reports its outcome more than once as it moves through the session
-            // (fruitless first, then answered), so the last report has to win. Without this
-            // 27 of 87 clips carried both labels and were useless for training (KI-076).
-            File(dir, "$stem.${if (real) "false" else "real"}").delete()
-            File(dir, "$stem.${if (real) "real" else "false"}").writeText(if (real) "real\n" else "false empty\n")
         } catch (e: Exception) { WakeLog.w(TAG, "Could not label clip: ${e.message}") }
     }
 
@@ -597,8 +620,10 @@ class WakeWordService : Service() {
         return true
     }
 
-    private fun noteOutcome(useful: Boolean) {
-        labelLastClip(useful, proof = useful)   // only commands report useful = true: proof at any score
+    private fun noteOutcome(useful: Boolean, tappedAway: Boolean = false) {
+        // Only commands report useful = true: proof at any score. A tap counts as the owner's
+        // word about a clip only in the turn that clip's wake opened.
+        labelLastClip(useful, proof = useful, tappedAway = tappedAway && wakeTurn)
         val now = System.currentTimeMillis()
         synchronized(recentMisses) {
             if (useful) {
@@ -651,6 +676,8 @@ class WakeWordService : Service() {
     /** Events from Android callbacks and other threads, applied one at a time in order. */
     private val events = Executors.newSingleThreadExecutor { r -> Thread(r, "WakeWordEvents") }
     @Volatile private var turnStartedAt = 0L
+    /** The turn in progress was opened by a wake, whose clip is then [lastClipStem]. */
+    @Volatile private var wakeTurn = false
     @Volatile private var chimeEndedAt = 0L
     @Volatile private var pausedAt = 0L
     // The two reasons the microphone is someone else's. The state machine sees one
@@ -843,6 +870,11 @@ class WakeWordService : Service() {
     @Synchronized
     private fun apply(event: MicState.Event): Boolean {
         val actions = mic.on(event) ?: return false
+        // Which turns a wake opened (KI-190): a tap on the Z says something about the newest
+        // wake's clip only in the turn that wake opened, not in one the assistant gesture
+        // or the page opened hours later.
+        if (event is MicState.Event.Wake) wakeTurn = true
+        else if (mic.state != MicState.State.TURN && mic.state != MicState.State.DICTATING) wakeTurn = false
         onStateChanged?.let { cb -> try { cb(mic.state.name.lowercase()) } catch (_: Exception) {} }
         when (event) {
             is MicState.Event.Wake, is MicState.Event.TurnBegun, is MicState.Event.DictationEnded -> turnStartedAt = System.currentTimeMillis()
@@ -1232,16 +1264,18 @@ class WakeWordService : Service() {
                         embBuffer.clear()
                         return
                     }
-                    // In the middle of talking (KI-190). Said to the phone, "Hey Zynk" follows a
-                    // pause; the owner's own running speech passed the voice profile 15 to 25
-                    // times a day, and each pass opened the microphone to the dictation in use.
-                    // Not while this phone is playing or a timer rings: that sound is not the
-                    // owner talking. The line is fitted to this phone's own real wakes, and not
-                    // used where they do not fit it (WakeVerifierTrainer.midSpeechLineFor). The
-                    // clip is kept unlabeled and tied to no turn, so it teaches the profile
-                    // nothing either way until the rule has earned trust.
+                    // In the middle of talking (KI-190). Said to the phone, "Hey Zynk" is a short
+                    // phrase after a pause; the owner's own running speech passed the voice
+                    // profile 15 to 25 times a day, and each pass opened the microphone to the
+                    // dictation in use. A detection that ends a longer unbroken stretch of sound
+                    // than this phone's line is ignored. Not while this phone is playing or a
+                    // timer rings: that sound is not the owner talking. The line is fitted to
+                    // this phone's own real wakes, and not used where they do not fit it
+                    // (WakeVerifierTrainer.midSpeechLineFor). The clip is kept unlabeled and
+                    // tied to no turn, so it teaches the profile nothing either way.
                     if (li != null && !playing && !ZynkTimer.ringing && WakeVerifierTrainer.midSpeech(li)) {
-                        WakeLog.i(TAG, "Detection ignored: in the middle of talking (run=%.2f s, lead=%.2f, verifier=%.3f)".format(Locale.US, li.run, li.lead, vScore))
+                        WakeLog.i(TAG, "Detection ignored: in the middle of talking (run=%.2f s, lead=%.2f, verifier=%.3f, line=%.2f s)".format(Locale.US, li.run, li.lead, vScore, WakeVerifierTrainer.midSpeechLine.run))
+                        midSpeechIgnoredAt = System.currentTimeMillis(); midSpeechIgnoredRun = li.run
                         saveTriggerClip(score, pooled, turn = false)
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2
@@ -1253,6 +1287,14 @@ class WakeWordService : Service() {
                     consecutiveHighScores = 0
                     cooldownRemaining = COOLDOWN_CHUNKS
                     embBuffer.clear()
+                    // What the rule costs, in the owner's own use: a wake that passes soon after
+                    // one the rule ignored is most likely the same "Hey Zynk" said twice.
+                    val sinceIgnored = System.currentTimeMillis() - midSpeechIgnoredAt
+                    if (midSpeechIgnoredAt > 0L && sinceIgnored <= MID_SPEECH_RETRY_MS) {
+                        WakeLog.i(TAG, "A wake passed %.1f s after one ignored as in the middle of talking (run %.2f s then, %s now)".format(
+                            Locale.US, sinceIgnored / 1000f, midSpeechIgnoredRun, if (li == null) "not measured" else "%.2f s".format(Locale.US, li.run)))
+                        midSpeechIgnoredAt = 0L
+                    }
 
                     // Every trigger takes the native path, whether or not the app is on
                     // screen (since 2026-09-07; the in-app flow is gone).

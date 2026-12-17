@@ -117,7 +117,7 @@ export default function DietProgress({ userId, onClose, onOpenDay, notify }) {
       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
         <input type="text" inputMode="decimal" value={weight} aria-label="Weight today" placeholder="Today's weight" onChange={(e) => setWeight(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') saveWeight(); }} style={{ ...field, width: '130px' }} />
-        <select value={unit} aria-label="Unit" onChange={(e) => setUnit(e.target.value)} style={{ ...field, colorScheme: 'dark' }}>
+        <select className="dark-select" value={unit} aria-label="Unit" onChange={(e) => setUnit(e.target.value)} style={{ ...field, colorScheme: 'dark' }}>
           <option value="lb">lb</option><option value="kg">kg</option>
         </select>
         <button type="button" style={{ ...btn, opacity: weight.trim() ? 1 : 0.5 }} disabled={!weight.trim()} onClick={saveWeight}>Save</button>

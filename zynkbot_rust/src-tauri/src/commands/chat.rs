@@ -848,7 +848,9 @@ pub async fn generate_reply(
         if let Some(ask) = crate::weather::detect(&query) {
             match crate::weather::answer(&ask, &user_id).await {
                 Ok(text) => {
-                    println!("[Weather] answered from Open-Meteo ({:?}, place {:?})", ask.when, ask.place);
+                    // The place is the person's own (often their home): the line says only whether
+                    // one was named, so neither the log nor a problem report carries it (2026-12-16).
+                    println!("[Weather] answered from Open-Meteo ({:?}, place {})", ask.when, if ask.place.is_some() { "named" } else { "not named" });
                     sink.token(&text);
                     if containment_mode.to_lowercase() != "hipaa" {
                         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {

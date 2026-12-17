@@ -25,7 +25,7 @@ import CollapsibleSidebar from "./components/CollapsibleSidebar";
 import ControlsPage from "./components/ControlsPage";
 import ControlsMenuButton from "./components/ControlsMenuButton";
 import { openUrl } from '@tauri-apps/plugin-opener';
-import PageIntro, { introSeen } from "./components/PageIntro";
+import PageIntro, { introSeen, chatIntroButtons } from "./components/PageIntro";
 import SnapInPlans from "./components/SnapInPlans";
 import UserIdentityModal from "./components/UserIdentityModal";
 import EnsembleModal from "./components/EnsembleModal";
@@ -3108,7 +3108,7 @@ export default function App() {
                   <>
                   {introSeen('chat')
                     ? <p style={{color: '#9aa5c4'}}>Start a conversation...</p>
-                    : <PageIntro introKey="chat" accent="#8be9fd" noLink>Type or dictate a message. Under the box: <b>KB</b> searches your documents, the paper clip attaches a file, the picture button attaches a photo from your gallery, and the camera takes one. <b>Quick</b> asks a one-off question in its own window, outside this conversation. Zynkbot remembers what you tell it about yourself, here on this device; Memory Manager shows what it kept, and you can edit or delete any of it. With your own API key, the model company answers each question and bills you for it; under its API terms it does not use your messages to train on or to build a profile of you, the way a chat subscription can.</PageIntro>}
+                    : <PageIntro introKey="chat" accent="#8be9fd" noLink>Type or dictate a message. {chatIntroButtons(!!(window.AndroidPaths?.pickImages || window.AndroidCamera))} <b>Quick</b> asks a one-off question in its own window, outside this conversation. Zynkbot remembers what you tell it about yourself, here on this device; Memory Manager shows what it kept, and you can edit or delete any of it. With your own API key, the model company answers each question and bills you for it; under its API terms it does not use your messages to train on or to build a profile of you, the way a chat subscription can.</PageIntro>}
                   </>
                 ) : (
                   (() => {

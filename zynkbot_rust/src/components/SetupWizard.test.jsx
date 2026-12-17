@@ -1,3 +1,5 @@
+/* eslint-disable testing-library/no-node-access, testing-library/no-container */
+// (the layout test below reads the style of the page behind the card, which has no role or text)
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -82,4 +84,37 @@ test('someone who has a key already goes to the Current Model page, and nobody h
   expect(onAddKey).toHaveBeenCalled();
   fireEvent.click(screen.getByText('Launch without a key'));
   await waitFor(() => expect(onComplete).toHaveBeenCalled());
+});
+
+// A window shorter than the card: the page must scroll, or the buttons at the bottom of the
+// model list cannot be reached (seen 2026-12-16 at a height of 640: no title, no Download,
+// no Skip, and the wheel did nothing).
+test('every setup screen scrolls when the window is shorter than its card', async () => {
+  mockInvoke.mockImplementation(() => Promise.resolve());
+  const { container } = render(<SetupWizard onComplete={jest.fn()} />);
+  const check = () => {
+    const overlay = container.querySelector('[data-modal]');
+    expect(overlay.style.overflowY).toBe('auto');
+    expect(overlay.style.alignItems).toBe('');
+    expect(overlay.firstElementChild.style.margin).toBe('auto');
+  };
+  check();
+  fireEvent.click(screen.getByText('Continue'));
+  await screen.findByText(/Choose a local model/);
+  check();
+  fireEvent.click(screen.getByText(/^Skip/));
+  await screen.findByText('Setup complete');
+  check();
+});
+
+// The range of sizes is read from the list of models, so the sentence cannot go out of date
+// when a model is added (both sentences were wrong on 2026-12-16).
+test('the sizes the setup screens name are the smallest and largest model in the list', async () => {
+  const { SIZE_RANGE } = require('./SetupWizard');
+  expect(SIZE_RANGE).toBe('2.4 to 7.1 GB');
+  mockInvoke.mockImplementation(() => Promise.resolve());
+  render(<SetupWizard onComplete={jest.fn()} />);
+  expect(screen.getByText(new RegExp(`\\(${SIZE_RANGE.replace('.', '\\.')} each\\)`))).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Continue'));
+  expect(await screen.findByText(new RegExp(`${SIZE_RANGE.replace('.', '\\.')} each\\.`))).toBeInTheDocument();
 });

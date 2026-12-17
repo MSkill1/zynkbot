@@ -120,6 +120,31 @@ class WakeVerifierTrainerTest {
         assertEquals(true, WakeVerifierTrainer.emptyTurnFilesFalse(0.79f))
     }
 
+    @Test fun `a wake tapped away while listening is filed at the owner's word, whatever it scored`() {
+        val v = WakeVerifierTrainer.ClipVerdict.NOT_OWNER_SAID
+        // KI-190: four of the seven wakes tapped away in a day had scored 0.80 or more.
+        for (score in listOf(-1f, 0.2f, 0.56f, 0.80f, 0.93f, 0.99f))
+            assertEquals(v, WakeVerifierTrainer.clipVerdict(real = false, proof = false, tappedAway = true, ownerScore = score))
+        // Its label is one the trainer takes at its word: no second look, kept longest.
+        assertTrue(WakeVerifierTrainer.FALSE_TAPPED.startsWith(WakeVerifierTrainer.FALSE_SAID))
+        assertEquals(listOf("old-guess"), WakeVerifierTrainer.falseClipsToDrop(listOf("old-guess" to false, "older-tapped" to true), 1))
+    }
+
+    @Test fun `every other end of a turn labels the clip as before`() {
+        fun verdict(real: Boolean, proof: Boolean, score: Float) = WakeVerifierTrainer.clipVerdict(real, proof, tappedAway = false, ownerScore = score)
+        // A turn that came to nothing: a guess below 0.80, nothing from 0.80 up (KI-158, the loud car).
+        assertEquals(WakeVerifierTrainer.ClipVerdict.NOT_OWNER_GUESS, verdict(false, false, 0.56f))
+        assertEquals(WakeVerifierTrainer.ClipVerdict.NOTHING_SURE_OWNER, verdict(false, false, 0.80f))
+        assertEquals(WakeVerifierTrainer.ClipVerdict.NOTHING_SURE_OWNER, verdict(false, false, 0.97f))
+        // An answer spoken: the owner's from 0.80 up. A clock command done: at any score.
+        assertEquals(WakeVerifierTrainer.ClipVerdict.OWNER, verdict(true, false, 0.85f))
+        assertEquals(WakeVerifierTrainer.ClipVerdict.NOTHING_LOW_SCORE, verdict(true, false, 0.70f))
+        assertEquals(WakeVerifierTrainer.ClipVerdict.OWNER, verdict(true, true, 0.30f))
+        // No profile on the phone, so no score: labelled by the outcome alone.
+        assertEquals(WakeVerifierTrainer.ClipVerdict.OWNER, verdict(true, false, -1f))
+        assertEquals(WakeVerifierTrainer.ClipVerdict.NOT_OWNER_GUESS, verdict(false, false, -1f))
+    }
+
     @Test
     fun theSecondLookTakesTheOwnersOwnClipsBackOutOfTheNegatives() {
         val owner = cloud(40, 1f, 0.3f, 21)
@@ -188,23 +213,26 @@ class WakeVerifierTrainerTest {
         assertTrue("lead ${li.lead}", li.lead >= 0.7f)
     }
 
-    @Test fun `only a wake on the end of running talk counts as the middle of talking`() {
-        val afterPause = WakeVerifierTrainer.leadIn(sound(2.5f to 0f, 0.6f to 0.2f, 0.1f to 0f))!!
+    @Test fun `a wake counts as the middle of talking when its sound runs past the line`() {
+        val afterPause = WakeVerifierTrainer.leadIn(sound(2.5f to 0f, 0.45f to 0.2f, 0.1f to 0f))!!
         val running = WakeVerifierTrainer.leadIn(sound(3.1f to 0.2f, 0.1f to 0f))!!
-        val afterShortBreak = WakeVerifierTrainer.leadIn(sound(2.0f to 0.2f, 0.5f to 0f, 0.6f to 0.2f, 0.1f to 0f))!!
-        // A slow, drawn-out wake after quiet: long, but nothing came before it.
-        val drawnOut = WakeVerifierTrainer.leadIn(sound(1.3f to 0f, 1.8f to 0.2f, 0.1f to 0f))!!
-        val line = WakeVerifierTrainer.MidSpeechLine(1.6f, 0.5f, true, "")
+        val afterShortBreak = WakeVerifierTrainer.leadIn(sound(2.0f to 0.2f, 0.5f to 0f, 0.45f to 0.2f, 0.1f to 0f))!!
+        // A longer phrase that only sounds like the wake word. Nothing came before it, which
+        // the first rule (2026-12-16) asked about and let through; it runs on all the same.
+        val longPhrase = WakeVerifierTrainer.leadIn(sound(2.0f to 0f, 1.0f to 0.2f, 0.1f to 0f))!!
+        val line = WakeVerifierTrainer.MidSpeechLine(0.6f, true, "")
         assertEquals(false, WakeVerifierTrainer.midSpeech(afterPause, line))
         assertEquals(true, WakeVerifierTrainer.midSpeech(running, line))
         assertEquals(false, WakeVerifierTrainer.midSpeech(afterShortBreak, line))
-        assertEquals(false, WakeVerifierTrainer.midSpeech(drawnOut, line))
-        // The line itself: both numbers must be past it.
-        assertEquals(false, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(1.6f, 0f, 0.9f), line))
-        assertEquals(false, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(2.4f, 0f, 0.5f), line))
-        assertEquals(true, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(1.7f, 0f, 0.6f), line))
+        assertEquals(true, WakeVerifierTrainer.midSpeech(longPhrase, line))
+        // The line itself. A run is counted in steps of 0.02 s: 0.60 s is not past 0.6 s, 0.62 s is.
+        assertEquals(false, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(30 * 0.02f, 1.5f, 0f), line))
+        assertEquals(true, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(31 * 0.02f, 1.5f, 0f), line))
+        // What came before the phrase is not asked about any more: quiet or talk, the run decides.
+        assertEquals(true, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(0.9f, 1.5f, 0f), line))
+        assertEquals(false, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(0.44f, 0.3f, 0.9f), line))
         // A phone where the rule is not used refuses nothing.
-        assertEquals(false, WakeVerifierTrainer.midSpeech(running, WakeVerifierTrainer.MidSpeechLine(1.6f, 0.5f, false, "")))
+        assertEquals(false, WakeVerifierTrainer.midSpeech(running, WakeVerifierTrainer.MidSpeechLine(0.6f, false, "")))
     }
 
     /** `n` real wakes that read as `run` seconds of sound with `lead` of the lead-in sounding. */
@@ -218,12 +246,14 @@ class WakeVerifierTrainerTest {
         assertEquals(false, WakeVerifierTrainer.midSpeech(WakeVerifierTrainer.LeadIn(3.0f, 0f, 1.0f)))
         // A phone that was just taught has twenty clips: enough.
         assertTrue(WakeVerifierTrainer.midSpeechLineFor(wakes(20, 0.45f)).inUse)
-        // Phones like the three it was measured on: the general line again.
-        val usual = WakeVerifierTrainer.midSpeechLineFor(wakes(40, 0.42f))
-        assertTrue(usual.inUse); assertEquals(1.6f, usual.run, 0.001f); assertEquals(0.5f, usual.lead, 0.001f)
+        // Phones like the three it was measured on, where a real wake reads as about 0.4 s
+        // of sound: the general line, 0.6 s.
+        val usual = WakeVerifierTrainer.midSpeechLineFor(wakes(40, 0.38f))
+        assertTrue(usual.inUse); assertEquals(0.6f, usual.run, 0.001f)
         // A microphone on which the phrase reads longer: the line moves out with it.
         val longer = WakeVerifierTrainer.midSpeechLineFor(wakes(40, 0.9f))
-        assertTrue(longer.inUse); assertEquals(2.04f, longer.run, 0.03f)
+        assertTrue(longer.inUse); assertEquals(1.09f, longer.run, 0.03f)
+        assertEquals(0, wakes(40, 0.9f).count { WakeVerifierTrainer.midSpeech(it, longer) })
     }
 
     @Test fun `a microphone the measure cannot read switches the rule off there`() {
@@ -236,11 +266,21 @@ class WakeVerifierTrainerTest {
     }
 
     @Test fun `the line never refuses more than one in ten of the phone's own real wakes`() {
+        // The OnePlus on 2026-12-17: 70 real wakes, 7 of them over 0.6 s. One in ten: the line holds.
+        val onePlus = wakes(63, 0.38f) + wakes(7, 0.7f)
+        val held = WakeVerifierTrainer.midSpeechLineFor(onePlus)
+        assertTrue(held.inUse); assertEquals(0.6f, held.run, 0.001f)
+        assertEquals(7, onePlus.count { WakeVerifierTrainer.midSpeech(it, held) })
+        // One more long one and it is over one in ten: the line moves out, 0.2 s at a time.
+        val oneMore = wakes(63, 0.38f) + wakes(8, 0.7f)
+        val out = WakeVerifierTrainer.midSpeechLineFor(oneMore)
+        assertTrue(out.inUse); assertEquals(0.8f, out.run, 0.001f)
+        assertEquals(0, oneMore.count { WakeVerifierTrainer.midSpeech(it, out) })
         // An owner who often wakes it on the end of a sentence: 8 of 40 run on for 2 s.
         val mixed = wakes(32, 0.45f) + wakes(8, 2.0f, 0.8f)
         val moved = WakeVerifierTrainer.midSpeechLineFor(mixed)
         assertTrue(moved.inUse)
-        assertTrue("line ${moved.run}", moved.run >= 2.08f)
+        assertTrue("line ${moved.run}", moved.run >= 1.9f)
         assertTrue(mixed.count { WakeVerifierTrainer.midSpeech(it, moved) } <= 4)
         // And where they run the whole clip, no line is left: not used.
         val whole = wakes(32, 0.45f) + wakes(8, 3.1f, 0.9f)

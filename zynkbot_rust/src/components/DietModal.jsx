@@ -349,7 +349,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
             {unsure(e) && estimateModel === null && <div style={{ ...small, marginTop: '6px' }}>{NO_ESTIMATE_NOTE}</div>}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '8px', alignItems: 'flex-end' }}>
               <label style={{ ...small, display: 'flex', flexDirection: 'column', gap: '2px' }}>Meal
-                <select aria-label="Meal of this entry" value={MEALS.includes(edit.meal) ? edit.meal : ''} onChange={(ev) => setEdit({ ...edit, meal: ev.target.value })}
+                <select className="dark-select" aria-label="Meal of this entry" value={MEALS.includes(edit.meal) ? edit.meal : ''} onChange={(ev) => setEdit({ ...edit, meal: ev.target.value })}
                   style={{ ...field, padding: '8px 10px', colorScheme: 'dark', cursor: 'pointer' }}>
                   {!MEALS.includes(edit.meal) && <option value="" style={opt}>other</option>}
                   {MEALS.map((m) => <option key={m} value={m} style={opt}>{m}</option>)}
@@ -444,7 +444,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
         <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you eat? 2 eggs, 6 oz steak…" aria-label="What did you eat?"
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} style={{ ...field, flex: 1, minWidth: 0 }} />
         <KitMic onText={(t) => setText((x) => withSaid(x, t))} />
-        <select value={meal} onChange={(e) => setMeal(e.target.value)} aria-label="Meal"
+        <select className="dark-select" value={meal} onChange={(e) => setMeal(e.target.value)} aria-label="Meal"
           style={{ ...field, padding: '8px 10px', appearance: 'none', WebkitAppearance: 'none', colorScheme: 'dark', cursor: 'pointer' }}>
           <option value="" style={opt}>Meal ▾</option>
           {MEALS.map((m) => <option key={m} value={m} style={opt}>{m}</option>)}

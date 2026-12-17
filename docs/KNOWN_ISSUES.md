@@ -104,6 +104,16 @@ Matt kept one thread going for a day and a half. Early in it he asked for a reci
 
 ## Onboarding
 
+### KI-193 — On a short window the setup screens lost their buttons (found 2026-12-16 in a first start staged on the desktop; fixed the same day, not yet seen in a build)
+**Status:** Fixed in the code (2026-12-16); to be looked at in the next build.  
+**Affected:** A first start on a computer whose window is shorter than about 745 points: a small laptop, or a larger one with the display scaled up. Phones offer one model on a shorter card and were not looked at; the fix applies there too.
+
+The setup card was centered in the window with nothing to scroll. The list of models for the device is about 815 points tall, so on a shorter window it was cut at both ends. At a height of 640 the title, **Download** and **Skip** were all outside the window and the mouse wheel did nothing: a newcomer could not get past the screen without knowing the Tab key. Seen by shrinking the window of a practice copy; nobody reported it.
+
+**Fixed.** The page behind the card scrolls, and the card starts at the top when it does not fit (`SetupWizard.jsx`, `S.overlay` and `S.card`). The same first start showed two sentences that gave the range of model sizes by hand, both out of date ("4.7–5.0GB each", "2.4 to 5 GB each", with models from 2.4 to 7.1 GB in the list): the range is now read from the list (`SIZE_RANGE`). Tests: `SetupWizard.test.jsx`.
+
+The rest of that first start worked as written: the required download with its progress, the check of the model file, both forms of the last screen, and the walk to a first key (the two page buttons, the empty box, a wrong key, a right key saved on the device only).
+
 ### KI-035 — Android first launch hung on a black screen (fixed)
 **Status:** Fixed on `voice` (2026-09-11)
 **Affected:** Every fresh Android install; it hit both fresh installs on the OnePlus 12R that day (ANR traces 14:58 and 15:32). Looked intermittent because it is timing-dependent.
@@ -560,6 +570,16 @@ Deletions are not propagated at all (no tombstones), which is #12.
 
 ## Debug Logging
 
+### KI-192 — A problem report named the place of a weather question (found 2026-12-16 in a report Matt saved on the desktop; fixed the same day)
+**Status:** Fixed in the code (2026-12-16); in the next build.  
+**Affected:** Any report built within 300 log lines of a weather question, with the conversation box ticked or not. The place is often the person's home, and it can come from a memory.
+
+Matt saved a report as a file and asked whether it was right. It was, except for one line: `[Weather] answered from Open-Meteo (Now, place Some("…"))`. Everything else the report promises held: no address, no key, every memory title and the message text gone.
+
+**Fixed.** The line says only whether a place was named. The message for a place that cannot be found no longer repeats it, and a failed request no longer prints its address, which held the place or its coordinates (`weather.rs`, `without_url`). For lines already in a device's log, the report removes the place (`app_log::scrub_memory_text`, three rules, applied to every report). Tests: `app_log::scrub_tests`.
+
+**Also, ids cut short (Matt, 2026-12-16: "Go fix the problem reports").** A report made soon after the app started carried the user's id, the device's id and the fingerprint of the device's certificate, from the lines the app prints at start. None is a secret, but whole they tie every report to one device. A report now carries the first eight characters of an id and the first four pairs of a fingerprint, with the box ticked or not, and its heading says "ids cut short" (`app_log::shorten_ids`, `report::report_log_line`). The log on the device keeps them whole. Device names stay: the sync lines name devices throughout, and a report about sync is unreadable without them.
+
 ### KI-082 — Nothing was logged to disk; a failure left no trace once the report buffer cycled (fixed)
 **Status:** Fixed on `sync-rebuild` 2026-10-06. Every line the app prints is also appended to `<app data dir>/logs/zynkbot.log` on every platform, rotating at 5 MB with three generations kept (`zynkbot.log`, `.1`, `.2`). The app names the file at startup (`[Log] On-disk log: …`) and every problem report names it too.
 **Where the file is:** Linux `~/.local/share/zynkbot/logs/zynkbot.log`; Windows `%LOCALAPPDATA%\zynkbot\logs\zynkbot.log`; Android `/data/data/ai.containai.zynkbot/files/zynkbot/logs/zynkbot.log` (readable with `run-as` on a debug build; on a release build only "Report a problem" reaches it).
@@ -574,6 +594,23 @@ Deletions are not propagated at all (no tombstones), which is #12.
 ---
 
 ## Mobile UI
+
+### KI-195 — A spoken answer with a web address read the address out a character at a time, and the Stop was gone when the app was opened (Matt, OnePlus, 2026-12-16; fixed the same day; the address part seen working by Matt that evening: "seems to work perfect"; the Stop and the listener not yet seen)
+
+**What happened.** A "Hey Zynk" question that needed a web search got an answer with a web address in it. The phone's voice spelled the address out one character at a time. Matt opened the app to stop it and the "Stop speaking" bar of KI-187 was not there.
+
+**What the phone's log shows (times, counts and fixed wordings only).** The turn began at 21:02:16. At 21:03:41 the log has "The wait for the speech engine ran out with 10 sentences still unsaid": 14 sentences had been handed to the engine, 5 begun and 4 finished, and the engine had made 65.4 s of sound. The app came to the front at 21:04:09, 28 seconds after that line.
+
+**Two causes.**
+1. `cleanForSpeech`, on the phone and on the page, took the address out of a Markdown link and kept its text, but left an address that stood by itself. The speech engine reads such a thing character by character.
+2. The answerer waited 60 seconds for the engine after the reply was complete, whatever the engine was doing. When that ran out it reported "not speaking", and the page's Stop follows that report. The engine went on with what was queued. Any answer longer than a minute lost its Stop this way; the address only made the answer long.
+
+**Fixed (2026-12-16).**
+- An address that stands by itself is said as the name of its site: "example.com" for the whole of "https://www.example.com/news/…". The chat keeps the whole address. Same rule in `SpeechText.withoutAddresses` (Kotlin) and `cleanForSpeech` (`useVoiceSession.js`).
+- The wait lasts as long as the engine gives a sign of speech (a sentence begun or finished, sound made, or the engine reporting that it speaks). It ends early only after 60 seconds without any, or at 20 minutes in all, and then the engine is silenced, so speech does not go on after the Stop has gone (`SpeechWait`, `SentenceSpeaker.awaitIdle`).
+- Tests: `SpeechTextTest.kt` (6), two in `useVoiceSession.test.js`.
+
+**A third fault in the same log, fixed with it.** The assistant's window closed at 21:02:57 while the answer was still being spoken, and a closing window ended the turn: the listener for "Hey Zynk" was open again during the phone's own speech. One detection followed at 21:03:16 and the owner check refused it. Matt, the same evening: "go ahead and do the listener fix as well." Now a window that closes during a spoken answer leaves the turn open, and the answerer ends it when the speech ends (`NativeVoiceAnswerer.endTurnWhenSpoken`, `speechEnds`). The three-minute watchdog on a turn does not close one whose answer is still coming out of the speaker (`SpeechWait.turnExpired`, one test); it gets the 20 minutes of the longest answer and no more.
 
 ### KI-187 — A spoken reply could not be stopped from the app when the app was opened while it spoke (Matt, Pixel, 2026-12-12; fixed the same day, not yet seen on a phone)
 
@@ -1086,6 +1123,22 @@ Matt, on his phone, the day "Meals you made" was built: he added a dish, typed a
 
 ## Desktop UI
 
+### KI-194 — On a computer, the first notice of a new conversation named two buttons only a phone has (found 2026-12-16 in a first start staged on the desktop; fixed the same day)
+**Status:** Fixed in the code (2026-12-16; Matt: "the computer gets its own sentence").  
+**Affected:** The notice a newcomer sees once, above the first conversation, on Linux and Windows.
+
+The notice said that under the message box "the picture button attaches a photo from your gallery, and the camera takes one". Those two buttons are shown on a phone only. On a computer the paper clip attaches pictures as well as files.
+
+**Fixed.** The sentence about the buttons is chosen by the same test that shows the buttons (`PageIntro.jsx`, `chatIntroButtons`). A computer reads: "Under the box: KB searches your documents, and the paper clip attaches a file or a picture." The phone's sentence is unchanged. Tests: `PageIntro.test.jsx`.
+
+### KI-191 — Ensemble's "Combined answer written by" list was white on white on Linux (Matt, desktop, 2026-12-16; fixed the same day, not yet seen in a build)
+**Status:** Fixed in the code (2026-12-16); to be looked at in the next build.  
+**Affected:** On Linux, the open list of every dark drop-down that had no rule for its options: Ensemble's "Combined answer written by" and Translate's "To:".
+
+Matt, testing Ensemble: "The drop-down where you select the coordinator model is white on white." The same fault as the containment modes on 2026-11-01. On Linux the system draws the open list: it takes its background from the option rule, which is white by default in `App.css`, and its text color from the select, which is light on a dark select. Each time it was a drop-down added later.
+
+**Fixed.** One class, `dark-select`, gives a dark drop-down a dark list with light text, and every dark drop-down carries it: Ensemble, Translate, the reply voice, a reminder's repeat, and the three in Diet. `selectsReadable.test.js` reads every drop-down in the app and fails for one that has neither a class that colors its list nor plain black on white.
+
 ### KI-041 — Two close buttons on desktop modals, one of them closing the sidebar underneath (fixed)
 **Status:** Fixed on `voice` (2026-09-11)
 **Description:** The sidebar's floating toggle was hidden with the HTML `hidden` attribute, which is only UA-stylesheet `display:none`; the button's inline `display:flex` (added when centring the icon for phones) overrode it, so the toggle stayed live under every open modal — a second ✕ that closed the sidebar. The API Keys modal's own ✕ was `position:fixed` to the viewport, which hugs the panel on a phone but floated far to the right of the centered 700 px panel on desktop.
@@ -1108,7 +1161,7 @@ Matt, on his phone, the day "Meals you made" was built: he added a dish, typed a
 
 ## Voice & Dictation
 
-### KI-190 — "Hey Zynk" answers the owner's ordinary speech several times a day (Matt, Pixel, 2026-12-16; a first, cautious rule went in the same day, not yet heard on a device; still measured)
+### KI-190 — "Hey Zynk" answers the owner's ordinary speech several times a day (Matt, Pixel, 2026-12-16; a first, cautious rule went in the same day, a day measured on the OnePlus and two changes from it, 17 December, not yet heard on a device; still open)
 
 **Seen.** Matt, after a day of ordinary use: "the wake word has fired several times over the last 24 hours when I was speaking and just started recording what I was saying and then answered a question when I wasn't speaking to it. I never said 'Hey Zynk.'"
 
@@ -1136,6 +1189,29 @@ It is not new. On each day from 12 to 15 December between 4.4 and 5.7 percent of
 **A first rule, the same day (2026-12-16).** A real wake comes after a pause; the same sounds inside a sentence do not. A detection that passed the voice profile is now ignored when it lies in the middle of talking: the phrase ended an unbroken stretch of sound longer than 1.6 s, and more than half of the 1.6 s lead-in had sound (`WakeVerifierTrainer.midSpeech`, by loudness against the clip's own quietest tenth). On the labeled clips of three phones kept on the desktop this refuses 3 of 117 real wakes, 8 of the 19 newest false ones and 1 of 40 older false ones. So it is expected to stop something like four in ten of these, not all, and to turn away about one real wake in forty; said again after a moment's pause, that one is heard. It is not applied while the phone itself is playing or a timer rings, since that sound is not the owner talking, and not while the voice is being taught. An ignored clip is kept unlabeled among the newest twenty and teaches the profile nothing.
 
 **Fitted to each phone (Matt, the same day: "the microphones are different on every phone, you should be trying to code this in a way that adapts to different devices").** The measure is taken against each clip's own quiet level, so a near voice and a far one read alike. The line itself is fitted on each phone to its own real wakes, the clips its voice profile is taught on (`midSpeechLineFor`): it starts 1.1 s above how long a real wake reads there, never under 1.6 s, and moves out until it would have refused no more than one in ten of them. The rule is not used on a phone that holds fewer than ten real clips as sound, or where real wakes do not read as a short phrase after quiet (a median run over 1.2 s, or sound in more than 0.3 of the lead-in): such a microphone treats quiet or speech differently, and the measure does not read it. The line is fitted at each start of the listener and after each training of the profile, and the wake log says which one is in use ("Mid-speech line on this phone"). The three clip sets all fit the general line: a real wake reads as 0.34 to 0.42 s of sound with nothing before it.
+
+**A day on the OnePlus with the rule on** (16 December 11:39 to 17 December 07:27, 19.8 hours; times, scores and fixed wordings only).
+
+| | Count |
+|---|---|
+| The wake-word model fired | 573 |
+| Stopped by the owner's voice profile | 524 |
+| Stopped by the pause rule | 8 |
+| Let through, and a turn started | 41 |
+| of those, meant: answered aloud, a voice command done, or an answer the owner stopped with a tap | 11 |
+| of those, the words judged "not for it" | 10 |
+| of those, nothing transcribed | 9 |
+| of those, tapped away on the Z while it was still listening | 7 |
+| of those, short with nothing noted | 4 |
+
+The rule cost no real wake that day: none of its 8 refusals was followed by an accepted wake within 20 seconds, and each read as 1.8 to 2.6 s of unbroken sound. It stopped fewer of the wakes nobody meant than the four in ten the stored clips suggested: 8, against 26 that still started a turn. Most of those 26 look like a real wake to the measure, a short sound after a pause. The 11 meant ones read as 0.38 to 0.50 s of sound; 12 of the 26 read as more than 0.6 s, none of them as long as the 1.6 s the rule asked for, and 9 of those 12 had sound in half or less of the lead-in, so a shorter line that still asked about the lead-in would have stopped only 3. The profile's scores do not part them: the meant ones 0.73 to 0.99, the others 0.51 to 0.99. The seven wakes tapped away were all tapped within five seconds, and four of them had scored 0.80 or more and so taught the profile nothing, the first of the two gaps above; the other three were filed as the app's guess, which the second look lets go.
+
+**Two changes on 17 December (Matt: "Yes, definitely implement a wake you cancel with a tap always teaches the profile. I thought that had been happening"; not yet heard on a device).**
+
+- *A wake tapped away teaches.* A tap on the Z while the phone is still listening is the owner's own word that the wake was not meant. The clip is filed as not the owner whatever the profile scored it, and the trainer takes it at its word, as it does a No on "Was that you?": no second look, and kept longest (`WakeVerifierTrainer.clipVerdict`, the label `false said by a tap on the Z`). Only in the turn the wake itself opened, so a tap after the assistant gesture labels nothing. A tap that stops an answer is no such word: that wake was meant, and its label stays. A wake the owner really said and then tapped away within seconds is filed wrongly by this; it is rare beside the wakes nobody meant, and it is what the owner expected the tap to mean.
+- *The line is the run alone, at 0.6 s.* A detection is ignored when the phrase ended more than 0.6 s of unbroken sound; the lead-in is no longer asked about. On the day above that stops 12 of the 26 and none of the 11. Each phone still fits the line to its own real wakes: never under its median real wake plus 0.15 s, moved out 0.2 s at a time until no more than one in ten of them would be refused, and unused where they are too few or do not read as a short phrase after quiet. On the OnePlus 7 of 70 stored real wakes read longer than 0.6 s, exactly one in ten, so the line holds there and about one real wake in ten has to be said again. On the three clip sets kept on the desktop the line fits itself to 0.8 s twice and 1.0 s once. The cost is counted from now on: a wake that passes within 20 seconds of an ignored one leaves the line "A wake passed ... after one ignored as in the middle of talking" in the wake log.
+
+What this leaves open: a wake the app itself judges "not for it", or that comes to nothing, still teaches nothing when the profile scored it 0.80 or more (6 of the 19 such turns that day; the other 13 were filed as the app's guess, which the second look can let go); and a real wake that the line refuses never becomes one of the stored real wakes the line is fitted to, so the fit cannot see its own cost and the log line has to. 98 Kotlin unit tests.
 
 **Still measured, still open.** Every detection carries `run=`, `pause=` and `lead=` on the "Wake word detected!" line, a refusal by the rule is written as "Detection ignored: in the middle of talking", and once per start the measure of every clip stored on the phone is written. To decide from the owner's own numbers: where the line belongs, and how many real wakes it turned away (a refusal followed within seconds by an accepted wake). The two gaps in what the profile learns are not closed by this. The tour of "Hey Zynk" does not mention the pause yet; that waits until the line is settled. 90 Kotlin unit tests.
 
