@@ -6,7 +6,7 @@ An AI assistant whose memory and model live on your own devices, not on a compan
 
 **Free. The code is public.** Anyone can read it, build it, and check for themselves what it does. ([License](#license))
 
-*By [ContainAI](https://containai.ai) – Building ethical AI infrastructure*
+*By [ContainAI](https://containai.ai)*
 
 Zynkbot is a private AI assistant for your phone and computer, built in Rust. The same Rust backend — memory system, ML inference, and encrypted device sync — runs on Android and desktop. Your conversations and memory stay on your devices and sync privately between them over encrypted LAN.
 
@@ -542,7 +542,7 @@ This page describes the newest beta (0.9.7), which is on the [Releases](https://
 **Status**: v0.9.6 released 3 November 2026; open beta on the road to v1.0
 **Platform**: Windows 10+, Linux (Ubuntu 22.04+, Arch, Fedora), Android
 **Mobile**: Android beta available (see Releases); iOS planned
-**Organization**: [ContainAI](https://containai.ai) – Ethical AI infrastructure
+**Organization**: [ContainAI](https://containai.ai)
 **Created**: 2024-2026
 **Maintained**: Matthew Skillman
 
