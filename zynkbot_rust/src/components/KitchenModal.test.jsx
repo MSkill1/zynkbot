@@ -448,3 +448,17 @@ test('recipeFor: the same name, or the one recipe whose name covers the dish; tw
   expect(recipeFor(all, 'meatloaf')).toBeNull();
   expect(recipeFor(null, 'tacos')).toBeNull();
 });
+
+test('after a dinner was suggested the window offers Something else, which closes it and asks', async () => {
+  store.answers = { cupboard: 'rice' };
+  const onClose = jest.fn(); const onSomethingElse = jest.fn();
+  const { rerender } = render(<KitchenModal kit={{ ...baseKit, answers: store.answers }} userId="u" onClose={onClose} onAsk={onAsk} notify={notify} startOpen={startOpen} />);
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kit_items', expect.anything()));
+  expect(screen.getByRole('button', { name: 'What can I make tonight?' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Something else' })).not.toBeInTheDocument();
+  rerender(<KitchenModal kit={{ ...baseKit, answers: store.answers }} userId="u" onClose={onClose} onAsk={onAsk} notify={notify} startOpen={startOpen} onSomethingElse={onSomethingElse} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Something else' }));
+  expect(onClose).toHaveBeenCalled();
+  expect(onSomethingElse).toHaveBeenCalledTimes(1);
+  expect(onAsk).not.toHaveBeenCalled();
+});

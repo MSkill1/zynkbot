@@ -178,7 +178,7 @@ export default function CloudBackupSettings({ onShowKey, onClearAll, stamp, onZy
         {!zynk.offered && <span style={{ fontSize: '0.72rem', background: '#1a3a1a', color: '#50fa7b', border: '1px solid #50fa7b44', padding: '2px 7px', borderRadius: '10px' }}>Free Beta</span>}
       </div>
       <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
-        <b style={{ color: '#f8f8f2' }}>Backup</b> copies every memory on this device to the cloud. <b style={{ color: '#f8f8f2' }}>Restore</b> brings a backup back onto this device, or onto a new one; memories already here are kept. You can also clear everything on the device and restore from the backup later.
+        <b style={{ color: '#f8f8f2' }}>Backup</b> copies every memory on this device to the cloud. <b style={{ color: '#f8f8f2' }}>Restore</b> brings a backup back onto this device, or onto a new one; memories already here are kept, and a memory you deleted after the backup was made stays deleted.
       </div>
       <ZynkBackupPanel onChange={zynkFound} stamp={stamp} />
       {zynk.signedIn && configured && (
@@ -242,7 +242,7 @@ export default function CloudBackupSettings({ onShowKey, onClearAll, stamp, onZy
       {onClearAll && (
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', borderTop: '1px solid #44475a', paddingTop: '10px' }}>
           <div style={{ flex: 1, fontSize: '0.8rem', color: '#9aa5c4', lineHeight: 1.5 }}>
-            Delete every memory on this device. It asks twice first.
+            Delete every memory, on this device and on your paired devices. A backup does not bring them back. It asks twice first.
           </div>
           <button onClick={onClearAll}
             style={{ background: 'none', border: '1px solid #ff5555', color: '#ff5555', fontSize: '0.8rem', padding: '8px 12px', borderRadius: '4px', cursor: 'pointer', whiteSpace: 'nowrap', minHeight: '40px', flexShrink: 0 }}>

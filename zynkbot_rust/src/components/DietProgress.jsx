@@ -16,6 +16,9 @@ const shortDay = (day) => new Date(`${day}T12:00:00`).toLocaleDateString(undefin
  * - weight, which is optional and says so (Matt: "I would definitely want it optional ...
  *   You may want to be on a diet without strictly checking your weight all the time"):
  *   nothing asks for it, a box writes one for today, and with two or more a line is drawn;
+ * - "Delete food log history" (Matt, 2026-12-17): every entry and every weight, after an
+ *   "Are you sure?" that says what goes and what stays. Sync carries the deletion to the
+ *   person's other devices.
  * - "Save the log as a file": the whole food log as a spreadsheet file for a doctor or a
  *   dietitian, written to the Zynkbot folder on this device and sent nowhere.
  *
@@ -26,6 +29,7 @@ export default function DietProgress({ userId, onClose, onOpenDay, notify }) {
   const [weight, setWeight] = useState('');
   const [unit, setUnit] = useState('lb');
   const [saved, setSaved] = useState(null);
+  const [asking, setAsking] = useState(false);    // the "Are you sure?" of Delete food log history
 
   const load = useCallback(async () => {
     try {
@@ -61,6 +65,15 @@ export default function DietProgress({ userId, onClose, onOpenDay, notify }) {
   const saveFile = async () => {
     try { setSaved(await invoke('diet_export', { userId, days: null })); }
     catch (e) { notify?.(String(e)); }
+  };
+  // Every entry and every weight, on this device and through sync on the others (Matt, 2026-12-17).
+  const deleteHistory = async () => {
+    try {
+      const [food, weightsGone] = await invoke('diet_delete_history', { userId });
+      setAsking(false); setSaved(null);
+      notify?.(`Food log history deleted: ${whole(food)} ${food === 1 ? 'entry' : 'entries'}${weightsGone ? ` and ${whole(weightsGone)} ${weightsGone === 1 ? 'weight' : 'weights'}` : ''}.`);
+      await load();
+    } catch (e) { notify?.(`The history could not be deleted: ${e}`); }
   };
 
   const sec = { color: '#bd93f9', fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '18px 0 6px' };
@@ -142,6 +155,23 @@ export default function DietProgress({ userId, onClose, onOpenDay, notify }) {
           ? <>Saved {whole(saved.entries)} entries as <b>{saved.name}</b>, {saved.on_phone ? 'in Zynkbot in the phone\'s Files app' : `in the Zynkbot folder of your Documents (${saved.path})`}. It opens in any spreadsheet program. Send it yourself, however you like.</>
           : <>A spreadsheet file with every entry and its numbers{weights.length ? ', and your weights' : ''}. It is written on this device and sent nowhere.</>}
       </div>
+
+      <div style={sec}>Your history</div>
+      {!asking
+        ? <button type="button" style={{ ...btn, background: 'transparent', border: '1px solid #ff5555', color: '#ff5555' }} onClick={() => setAsking(true)}>Delete food log history</button>
+        : (
+          <div role="alertdialog" aria-label="Delete food log history" style={{ border: '1px solid #ff5555', borderRadius: '10px', padding: '12px' }}>
+            <div style={{ fontWeight: 'bold', marginBottom: '6px' }}>Are you sure?</div>
+            <div style={{ fontSize: '0.9rem', marginBottom: '10px' }}>
+              This deletes every food entry and every weight in your food log, on this device and on your synced devices. It cannot be undone. Your goals, favorites and My foods stay.
+            </div>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <button type="button" style={{ ...btn, background: '#ff5555', color: '#fff', border: 'none' }} onClick={deleteHistory}>Yes, delete my history</button>
+              <button type="button" style={{ ...btn, background: 'transparent', border: '1px solid #9aa5c4', color: '#f8f8f2' }} onClick={() => setAsking(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
+      <div style={{ ...small, marginTop: '6px' }}>To keep a copy first, save the log as a file above.</div>
     </ControlsPage>
   );
 }

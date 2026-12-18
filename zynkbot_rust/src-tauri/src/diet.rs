@@ -1711,6 +1711,16 @@ pub async fn delete_weight(pool: &SqlitePool, user_id: &str, id: i32) -> Result<
     crate::kits::delete_rows(pool, &[id]).await.map(|_| ())
 }
 
+/// "Delete food log history" (Matt, 2026-12-17: "you're deleting a history ... a significant
+/// data deletion"): every entry and every weight goes, here and, through sync, on the person's
+/// other devices. Favorites, the person's own foods and the goals are not history and stay.
+/// Returns how many entries and how many weights went.
+pub async fn delete_history(pool: &SqlitePool, user_id: &str) -> Result<(usize, usize), String> {
+    let food: Vec<i32> = entries(pool, user_id, "0000-00-00", "9999-99-99").await.iter().map(|e| e.id).collect();
+    let weight: Vec<i32> = weights(pool, user_id).await.iter().map(|w| w.id).collect();
+    Ok((crate::kits::delete_rows(pool, &food).await?, crate::kits::delete_rows(pool, &weight).await?))
+}
+
 // ── the log as a file ────────────────────────────────────────────────────────
 
 /// One field of a spreadsheet row. Text that a spreadsheet would run as a formula (a food
@@ -2003,6 +2013,27 @@ mod tests {
             sqlx::raw_sql(&m.sql).execute(&pool).await.unwrap_or_else(|e| panic!("migration {} failed: {}", m.version, e));
         }
         pool
+    }
+
+    /// Matt, 2026-12-17: the whole history can be deleted. Entries of every day and the weights
+    /// go; a favorite, a food with the person's own numbers and another person's log stay.
+    #[tokio::test]
+    async fn deleting_the_history_takes_every_entry_and_weight_and_nothing_else() {
+        let pool = pool().await;
+        let e = log(&pool, "u", "eggs", "2", "breakfast", "today", None).await.unwrap().remove(0);
+        log(&pool, "u", "bacon", "3 slices", "breakfast", "yesterday", None).await.unwrap();
+        log(&pool, "other", "eggs", "2", "breakfast", "today", None).await.unwrap();
+        keep_favorite(&pool, "u", e.id).await.unwrap();
+        update(&pool, e.id, Change { kcal: Some(150.0), ..Default::default() }).await.unwrap();
+        set_weight(&pool, "u", "today", 182.0, "lb").await.unwrap();
+        let own_before = own_foods(&pool, "u").await.len();
+        assert_eq!(delete_history(&pool, "u").await.unwrap(), (2, 1));
+        assert!(entries(&pool, "u", "0000-00-00", "9999-99-99").await.is_empty());
+        assert!(weights(&pool, "u").await.is_empty());
+        assert_eq!(favorites(&pool, "u").await.len(), 1, "a favorite is not history");
+        assert_eq!(own_foods(&pool, "u").await.len(), own_before, "nor a food with the person's own numbers");
+        assert_eq!(entries(&pool, "other", "0000-00-00", "9999-99-99").await.len(), 1, "another person's log is untouched");
+        assert_eq!(delete_history(&pool, "u").await.unwrap(), (0, 0));
     }
 
     /// Matt, 2026-12-09: "if the user goes in and looks at it, they should be able to save

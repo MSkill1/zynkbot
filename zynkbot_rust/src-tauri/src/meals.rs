@@ -230,7 +230,6 @@ pub fn note_for(meals: &[Meal], message: &str) -> Option<String> {
     if notes.is_empty() { None } else { Some(notes.join(" ")) }
 }
 
-
 // ---- The week's dinners ("Plan my week", promised for beta 3; Matt, 2026-12-07: "Go ahead
 // and build it, because we'll figure all that out during testing") ----
 //

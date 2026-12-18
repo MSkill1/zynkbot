@@ -53,7 +53,7 @@ export function ActionButton({ icon, word, label, onClick }) {
   );
 }
 
-export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, actionsShown = true }) {
+export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, onSomethingElse, actionsShown = true }) {
   const [editDraft, setEditDraft] = useState(message.content || "");
   // The buttons under a message (Copy, Edit, Regenerate, Report, Read aloud) show on the latest
   // exchange only; an older message shows them on a tap, and hides them on the next (Matt, 2026-11-29).
@@ -408,6 +408,16 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                 ))}
               </ul>
             </details>
+          </div>
+        )}
+        {/* Under a dinner suggestion: one press asks for a different dinner (Matt, 2026-12-17:
+            "make it a button that says something else"). App.jsx decides when (utils/dinnerAsk.js). */}
+        {onSomethingElse && (
+          <div style={{ marginTop: '10px' }}>
+            <button type="button" onClick={onSomethingElse} title="Ask for a different dinner"
+              style={{ background: 'transparent', border: '1px solid #50fa7b', color: '#50fa7b', borderRadius: '8px', padding: '8px 14px', fontSize: '0.9rem', fontWeight: 'bold', cursor: 'pointer' }}>
+              Something else
+            </button>
           </div>
         )}
         {actionsVisible && (

@@ -595,7 +595,7 @@ Matt saved a report as a file and asked whether it was right. It was, except for
 
 ## Mobile UI
 
-### KI-195 — A spoken answer with a web address read the address out a character at a time, and the Stop was gone when the app was opened (Matt, OnePlus, 2026-12-16; fixed the same day; the address part seen working by Matt that evening: "seems to work perfect"; the Stop and the listener not yet seen)
+### KI-195 — A spoken answer with a web address read the address out a character at a time, and the Stop was gone when the app was opened (Matt, OnePlus, 2026-12-16; fixed the same day; the address part seen working by Matt that evening: "seems to work perfect"; the Stop seen working by Matt on 17 December; the listener not yet seen)
 
 **What happened.** A "Hey Zynk" question that needed a web search got an answer with a web address in it. The phone's voice spelled the address out one character at a time. Matt opened the app to stop it and the "Stop speaking" bar of KI-187 was not there.
 
@@ -1123,6 +1123,16 @@ Matt, on his phone, the day "Meals you made" was built: he added a dish, typed a
 
 ## Desktop UI
 
+### KI-196 — On a second device, an item taken off the grocery list was never offered to put back (tester Mike, beta 2, on Linux and on Windows; received 2026-12-17; fixed the same day, not yet seen in a build)
+
+Mike's checklist for 0.9.7-beta2, items 7 and 10: on the phone the ✕ moved an item to "Taken off the list" and Put back returned it, "but put back option does not appear on the other two devices", his Linux and his Windows computer. The rest of the list, and its checks, were the same on all three. The To-do window had the same fault.
+
+**Cause:** both windows show a removed item for a week, counted from the row's `updated_at`, and they read that date by adding a "Z" to it (`GroceryListModal.jsx`, `TodoModal.jsx`). A change made on the device itself leaves the date as SQLite writes it, "2026-12-05 10:00:00" (`kits.rs`, `write_tags`), and that was read. A row that arrived from another device is written by the sync receiver from a chrono time (`sync_outbox.rs`) and reads "2026-12-05T10:00:00+00:00"; with a "Z" added that is no date, the comparison with a week ago is false, and the item was left out. On the desktop that was checked on 2026-12-17, all but one of the memory rows carry the second form. Nothing was lost: the row stayed `removed`, and the phone went on offering it. The line was the same in beta 2 and on 17 December.
+
+**Fix (2026-12-17):** `src/utils/storedTime.js` reads both forms, and both windows use it. Tests: `storedTime.test.js`, and one new test in each window's test file, which fails on the old line and passes on the new one. The Rust side of the kits does not read these two dates as times, so nothing was wrong there.
+
+**Not yet seen:** on two devices. Take an item off on the phone, then open the list on the computer: it is under "Taken off the list" with Put back.
+
 ### KI-194 — On a computer, the first notice of a new conversation named two buttons only a phone has (found 2026-12-16 in a first start staged on the desktop; fixed the same day)
 **Status:** Fixed in the code (2026-12-16; Matt: "the computer gets its own sentence").  
 **Affected:** The notice a newcomer sees once, above the first conversation, on Linux and Windows.
@@ -1404,6 +1414,29 @@ error: could not compile `app` (bin "import_persona_collection") due to 1 previo
 ---
 
 ## Chat & Responses
+
+### KI-198 — Clear All says "on this device" and "restore from the backup later"; it does neither (fixed in the wording)
+**Status:** Wording fixed 2026-12-17 (Matt: correct the two sentences now; a Restore that offers the cleared memories back is on the roadmap for after 1.0). Found the same day in a practice copy while trying Restore against the live Zynk Backup service.
+**Description:** The Storage panel of the Memory Manager says "You can also clear everything on the device and restore from the backup later", and beside the Clear All button "Delete every memory on this device." Clear All records a deletion for every memory and sends those deletions to the paired devices on their next sync, so the memories go from every device, not this one. A Restore afterwards honors the deletions (KI-094, deletions win): in the practice copy, after Backup, Clear All and Restore, the result was "Restored 0 memories (0 already here, 27 deleted since the backup stayed deleted), 3 conversations (28 messages)". The conversations came back word for word; the memories did not. Someone who trusts the sentence loses every memory on every device with a backup that will not give them back.
+**Fix:** The panel now says "memories already here are kept, and a memory you deleted after the backup was made stays deleted", and beside the button "Delete every memory, on this device and on your paired devices. A backup does not bring them back. It asks twice first." The first warning after pressing Clear All and screen 15 of the Memory tour say the same. The behavior is unchanged.
+
+### KI-197 — "What can I make tonight?" suggests the same dinner each time (tester Mike, beta 2; received 2026-12-17; a "Something else" button built the same day, not yet seen on a device)
+
+Mike's checklist for 0.9.7-beta2, item 18: it "worked on all 3 but suggested the same thing each time". Item 20, after he told it how a dish went: "the next suggestion was the same dish however with the adjustment for my reply - doesn't suggest a new dish?"
+
+**Cause:** the model on the device answers the same question with the same words. It draws with a fixed seed (`local_models.rs`), and the kit asks for one or two dishes from what is in the kitchen, so the same kitchen gives the same dinner. Counted on the desktop with the phone's model in three made-up kitchens: the same dinner 26 times of 27 in fresh conversations, and 12 times of 12 when the question was repeated in one conversation. Other seeds gave other dinners but also dishes with food the kitchen did not hold, so the seed is left as it is.
+
+**What was built (Matt: "make it a button that says something else", in the conversation and in the Kitchen window):** a "Something else" button under a dinner suggestion, and beside "What can I make tonight?" in the Kitchen window once a dinner was suggested. The words can be typed or said as well.
+
+- A hidden sentence asking for a different dish was tried first. In ten made-up kitchens it changed the dinner on the first press every time, and on the second press the model wrote its previous suggestion again word for word in five of the ten (the ones with two or more kits on). Rewording the sentence, rewording the request, three other seeds and three ways of ordering the conversation did not change that.
+- Matt then: "ask it to generate 3 recipes as possibilities, and if the same one pops up, block that one and select another". So with a model on the device the app asks for three other dinners in one answer, does not show the answer while it is written, and reads the lines itself (`dinner_ideas.rs`). It drops a dinner that names a food the kitchen does not hold, a dinner already suggested in the conversation, and a double; it shows the first that is left and keeps the others. The next press is answered from the kept ones with no model call. When none is kept the model is asked again, and when nothing new comes back the app says it has no other ideas.
+- A cloud model is told in one sentence to suggest a different dish and answers in its own words.
+
+**Counted with the list (ten made-up kitchens, two runs each):** a dinner that was new and could be made from the kitchen was shown 20 times of 20, with 24 more kept. Before the kitchen check, two of the ten first dinners could not be made (shrimp and broccoli in a kitchen with neither). Asked again after the kept ones were used up, seven kitchens of ten gave further new dinners and three said there were no more.
+
+**Limits:** two dinners are told apart by the words of their names, so the same dinner under quite different words can still be shown twice; a food the app does not know by name is not checked against the kitchen. Not measured with a cloud model.
+
+**Not yet seen:** on a phone, in the Kitchen window, or by voice. Coming back to a dish with the person's note applied (item 20) is what the kit was built to do and stays.
 
 ### KI-186 — The first real payment for Zynk Backup: the page after paying was missing, and the app still asked for payment (Matt, 2026-12-11; both fixed the same day)
 

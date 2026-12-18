@@ -79,7 +79,7 @@ const PANTRY_DAYS = 14;
  *
  * Props: kit (from list_kits), userId, onClose, onAsk(text), onChanged, notify.
  */
-export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, notify, startOpen }) {
+export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, notify, startOpen, onSomethingElse }) {
   const [answers, setAnswers] = useState(kit.answers || {});
   useEffect(() => { setAnswers(kit.answers || {}); }, [kit.answers]);
   // The lists as they are now, not as the page last loaded them: something said by voice with
@@ -581,6 +581,13 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
         style={{ width: '100%', marginTop: '18px', padding: '14px', borderRadius: '10px', border: 'none', background: '#50fa7b', color: '#282a36', fontSize: '1rem', fontWeight: 'bold', cursor: 'pointer' }}>
         What can I make tonight?
       </button>
+      {/* After a dinner was suggested in the conversation: the same "Something else" as under the reply. */}
+      {onSomethingElse && (
+        <button type="button" onClick={() => { onClose(); onSomethingElse(); }} title="Ask for a different dinner"
+          style={{ width: '100%', marginTop: '10px', padding: '14px', borderRadius: '10px', border: '1px solid #50fa7b', background: 'transparent', color: '#50fa7b', fontSize: '1rem', fontWeight: 'bold', cursor: 'pointer' }}>
+          Something else
+        </button>
+      )}
     </ControlsPage>
   );
 }

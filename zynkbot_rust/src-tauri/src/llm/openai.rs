@@ -17,8 +17,25 @@ fn chat_model_for<'a>(model: &'a str, api_url: &str) -> std::borrow::Cow<'a, str
             println!("[Rust OpenAI] {} is not a chat model; using {} instead", model, base);
             return std::borrow::Cow::Owned(base.to_string());
         }
+        if let Some(next) = retired(model) {
+            println!("[Rust OpenAI] {} is no longer offered; using {} instead", model, next);
+            return std::borrow::Cow::Borrowed(next);
+        }
     }
     std::borrow::Cow::Borrowed(model)
+}
+
+/// Models OpenAI took away on 2026-12-16 (each answers 404 "has been deprecated", seen
+/// 2026-12-17) and the nearest one still offered. They are gone from the picker; an id
+/// stored by an older build is answered by its neighbor instead of failing every reply.
+fn retired(model: &str) -> Option<&'static str> {
+    match model {
+        "gpt-5" => Some("gpt-5.1"),
+        "gpt-5-mini" => Some("gpt-5.4-mini"),
+        "gpt-5-nano" => Some("gpt-5.4-nano"),
+        "o3" => Some("gpt-6.2-sol"),
+        _ => None,
+    }
 }
 
 /// OpenAI API request structure
@@ -517,6 +534,19 @@ mod tests {
         for m in ["mistral-large-latest", "mistral-large-4"] { assert_eq!(reasoning_effort_for(m, mi).as_deref(), Some("low"), "{m}"); }
         for m in ["mistral-small-latest", "mistral-medium-latest", "codestral-latest", "ministral-8b-latest"] { assert_eq!(reasoning_effort_for(m, mi), None, "{m}"); }
         assert_eq!(reasoning_effort_for("gpt-5.5", "http://localhost:11434/v1/chat/completions"), None);
+    }
+
+    /// OpenAI withdrew four models on 2026-12-16: a stored one is answered by its neighbor,
+    /// at OpenAI only, and a model still offered is left alone.
+    #[test]
+    fn a_withdrawn_model_is_answered_by_its_neighbor() {
+        let oa = "https://api.openai.com/v1/chat/completions";
+        assert_eq!(chat_model_for("gpt-5", oa), "gpt-5.1");
+        assert_eq!(chat_model_for("gpt-5-mini", oa), "gpt-5.4-mini");
+        assert_eq!(chat_model_for("gpt-5-nano", oa), "gpt-5.4-nano");
+        assert_eq!(chat_model_for("o3", oa), "gpt-6.2-sol");
+        for m in ["gpt-5.1", "gpt-5.5", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-4o"] { assert_eq!(chat_model_for(m, oa), m); }
+        assert_eq!(chat_model_for("o3", "http://localhost:11434/v1/chat/completions"), "o3", "another server owns its names");
     }
 
     #[test]

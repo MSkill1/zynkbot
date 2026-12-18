@@ -42,6 +42,24 @@ jest.mock('./ControlsPage', () => ({ children, title, intro }) => {
 
 const kit = { id: 'grocery', name: 'Grocery', icon: '🛒', sections: ['dairy', 'other'] };
 
+// A row that came from another device carries its date as "2026-12-05T10:00:00+00:00", not
+// as SQLite writes it. Until 2026-12-17 the window could not read that, so on a second
+// device nothing was ever offered to put back (tester Mike, beta 2).
+const fromAnotherDevice = (ms) => new Date(ms).toISOString().slice(0, 19) + '+00:00';
+test('an item taken off on another device is offered to put back as well, for a week', async () => {
+  store.items = [
+    { id: 2, name: 'Coffee', state: 'removed', section: 'other', bought_count: 0, updated_at: fromAnotherDevice(Date.now() - 3600000) },
+    { id: 3, name: 'Tea', state: 'removed', section: 'other', bought_count: 0, updated_at: fromAnotherDevice(Date.now() - 8 * 86400000) },
+  ];
+  render(<GroceryListModal kit={kit} userId="u" onClose={() => {}} />);
+  expect(await screen.findByText('Taken off the list')).toBeInTheDocument();
+  expect(screen.getByLabelText('Forget Coffee')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Forget Tea')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Put back'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kit_set_item_state', { memoryId: 2, state: 'needed' }));
+  await waitFor(() => expect(screen.queryByText('Taken off the list')).not.toBeInTheDocument());
+});
+
 test('an item under Taken off the list can be put back or forgotten', async () => {
   render(<GroceryListModal kit={kit} userId="u" onClose={() => {}} />);
   expect(await screen.findByText('Taken off the list')).toBeInTheDocument();

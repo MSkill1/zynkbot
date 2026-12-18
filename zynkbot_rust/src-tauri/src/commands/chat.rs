@@ -807,6 +807,51 @@ pub async fn generate_reply(
         }
     }
 
+    // "Something else" after a dinner suggestion, with a model on the device (dinner_ideas.rs,
+    // 2026-12-17; tester Mike got the same dinner each time, and Matt: "ask it to generate 3
+    // recipes as possibilities, and if the same one pops up, block that one and select
+    // another"). The model was asked for three dinners at the first request (further down) and
+    // the app kept those it did not show. The next request is answered from them here, with no
+    // model call, and never with a dinner this conversation already suggested. When none is
+    // kept the message goes on to the model, which is asked for a new list. A new question
+    // what to make starts over.
+    if crate::dinner_ideas::asks_what_to_make(&query) { crate::dinner_ideas::forget(&session_id); }
+    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && is_local_backend(&forced_backend)
+        && crate::dinner_ideas::bare_request(&query) && crate::dinner_ideas::kept_count(&session_id) > 0 {
+        let turns: Vec<(String, String)> = conversation_history.as_ref().map(|h| h.iter().map(|t| (t.role.clone(), t.content.clone())).collect()).unwrap_or_default();
+        if let Some(suggested) = crate::dinner_ideas::suggested_so_far(&query, &turns) {
+            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                let kitchen_on = crate::kits::is_enabled(&pool, "kitchen").await;
+                if let Some(text) = if kitchen_on { crate::dinner_ideas::next_kept(&session_id, &suggested) } else { None } {
+                    println!("[Kits] kitchen: another dinner from the ones kept, no model call ({} more kept)", crate::dinner_ideas::kept_count(&session_id));
+                    sink.token(&text);
+                    if containment_mode.to_lowercase() != "hipaa" {
+                        if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                            eprintln!("[ConvHistory] ⚠️ Failed to log the kitchen exchange: {}", e);
+                        }
+                    }
+                    pool.close().await;
+                    return Ok(ReplyResponse {
+                        reply_text: text,
+                        picture_note: None,
+                        recalled_memories: None,
+                        model_backend: Some("kitchen".to_string()),
+                        containment_mode: Some(containment_mode),
+                        schema: None,
+                        blocked: None,
+                        web_search_needed: None,
+                        web_search_query: None,
+                        original_query: None,
+                        pre_search_reply: None,
+                        kb_note: None,
+                        web_search_results: None,
+                    });
+                }
+                pool.close().await;
+            }
+        }
+    }
+
     // "What time is it?", "What's the date?" (clock.rs, 2026-12-09, after KI-160): the app
     // reads the device's clock itself. No model call, so the answer is instant and cannot be
     // a minute the model copied from an earlier answer in the thread.
@@ -1305,6 +1350,21 @@ pub async fn generate_reply(
     let earlier_said: Vec<String> = conversation_history.as_ref().map(|h| h.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect()).unwrap_or_default();
     // A cloud model also gets a saved recipe whole and the way to hand over recipes to keep (recipes.rs).
     let kit_block = if lean_editing { None } else { crate::kits::prompt_block_for(&db_pool, &user_id, &query, &earlier_said, ConversationEngine::is_api_model(&forced_backend)).await };
+    // A model on another server of the user's (Ollama) is not a cloud model to the kits, and its
+    // reply is shown as it is written: it is asked for one other dinner, not for the list.
+    let kit_block = if is_local_backend(&forced_backend) { kit_block } else { kit_block.map(|b| b.replace(crate::dinner_ideas::LIST_NOTE, crate::dinner_ideas::ELSE_NOTE)) };
+    // "Something else" with a model on the device: the kit's block asks for a list of three
+    // dinners, which the app reads when the reply is done (dinner_ideas.rs). The dinners this
+    // conversation already suggested are what it drops from the list.
+    let dinner_list_asked = is_local_backend(&forced_backend) && kit_block.as_deref().map_or(false, |b| b.contains(crate::dinner_ideas::LIST_NOTE));
+    let dinners_suggested: Vec<String> = if dinner_list_asked {
+        let turns: Vec<(String, String)> = conversation_history.as_ref().map(|h| h.iter().map(|t| (t.role.clone(), t.content.clone())).collect()).unwrap_or_default();
+        crate::dinner_ideas::suggested_so_far(&query, &turns).unwrap_or_default()
+    } else { Vec::new() };
+    // And what the kitchen holds: a listed dinner that names a food it does not hold is dropped too.
+    let kitchen_holds: Vec<String> = if dinner_list_asked {
+        crate::dinner_ideas::held_from(&crate::kits::answers(&db_pool, "kitchen").await, &crate::kits::list_items(&db_pool, &user_id, "grocery").await)
+    } else { Vec::new() };
 
     // Close database connection
     db_pool.close().await;
@@ -1806,8 +1866,8 @@ pub async fn generate_reply(
             let _hold = foreground;
             crate::llm::local_models::with_cached_session(&model_path_clone, |session| {
                 // Streams like the cloud paths do (2026-10-22): each piece of text goes to the
-                // page as it is written.
-                let mut emit = |t: &str| sink_local.token(t);
+                // page as it is written. Not the list of dinners the app reads first (2026-12-17).
+                let mut emit = |t: &str| { if !dinner_list_asked { sink_local.token(t) } };
                 session.generate_streaming(messages, Some(4096), None, None, Some(&mut emit))
             })
         })
@@ -1816,7 +1876,18 @@ pub async fn generate_reply(
         .map_err(|e| e.to_string())?;
         println!("[⏱️ PERF] Local model inference: {:.2}s", inference_start.elapsed().as_secs_f32());
 
-        response.content
+        if dinner_list_asked {
+            // The first dinner on the list that this conversation has not suggested is the
+            // reply; the others are kept for the next "something else" (dinner_ideas.rs).
+            let (shown, kept) = crate::dinner_ideas::shown_and_kept(&response.content, &dinners_suggested, &crate::dinner_ideas::known_foods(), &kitchen_holds);
+            println!("[Kits] kitchen: the model listed {} dinner(s); {} suggested before; one shown, {} kept for this conversation",
+                crate::dinner_ideas::read_ideas(&response.content).len(), dinners_suggested.len(), kept.len());
+            crate::dinner_ideas::keep(&session_id, kept);
+            sink.token(&shown);
+            shown
+        } else {
+            response.content
+        }
 
     } else {
         return Err(format!(

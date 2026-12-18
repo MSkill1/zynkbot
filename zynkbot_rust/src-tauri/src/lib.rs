@@ -110,6 +110,7 @@ pub mod diet_online;  // packaged foods from Open Food Facts, only with the snap
 pub mod documents;  // a reply saved as a document, by button or by asking (2026-12-06)
 pub mod scanner;  // the Scanner kit: names kept for barcodes the food database does not have (2026-12-06)
 pub mod meals;  // the Kitchen kit: dishes made, how each went, what to change next time (2026-12-06)
+pub mod dinner_ideas;  // the Kitchen kit: "Something else" after a dinner suggestion, from a list the app keeps (2026-12-17)
 pub mod freezer;  // the Kitchen kit's freezer: each thing with a count (2026-12-08)
 pub mod recipes;  // the Kitchen kit's recipes: a reply kept whole, by asking or in the window (2026-12-09)
 pub mod ensemble;
@@ -2307,7 +2308,7 @@ pub fn run() {
             commands::kits::kitchen_recipes, commands::kits::kitchen_recipe_add, commands::kits::kitchen_recipe_set, commands::kits::kitchen_recipe_forget,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,
-            commands::kits::diet_estimate, commands::kits::diet_estimate_model, commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_favorites, commands::kits::diet_favorite_keep, commands::kits::diet_favorite_forget, commands::kits::diet_favorite_log, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::scan_to_kitchen, commands::kits::save_reply_document,
+            commands::kits::diet_estimate, commands::kits::diet_estimate_model, commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_favorites, commands::kits::diet_favorite_keep, commands::kits::diet_favorite_forget, commands::kits::diet_favorite_log, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_delete_history, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::scan_to_kitchen, commands::kits::save_reply_document,
             commands::kits::forget_kit,
             commands::checkin::set_checkin_enabled,
             commands::zynklink::get_linked_devices,

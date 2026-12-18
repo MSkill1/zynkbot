@@ -54,7 +54,7 @@ const PROVIDERS = [
     placeholder: "sk-...",
     link: "https://platform.openai.com/api-keys",
     billing: "https://platform.openai.com/settings/organization/billing/overview",
-    description: "GPT and o-series models. Recommended: an OpenAI key also gives Whisper dictation and web search through OpenAI's own search.",
+    description: "GPT models. Recommended: an OpenAI key also gives Whisper dictation and web search through OpenAI's own search.",
     models: [
       // No "-pro" variants (gpt-5.x-pro, o1-pro) on purpose: OpenAI serves those only
       // through its Responses API, and every request here goes to /v1/chat/completions,
@@ -64,9 +64,12 @@ const PROVIDERS = [
       // Brought up to OpenAI's own list on 2026-12-10, each new one tried with a real call
       // to /v1/chat/completions. GPT-6 comes in four sizes that OpenAI names Astra (the
       // most capable), Sol (everyday), Terra (fast) and Luna (smallest). GPT-4.1 Nano,
-      // o4-mini and o1 are no longer offered and are left out.
+      // o4-mini and o1 are no longer offered and are left out. On 2026-12-17: GPT-6.3 Astra
+      // added after a real call; GPT-5, GPT-5 Mini, GPT-5 Nano and o3 taken out, since OpenAI
+      // withdrew them on 16 December (a stored one is answered by its neighbor, openai.rs).
       { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (everyday)" },
-      { id: "gpt-6.2-astra", label: "GPT-6.2 Astra (most capable, costly)" },
+      { id: "gpt-6.3-astra", label: "GPT-6.3 Astra (most capable, costly)" },
+      { id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
       { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (fast)" },
       { id: "gpt-6-luna", label: "GPT-6 Luna (smallest, low cost)" },
       { id: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
@@ -78,14 +81,10 @@ const PROVIDERS = [
       { id: "gpt-5.4-nano", label: "GPT-5.4 Nano" },
       { id: "gpt-5.2", label: "GPT-5.2" },
       { id: "gpt-5.1", label: "GPT-5.1" },
-      { id: "gpt-5", label: "GPT-5" },
-      { id: "gpt-5-mini", label: "GPT-5 Mini" },
-      { id: "gpt-5-nano", label: "GPT-5 Nano" },
       { id: "gpt-4.1", label: "GPT-4.1" },
       { id: "gpt-4.1-mini", label: "GPT-4.1 Mini" },
       { id: "gpt-4o", label: "GPT-4o (classic)" },
       { id: "gpt-4o-mini", label: "GPT-4o Mini" },
-      { id: "o3", label: "o3 (reasoning)" },
     ],
     defaultModel: "gpt-6.2-sol",
   },

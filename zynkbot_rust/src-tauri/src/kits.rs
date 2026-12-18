@@ -389,7 +389,7 @@ pub async fn enabled_kits(pool: &SqlitePool) -> Vec<&'static Kit> {
 // ── the prompt block ─────────────────────────────────────────────────────────
 
 /// How long a bought grocery item counts as in the kitchen (the Kitchen kit's pantry).
-const PANTRY_DAYS: i64 = 14;
+pub const PANTRY_DAYS: i64 = 14;
 
 /// What goes in front of the prompt while kits are on: each kit's instructions, what the
 /// user answered when switching it on, the items it currently holds, and the action
@@ -444,7 +444,10 @@ pub async fn prompt_block_for(pool: &SqlitePool, user_id: &str, message: &str, e
             let recipes = crate::recipes::list(pool, user_id).await;
             if let Some(l) = crate::recipes::line_for(&recipes, message, cloud) { block.push('\n'); block.push_str(&l); }
             if cloud && crate::recipes::several_asked(message) { block.push('\n'); block.push_str(crate::recipes::BLOCK_FORM); }
-            let notes: Vec<String> = crate::meals::note_for(&meals, message).into_iter().chain(crate::recipes::note_for(&recipes, message, cloud)).collect();
+            // And the note for "something else" after a dinner was suggested (dinner_ideas.rs, 2026-12-17):
+            // the device's model is asked for a list the app reads, a cloud model for one other dish.
+            let notes: Vec<String> = crate::meals::note_for(&meals, message).into_iter().chain(crate::recipes::note_for(&recipes, message, cloud))
+                .chain(crate::dinner_ideas::note(message, earlier, cloud).map(String::from)).collect();
             last = if notes.is_empty() { None } else { Some(notes.join("\n\n")) };
         }
         parts.push(block);

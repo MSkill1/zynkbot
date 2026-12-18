@@ -26,8 +26,9 @@ test('every tour has screens, a title, and leads only to tours that exist', () =
       expect(TOURS[r]).toBeTruthy();
       expect(r).not.toBe(id);
     }
-    // One thought to a screen: short enough to read large on a phone.
-    for (const s of t.screens) expect(s.length).toBeLessThanOrEqual(170);
+    // Short enough to read large on a phone. The wording is Matt's (17 December 2026); his
+    // longest screen is 324 letters, and a screen stays up longer the more words it has.
+    for (const s of t.screens) expect(s.length).toBeLessThanOrEqual(340);
   }
   // No tour is a dead end for the others: each can be reached from another one.
   for (const id of ids.filter((i) => i !== 'start')) {

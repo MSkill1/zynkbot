@@ -61,6 +61,7 @@ import { translateMode } from './utils/translate';
 import { useVoiceSession, parseVoiceCommand, shouldSpeakReply, nativeTurnsToMessages } from './hooks/useVoiceSession';
 import useTodoReminders from './hooks/useTodoReminders';
 import { dueWords } from './utils/zynkTimer';
+import { SOMETHING_ELSE, somethingElseOffered } from './utils/dinnerAsk';
 import { confirmDialog, messageDialog } from './utils/confirmDialog';
 import { tooLongNotice, textBlockOf } from './utils/fileTooLong';
 
@@ -570,7 +571,7 @@ export default function App() {
   const [showWhyZynkbot, setShowWhyZynkbot] = useState(false);
   const [showUserIdentity, setShowUserIdentity] = useState(false);
   const [showEnsemble, setShowEnsemble] = useState(false);
-  const [otherModelsOpen, setOtherModelsOpen] = useState(false);
+  const [otherModelsOpen, setOtherModelsOpen] = useState(true);
   const [showQuickQuestion, setShowQuickQuestion] = useState(false);
   const [memoryManagerOpen, setMemoryManagerOpen] = useState(false);
   // The thread offered on the "Continue" line of an empty conversation (2026-11-12).
@@ -625,6 +626,11 @@ export default function App() {
     if (/[:\s]$/.test(text)) { setInput(text); setTimeout(() => inputTextareaRef.current?.focus(), 0); }
     else handleSendMessage(text);
   };
+  // "Something else" under a dinner suggestion and in the Kitchen window (Matt, 2026-12-17; tester Mike
+  // got the same dinner each time). Offered while the newest message is a finished dinner suggestion and
+  // the Kitchen kit is on; it sends one fixed message, as a kit's ready-made message does.
+  const elseOffered = !isLoading && kitsOn.some((k) => k.id === 'kitchen') && somethingElseOffered(messages);
+  const askSomethingElse = () => handleSendMessage(SOMETHING_ELSE);
   // Getting Started leads the System Controls list until onboarding has been completed
   // on this device (or the user unticks it on the Getting Started page); then it sits
   // under "More" (Matt, 2026-12-06; it used to move to the bottom of the list).
@@ -2527,9 +2533,10 @@ export default function App() {
         {/* What a newcomer does not need sits behind one "Advanced" line (Matt, 2026-12-11;
             it was "More" from 2026-12-03): asking several models at once, sharing files
             with other people, the lab's ZynkCluster on the desktop, the beta's experiments,
-            and Getting Started once it has left the top. Nothing is removed. The other
-            two advanced things live where they are used: the other models on the Current
-            Model page, a sealed copy at the foot of an opened conversation. */}
+            and Getting Started once it has left the top. Nothing is removed. One more
+            advanced thing lives where it is used: a sealed copy at the foot of an opened
+            conversation. (The other models on the Current Model page were folded away as
+            well until 2026-12-17; they show at once now.) */}
         <ControlsMenuButton
           icon={controlsMore ? '▾' : '▸'}
           title="Advanced"
@@ -2610,8 +2617,10 @@ export default function App() {
               drop-down; the keys and servers section that was its own window sits below. */}
           <div className="model-rows">
             {availableModels.length === 0 && <div style={{ color: '#9aa5c4', marginBottom: '10px' }}>Loading models…</div>}
-            {/* Only the model in use shows at first; the rest are one tap away (Matt,
-                2026-12-11: the choice of models is an advanced thing). */}
+            {/* Every model shows at first, and one tap folds the others away (Matt,
+                2026-12-17: "it's confusing trying to switch between them if you don't see
+                that arrow"). From 2026-12-11 the list began folded, with only the model
+                in use showing. */}
             {availableModels.filter(m => otherModelsOpen || modelType === m.id || !availableModels.some(x => x.id === modelType)).map(m => {
               const isLocal = (m.type || m.model_type) === 'local' || m.id.endsWith('.gguf');
               const file = isLocal ? localModelFiles.find(f => f.path === m.id || m.id.endsWith(f.filename)) : null;
@@ -3135,6 +3144,7 @@ export default function App() {
                         onSpeak={msg.role === 'assistant' && !msg.isStreaming ? (speakingId === msg.id ? stopSpeaking : () => handleSpeakMessage(msg)) : undefined}
                         isSpeaking={speakingId === msg.id}
                         onStop={msg.isStreaming && isLoading && !waitingShown ? handleStopGeneration : undefined}
+                        onSomethingElse={elseOffered && idx === messages.length - 1 ? askSomethingElse : undefined}
                         isEditing={editingMessageId === msg.id}
                         onSaveEdit={(newContent) => handleSaveEdit(msg.id, newContent)}
                         onCancelEdit={handleCancelEdit}
@@ -3928,7 +3938,7 @@ export default function App() {
       <DietEstimate on={kitsOn.some((k) => k.id === 'diet')} backend={modelType} notify={notify} />
       {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
       {todoKit && <TodoModal kit={todoKit} userId={userId} notify={notify} onClose={() => setTodoKit(null)} />}
-      {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onClose={() => setKitchenKit(null)} />}
+      {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onSomethingElse={elseOffered ? askSomethingElse : undefined} onClose={() => setKitchenKit(null)} />}
       {scanOpen && <ScanModal userId={userId} notify={notify} groceryOn={kitsOn.some((k) => k.id === 'grocery')} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} dietOn={kitsOn.some((k) => k.id === 'diet')} onClose={() => setScanOpen(false)} />}
       {dietKit && <DietModal kit={kitsOn.find((k) => k.id === dietKit.id) || dietKit} userId={userId} notify={notify} backend={modelType} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} onChanged={loadKits} onClose={() => setDietKit(null)} />}
 

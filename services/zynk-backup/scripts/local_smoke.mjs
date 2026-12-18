@@ -77,6 +77,9 @@ try {
 		STRIPE_API_BASE: `http://127.0.0.1:${STRIPE_PORT}`, STRIPE_SECRET_KEY: "sk_test_local", STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
 		PEPPER: "local-smoke-pepper", EMAIL_API_KEY: "none", EMAIL_API_BASE: `http://127.0.0.1:${STRIPE_PORT}`,
 		PRICE_MONTHLY: "price_month", PRICE_YEARLY: "price_year",
+		// The deployed service is by invitation until version 1.0 (wrangler.jsonc); a run on this
+		// machine tries the open service, as it will be then.
+		INVITE_ONLY: "0",
 	};
 	const args = ["dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", state, "--show-interactive-dev-session=false"];
 	for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);

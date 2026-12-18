@@ -48,6 +48,9 @@ const PRICES: &[(&str, &str, f64, f64, f64, f64)] = &[
     ("anthropic", "claude-haiku-4-5", 1.0, 1.25, 0.10, 5.0),
     // developers.openai.com/api/docs/pricing (standard tier; OpenAI caches by itself and
     // has no price for writing, so that column repeats the input price and is never used)
+    // gpt-6.3-astra (released 2026-12-11): the same prices as 6.2 Astra, read on 2026-12-17
+    // from several price lists that agree, not from OpenAI's own page.
+    ("openai", "gpt-6.3-astra", 8.0, 8.0, 0.40, 40.0),
     ("openai", "gpt-6.2-astra", 8.0, 8.0, 0.40, 40.0),
     ("openai", "gpt-6.2-sol", 2.0, 2.0, 0.10, 10.0),
     ("openai", "gpt-6.1-sol", 2.0, 2.0, 0.10, 10.0),

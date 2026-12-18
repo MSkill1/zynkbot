@@ -65,6 +65,22 @@ test('a task taken off is kept to put back, and Clear done forgets what is done'
   expect(screen.queryByText('Pay the water bill')).not.toBeInTheDocument();
 });
 
+// The same for a task taken off on another device: its date comes as "…T…+00:00" (see
+// utils/storedTime.js). Before 2026-12-17 it was never offered here.
+test('a task taken off on another device is kept to put back as well, for a week', async () => {
+  const fromAnotherDevice = (ms) => new Date(ms).toISOString().slice(0, 19) + '+00:00';
+  store.items = [
+    task({ state: 'removed', updated_at: fromAnotherDevice(Date.now() - 3600000) }),
+    task({ id: 2, name: 'Old thing', state: 'removed', updated_at: fromAnotherDevice(Date.now() - 8 * 86400000) }),
+  ];
+  render(<TodoModal kit={kit} userId="u" onClose={() => {}} />);
+  await screen.findByText('Taken off the list');
+  expect(screen.getByRole('button', { name: 'Forget "Call the dentist"' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Forget "Old thing"' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Put back'));
+  await waitFor(() => expect(store.items.find((i) => i.id === 1).state).toBe('needed'));
+});
+
 test('a task with a time shows it, and the time can be cleared without losing the task', async () => {
   const inAnHour = Math.floor(Date.now() / 1000) + 3600;
   store.items = [task({ id: 3, name: 'Walk', due: inAnHour }), task({ id: 4, name: 'Renew my passport' })];

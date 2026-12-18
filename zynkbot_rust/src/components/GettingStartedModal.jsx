@@ -1,4 +1,3 @@
-import { playTour } from './FeatureTour';
 import React, { useState } from "react";
 import Icon from './Icon';
 import CostGuideModal from "./CostGuideModal";
@@ -13,7 +12,7 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
   return (
     <>
     <CostGuideModal isOpen={showCostGuide} onClose={() => setShowCostGuide(false)} />
-    <ControlsPage icon="🚀" title="Getting Started" accent="#8be9fd" closeLabel="Close" zIndex={2000} onClose={onClose}>
+    <ControlsPage icon="🚀" title="Getting Started" tour="start" accent="#8be9fd" closeLabel="Close" zIndex={2000} onClose={onClose}>
       {/* The shared page shell (ui-redo, 2026-11-18). */}
         <div className="guide-intro" style={{ marginBottom: '16px' }}>
           <p style={{ marginBottom: '10px' }}>
@@ -34,14 +33,8 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
             </div>
           </div>
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            {/* The tour (Matt, 2026-12-11): words on a screen for each feature, starting
-                with the basics; each tour ends with the ones that follow from it. */}
-            <button
-              onClick={() => { onClose(); playTour('start'); }}
-              style={{ padding: '10px 16px', background: 'linear-gradient(135deg, #50fa7b 0%, #3fd866 100%)', color: '#282a36', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}
-            >
-              <Icon name="play" /> Take the tour
-            </button>
+            {/* The basics tour is the Tour button at the top of this page, as on every other
+                page (Matt, 2026-12-17); the green button that stood here is gone. */}
             {onOpenAPIKeys && (
               <button
                 onClick={() => { onClose(); onOpenAPIKeys(); }}

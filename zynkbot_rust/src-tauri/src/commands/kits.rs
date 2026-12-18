@@ -671,6 +671,20 @@ pub async fn diet_weight_delete(app: tauri::AppHandle, user_id: String, memory_i
     r
 }
 
+/// "Delete food log history" on the Progress page: every entry and every weight, after the
+/// page's "Are you sure?". Returns how many of each went.
+#[tauri::command]
+pub async fn diet_delete_history(app: tauri::AppHandle, user_id: String) -> Result<(usize, usize), String> {
+    let pool = pool().await?;
+    let r = crate::diet::delete_history(&pool, &user_id).await;
+    pool.close().await;
+    if let Ok((food, weight)) = &r {
+        println!("[Kits] diet: history deleted, {} entries and {} weights", food, weight);
+        let _ = tauri::Emitter::emit(&app, "kit-items-changed", ());
+    }
+    r
+}
+
 /// Where the food log is saved as a file: the Zynkbot folder in the person's Documents on a
 /// computer; on a phone the folder the Files app shows as "Zynkbot", which linked devices
 /// can see (a sealed thread and a problem report are not put there: seal.rs, report.rs).

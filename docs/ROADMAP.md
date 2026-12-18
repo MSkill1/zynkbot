@@ -488,6 +488,14 @@ Decided on 2026-12-16 (Matt: "Put the topics button on the roadmap for after ver
 
 What is settled if it is built: the model on the device does it by default, so a thread goes nowhere to be summarized. When the person has a cloud model selected and taps the button, that model does it, with one line saying the thread is being sent to it. Not yet measured: whether the model on the device can summarize a long thread well. If it cannot, the button says so.
 
+### A Restore that offers cleared memories back (Matt, 2026-12-17; after version 1.0)
+
+A restore leaves a memory deleted when it was deleted after the backup was made (KI-094). That is right for a single memory someone removed on purpose, and hard on someone who pressed Clear All and then wants the backup back (KI-198). Later: when a restore meets memories deleted since the backup, it says how many and asks whether to bring them back too. Not a priority; the Storage panel says plainly what Clear All does.
+
+### A favorite that holds a whole meal, in the Diet snap-in (Matt, 2026-12-17; after version 1.0)
+
+A favorite holds one entry of the food log today: "chili" is one favorite, and "two eggs and three slices of bacon" is two. A favorite that keeps a meal of several foods and adds them all with one tap comes after version 1.0.
+
 ### A De-Google kit: a guide, before any integration (Matt's idea, 2026-12-12; held until the project has a large following; not designed)
 
 A kit that walks a person through relying less on Google, one step at a time, and keeps track of which steps are done. Matt: "A guide to de-Googling your life." Three parts, and only the first two are in the kit at the start:

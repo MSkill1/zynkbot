@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import ControlsPage from './ControlsPage';
 import { KitVoiceButton } from './VoiceCommands';
 import KitMic, { withSaid } from './KitMic';
+import { storedTime } from '../utils/storedTime';
 
 /** The local day as YYYY-MM-DD, the form the kit's dates are kept in (kits.rs uses local time). */
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -86,7 +87,7 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
   const today = localDay();
   const inCart = (items || []).filter((i) => i.state === 'needed' && i.cart_since);
   const weekAgo = Date.now() - 7 * 86400000;
-  const removed = (items || []).filter((i) => i.state === 'removed' && Date.parse((i.updated_at || i.created_at || '').replace(' ', 'T') + 'Z') > weekAgo);
+  const removed = (items || []).filter((i) => i.state === 'removed' && storedTime(i.updated_at || i.created_at) > weekAgo);
   // Newest purchase first, so what "Done shopping" just moved is at the top.
   const usual = (items || []).filter((i) => i.state === 'bought')
     .sort((a, b) => (b.last_bought || '').localeCompare(a.last_bought || '') || (b.bought_count - a.bought_count));

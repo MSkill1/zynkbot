@@ -615,9 +615,9 @@ A one-off question in its own window, apart from the conversation you have open.
 
 ### ▶ Tours and first-time setup
 
-**Tours.** There are seventeen tours, one per feature. Each is made of words on a screen that turn by themselves, with no pictures and no video.
+**Tours.** There are eighteen tours, one per feature. Each is made of words on a screen that turn by themselves, with no pictures and no video.
 - A page that has a tour shows a **Tour** button in its heading.
-- **Take the tour** in Getting Started begins with the basics.
+- The **Tour** button at the top of Getting Started begins with the basics.
 - A tour can be paused and stepped, and ends with buttons to the tours that follow from it.
 
 **Setup.** The first run downloads the small models that memory needs, and offers the model for the device. Zynkbot works with that model and nothing more is needed.

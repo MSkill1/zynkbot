@@ -7,6 +7,7 @@ import { KitVoiceButton } from './VoiceCommands';
 import KitMic, { withSaid } from './KitMic';
 import { localDay } from './GroceryListModal';
 import { dueWords } from '../utils/zynkTimer';
+import { storedTime } from '../utils/storedTime';
 import ReminderForm from './ReminderForm';
 
 /**
@@ -105,7 +106,7 @@ export default function TodoModal({ kit, userId, onClose, notify }) {
   const waiting = (items || []).filter((i) => i.state === 'bought' && i.repeat).sort((a, b) => (a.due || 0) - (b.due || 0) || a.id - b.id);
   const done = (items || []).filter((i) => i.state === 'bought' && !i.repeat).sort((a, b) => (b.last_bought || '').localeCompare(a.last_bought || '') || b.id - a.id);
   const weekAgo = Date.now() - 7 * 86400000;
-  const removed = (items || []).filter((i) => i.state === 'removed' && Date.parse((i.updated_at || i.created_at || '').replace(' ', 'T') + 'Z') > weekAgo);
+  const removed = (items || []).filter((i) => i.state === 'removed' && storedTime(i.updated_at || i.created_at) > weekAgo);
   const when = (d) => {
     if (!d) return '';
     const days = Math.round((Date.parse(today) - Date.parse(d)) / 86400000);

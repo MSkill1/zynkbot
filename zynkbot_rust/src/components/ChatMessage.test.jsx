@@ -80,3 +80,13 @@ test('the search card is there at once with its button, and its tick box keeps t
   expect(run).toHaveBeenCalledWith('m1', 'weather tomorrow', 'what is the weather tomorrow', undefined, 'Let me look that up.');
   expect(screen.queryByText('Search the Web')).not.toBeInTheDocument();
 });
+
+test('a dinner suggestion carries a Something else button with its words, and only when the page asks for it', () => {
+  const onSomethingElse = jest.fn();
+  const dinner = { role: 'assistant', content: 'You can make a chicken and broccoli stir-fry.' };
+  const { rerender } = render(<ChatMessage message={dinner} />);
+  expect(screen.queryByRole('button', { name: 'Something else' })).not.toBeInTheDocument();
+  rerender(<ChatMessage message={dinner} onSomethingElse={onSomethingElse} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Something else' }));
+  expect(onSomethingElse).toHaveBeenCalledTimes(1);
+});

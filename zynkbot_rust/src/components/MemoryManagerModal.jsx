@@ -720,6 +720,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     // Double confirmation with strong warning
     const firstConfirm = await confirmDialog(
       '⚠️ WARNING: This will DELETE ALL memories for this user!\n\n' +
+      'They are deleted on your paired devices too, and a backup will not bring them back.\n\n' +
       'This includes:\n' +
       '- All memory content\n' +
       '- All relationships/links\n' +
