@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Writes SHA256SUMS.txt for the files of one release, then checks it.
 # The list is uploaded with the release files, so anyone can check that the
-# file they downloaded is the file that was published (README, "Checking your download").
+# file they downloaded is the file that was published.
 #
 # Usage: scripts/release_fingerprints.sh <folder holding the release files>
 set -euo pipefail
