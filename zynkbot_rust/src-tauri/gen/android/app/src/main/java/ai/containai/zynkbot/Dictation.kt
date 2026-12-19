@@ -18,7 +18,7 @@ import java.io.File
  * transcript is reported the same way as Vosk's; when speech ends the session's text
  * is the result, or the clip is uploaded as before if the stream failed or heard
  * nothing. Timers, hands-free only:
- * nothing said within 6 s → done; 1.5 s after the text stops changing → done; 30 s
+ * nothing said within 6 s → done; 2.3 s after the text stops changing → done; 30 s
  * cap. The app's mic button ends on [stop], and since 2026-11-15 by itself too, on
  * timers of its own sized for typing by voice (BUTTON_*): 60 s after the last new word,
  * 60 s with nothing said, 3 minutes at most (20 s and 30 s until 2026-12-07, when Matt
@@ -47,7 +47,7 @@ class Dictation(
 
     companion object {
         private const val TAG = "Dictation"
-        const val SILENCE_MS = 1500L      // after the last change in the text
+        const val SILENCE_MS = 2300L      // after the last change in the text (1.5 s until 2026-12-19: a pause to think ended the question)
         const val NO_SPEECH_MS = 6000L    // chime, then nothing: close, as Siri does
         const val CAP_MS = 30_000L        // ongoing speech cannot extend it (TV)
         const val BUTTON_SILENCE_MS = 60_000L     // mic button: after the last new word
@@ -104,7 +104,8 @@ class Dictation(
     private val live: OpenAiRealtime? =
         if (engine == Engine.WHISPER && apiKey != null && stream) {
             try {
-                OpenAiRealtime(apiKey, RATE, onSpeech = { started -> streamHeard(started) }) { text -> emit(text) }.also { it.open() }
+                OpenAiRealtime(apiKey, RATE, onSpeech = { started -> streamHeard(started) },
+                    segmentSilenceMs = if (timers) OpenAiRealtime.TURN_SILENCE_MS else OpenAiRealtime.SEGMENT_SILENCE_MS) { text -> emit(text) }.also { it.open() }
             } catch (e: Exception) { Log.w(TAG, "Live stream not started: ${e.javaClass.simpleName}: ${e.message}"); null }
         } else null
     @Volatile private var done = false

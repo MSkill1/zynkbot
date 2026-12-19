@@ -580,6 +580,56 @@ impl Drop for ForegroundGuard {
 
 thread_local! { static IN_BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
+// A short question the app asks inside a user's turn that is not part of the conversation
+// (which kit a message is for, kits.rs, 2026-12-18).
+thread_local! { static ASIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// Run `f` as a question asked aside: `generate` reads it in a small context of its own
+/// and lets that go, so what the kept context holds of the conversation stays read. Asked
+/// in the kept one, a question of 110 tokens would take the conversation's place there, and
+/// the whole prompt would be read again after it: a minute on a phone to save four seconds.
+/// It is the user's turn all the same: no background call is let in front of it, the
+/// window's meter does not move for it, and Stop ends it. Blocking, like `for_turn`.
+pub fn aside<R>(f: impl FnOnce() -> R) -> R {
+    struct Back;
+    impl Drop for Back { fn drop(&mut self) { ASIDE.with(|a| a.set(false)); } }
+    ASIDE.with(|a| a.set(true));
+    let _back = Back;
+    f()
+}
+
+/// The size of the context a question asked aside is read in, in tokens.
+const ASIDE_CTX: u32 = 768;
+
+// ── Stop ─────────────────────────────────────────────────────────────────────────────
+// The chat turn this thread is answering, when it is one (stop.rs, 2026-12-18). Until then
+// Stop ended the page's waiting and nothing else here: the model read on and wrote on.
+thread_local! { static TURN: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) }; }
+
+/// Run `f` as the reply to chat turn `turn`: `generate` ends when the person presses Stop
+/// for it. It looks between the pieces of the prompt and between the words it writes, so
+/// on a phone, where one piece of 512 tokens takes some twenty seconds to read, the model
+/// is free again within that time. Blocking; call on the thread that runs the model.
+pub fn for_turn<R>(turn: u64, f: impl FnOnce() -> R) -> R {
+    // Set back when `f` ends, however it ends: these threads are reused, and a number left
+    // behind would stop some later call that has nothing to do with the turn.
+    struct Back;
+    impl Drop for Back { fn drop(&mut self) { TURN.with(|t| t.set(None)); } }
+    TURN.with(|t| t.set(Some(turn)));
+    let _back = Back;
+    f()
+}
+
+/// Did the person stop the turn this thread is answering? Never true for a background call.
+fn turn_stopped() -> bool {
+    !IN_BACKGROUND.with(|b| b.get()) && TURN.with(|t| t.get()).map_or(false, |n| crate::stop::TURNS.stopped(n))
+}
+
+fn stopped() -> LLMError { LLMError::RequestFailed(crate::stop::STOPPED.to_string()) }
+
+/// True when `e` says the turn was stopped before the model had written anything.
+pub fn is_stopped(e: &LLMError) -> bool { matches!(e, LLMError::RequestFailed(m) if m == crate::stop::STOPPED) }
+
 const INTERRUPTED: &str = "interrupted: a user message is waiting for the model";
 
 /// The window's meter while the prompt is read (Matt, 2026-10-24: "can we get a meter of
@@ -754,6 +804,12 @@ impl LocalModelSession {
         let background = IN_BACKGROUND.with(|b| b.get());
         let interrupted = || LLMError::RequestFailed(INTERRUPTED.to_string());
         if background && foreground_waiting() { return Err(interrupted()); }
+        // Stop pressed while the model was loading, or while this turn waited for another one
+        // to finish with the model: nothing is read.
+        if turn_stopped() {
+            println!("[Rust Local Models] 🛑 Stopped before the prompt was read");
+            return Err(stopped());
+        }
 
         let make_ctx = |n_ctx: u32| -> Result<LlamaContext<'static>, LLMError> {
             // The batch can never exceed the window (the desktop's 8K batch in a 2K
@@ -770,9 +826,10 @@ impl LocalModelSession {
                 .map_err(|e| LLMError::RequestFailed(format!("Failed to create context: {}", e)))
         };
 
-        if background {
-            // Small, throwaway: a memory call reads a few hundred tokens and writes a few hundred.
-            let n = self.n_ctx.min(2048);
+        if background || ASIDE.with(|a| a.get()) {
+            // Small, throwaway: a memory call reads a few hundred tokens and writes a few
+            // hundred; a question asked aside (`aside`) is shorter still.
+            let n = self.n_ctx.min(if background { 2048 } else { ASIDE_CTX });
             let mut ctx = make_ctx(n)?;
             let (resp, _) = self.run(&mut ctx, n, &[], messages, max_tokens, temperature, json_schema, on_token, background)?;
             return Ok(resp);
@@ -853,12 +910,20 @@ impl LocalModelSession {
         let last = tokens.len() - 1;
         // A background call reads in small pieces so it can step aside within a few
         // seconds (a 512-token piece took 22 s on a warm phone, 2026-10-22).
-        let piece = if background { (self.n_batch as usize).min(128) } else { self.n_batch as usize };
-        if !background { emit_prompt_progress(0, tokens.len() - common); }
+        // A question asked aside is read in the same small pieces, so Stop is seen between
+        // them, and without the window's meter: that is for the reply's own prompt.
+        let aside = ASIDE.with(|a| a.get());
+        let piece = if background || aside { (self.n_batch as usize).min(128) } else { self.n_batch as usize };
+        let background_or_aside = background || aside;
+        if !background_or_aside { emit_prompt_progress(0, tokens.len() - common); }
         for chunk_start in (common..tokens.len()).step_by(piece) {
             if background && foreground_waiting() { return Err(interrupted()); }
+            if turn_stopped() {
+                println!("[Rust Local Models] 🛑 Stopped while reading the prompt ({} of {} new tokens read)", chunk_start - common, tokens.len() - common);
+                return Err(stopped());
+            }
             let chunk = &tokens[chunk_start..(chunk_start + piece).min(tokens.len())];
-            if !background { emit_prompt_progress(chunk_start - common, tokens.len() - common); }
+            if !background_or_aside { emit_prompt_progress(chunk_start - common, tokens.len() - common); }
             let mut batch = LlamaBatch::new(chunk.len(), 1);
             for (i, &token) in chunk.iter().enumerate() {
                 let pos = chunk_start + i;
@@ -868,7 +933,7 @@ impl LocalModelSession {
             ctx.decode(&mut batch)
                 .map_err(|e| LLMError::RequestFailed(format!("Failed to decode prompt ({} tokens): {}", tokens.len(), e)))?;
         }
-        if !background { emit_prompt_progress(tokens.len() - common, tokens.len() - common); }
+        if !background_or_aside { emit_prompt_progress(tokens.len() - common, tokens.len() - common); }
         let new_tokens = tokens.len() - common;
         println!("[Rust Local Models] Prompt read in {:.1}s ({:.0} tokens/s): {} new tokens, {} kept from the previous turn",
             t_prompt.elapsed().as_secs_f32(), new_tokens as f32 / t_prompt.elapsed().as_secs_f32().max(0.001), new_tokens, common);
@@ -919,9 +984,29 @@ impl LocalModelSession {
         let mut held = String::new();
         let prompt_len = tokens.len();
         let mut token_count = 0;
+        // A reply to a person is watched for repeating itself (repeating_tail). Not a
+        // background call, and not one asked for JSON, where equal items in a row are no fault.
+        let watch_repeats = !background && json_schema.is_none();
 
         for _iteration in 0..max_output_tokens {
             if background && foreground_waiting() { return Err(interrupted()); }
+            // Stopped while writing: what is written so far is the reply, as with a cloud model.
+            // With nothing written there is no reply.
+            if turn_stopped() {
+                println!("[Rust Local Models] 🛑 Stopped after {} tokens", token_count);
+                if output.trim().is_empty() { return Err(stopped()); }
+                break;
+            }
+            // Writing the same stretch for the third time: the reply ends here with one copy
+            // of it. Looked at every fourth token; how the words are picked is not changed.
+            if watch_repeats && token_count >= 24 && token_count % 4 == 0 {
+                if let Some(cut) = repeating_tail(&output) {
+                    println!("[Rust Local Models] 🔁 The reply was repeating itself after {} tokens; ended there, {} of {} characters kept", token_count, cut, output.len());
+                    output.truncate(cut);
+                    pending.clear();
+                    break;
+                }
+            }
             let mut new_token_id = sampler.sample(&ctx, -1);
             // A reply of nothing helps nobody. The 4B fine-tune sometimes draws the end-of-reply
             // token first (KI-136, KI-141: "Name it" got 0 tokens, the same every time, since
@@ -991,6 +1076,44 @@ impl LocalModelSession {
             }),
         }, held))
     }
+}
+
+/// A reply that has begun to repeat itself (KI-211, 2026-12-18: asked what to make for
+/// dinner, the model wrote two sentences and then the same two again, over and over, for
+/// 626 tokens until Stop was pressed; left alone it would have run to its limit, which on
+/// a phone is many minutes). Some(n) when `text` ends in one stretch written three times
+/// in a row: the first `n` bytes are the text with one copy of that stretch, ended at the
+/// end of its sentence. A stretch shorter than 30 bytes counts only when its copies fill
+/// 240 ("ha ha ha" is not a fault; a page of it is). Exact repeats only: a reply that says
+/// similar things in other words is the model's to write.
+pub(crate) fn repeating_tail(text: &str) -> Option<usize> {
+    const LONGEST: usize = 600;
+    const SHORT: usize = 30;
+    const SHORT_SPAN: usize = 240;
+    let t = text.as_bytes();
+    let n = t.len();
+    // How much of the end of the text is one stretch of `p` bytes over and over.
+    let run = |p: usize| -> usize { let mut i = n - p; while i > 0 && t[i - 1] == t[i - 1 + p] { i -= 1; } n - i };
+    let mut short_run = 0;
+    for p in 1..=LONGEST.min(n / 3) {
+        let r = run(p);
+        let found = if p < SHORT { short_run = short_run.max(r); r >= (3 * p).max(SHORT_SPAN) }
+            // Three copies of a stretch that is itself a short one over and over ("No. " eight
+            // times, three times) are the short case, which has its own measure above.
+            else { r >= 3 * p && short_run < 3 * p };
+        if !found { continue; }
+        // Where the repeating began, which may be before the last three copies.
+        let mut cut = n - r + p;
+        while cut < n && !text.is_char_boundary(cut) { cut += 1; }
+        // The copy kept ends where its sentence or line ends: the beginning found above can
+        // lie a few letters before the stretch's own first word.
+        let ends = |c: char| matches!(c, '.' | '!' | '?' | '\n' | ':');
+        if !text[..cut].trim_end().chars().last().map_or(true, ends) {
+            if let Some((i, c)) = text[cut..].char_indices().take_while(|(i, _)| *i < p).find(|(_, c)| ends(*c)) { cut += i + c.len_utf8(); }
+        }
+        return Some(text[..cut].trim_end().len());
+    }
+    None
 }
 
 /// Core inference through the cached session (until 2026-10-22 this loaded the model
@@ -1188,5 +1311,137 @@ mod idle_unload_tests {
     #[test]
     fn idle_limits_are_minutes_not_seconds() {
         assert!(IDLE_UNLOAD_SECS >= 5 * 60, "an unload after seconds would reload on every turn");
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::repeating_tail;
+
+    #[test]
+    fn a_reply_that_writes_the_same_stretch_three_times_is_cut_to_one_copy() {
+        let two = "You could make a chicken stir-fry with the rice. It takes about twenty minutes. ";
+        let said = format!("Here is an idea for tonight.\n\n{}", two);
+        // Twice is not yet a fault: a reply may say a thing again.
+        assert_eq!(repeating_tail(&format!("{said}{two}")), None);
+        // The third time it is, and one copy stays, whole to its last full stop.
+        let looped = format!("{said}{two}{two}");
+        let cut = repeating_tail(&looped).expect("three copies");
+        assert_eq!(&looped[..cut], said.trim_end());
+        // Seen part-way through a later copy, the cut is the same.
+        let further = format!("{looped}{two}You could make a chicken st");
+        assert_eq!(&further[..repeating_tail(&further).unwrap()], said.trim_end());
+        // The words before the repeated stretch can end as it does ("... tonight. " and "... minutes. "):
+        // the copy kept still ends at its own full stop.
+        let lead = "A thought. ";
+        let unit = "Rice and beans is quick to make. ";
+        let t = format!("{lead}{}", unit.repeat(4));
+        assert_eq!(&t[..repeating_tail(&t).unwrap()], "A thought. Rice and beans is quick to make.");
+        // A sentence under 30 bytes, four times: not yet (see the short stretch below).
+        assert_eq!(repeating_tail(&format!("{lead}{}", "Rice and beans is quick. ".repeat(4))), None);
+        // Letters that take more than one byte.
+        let u = "Fügen Sie das Öl hinzu und rühren Sie gründlich um. ";
+        let t = u.repeat(3);
+        assert_eq!(&t[..repeating_tail(&t).unwrap()], u.trim_end());
+    }
+
+    #[test]
+    fn ordinary_replies_are_left_alone() {
+        for text in [
+            "",
+            "Yes.",
+            "ha ha ha ha ha ha",
+            "1. Brown the beef.\n2. Add the onions and cook until soft.\n3. Add the tomatoes and beans.\n4. Simmer for 30 minutes.\n5. Season and serve.",
+            "| Day | Dinner |\n| --- | --- |\n| Mon | Chili |\n| Tue | Chili |\n| Wed | Chili |\n| Thu | Chili |\n",
+            "Buy milk. Buy eggs. Buy milk. Buy bread. Buy milk. Buy eggs. Buy milk. Buy bread. Buy tea.",
+            "I will not talk in class.\nI will not talk in class.\nI will not talk in class.\nI will not talk in class.\nI will not talk in class.\n",
+            "----------------------------------------\nTotal: 12\n----------------------------------------\n",
+        ] {
+            assert_eq!(repeating_tail(text), None, "{text:?}");
+        }
+        // A long answer with no repeat, checked at every length it had while it was written.
+        let long = "Chili freezes well, so it is a good dish to cook in a large pot. Brown two pounds of ground beef with an onion, \
+            then add two cans of tomatoes, two cans of beans, and chili powder to taste. Let it simmer for an hour. When it has cooled, \
+            put most of it into freezer bags, one meal to a bag, and press them flat so they stack. It keeps for about three months. \
+            To eat one, thaw it in the fridge overnight and warm it in a pan with a splash of water.";
+        for end in (0..=long.len()).filter(|i| long.is_char_boundary(*i)) { assert_eq!(repeating_tail(&long[..end]), None, "at {end}"); }
+    }
+
+    #[test]
+    fn a_short_stretch_counts_only_when_it_fills_a_page() {
+        // "No. " forty times is 160 bytes: not yet. Seventy times is.
+        assert_eq!(repeating_tail(&"No. ".repeat(40)), None);
+        let t = format!("Let me think. {}", "No. ".repeat(70));
+        assert_eq!(&t[..repeating_tail(&t).unwrap()], "Let me think. No.");
+        // Blank lines without end.
+        let t = format!("Done.{}", "\n".repeat(300));
+        assert_eq!(&t[..repeating_tail(&t).unwrap()], "Done.");
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+
+    /// Needs a model: REPLY_BENCH_MODEL=<path to a .gguf>. A question asked aside is answered,
+    /// and what the kept context holds of the conversation is the same after it as before.
+    #[test]
+    #[ignore]
+    fn a_question_asked_aside_leaves_the_conversation_as_it_was_read() {
+        let path = std::env::var("REPLY_BENCH_MODEL").expect("REPLY_BENCH_MODEL");
+        let ask = |text: &str| vec![Message { role: "user".to_string(), content: text.to_string() }];
+        with_cached_session(&path, |s| {
+            s.generate(ask("Name three colors, one word each."), Some(24), Some(0.0), None)?;
+            let held = |s: &LocalModelSession| s.kv.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|k| k.tokens.len()).unwrap_or(0);
+            let before = held(s);
+            assert!(before > 0, "the conversation is kept read");
+            let r = aside(|| s.generate(ask("Say the word ready."), Some(8), Some(0.0), None))?;
+            assert!(!r.content.trim().is_empty());
+            assert_eq!(held(s), before, "the question aside did not take the conversation's place");
+            assert!(!ASIDE.with(|a| a.get()), "and the next call is an ordinary one again");
+            // Asked the ordinary way, the same question does take its place.
+            s.generate(ask("Say the word ready."), Some(8), Some(0.0), None)?;
+            assert_ne!(held(s), before);
+            Ok(())
+        }).unwrap();
+    }
+
+    /// Needs a model: REPLY_BENCH_MODEL=<path to a .gguf>. Stop pressed before the turn reaches
+    /// the model, Stop pressed while it writes, and the turn after that answered in full.
+    #[test]
+    #[ignore]
+    fn stop_ends_a_reply_from_the_devices_model() {
+        let path = std::env::var("REPLY_BENCH_MODEL").expect("REPLY_BENCH_MODEL");
+        let ask = |text: &str| vec![Message { role: "user".to_string(), content: text.to_string() }];
+
+        // Stopped before the model is reached (the phone was still loading it): nothing is read.
+        let turn = crate::stop::TURNS.begin();
+        crate::stop::TURNS.stop_all();
+        let t0 = std::time::Instant::now();
+        let r = for_turn(turn, || with_cached_session(&path, |s| s.generate_streaming(ask("Write a long story about a lighthouse."), Some(2000), None, None, None)));
+        assert!(matches!(&r, Err(e) if is_stopped(e)), "a stopped turn reads nothing");
+        println!("stopped before reading: {:.1}s, the model's load included", t0.elapsed().as_secs_f32());
+
+        // A turn begun after that Stop is not stopped by it. Stopped while it writes, it ends
+        // with what it has written.
+        let turn = crate::stop::TURNS.begin();
+        let mut pieces = 0usize;
+        let t0 = std::time::Instant::now();
+        let r = for_turn(turn, || with_cached_session(&path, |s| {
+            let mut on = |_: &str| { pieces += 1; if pieces == 20 { crate::stop::TURNS.stop_all(); } };
+            s.generate_streaming(ask("Write a long story about a lighthouse, at least 800 words."), Some(2000), None, None, Some(&mut on))
+        }));
+        let reply = r.expect("what was written before the stop is the reply");
+        let out = reply.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0);
+        println!("stopped while writing: {} tokens in {:.1}s", out, t0.elapsed().as_secs_f32());
+        assert!(!reply.content.trim().is_empty());
+        assert!(out < 200, "it stopped soon after the 20th piece, not at the end of the story: {out} tokens");
+
+        // The next turn is answered in full, and a thread that answered a stopped turn is
+        // not left marked with it.
+        let turn = crate::stop::TURNS.begin();
+        let r = for_turn(turn, || with_cached_session(&path, |s| s.generate_streaming(ask("Say the word ready."), Some(50), None, None, None))).unwrap();
+        assert!(!r.content.trim().is_empty());
+        assert!(!turn_stopped(), "outside a turn nothing is stopped");
     }
 }

@@ -829,6 +829,11 @@ impl ZynkSyncService {
         sqlx::query("DELETE FROM sync_inbox_cursor WHERE peer_device_id = ?")
             .bind(device_id).execute(&mut *tx).await
             .map_err(|e| format!("Failed to delete inbox cursor: {}", e))?;
+        // Removal notices that waited for this device: it is no sync partner now, and its
+        // heartbeat, which delivered them, is not answered any more.
+        sqlx::query("DELETE FROM zynk_pending_removals WHERE target_peer_id = ?")
+            .bind(device_id).execute(&mut *tx).await
+            .map_err(|e| format!("Failed to delete waiting removal notices: {}", e))?;
 
         // Check if ZynkLink is still active for this device by querying zynklink_pairings
         // directly — do not read is_paired, which is a ZynkSync-managed column and would
@@ -928,6 +933,7 @@ impl ZynkSyncService {
         let local_device_id = self.device_id.clone();
         let target_id = target_device_id.to_string();
         let http_client = self.transport.http_client.read().await.clone();
+        let db_pool = self.db_pool.clone();
 
         tokio::spawn(async move {
             // Tell every other peer to remove the target via cascade field
@@ -935,17 +941,30 @@ impl ZynkSyncService {
                 "removed_device_id": local_device_id,
                 "cascade_device_id": target_id
             });
-            for (_, peer_name, peer_ip, peer_port) in &other_peers {
-                if peer_ip.is_empty() { continue; }
-                let url = format!("https://{}:{}/api/zynksync/notify-unsynced", peer_ip, peer_port);
-                match http_client.post(&url).json(&cascade_payload).send().await {
-                    Ok(r) if r.status().is_success() =>
-                        println!("[ZynkSync] ✓ {} will remove expelled device", peer_name),
-                    Ok(r) =>
-                        println!("[ZynkSync] {} returned {} on expel cascade", peer_name, r.status()),
-                    Err(_) =>
-                        println!("[ZynkSync] {} offline — expelled device will be gone when they reconnect", peer_name),
-                }
+            for (peer_id, peer_name, peer_ip, peer_port) in &other_peers {
+                // A device that cannot be told now is told when it is next heard from
+                // (`flush_pending_removals_for_peer`, at its heartbeat). The table and the
+                // delivery were there since July 2026 and nothing wrote to the table after
+                // 2026-07-24, so a device that was off when another was removed went on
+                // taking that device's sync once it was back (found 2026-12-19).
+                let wait = if peer_ip.is_empty() { true } else {
+                    let url = format!("https://{}:{}/api/zynksync/notify-unsynced", peer_ip, peer_port);
+                    match http_client.post(&url).json(&cascade_payload).send().await {
+                        Ok(r) if r.status().is_success() => {
+                            println!("[ZynkSync] ✓ {} will remove expelled device", peer_name);
+                            false
+                        }
+                        Ok(r) => {
+                            println!("[ZynkSync] {} returned {} on expel cascade", peer_name, r.status());
+                            r.status().is_server_error()
+                        }
+                        Err(_) => {
+                            println!("[ZynkSync] {} offline — it is told to remove the expelled device when it is next heard from", peer_name);
+                            true
+                        }
+                    }
+                };
+                if wait { queue_removal(&db_pool, peer_id, peer_ip, &local_device_id, &target_id).await; }
             }
 
             // Best-effort: notify the expelled device itself so its UI clears. It is
@@ -1204,7 +1223,15 @@ impl ZynkSyncService {
     }
 
     /// Deliver any queued cascade-remove notifications for a peer that just came online.
-    async fn flush_pending_removals_for_peer(&self, peer_id: &str, peer_ip: &str) {
+    /// A device that was paired again since it was removed is not removed by a notice from
+    /// before: such a notice is dropped here and never sent.
+    pub(crate) async fn flush_pending_removals_for_peer(&self, peer_id: &str, peer_ip: &str) {
+        if let Err(e) = sqlx::query(
+            "DELETE FROM zynk_pending_removals WHERE target_peer_id = ?
+               AND cascade_device_id IN (SELECT device_id FROM zynk_devices WHERE sync_paired = 1)")
+            .bind(peer_id).execute(&self.db_pool).await {
+            eprintln!("[ZynkSync] could not drop removal notices for devices paired again: {}", e);
+        }
         let pending = sqlx::query(
             "SELECT id, sender_device_id, cascade_device_id FROM zynk_pending_removals WHERE target_peer_id = ?"
         )
@@ -2515,6 +2542,19 @@ async fn handle_resume(
     Ok(Json(serde_json::json!({"success": true, "action": "resumed"})))
 }
 
+/// A removal notice that could not be delivered waits here for the device: `peer_id` is
+/// told, when it is next heard from, to remove `removed_id`. One row for the pair, however
+/// often it is tried.
+async fn queue_removal(pool: &sqlx::SqlitePool, peer_id: &str, peer_ip: &str, sender_id: &str, removed_id: &str) {
+    let done = async {
+        sqlx::query("DELETE FROM zynk_pending_removals WHERE target_peer_id = ? AND cascade_device_id = ?")
+            .bind(peer_id).bind(removed_id).execute(pool).await?;
+        sqlx::query("INSERT INTO zynk_pending_removals (target_peer_id, target_peer_ip, sender_device_id, cascade_device_id) VALUES (?, ?, ?, ?)")
+            .bind(peer_id).bind(peer_ip).bind(sender_id).bind(removed_id).execute(pool).await
+    }.await;
+    if let Err(e) = done { eprintln!("[ZynkSync] could not keep a removal notice for a device that is off: {}", e); }
+}
+
 /// Axum handler for unsync push notification.
 /// Called by the peer that initiated the unsync; removes them from our device list
 /// and emits a UI event so the frontend refreshes without the user having to act.
@@ -2573,6 +2613,27 @@ async fn handle_notify_unsynced(
     match service.clear_sync_data_db_only(target_id).await {
         Ok(_) => println!("[ZynkSync] ✓ Removed peer device on their request"),
         Err(e) => println!("[ZynkSync] Note: clear_sync_data_db_only on notify-unsynced failed (non-fatal): {}", e),
+    }
+
+    // "I removed you", with this device named: the sender told every other device of the
+    // network to drop this one too (`expel_device`), and they refuse it from then on. Until
+    // 2026-12-19 only the sender was taken off the list here. Matt that day removed the
+    // OnePlus on the desktop: the OnePlus went on listing the Pixel and the laptop as
+    // connected, and asked the Pixel for a sync every half minute that the Pixel refused
+    // with 401. The removed device is out of the whole network, and its list says so: every
+    // sync partner goes, with no notice sent to any of them. A device that merely left
+    // ("remove me", no target named) is one device gone, as before.
+    let named_us = target_id == removed_device_id
+        && payload.get("target_device_id").and_then(|v| v.as_str()) == Some(service.device_id.as_str());
+    if named_us {
+        let rest: Vec<String> = sqlx::query_scalar("SELECT device_id FROM zynk_devices WHERE sync_paired = 1")
+            .fetch_all(&service.db_pool).await.unwrap_or_default();
+        for id in &rest {
+            if let Err(e) = service.clear_sync_data_db_only(id).await {
+                println!("[ZynkSync] Note: could not take a device off the list after being removed (non-fatal): {}", e);
+            }
+        }
+        println!("[ZynkSync] This device was removed from the network: {} other device(s) taken off its list", rest.len());
     }
 
     let removed_device_id = target_id.to_string();

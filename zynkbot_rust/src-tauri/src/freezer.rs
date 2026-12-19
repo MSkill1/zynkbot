@@ -112,6 +112,11 @@ pub fn took(message: &str) -> Option<(String, Option<u32>)> {
     let (what, tail) = what;
     let tail = tail.trim().to_lowercase();
     if !tail.is_empty() && !["tonight", "today", "for dinner", "for tonight", "this morning", "for lunch", "for tomorrow", "to thaw", "to defrost"].iter().any(|ok| tail.starts_with(ok)) { return None; }
+    thing(&what)
+}
+
+/// The thing and the count in "a pound of hamburger", "the last of the chili" (None: all of it).
+fn thing(what: &str) -> Option<(String, Option<u32>)> {
     let low = what.trim().to_lowercase();
     let all = ["the last ", "the last of ", "all the ", "all of the ", "the rest of ", "the remaining ", "every "].iter().any(|p| low.starts_with(p));
     let what = ["the last of the ", "the last of ", "the last ", "all of the ", "all the ", "the rest of the ", "the rest of ", "the remaining "].iter().fold(low.clone(), |w, p| w.strip_prefix(p).map(|s| s.to_string()).unwrap_or(w));
@@ -161,6 +166,71 @@ pub async fn take(pool: &SqlitePool, name: &str, n: Option<u32>) -> Result<Optio
     if left == 0 { items.remove(i); } else { items[i].1 = left; }
     write(pool, &mut answers, &items).await?;
     Ok(Some((had, left)))
+}
+
+/// What came of "I took X out of the freezer".
+#[derive(Debug, Clone, PartialEq)]
+pub enum Taken {
+    /// The entry as the freezer has it, and how many are left.
+    Took(String, u32),
+    /// Several entries fit what was said: their names.
+    Which(Vec<String>),
+    /// Nothing fits: what the freezer holds.
+    Missing(Vec<(String, u32)>),
+}
+
+/// The words a name is known by: "2lb 85/15 Ground Beef (2 lb)" -> 2lb, 8515, ground, beef.
+fn words(name: &str) -> Vec<String> {
+    let (n, _) = parse_entry(name);
+    let n = n.split(" (").next().unwrap_or("").trim().to_lowercase();
+    let mut w: Vec<String> = n.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty()).collect();
+    if let Some(last) = w.last_mut() { *last = singular(last); }
+    w
+}
+
+/// Which entries a said name means. The one of that very name; else every entry that
+/// holds all the words said ("ground beef" for "85/15 ground beef"), or whose own words
+/// were all said ("chili" for "the leftover chili"). By the words, not by meaning:
+/// "hamburger" does not find "ground beef". Matt, 2026-12-18: nobody says a thing's name
+/// exactly as the list has it.
+pub fn fitting(items: &[(String, u32)], name: &str) -> Vec<usize> {
+    if let Some(i) = items.iter().position(|(have, _)| same(have, name)) { return vec![i]; }
+    let said = words(name);
+    if said.is_empty() { return Vec::new(); }
+    items.iter().enumerate().filter(|(_, (have, _))| {
+        let w = words(have);
+        !w.is_empty() && (said.iter().all(|s| w.contains(s)) || w.iter().all(|x| said.contains(x)))
+    }).map(|(i, _)| i).collect()
+}
+
+/// Takes `n` of the thing said out (None: all of it), finding it by its words.
+pub async fn take_said(pool: &SqlitePool, name: &str, n: Option<u32>) -> Result<Taken, String> {
+    let mut answers = crate::kits::answers(pool, "kitchen").await;
+    let mut items = entries(&answers);
+    let fit = fitting(&items, name);
+    match fit.len() {
+        0 => Ok(Taken::Missing(items)),
+        1 => {
+            let i = fit[0];
+            let left = match n { Some(n) => items[i].1.saturating_sub(n.max(1)), None => 0 };
+            let had = items[i].0.clone();
+            if left == 0 { items.remove(i); } else { items[i].1 = left; }
+            write(pool, &mut answers, &items).await?;
+            Ok(Taken::Took(had, left))
+        }
+        _ => Ok(Taken::Which(fit.iter().map(|i| items[*i].0.clone()).collect())),
+    }
+}
+
+/// What the app says when it cannot tell which entry is meant, or finds none.
+pub fn not_taken_text(name: &str, taken: &Taken) -> String {
+    let plain = name.split(" (").next().unwrap_or(name).trim();
+    match taken {
+        Taken::Which(names) => format!("More than one thing in the freezer fits {}: {}. Say which one came out.", plain, names.join(", ")),
+        Taken::Missing(items) if items.is_empty() => "Your freezer list is empty, so nothing was taken off it.".to_string(),
+        Taken::Missing(items) => format!("I don't see {} in the freezer by that name. It holds: {}. Say which one came out.", plain, join(items)),
+        Taken::Took(..) => String::new(),
+    }
 }
 
 /// What the app says after putting things in: "In the freezer now: chili ×3, hamburger (1 lb) ×6."
@@ -229,6 +299,18 @@ mod tests {
         assert_eq!(took("we took a trip to the coast"), None);
         assert_eq!(took("I took the chili out of the freezer and it was bad"), None);
         assert_eq!(took("what is in the freezer?"), None);
+        // Found by its words (Matt, 2026-12-18: "ground beef" where the list has "2lb 85/15 ground beef").
+        let has = vec![("2lb 85/15 ground beef".to_string(), 6u32), ("ground hamburger (1 lb)".to_string(), 6), ("chili".to_string(), 3)];
+        assert_eq!(fitting(&has, "ground beef (1 lb)"), vec![0]);
+        assert_eq!(fitting(&has, "hamburger (1 lb)"), vec![1]);
+        assert_eq!(fitting(&has, "chilis"), vec![2], "the very name wins");
+        assert_eq!(fitting(&has, "the leftover chili"), vec![2]);
+        assert_eq!(fitting(&has, "ground"), vec![0, 1], "two fit: asked which");
+        assert!(fitting(&has, "pork chops").is_empty());
+        assert!(fitting(&has, "hamburger helper").is_empty(), "not every word said is in it, and not all of its words were said");
+        assert_eq!(not_taken_text("ground", &Taken::Which(vec!["2lb 85/15 ground beef".into(), "ground hamburger (1 lb)".into()])),
+            "More than one thing in the freezer fits ground: 2lb 85/15 ground beef, ground hamburger (1 lb). Say which one came out.");
+        assert_eq!(not_taken_text("pork chops (1 lb)", &Taken::Missing(vec![("chili".into(), 3)])), "I don't see pork chops in the freezer by that name. It holds: chili ×3. Say which one came out.");
         assert!(moved_from_fridge("I froze the rest of the chili"));
         assert!(!moved_from_fridge("put six pounds of hamburger in the freezer"));
     }

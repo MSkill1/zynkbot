@@ -4,7 +4,17 @@
 // sealing device's own clock, and the page says so.
 
 export const SEAL_EXPLAINED =
-  'A sealed copy is a file with the text of this conversation and a seal. The seal shows if anything in the file is changed later, and which device made it. It is made only when you press this, and Zynkbot sends it nowhere: it goes only where you send it.';
+  'A sealed copy is a file with the text of this conversation and a seal. The seal shows if anything in the file is changed later, and which device made it. It does not prove the date to anyone else. For that, send the file to someone the same day. It is made only when you press this, and Zynkbot sends it nowhere: it goes only where you send it.';
+
+// On a phone, after sealing: two things to do with the file (Matt, 2026-12-18: the share sheet
+// on his phone had apps to send to and no folder to save in, and the note promised both).
+export const SEALED_ON_PHONE = '✓ Sealed. Save it on this phone, or send it.';
+export const SAVE_ON_PHONE = 'Save on this phone';
+export const SEND_IT = 'Send it';
+/** After the phone's own Save screen: the name the file got there. */
+export function savedOnPhoneLine(name) {
+  return name ? `✓ Saved on this phone as ${name}.` : '✓ Saved on this phone.';
+}
 
 function when(iso) {
   const d = new Date(iso);

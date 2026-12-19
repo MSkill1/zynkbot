@@ -3,6 +3,7 @@ import Icon from './Icon';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { invoke } from '@tauri-apps/api/core';
 import { searchAsksFirst, setSearchAsksFirst, onSearchPrefChange } from '../utils/searchPref';
+import RecipeButtons from './RecipeButtons';
 import "../styles/ChatMessage.css";
 
 // One tick box, shown on the search card and always in the bar of sources under an
@@ -53,7 +54,7 @@ export function ActionButton({ icon, word, label, onClick }) {
   );
 }
 
-export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, onSomethingElse, actionsShown = true }) {
+export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, onSomethingElse, onChooseDinners, kitchenOn, askedBefore, onMadeIt, actionsShown = true }) {
   const [editDraft, setEditDraft] = useState(message.content || "");
   // The buttons under a message (Copy, Edit, Regenerate, Report, Read aloud) show on the latest
   // exchange only; an older message shows them on a tap, and hides them on the next (Matt, 2026-11-29).
@@ -410,6 +411,10 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
             </details>
           </div>
         )}
+        {/* Under a recipe, while the Kitchen kit is on: Save recipe and I made it (RecipeButtons.jsx). */}
+        {kitchenOn && !message.isStreaming && typeof content === 'string' && content.length >= 80 && (
+          <RecipeButtons text={content} asked={askedBefore} userId={userId} onMadeIt={onMadeIt} />
+        )}
         {/* Under a dinner suggestion: one press asks for a different dinner (Matt, 2026-12-17:
             "make it a button that says something else"). App.jsx decides when (utils/dinnerAsk.js). */}
         {onSomethingElse && (
@@ -417,6 +422,15 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
             <button type="button" onClick={onSomethingElse} title="Ask for a different dinner"
               style={{ background: 'transparent', border: '1px solid #50fa7b', color: '#50fa7b', borderRadius: '8px', padding: '8px 14px', fontSize: '0.9rem', fontWeight: 'bold', cursor: 'pointer' }}>
               Something else
+            </button>
+          </div>
+        )}
+        {/* Under a week of suggested dinners: opens the Kitchen, where each is kept or dropped (2026-12-18). */}
+        {onChooseDinners && (
+          <div style={{ marginTop: '10px' }}>
+            <button type="button" onClick={onChooseDinners} title="Open the Kitchen and keep the dinners you want"
+              style={{ background: 'transparent', border: '1px solid #50fa7b', color: '#50fa7b', borderRadius: '8px', padding: '8px 14px', fontSize: '0.9rem', fontWeight: 'bold', cursor: 'pointer' }}>
+              Choose your dinners
             </button>
           </div>
         )}

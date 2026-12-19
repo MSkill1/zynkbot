@@ -99,7 +99,14 @@ pub const CACHE_CUT: char = '\u{E000}';
 /// what to answer when the person asks for something from the part left out: with only
 /// "its earlier messages are not shown here", a model asked for a fact from that part
 /// answered "I don't have that in your stored memories" (2026-12-09), true and no help.
-pub const LONG_THREAD_HEADING: &str = "RECENT CONVERSATION (only the later part of this thread: its beginning is not shown to you. When the user asks for something that is neither in these messages nor in the stored memories, say it may have been said in that earlier part, which you cannot see, and that the search in Conversation History finds it):\n";
+pub const LONG_THREAD_HEADING: &str = "RECENT CONVERSATION (the first message of this thread, then only its later part: the messages between them are not shown to you. When the user asks for something that is neither in these messages nor in the stored memories, say it may have been said in that earlier part, which you cannot see, and that the search in Conversation History finds it):\n";
+/// Between the thread's first message and its later part. The first message goes along
+/// since 2026-12-18 (Matt): asked "what was the very first thing I asked you in this
+/// conversation?" in a thread of 174 messages, a model could only give the earliest of the
+/// 114 it had. A few hundred letters, and they never change, so a cache keeps them.
+pub const LONG_THREAD_GAP: &str = "[the messages between are not shown]\n";
+/// The most of the first message that goes along.
+pub const LONG_THREAD_FIRST_CHARS: usize = 1_000;
 
 /// Where a cloud model's view of the thread starts. 0 while the whole thread is within
 /// CLOUD_HISTORY_CHARS. Past that: the earliest message from which the rest fits, moved up
@@ -140,6 +147,18 @@ fn cloud_conversation_context(history: &[ConversationTurn]) -> String {
     // Told when the beginning is missing, so it can say a thing is further back than it
     // can see in place of guessing at it.
     let mut context = String::from(if start == 0 { "RECENT CONVERSATION:\n" } else { LONG_THREAD_HEADING });
+    // How the thread began: the person's first message, when it is in the part left out.
+    if let Some(first) = history.iter().take(start).position(|turn| turn.role.eq_ignore_ascii_case("user")) {
+        let line = lines[first].trim_end();
+        if line.chars().count() > LONG_THREAD_FIRST_CHARS + 6 {
+            context.push_str(&line.chars().take(LONG_THREAD_FIRST_CHARS + 6).collect::<String>());
+            context.push('…');
+        } else {
+            context.push_str(line);
+        }
+        context.push('\n');
+        context.push_str(LONG_THREAD_GAP);
+    }
     for (i, line) in lines.iter().enumerate().skip(start) {
         context.push_str(line);
         if (i + 1) % CLOUD_CACHE_PIECE == 0 { context.push(CACHE_CUT); }
@@ -1029,12 +1048,21 @@ mod on_device_prompt_tests {
         // In the text: the heading says the beginning is missing.
         let long: Vec<ConversationTurn> = (0..100).map(|i| ConversationTurn { role: if i % 2 == 0 { "user".into() } else { "assistant".into() }, content: format!("message {i} {}", "x".repeat(1000)) }).collect();
         let ctx = ConversationEngine::new().build_conversation_context(&long, true);
-        assert_eq!(first_included(&ctx), 40);
         assert!(ctx.starts_with(LONG_THREAD_HEADING));
+        // The first message goes along, cut to a thousand letters, then the gap, then the later part.
+        let after_heading = &ctx[LONG_THREAD_HEADING.len()..];
+        assert!(after_heading.starts_with("USER: message 0 xxx"));
+        let (shown, later) = after_heading.split_once(LONG_THREAD_GAP).expect("the gap is marked");
+        assert!(shown.trim_end().ends_with('…') && shown.chars().count() < LONG_THREAD_FIRST_CHARS + 12);
+        assert_eq!(first_included(later), 40);
+        assert!(!later.contains("message 1 ") && !later.contains("message 39 "));
+        // A thread that goes whole says nothing of a gap.
+        let whole = ConversationEngine::new().build_conversation_context(&long[..30], true);
+        assert!(whole.starts_with("RECENT CONVERSATION:\n") && !whole.contains(LONG_THREAD_GAP));
         // Told what to say, not only that something is missing: asked for a fact from the
         // part left out, a model answered "I don't have that in your stored memories"
         // (test copy, 2026-12-09), which is true and sends the person the wrong way.
-        assert!(LONG_THREAD_HEADING.contains("its beginning is not shown to you") && LONG_THREAD_HEADING.contains("Conversation History"));
+        assert!(LONG_THREAD_HEADING.contains("the messages between them are not shown to you") && LONG_THREAD_HEADING.contains("Conversation History"));
     }
     /// What a provider's cache needs: the text in front of the newest messages is the same
     /// from one question to the next, and the clock, which changes every minute, comes after it.

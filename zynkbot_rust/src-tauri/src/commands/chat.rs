@@ -8,6 +8,9 @@ use crate::Memory;
 #[tauri::command]
 pub fn cancel_generation() {
     crate::GENERATION_CANCELLED.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Every turn begun so far, whichever model answers it: the device's model reads this
+    // (stop.rs), and a turn that begins later does not take it back.
+    crate::stop::TURNS.stop_all();
     println!("[Rust] 🛑 Generation cancellation requested");
 }
 
@@ -50,6 +53,15 @@ pub fn carry_pictures<T: Clone>(groups: Vec<Vec<T>>) -> Vec<T> {
 /// A local model's backend string is its file path, or the word "local".
 /// Said to a device that still has DeepSeek's cloud service chosen (removed 2026-12-09).
 pub(crate) const DEEPSEEK_REMOVED: &str = "DeepSeek's cloud service is no longer part of Zynkbot. It was removed on 9 December 2026 because of its data policy. Choose another model under System Controls → Current Model.";
+
+/// A model's answer that failed, with its reason in the log (2026-12-18: a picture
+/// question to a cloud model failed on a phone and the log held the request's start and
+/// nothing after it). The provider's own words, cut short; they hold no user text.
+fn answer_failed(reason: &str) -> String {
+    let short: String = reason.chars().take(300).collect();
+    println!("[RUST] ❌ The model's answer failed: {}", short);
+    reason.to_string()
+}
 
 pub(crate) fn is_local_backend(backend: &str) -> bool {
     backend.ends_with(".gguf") || backend.to_lowercase().contains("local")
@@ -266,6 +278,9 @@ pub async fn generate_reply(
     // Reset cancellation flag at the start of every new request so stale
     // cancellations from a previous stopped generation don't leak into this one.
     crate::GENERATION_CANCELLED.store(false, std::sync::atomic::Ordering::SeqCst);
+    // This turn's number (stop.rs): a Stop pressed from here on ends it, also while the
+    // device's model is still loading or reading, and also after the next turn has begun.
+    let turn = crate::stop::TURNS.begin();
 
     // Normalize brand name misspellings from voice transcription before any processing
     let message = crate::normalize_brand_names(message);
@@ -554,8 +569,12 @@ pub async fn generate_reply(
                                 let meals = crate::meals::list(&pool, &user_id).await;
                                 let today = chrono::Local::now().format("%Y-%m-%d").to_string();
                                 for t in &things {
-                                    if let Some(m) = crate::meals::find_named(&meals, t).filter(|m| crate::meals::has_leftovers(m, &today)) {
-                                        if let Err(e) = crate::meals::set_until(&pool, m.id, None).await { eprintln!("[Kits] kitchen: could not clear leftovers ({})", e); }
+                                    if let Some(m) = crate::meals::find_named(&meals, t) {
+                                        if crate::meals::has_leftovers(m, &today) {
+                                            if let Err(e) = crate::meals::set_until(&pool, m.id, None).await { eprintln!("[Kits] kitchen: could not clear leftovers ({})", e); }
+                                        }
+                                        // What went in is the dish itself: the Kitchen does not ask whether making it used that up (KI-216).
+                                        if let Err(e) = crate::meals::mark_frozen(&pool, m.id).await { eprintln!("[Kits] kitchen: could not note the dish as frozen ({})", e); }
                                     }
                                 }
                             }
@@ -587,13 +606,15 @@ pub async fn generate_reply(
     }
     // "I took a chili out of the freezer", "thawed a pound of hamburger": the freezer's count goes
     // down by the app (freezer.rs, 2026-12-08). A thing the freezer does not hold goes to the model.
+    // The thing is found by its words, and when none or several fit the app says what the
+    // freezer holds and asks which (2026-12-18): a model cannot change the count.
     if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
         if let Some((name, n)) = crate::freezer::took(&query) {
             if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
                 if crate::kits::is_enabled(&pool, "kitchen").await {
-                    let text = match crate::freezer::take(&pool, &name, n).await {
-                        Ok(Some((had, left))) => { println!("[Kits] kitchen: freezer count changed by the app ({} left)", left); crate::freezer::took_text(&had, n, left) }
-                        Ok(None) => String::new(),
+                    let text = match crate::freezer::take_said(&pool, &name, n).await {
+                        Ok(crate::freezer::Taken::Took(had, left)) => { println!("[Kits] kitchen: freezer count changed by the app ({} left)", left); crate::freezer::took_text(&had, n, left) }
+                        Ok(other) => { println!("[Kits] kitchen: nothing taken from the freezer, the app asks which"); crate::freezer::not_taken_text(&name, &other) }
                         Err(e) => { eprintln!("[Kits] kitchen: could not change the freezer ({})", e); String::new() }
                     };
                     if !text.is_empty() {
@@ -1326,8 +1347,12 @@ pub async fn generate_reply(
     // user's documents. Fewer passages on the phone, where the prompt is tight.
     // Runs here, before the pool closes: until 2026-10-27 it ran after the close and
     // every guide search failed with "attempted to acquire a connection on a closed pool".
+    // Never for Fix the text or Translate (2026-12-19): there the message is text to work
+    // on, not a question. Matt sent a message he had dictated, which mentioned Zynkbot,
+    // through Fix the text, and five passages of the Models guide went to the editor with it
+    // (1,800 tokens in, where the next one took 195).
     let mut guide_block: Option<String> = None;
-    if is_zynkbot_query && !kb_enabled {
+    if is_zynkbot_query && !kb_enabled && !lean_editing {
         let guide_limit = if is_api_model { 5 } else { 3 };
         match crate::kb_rag::search_kb_chunks(&db_pool, "_system", &query, guide_limit, false).await {
             Ok(hits) => match crate::kb_prompt::build_guides(&hits, 0.30, guide_limit) {
@@ -1349,7 +1374,41 @@ pub async fn generate_reply(
     // two messages before it count too, so a follow-up stays with its kit.
     let earlier_said: Vec<String> = conversation_history.as_ref().map(|h| h.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect()).unwrap_or_default();
     // A cloud model also gets a saved recipe whole and the way to hand over recipes to keep (recipes.rs).
-    let kit_block = if lean_editing { None } else { crate::kits::prompt_block_for(&db_pool, &user_id, &query, &earlier_said, ConversationEngine::is_api_model(&forced_backend)).await };
+    // A model on the device gets one kit at most (kits.rs "one kit for a model on the device";
+    // Matt, 2026-12-18): when more than one fits, that model is asked which, in a short
+    // question read apart from the conversation, and the kit it names goes alone.
+    // `kit_routed`: every kit that fitted, sent or not. The app's own checks after the reply
+    // go by these, so a thing the app does itself ("we're out of eggs", "remind me to ...")
+    // does not hang on which kit the model was given.
+    let mut kit_routed: Vec<String> = Vec::new();
+    // Held from the question to the reply, so no background call takes the model between them.
+    let mut kit_guard: Option<crate::llm::local_models::ForegroundGuard> = None;
+    let kit_block = if lean_editing { None } else {
+        match crate::kits::route_for(&db_pool, &user_id, &query, &earlier_said).await {
+            None => None,
+            Some(mut routed) => {
+                kit_routed = routed.ids();
+                if is_local_backend(&forced_backend) {
+                    if let Some(question) = routed.one_kit(&query, &earlier_said) {
+                        let asked = std::time::Instant::now();
+                        let path = if forced_backend.ends_with(".gguf") { Ok(forced_backend.clone()) } else { crate::llm::local_models::resolve_default_model_path().map_err(|e| e.to_string()) };
+                        let said = match path {
+                            Ok(path) => {
+                                kit_guard = Some(crate::llm::local_models::ForegroundGuard::new());
+                                tokio::task::spawn_blocking(move || crate::llm::local_models::for_turn(turn, || crate::llm::local_models::aside(|| {
+                                    crate::llm::local_models::generate_with_local_model(&path, vec![crate::llm::Message { role: "user".to_string(), content: question }], Some(12), Some(0.0))
+                                }))).await.ok().and_then(|r| r.ok()).map(|r| r.content)
+                            }
+                            Err(_) => None,
+                        };
+                        routed.answered(&query, &earlier_said, said.as_deref(), asked.elapsed().as_secs_f32());
+                    }
+                }
+                crate::kits::block_of(&db_pool, &user_id, &query, &earlier_said, ConversationEngine::is_api_model(&forced_backend), &routed).await
+            }
+        }
+    };
+    let kit_fitted = |id: &str| kit_routed.iter().any(|k| k == id);
     // A model on another server of the user's (Ollama) is not a cloud model to the kits, and its
     // reply is shown as it is written: it is asked for one other dinner, not for the list.
     let kit_block = if is_local_backend(&forced_backend) { kit_block } else { kit_block.map(|b| b.replace(crate::dinner_ideas::LIST_NOTE, crate::dinner_ideas::ELSE_NOTE)) };
@@ -1514,7 +1573,9 @@ pub async fn generate_reply(
     // engine returns its index; this returns the page the user is looking at. Works for
     // every backend. Less text on the phone, where the prompt is tight.
     let mut read_sources: Option<serde_json::Value> = None;
-    let page_urls = crate::web_read::find_urls(&query);
+    // Not for Fix the text or Translate: a link in a text to be corrected or translated is
+    // part of the text, not a page the person asked to have read.
+    let page_urls = if lean_editing { Vec::new() } else { crate::web_read::find_urls(&query) };
     if !page_urls.is_empty() {
         sink.event("chat-status", serde_json::json!("Reading the page…"));
         let cap = if is_api_model { 8000 } else { 3000 };
@@ -1633,7 +1694,7 @@ pub async fn generate_reply(
                 None,
                 Some(CLOUD_REPLY_TOKENS),
                 move |token| { sink_c.token(&token); },
-            ).await.map_err(|e| e.to_string())?;
+            ).await.map_err(|e| answer_failed(&e.to_string()))?;
             response.content
         } else {
             println!("[⏱️ PERF] Calling Anthropic API ({}) with streaming...", model_name);
@@ -1685,7 +1746,7 @@ pub async fn generate_reply(
                 imgs,
                 "https://api.openai.com/v1/chat/completions",
                 move |token| { sink_c.token(&token); },
-            ).await.map_err(|e| e.to_string())?;
+            ).await.map_err(|e| answer_failed(&e.to_string()))?;
             response.content
         } else {
             println!("[⏱️ PERF] Calling OpenAI API ({}) with streaming...", model_name);
@@ -1733,7 +1794,7 @@ pub async fn generate_reply(
                 imgs,
                 "https://api.x.ai/v1/chat/completions",
                 move |token| { sink_c.token(&token); },
-            ).await.map_err(|e| e.to_string())?;
+            ).await.map_err(|e| answer_failed(&e.to_string()))?;
             response.content
         } else {
             println!("[⏱️ PERF] Calling xAI API ({}) with streaming...", xai_model);
@@ -1771,7 +1832,7 @@ pub async fn generate_reply(
                 imgs,
                 "https://api.mistral.ai/v1/chat/completions",
                 move |token| { sink_c.token(&token); },
-            ).await.map_err(|e| e.to_string())?;
+            ).await.map_err(|e| answer_failed(&e.to_string()))?;
             response.content
         } else {
             println!("[⏱️ PERF] Calling Mistral API ({}) with streaming...", mistral_model);
@@ -1860,21 +1921,25 @@ pub async fn generate_reply(
         let inference_start = std::time::Instant::now();
         // The user's turn comes first: background memory calls step aside while this
         // guard is held (local_models "foreground first", 2026-10-22).
-        let foreground = crate::llm::local_models::ForegroundGuard::new();
+        let foreground = kit_guard.take().unwrap_or_else(crate::llm::local_models::ForegroundGuard::new);
         let sink_local = sink.clone();
         let response = tokio::task::spawn_blocking(move || {
             let _hold = foreground;
-            crate::llm::local_models::with_cached_session(&model_path_clone, |session| {
+            crate::llm::local_models::for_turn(turn, || crate::llm::local_models::with_cached_session(&model_path_clone, |session| {
                 // Streams like the cloud paths do (2026-10-22): each piece of text goes to the
                 // page as it is written. Not the list of dinners the app reads first (2026-12-17).
                 let mut emit = |t: &str| { if !dinner_list_asked { sink_local.token(t) } };
                 session.generate_streaming(messages, Some(4096), None, None, Some(&mut emit))
-            })
+            }))
         })
         .await
         .map_err(|e| format!("Failed to run local model task: {}", e))?
         .map_err(|e| e.to_string())?;
         println!("[⏱️ PERF] Local model inference: {:.2}s", inference_start.elapsed().as_secs_f32());
+
+        // A list of dinners is read by the app before any of it is shown: stopped part-way,
+        // there is nothing the person has seen, so nothing is kept of it.
+        if dinner_list_asked && crate::stop::TURNS.stopped(turn) { return Err(crate::stop::STOPPED.to_string()); }
 
         if dinner_list_asked {
             // The first dinner on the list that this conversation has not suggested is the
@@ -2293,6 +2358,12 @@ pub async fn generate_reply(
     // markers go, the recipes stay to be read, and the app keeps them below (recipes.rs).
     let recipe_blocks = if kit_block.as_deref().map_or(false, |b| b.contains("Kitchen kit is on.")) { crate::recipes::take_blocks(&mut final_reply_text) } else { Vec::new() };
     let mut kit_actions = if kit_block.is_some() { crate::kits::take_actions(&mut final_reply_text) } else { Vec::new() };
+    // Meal prep's suggestions change no list: things go on the Grocery list when a dish is
+    // picked (prep.rs). And with the week of dinners set aside, a plan line is not applied.
+    let dropped = crate::prep::suggestions_only(&query, &mut kit_actions);
+    if dropped > 0 { println!("[Kits] kitchen: meal prep suggestions; {} line(s) that would have changed a list were dropped", dropped); }
+    let dropped = crate::meals::drop_plan_lines_when_off(&mut kit_actions);
+    if dropped > 0 { println!("[Kits] kitchen: the week of dinners is set aside; {} plan line(s) were dropped", dropped); }
     // The app's own checks read what the person said (`query`), not `message`: on the phone's
     // voice path `message` carries the hands-free preface after the words, and until
     // 2026-12-06 "we're out of chicken" said to the phone was read with that preface as the
@@ -2322,8 +2393,8 @@ pub async fn generate_reply(
     // A reply that is the kit's own example, or its instructions read back, changes nothing;
     // and "remind me to X" is a task whether or not the model wrote the line
     // (kits::mend_copied_reply, 2026-12-07).
-    if kit_block.is_some() {
-        let todo_sent = kit_block.as_deref().map_or(false, |b| b.contains("To-do kit is on."));
+    if kit_block.is_some() || !kit_routed.is_empty() {
+        let todo_sent = kit_fitted("todo");
         for line in crate::kits::mend_copied_reply(&query, todo_sent, &mut final_reply_text, &mut kit_actions) { println!("[Kits] {}", line); }
         if final_reply_text == crate::kits::LOST_THREAD { say(&final_reply_text); sink.token(&final_reply_text); }
     }
@@ -2341,11 +2412,24 @@ pub async fn generate_reply(
             pool.close().await;
         }
     }
+    // A dish picked for a large batch, and its recipe given (prep.rs, 2026-12-18): the app
+    // keeps which, so the Kitchen window can ask how many portions went in the freezer when
+    // the dish is made. The model is told nothing of it.
+    if kit_fitted("kitchen") && crate::prep::note(&query, &earlier_said) == Some(crate::prep::PICK_NOTE) && crate::prep::looks_like_a_recipe(&final_reply_text) {
+        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            match crate::prep::picked(&pool, &user_id, &query, &final_reply_text).await {
+                Ok(Some(_)) => { println!("[Kits] kitchen: a dish was picked for a large batch; kept, to ask about the freezer when it is made"); sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] })); }
+                Ok(None) => {}
+                Err(e) => println!("[Kits] kitchen: the picked dish was not kept: {}", e),
+            }
+            pool.close().await;
+        }
+    }
     // Told to save recipes in words the app does not carry out itself ("save both recipes"),
     // and this reply kept none: the phone's own model has no way to, and a cloud model may
     // not have used its form. The app says so, whatever the model wrote (Matt, 2026-12-09:
     // it said two recipes were saved, and nothing was).
-    if recipe_blocks.is_empty() && kit_block.as_deref().map_or(false, |b| b.contains("Kitchen kit is on."))
+    if recipe_blocks.is_empty() && kit_fitted("kitchen")
         && !final_reply_text.trim().starts_with("NO_QUERY") && crate::recipes::save_meant(&query) {
         println!("[Kits] kitchen: asked to save recipes and the reply kept none; the app says so");
         let add = if final_reply_text.trim().is_empty() { crate::recipes::NOT_KEPT.to_string() } else { format!("\n\n{}", crate::recipes::NOT_KEPT) };
@@ -2356,7 +2440,7 @@ pub async fn generate_reply(
     // "We're out of chicken" with the Grocery kit on is an add whether or not the model wrote
     // the line (kits::add_missed_out_of). When it wrote none at all, its remark ("No chicken
     // in the kitchen. You can add it to the list if you want") is replaced by what was done.
-    if kit_block.as_deref().map_or(false, |b| b.contains("Grocery kit is on.")) {
+    if kit_fitted("grocery") {
         let had_lines = !kit_actions.is_empty();
         let missed = crate::kits::add_missed_out_of(&query, &mut kit_actions);
         if !missed.is_empty() {
@@ -2367,7 +2451,7 @@ pub async fn generate_reply(
     }
     // The same for the food log: a food in today's log that the message takes back by name,
     // with no line about it in the reply, is removed (diet::missed_removals).
-    if kit_block.as_deref().map_or(false, |b| b.contains("Diet kit is on.")) && crate::diet::intent_of(&query) == crate::diet::Intent::Remove {
+    if kit_fitted("diet") && crate::diet::intent_of(&query) == crate::diet::Intent::Remove {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             let today = crate::diet::today().format("%Y-%m-%d").to_string();
             let logged: Vec<String> = crate::diet::entries(&pool, &user_id, &today, &today).await.into_iter().map(|e| e.food).collect();
@@ -2382,7 +2466,7 @@ pub async fn generate_reply(
     // is about 600 calories and I'm also having a cup of yogurt"), with no line about it in the
     // reply, is changed (diet::missed_kcal_fixes; Matt's dinner of 2026-12-07, where the reply
     // said the chili was corrected and the log still said 283).
-    if kit_block.as_deref().map_or(false, |b| b.contains("Diet kit is on.")) && crate::diet::clauses(&query).len() > 1 {
+    if kit_fitted("diet") && crate::diet::clauses(&query).len() > 1 {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             let t = crate::diet::today();
             let (from, to) = ((t - chrono::Duration::days(1)).format("%Y-%m-%d").to_string(), t.format("%Y-%m-%d").to_string());
@@ -2435,6 +2519,13 @@ pub async fn generate_reply(
                 }
                 // A task added with a time: the app says when it will remind, and sets it (todo.rs, 2026-12-07).
                 if let Some(note) = crate::kits::reminder_note(&applied.reminders) {
+                    let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
+                    final_reply_text.push_str(&add);
+                    say(add.trim());
+                    sink.token(&add);
+                }
+                // A week of dinners was asked for: they are suggestions until chosen (meals.rs, 2026-12-18).
+                if let Some(note) = crate::meals::suggested_note(applied.suggested) {
                     let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
                     final_reply_text.push_str(&add);
                     say(add.trim());
@@ -2547,7 +2638,7 @@ pub async fn generate_reply(
     // answers statements heard hands-free with NO_QUERY: silence (Matt, 2026-12-06: "it just
     // responded, no query"). With the Diet snap-in on, food someone else ate gets the app's
     // one line instead, so the person knows it was heard and why nothing was logged.
-    if final_reply_text.trim().starts_with("NO_QUERY") && kit_block.as_deref().map_or(false, |b| b.contains("Diet kit is on.")) && crate::diet::someone_elses_food(&query) {
+    if final_reply_text.trim().starts_with("NO_QUERY") && kit_fitted("diet") && crate::diet::someone_elses_food(&query) {
         println!("[Kits] diet: someone else's food, answered NO_QUERY by the model; the app says it is not logged");
         final_reply_text = crate::diet::NOT_YOURS_NOTE.to_string();
         sink.event("reply-note", serde_json::json!({ "text": crate::diet::NOT_YOURS_NOTE }));

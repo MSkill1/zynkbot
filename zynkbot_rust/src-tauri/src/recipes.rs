@@ -609,6 +609,65 @@ pub fn name_in_reply(text: &str) -> Option<String> {
     None
 }
 
+/// The name in a reply's first line when that line is a title and not a sentence: "Big-batch
+/// ground beef chili — keto version, no beans:" is "Ground beef chili". It ends at the first
+/// colon, bracket or dash, and a word that only says the batch is large is left off. The
+/// last thing tried before a recipe is named for the day, and the dish for "I made it".
+pub fn opening_name(text: &str) -> Option<String> {
+    static BATCH: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^(?:(?:big|large|double|triple)[- ]batch|batch)\s+").unwrap());
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = line.trim_start_matches(|c: char| matches!(c, '#' | '*' | '_' | '`') || c.is_whitespace());
+    if line.starts_with(['-', '•', '–']) || line.chars().next().map_or(true, |c| c.is_ascii_digit()) { return None; }
+    let end = line.char_indices().find(|(i, c)| *i >= 3 && matches!(c, ':' | '(' | '—' | '–')).map(|(i, _)| i)
+        .or_else(|| line.find(" - ")).unwrap_or(line.len());
+    let head = &line[..end];
+    // A title has no full stop inside it and is said in a few words; a sentence speaks to someone.
+    if head.trim_end().ends_with(['.', '!', '?']) || head.contains(". ") { return None; }
+    let low = format!(" {} ", head.to_lowercase());
+    if [" here", " sure", " okay", " ok ", " you ", " your ", " i ", " i'", " we ", " let's ", " this ", " that ", " is ", " are ", " can ", " will ", " great ", " absolutely", " certainly", " of course"].iter().any(|w| low.contains(w)) { return None; }
+    let n = tidy_name(head);
+    let n = clean_name(&BATCH.replace(&n, ""));
+    (good_name(&n) && n.split_whitespace().count() <= 7).then_some(n)
+}
+
+/// A reply that reads like a recipe, for the two buttons under it (Matt, 2026-12-19: after
+/// a recipe "I should be able to click Save Recipe or something"; the Kitchen's questions
+/// about a cooked dish were out of reach from the conversation).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ReplyRecipe {
+    /// The dish, when the reply or the question before it names one: what "I made it" enters
+    /// under Meals you made. None: the person types it there.
+    pub dish: Option<String>,
+}
+
+/// Is this reply a recipe to offer the buttons under? `asked`: the person's message before
+/// it. Not the app's own sentences, and not the answer to the Meal prep button, which is
+/// two or three dishes to choose from.
+pub fn reply_recipe(text: &str, asked: Option<&str>) -> Option<ReplyRecipe> {
+    let body = tidy_text(text);
+    if own_sentence(&body) || crate::documents::is_saved_note(&body) || asked.map_or(false, crate::prep::asked) || !looks_like_recipe(&body) { return None; }
+    Some(ReplyRecipe { dish: dish_of(&body, asked) })
+}
+
+fn dish_of(body: &str, asked: Option<&str>) -> Option<String> {
+    name_in_reply(body).or_else(|| asked.and_then(dish_asked_for)).or_else(|| opening_name(body))
+}
+
+/// The Save recipe button: this reply kept word for word, as "save that as a recipe" keeps
+/// the newest one. Returns the app's sentence about it.
+pub async fn save_reply(pool: &SqlitePool, user_id: &str, text: &str, asked: Option<&str>) -> String {
+    let body = tidy_text(text);
+    if body.is_empty() { return NOTHING_TO_SAVE.to_string(); }
+    let name = dish_of(&body, asked).unwrap_or_else(|| format!("Recipe of {}", chrono::Local::now().format("%B %-d")));
+    let result = add(pool, user_id, &name, &body).await;
+    match &result {
+        Ok((_, How::Already)) => println!("[Kits] kitchen: Save recipe pressed; that recipe was saved already"),
+        Ok((r, _)) => println!("[Kits] kitchen: Save recipe pressed; a reply kept as a recipe by the app ({} characters)", r.text.chars().count()),
+        Err(e) => eprintln!("[Kits] kitchen: Save recipe pressed; could not keep the recipe ({})", e),
+    }
+    sentence_for(result)
+}
+
 /// The dish a message asked a recipe for: "what's a good recipe for lentil soup?", "how do
 /// I make lentil soup", "give me a lentil soup recipe".
 pub fn dish_asked_for(message: &str) -> Option<String> {
@@ -688,7 +747,12 @@ pub fn pick(thread: &[Said], ask: &SaveAsk) -> Option<Picked> {
     let asked = |i: usize| -> Vec<String> { thread[..i].iter().rev().filter(|s| s.role == "user").take(3).map(|s| s.text.clone()).collect() };
     let picked = |i: usize, s: &Said| Picked { text: tidy_text(&s.text), asked: asked(i) };
     match &ask.dish {
-        None => replies.iter().take(RECENT).find(|(_, s)| looks_like_recipe(&s.text)).map(|(i, s)| picked(*i, s)),
+        // The answer to a question that asked for a recipe is one, however it reads: a
+        // recipe spoken in a few plain sentences did not read like one, and "save that as a
+        // recipe" kept a reply about a logged meal from an hour before (Matt, 2026-12-18).
+        None => replies.iter().take(RECENT)
+            .find(|(i, s)| looks_like_recipe(&s.text) || asked(*i).first().map_or(false, |q| dish_asked_for(q).is_some()))
+            .map(|(i, s)| picked(*i, s)),
         Some(dish) => {
             let want = name_words(dish);
             if want.is_empty() { return None; }
@@ -702,12 +766,14 @@ pub fn pick(thread: &[Said], ask: &SaveAsk) -> Option<Picked> {
 }
 
 /// The name a kept reply gets: the person's own, else the reply's heading, else the dish
-/// they pointed at, else the dish they had asked a recipe for, else the day.
+/// they pointed at, else the dish they had asked a recipe for, else a title the reply
+/// opens with, else the day.
 pub fn name_for(ask: &SaveAsk, picked: &Picked) -> String {
     if let Some(n) = &ask.name { return clean_name(n); }
     if let Some(n) = name_in_reply(&picked.text) { return n; }
     if let Some(d) = &ask.dish { return clean_name(d); }
     if let Some(n) = picked.asked.iter().find_map(|q| dish_asked_for(q)) { return n; }
+    if let Some(n) = opening_name(&picked.text) { return n; }
     format!("Recipe of {}", chrono::Local::now().format("%B %-d"))
 }
 
@@ -1053,6 +1119,26 @@ mod tests {
 
     fn said(role: &str, text: &str) -> Said { Said { role: role.into(), text: text.into(), by_app: false } }
 
+    /// Matt, 2026-12-18: "Give me a recipe for chili", a spoken reply with no heading, "Save
+    /// that as a recipe": it was saved as "Recipe of December 18".
+    #[test]
+    fn a_spoken_recipe_is_named_for_the_dish_asked_for() {
+        assert_eq!(dish_asked_for("Give me a recipe for chili.").as_deref(), Some("Chili"));
+        // An earlier reply about a logged meal reads like a recipe; the chili, spoken plainly, does not.
+        let meal = "Logged your meal. Worth knowing: the fried onion alone is over 100 grams of carbs, the 8 oz steak has 60 grams of protein, and a cup of mashed potatoes adds 35 grams more. Grill or bake next time and add a salad.";
+        let chili = "Here's a simple keto chili, no beans. Start with ground beef and onion in a big pot, then tomatoes, chili powder and cumin. Let it go low and slow until it is thick, and top it with cheese.";
+        assert!(looks_like_recipe(meal) && !looks_like_recipe(chili), "the shapes this test is about");
+        let thread = vec![said("user", "I had a fried onion, a steak and mashed potatoes."), said("assistant", meal),
+            said("user", "Give me a recipe for chili."), said("assistant", chili)];
+        let ask = save_asked("Save that as a recipe.").expect("a save was asked");
+        let p = pick(&thread, &ask).expect("the reply to a recipe question is a recipe");
+        assert!(p.text.starts_with("Here's a simple keto chili"));
+        assert_eq!(name_for(&ask, &p), "Chili");
+        // With no recipe asked for, "that" still goes back to the reply that reads like one.
+        let other = vec![said("user", "What is good with fish?"), said("assistant", meal), said("user", "Thanks."), said("assistant", "You're welcome.")];
+        assert!(pick(&other, &ask).unwrap().text.starts_with("Logged your meal"));
+    }
+
     #[test]
     fn the_reply_that_is_meant_is_found_and_named() {
         let thread = vec![
@@ -1214,6 +1300,56 @@ mod tests {
 
         assert_eq!(shown(&all[0]), SOUP, "the text opens with its name");
         assert_eq!(shown(&all[1]), format!("Lemon herb salmon\n\n{}", SPOKEN));
+    }
+
+    /// The reply Matt got from Meal prep on 2026-12-19 opened with a title line that is no
+    /// heading; "I made it" needs the dish, and a saved recipe a better name than the day.
+    const BATCH: &str = "Big-batch ground beef chili — keto version, no beans:\n\n**Ingredients (makes ~8 portions):**\n- 3 lb ground beef\n- 2 onions, diced\n- 2 cans (28 oz) crushed tomatoes\n\n**Steps:**\n1. Brown the beef in a large pot.\n2. Add the onion and cook until soft.\n3. Simmer 45 minutes, stirring now and then.\n\nAdded onion to your grocery list.";
+
+    #[test]
+    fn a_title_in_the_first_line_is_a_name_and_a_sentence_is_not() {
+        assert_eq!(opening_name(BATCH).as_deref(), Some("Ground beef chili"));
+        assert_eq!(opening_name("Chili recipe (large batch, 10 portions):\n- 3 lb beef").as_deref(), Some("Chili recipe"));
+        assert_eq!(opening_name("Sheet-pan sausage and peppers\n\nIngredients\n- 6 sausages").as_deref(), Some("Sheet-pan sausage and peppers"));
+        assert_eq!(opening_name("Lemon chicken - serves four\n- 4 thighs").as_deref(), Some("Lemon chicken"));
+        for no in [SPOKEN, CHAT, "Here's a simple one for tonight:\n- 2 eggs", "Sure, this is easy:\n- 2 eggs", "- 2 eggs\n- 1 cup milk", "1. Heat the oven", "Ingredients:\n- 2 eggs", "",
+            "You can make a stir-fry with the beef and the frozen vegetables:\n- 1 lb beef"] {
+            assert_eq!(opening_name(no), None, "{no}");
+        }
+        // The heading and the question still come first; the title is the last thing before the day.
+        assert_eq!(dish_of(SOUP, None).as_deref(), Some("Hearty Lentil Soup"));
+        assert_eq!(dish_of(SPOKEN, Some("how do I make lemon salmon")).as_deref(), Some("Lemon salmon"));
+        assert_eq!(dish_of(SPOKEN, Some("what can I make tonight?")), None);
+        let said = |role: &str, text: &str| Said { role: role.into(), text: text.into(), by_app: false };
+        let thread = vec![said("user", "The chili."), said("assistant", BATCH)];
+        assert_eq!(name_for(&SaveAsk::default(), &pick(&thread, &SaveAsk::default()).unwrap()), "Ground beef chili");
+    }
+
+    #[test]
+    fn the_buttons_are_offered_under_a_recipe_and_under_nothing_else() {
+        assert_eq!(reply_recipe(BATCH, Some("The chili.")), Some(ReplyRecipe { dish: Some("Ground beef chili".into()) }));
+        assert_eq!(reply_recipe(SOUP, Some("What's a good recipe for lentil soup?")), Some(ReplyRecipe { dish: Some("Hearty Lentil Soup".into()) }));
+        // A recipe with no name anywhere: offered, and the dish is typed by the person.
+        assert_eq!(reply_recipe(SPOKEN, Some("what can I make tonight?")), Some(ReplyRecipe { dish: None }));
+        assert_eq!(reply_recipe(CHAT, Some("what can I make tonight?")), None);
+        assert_eq!(reply_recipe(&saved_sentence("Hearty Lentil Soup"), Some("save that as a recipe")), None);
+        // The answer to the Meal prep button is dishes to choose from, however it reads.
+        assert_eq!(reply_recipe(SOUP, Some(crate::prep::ASK)), None);
+        assert_eq!(reply_recipe("", None), None);
+    }
+
+    #[tokio::test]
+    async fn save_recipe_keeps_the_reply_word_for_word_under_its_dish_and_once() {
+        let pool = pool().await;
+        assert_eq!(save_reply(&pool, "u", BATCH, Some("The chili.")).await, "Saved as a recipe: Ground beef chili. It is in your Kitchen, under Recipes.");
+        let all = list(&pool, "u").await;
+        assert_eq!(all.len(), 1);
+        assert!(all[0].text.starts_with("Big-batch ground beef chili") && all[0].text.contains("- 2 cans (28 oz) crushed tomatoes"), "{}", all[0].text);
+        assert_eq!(save_reply(&pool, "u", BATCH, Some("The chili.")).await, "That recipe is already saved, as Ground beef chili. It is in your Kitchen, under Recipes.");
+        assert_eq!(list(&pool, "u").await.len(), 1);
+        // No name anywhere: the day, as "save that as a recipe" does.
+        assert_eq!(save_reply(&pool, "u", SPOKEN, None).await, format!("Saved as a recipe: Recipe of {}. It is in your Kitchen, under Recipes.", chrono::Local::now().format("%B %-d")));
+        assert_eq!(save_reply(&pool, "u", "  ", None).await, NOTHING_TO_SAVE);
     }
 
     #[tokio::test]

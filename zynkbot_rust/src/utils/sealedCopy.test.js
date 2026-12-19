@@ -29,6 +29,8 @@ describe('sealed copy wording', () => {
     expect(SEAL_EXPLAINED).toContain('only when you press this');
     expect(SEAL_EXPLAINED).toContain('Zynkbot sends it nowhere');
     expect(SEAL_EXPLAINED).not.toMatch(/subpoena|court|proves|cannot be/i);
+    // What it does not show is said too (Matt, 2026-12-18): the date is the device's own clock.
+    expect(SEAL_EXPLAINED).toContain('It does not prove the date to anyone else. For that, send the file to someone the same day.');
   });
 
   test('where a saved copy is', () => {

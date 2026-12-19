@@ -1,6 +1,6 @@
 {
   "name": "zynkbot",
-  "version": "0.9.7-beta2",
+  "version": "0.9.7-beta3",
   "engines": {
     "node": ">=18"
   },

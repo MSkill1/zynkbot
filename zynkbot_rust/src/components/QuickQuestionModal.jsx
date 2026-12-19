@@ -241,16 +241,19 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
       {/* The shared page shell (ui-redo, 2026-11-18). ✕ and a tap outside wait for an answer in progress. */}
       <div style={columnStyle}>
         <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', flexWrap: 'wrap' }}>
-        <div role="radiogroup" aria-label="What this window does" style={{ display: 'flex', gap: '6px', flex: 1 }}>
-          {[['ask', 'Ask'], ['fix', 'Fix the text'], ['translate', 'Translate']].map(([t, label]) => (
+        {/* One joined switch, the chosen part filled and marked with a check (Matt, 2026-12-18).
+            Until then the chosen one had a thin outline among four boxes of the same look, and a
+            text meant to be fixed went out as a question unnoticed (KI-218). */}
+        <div role="radiogroup" aria-label="What this window does" style={{ display: 'flex', flex: 1, border: '1px solid #8be9fd', borderRadius: '8px', overflow: 'hidden' }}>
+          {[['ask', 'Ask'], ['fix', 'Fix the text'], ['translate', 'Translate']].map(([t, label], i) => (
             <button key={t} role="radio" aria-checked={task === t} onClick={() => chooseTask(t)} disabled={isLoading}
               style={{
-                flex: '1 1 auto', padding: '8px 6px', borderRadius: '8px', fontWeight: 'bold', fontSize: '0.9rem', minHeight: '38px', whiteSpace: 'nowrap',
-                border: '1px solid ' + (task === t ? '#8be9fd' : '#44475a'),
-                background: task === t ? 'rgba(139, 233, 253, 0.14)' : 'transparent',
-                color: task === t ? '#8be9fd' : '#c8d0e0', cursor: isLoading ? 'not-allowed' : 'pointer',
+                flex: '1 1 auto', padding: '8px 4px', borderRadius: 0, fontWeight: 'bold', fontSize: '0.9rem', minHeight: '38px', whiteSpace: 'nowrap',
+                border: 'none', borderLeft: i === 0 ? 'none' : '1px solid #8be9fd',
+                background: task === t ? '#8be9fd' : 'transparent',
+                color: task === t ? '#282a36' : '#c8d0e0', cursor: isLoading ? 'not-allowed' : 'pointer',
               }}>
-              {label}
+              {task === t && <span aria-hidden="true">✓ </span>}{label}
             </button>
           ))}
         </div>

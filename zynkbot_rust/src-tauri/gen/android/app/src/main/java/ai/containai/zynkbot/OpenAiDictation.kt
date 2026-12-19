@@ -25,7 +25,11 @@ object OpenAiDictation {
 
     private const val SAMPLE_RATE = MicStream.SAMPLE_RATE
     private const val SPEECH_WAIT_MS = 8_000L
-    private const val TRAILING_SILENCE_MS = 1_200L
+    // The quiet that ends a question after "Hey Zynk". 1.2 s until 2026-12-19. Matt that day:
+    // "If you even pause to think for a second, it stops", and a second person, reading a
+    // grocery list aloud slowly, had it sent before the list was done. The mic button has timers of its
+    // own (Dictation.BUTTON_*) and is not touched by this.
+    private const val TRAILING_SILENCE_MS = 2_000L
     private const val MAX_TOTAL_MS = 30_000L
     private const val PAGE_CAP_MS = 180_000L               // mic button without timers: a hard stop only
     private const val PRE_ROLL_MS = 500L                   // kept from before speech onset

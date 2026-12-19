@@ -49,6 +49,7 @@ Hand-written and tracked in git (line counts from `wc -l` on 2026-11-10):
 | `OpenAiRealtime.kt` | 481 | Live transcription over a WebSocket to the OpenAI Realtime API |
 | `ZynkAssistantSession.kt` | 447 | One assistant invocation: Z overlay, dictation, answer |
 | `NativeVoiceAnswerer.kt` | 489 | JNI call into Rust, streaming text-to-speech, pending turns |
+| `ReplyVolume.kt` | ~85 | Raises a media volume below halfway to halfway for one spoken hands-free reply, then puts it back (2026-12-17) |
 | `VoiceCommands.kt` | 277 | Timer, alarm, stopwatch parsing; runs them through `ZynkTimer` (clock-app intents only as the fallback) |
 | `ZynkTimer.kt` | 468 | Zynkbot's own timers, alarms and stopwatch (2026-10-25): state in SharedPreferences, one `AlarmManager.setAlarmClock` per entry, countdown notifications, the ring; and the reminders of to-do tasks with a time (2026-12-07, section 6a) |
 | `ReminderPlan.kt` | 73 | The bookkeeping of the to-do reminders, apart from Android so it is unit-tested (2026-12-09): which alarms to cancel, set and keep for the list Rust hands over, and the next ring of a task that repeats (section 6a) |
@@ -127,7 +128,7 @@ The manifest still carries a comment about an OpenCL backend with no element und
 1. `enableEdgeToEdge()`, then `super.onCreate`.
 2. `ZynkCore.nativeInit(applicationContext)`. This hands the Rust core the Java VM, the application context and the `ZynkNotify` class, and loads `.env` (section 9).
 3. The content view gets a fixed background (`0xFF181A20`) and an insets listener that pads for status bar, gesture bar and cutout, because the WebView cannot pad for them itself (comment in code; targetSdk 36 makes edge-to-edge mandatory).
-4. `setShowWhenLocked(true)` and `setTurnScreenOn(true)` (or the legacy window flags below API 27).
+4. Nothing here asks to show over the lock screen. Until 2026-12-19 this step called `setShowWhenLocked(true)` and `setTurnScreenOn(true)`, left from the August wake path; with them the whole app could be used on a locked phone whenever it had been on screen (KI-231). Only `TimerStopActivity` shows over the lock screen, and `LockScreenTest` holds that.
 5. On SDK <= 28 without `WRITE_EXTERNAL_STORAGE`: request it (`REQ_WRITE_STORAGE`), and create the share folder in the result callback. Otherwise `ensureShareDir()` now, which also runs the one-time move out of `Download/ZynkbotShare`.
 6. The permission queue (`permissionQueue`, an `ArrayDeque` of lambdas) is filled in this order: `requestRecordAudioIfNeeded`, `requestNotificationPermissionIfNeeded`, `requestAssistantRoleIfNeeded`, `requestLocalNetworkPermissionIfNeeded`. `runNextPermissionRequest()` pops one. Each step either shows a dialog and returns, or calls `runNextPermissionRequest()` itself when nothing is needed. One at a time because Android shows one permission dialog per Activity at once, and the code comment records that firing all together silently dropped the microphone request. Microphone is first because the wake word needs it.
 7. `extractVoskModelIfNeeded()`: if `files/vosk-model` is missing or empty, copy `assets/vosk-model` recursively (`copyAssetDir`) on a background thread.

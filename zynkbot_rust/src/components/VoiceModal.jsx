@@ -103,6 +103,8 @@ export default function VoiceModal({
   onHeyZynkChange,
   fruitlessTone,
   onFruitlessToneChange,
+  raiseReplyVolume,
+  onRaiseReplyVolumeChange,
   wakeWordModelReady,
   wakeState = '',
   wakeWordDownloadProgress,
@@ -226,7 +228,7 @@ export default function VoiceModal({
                 <ol style={{ margin: 0, paddingLeft: '18px', color: '#9aa5c4', fontSize: '0.84rem', lineHeight: '1.6' }}>
                   <li>Say <span style={{ color: '#50fa7b', fontFamily: 'monospace' }}>"Hey Zynk"</span> and wait for the tone before speaking.</li>
                   <li>Speak your question or command.</li>
-                  <li>Stop talking. After 1.5 seconds of silence you'll hear a second tone confirming your message was sent.</li>
+                  <li>Stop talking. After about 2 seconds of silence you'll hear a second tone confirming your message was sent.</li>
                   <li>Say <span style={{ color: '#50fa7b', fontFamily: 'monospace' }}>"Hey Zynk"</span> again after each response to continue the conversation.</li>
                   {/* KI-166 (Matt, 2026-12-09): with a model on the device the app answers a question
                       or a request and nothing else, and that has to be said where the switch is. */}
@@ -246,6 +248,20 @@ export default function VoiceModal({
             <p style={{ color: '#9aa5c4', fontSize: '0.8rem', lineHeight: 1.45, margin: '4px 0 0 0' }}>
               If "Hey Zynk" fires but hears nothing, nothing is sent. With this on, a second
               tone tells you it closed; with it off, you only hear the first chime.
+            </p>
+
+            <div style={rowStyle}>
+              <span style={labelStyle}>Raise the volume for spoken answers</span>
+              <Toggle
+                id="raise-reply-volume-toggle"
+                checked={!!raiseReplyVolume}
+                onChange={onRaiseReplyVolumeChange}
+              />
+            </div>
+            <p style={{ color: '#9aa5c4', fontSize: '0.8rem', lineHeight: 1.45, margin: '4px 0 0 0' }}>
+              If the media volume is below halfway when "Hey Zynk" answers, it goes up to
+              halfway while the answer is spoken and back down afterwards. A volume you
+              change during the answer is kept. The chimes are not raised.
             </p>
 
             {/* Teach Zynkbot your voice (2026-10-22): Start, then say "Hey Zynk" 20 times;

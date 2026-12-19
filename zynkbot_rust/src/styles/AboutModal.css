@@ -146,3 +146,11 @@
   font-weight: 600;
   user-select: text;
 }
+
+/* Where to write for help, under the version (2026-12-19). */
+.about-help {
+  margin: 0 0 14px;
+  font-size: 15px;
+  user-select: text;
+}
+.about-help a { color: #8be9fd; }

@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Icon, { hasIcon } from './Icon';
 import '../styles/ControlsPage.css';
 import PageIntro from './PageIntro';
-import { TOURS, playTour } from './FeatureTour';
+import { TOURS, playTour, tourPlayed } from './FeatureTour';
 
 /**
  * One System Controls section, shown on a page of its own on top of the sidebar.
@@ -27,6 +27,15 @@ import { TOURS, playTour } from './FeatureTour';
 export default function ControlsPage({ icon, title, subtitle, accent = '#44475a', onClose, intro, introKey, children,
   zIndex, closeLabel = 'Back to System Controls', dismissOnOutside = true, size, tour }) {
   const sizeClass = size === 'small' || size === 'wide' ? ` ${size}` : '';
+  // The Tour button pulses until this page's tour has been started once, here or from the
+  // end of another tour (Matt, 2026-12-18).
+  const [tourNew, setTourNew] = useState(() => !!tour && !tourPlayed(tour));
+  useEffect(() => {
+    setTourNew(!!tour && !tourPlayed(tour));
+    const played = (e) => { if (e.detail === tour) setTourNew(false); };
+    window.addEventListener('zynk-tour-played', played);
+    return () => window.removeEventListener('zynk-tour-played', played);
+  }, [tour]);
   return (
     <div className={`controls-page-overlay${sizeClass}`} style={zIndex != null ? { zIndex } : undefined} onClick={dismissOnOutside ? onClose : undefined}>
       <div
@@ -43,7 +52,7 @@ export default function ControlsPage({ icon, title, subtitle, accent = '#44475a'
             {subtitle && <small>{subtitle}</small>}
           </div>
           {/* The page's own tour, when it has one (Matt, 2026-12-11: "the button on each page"). */}
-          {tour && TOURS[tour] && <button className="controls-page-tour" onClick={() => playTour(tour)} title={`Play the tour: ${TOURS[tour].title}`}><Icon name="play" /> Tour</button>}
+          {tour && TOURS[tour] && <button className={`controls-page-tour${tourNew ? ' new' : ''}`} onClick={() => playTour(tour)} title={`Play the tour: ${TOURS[tour].title}`}><Icon name="play" /> Tour</button>}
           {onClose && <button className="controls-page-close" onClick={onClose} title={closeLabel} aria-label={closeLabel}><Icon name="close" /></button>}
         </div>
         <div className="controls-page-body">

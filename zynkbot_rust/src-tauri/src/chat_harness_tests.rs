@@ -25,6 +25,8 @@
 //!   c04 "Remember: …" stores the fact verbatim, whatever the model says
 //!   c05 a reply carrying a memory marker becomes a stored memory, and the marker
 //!       line is not shown to the user
+//!   c20 meal prep: the button's sentence gets suggestions and changes no list; the
+//!       choice gets the recipe, and the app keeps which dish was picked (2026-12-18)
 
 use crate::response_sink::ResponseSink;
 use axum::response::IntoResponse;
@@ -338,6 +340,50 @@ fn c03b_a_question_about_zynkbot_gets_the_guide_passage() {
         let prompt = FakeModel::prompt_of(&requests[0]);
         assert!(prompt.contains("ZYNKBOT'S OWN GUIDES") && prompt.contains("pairing code"),
             "the guide passage never reached the model; prompt was:\n{}", prompt);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c03c. Fix the text: the editor gets the instruction and the text, and nothing else. A text
+//       that mentions Zynkbot brought five guide passages with it until 2026-12-19, and a
+//       link in the text would have had its page read.
+// ---------------------------------------------------------------------------
+#[test]
+fn c03c_fix_the_text_sends_the_text_alone_with_no_guide_passage_and_no_page() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+
+        let guide = crate::db::get_app_data_dir().join("PAIRING_GUIDE.md");
+        std::fs::write(&guide, "# Pairing\n\nTo pair a phone with ZynkSync, open the ZynkSync panel on both devices. \
+            One device shows a pairing code in the form address:code; type it into the other device and press Pair. \
+            Both devices must be on the same Wi-Fi.\n").unwrap();
+        crate::kb_rag::index_document(&bench.pool, "_system", guide.to_str().unwrap(), None).await.expect("index the guide");
+
+        let url = format!("{}/page", model.base_url);
+        let text = format!("hey sam i paired my phone with ZynkSync on Zynkbot yesterday and it work great period the notes are at {} if you want them", url);
+        // The text is one that brought both along as a question: it names Zynkbot and holds a link.
+        assert!(crate::is_query_about_zynkbot(&text) && !crate::web_read::find_urls(&text).is_empty());
+        for mode in ["editing", "translate:Spanish"] {
+            model.will_say("Hey Sam, I paired my phone with ZynkSync on Zynkbot yesterday and it works great.");
+            let sink = Arc::new(RecordingSink::default());
+            crate::commands::chat::generate_reply(
+                sink, text.clone(), bench.user_id.clone(), bench.session_id.clone(),
+                "custom".to_string(), "sovereign".to_string(),
+                None, None, Some(true), Some(false), None, None, false, Some(mode.to_string()), None,
+            ).await.unwrap_or_else(|e| panic!("generate_reply failed in {}: {}", mode, e));
+            let requests = model.chat_requests();
+            let prompt = FakeModel::prompt_of(requests.last().expect("a request to the model"));
+            assert!(prompt.contains("it work great period"), "{}: the text never reached the model; prompt was:\n{}", mode, prompt);
+            assert!(!prompt.contains("ZYNKBOT'S OWN GUIDES") && !prompt.contains("pairing code"),
+                "{}: a guide passage went along with a text to work on; prompt was:\n{}", mode, prompt);
+            assert!(!prompt.contains("WEB PAGES THE USER POINTED AT") && !prompt.contains("private assistant made by Contain AI"),
+                "{}: the page behind a link in the text was read; prompt was:\n{}", mode, prompt);
+        }
+        // The editor's own instruction is what leads the request.
+        let first = FakeModel::prompt_of(&model.chat_requests()[0]);
+        assert!(first.starts_with("You are an editor."), "prompt was:\n{}", first);
     });
 }
 
@@ -1024,5 +1070,90 @@ fn c17_a_recipe_is_saved_and_read_back_by_the_app() {
         model.will_say("Done, I saved the bread recipe for you.");
         assert_eq!(reply_text(&ask("save the first recipe too").await), format!("Done, I saved the bread recipe for you.\n\n{}", crate::recipes::NOT_KEPT));
         assert_eq!(recipes().await.len(), 3);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c20. Meal prep through the whole chat path (Matt, 2026-12-18: "a way for you to look at
+//      what was in your kitchen and then do meal prep, where you cook a large amount of
+//      chili, freeze most of it"). The Kitchen window's button sends one sentence: the
+//      model is told to suggest and to leave the lists alone, and a list line it writes
+//      anyway changes nothing. The short message after it is the choice: the model is told
+//      to give that dish's recipe, what is missing goes on the Grocery list, and the app
+//      keeps which dish was picked, once, so the Kitchen window can ask how many portions
+//      went in the freezer when the dish is made. Any other message gets neither note.
+// ---------------------------------------------------------------------------
+#[test]
+fn c20_meal_prep_suggests_first_and_keeps_the_dish_that_is_picked() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        crate::kits::set_enabled(&bench.pool, "grocery", true).await.unwrap();
+        crate::kits::set_enabled(&bench.pool, "kitchen", true).await.unwrap();
+        let shelf: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_value(serde_json::json!({ "freezer": "ground beef ×3", "cupboard": "rice, canned tomatoes" })).unwrap();
+        crate::kits::set_answers(&bench.pool, "kitchen", &shelf).await.unwrap();
+        let on_list = || async { crate::kits::list_items(&bench.pool, &bench.user_id, "grocery").await.into_iter().filter(|i| i.state == "needed").map(|i| i.name).collect::<Vec<_>>() };
+        let pending = || async { crate::prep::pending(&bench.pool, &bench.user_id).await };
+        let prompt_of = |n: usize| FakeModel::prompt_of(&model.chat_requests()[n]);
+
+        // The button's sentence. The reply suggests, and ends with a list line it was told not to write.
+        const SUGGESTIONS: &str = "Three that freeze well:\n1. Beef chili: uses your ground beef and canned tomatoes; you would buy kidney beans. About 10 portions.\n2. Bolognese sauce: uses your ground beef and tomatoes; you would buy pasta. About 8 portions.\n3. Beef and rice soup: uses your ground beef and rice; you would buy carrots. About 8 portions.\nWhich one do you want to make?";
+        model.will_say(&format!("{SUGGESTIONS}\n[kit:grocery add | kidney beans]"));
+        let first = reply_text(&bench.ask(Arc::new(RecordingSink::default()), "custom", crate::prep::ASK, false).await);
+        assert!(first.starts_with(SUGGESTIONS) && !first.contains("[kit:"), "{first}");
+        let prompt = prompt_of(0);
+        assert!(prompt.contains("Kitchen kit is on.") && prompt.contains("ground beef ×3"), "{prompt}");
+        assert!(prompt.contains(crate::prep::SUGGEST_NOTE) && !prompt.contains(crate::prep::PICK_NOTE), "{prompt}");
+        assert!(on_list().await.is_empty(), "a suggestion put something on the Grocery list: {:?}", on_list().await);
+        assert!(pending().await.is_empty(), "nothing is picked yet");
+
+        // The choice. The recipe comes back, with the line for what is missing.
+        const RECIPE: &str = "Beef chili, large batch\n\nIngredients: 3 lb ground beef, 2 onions, 4 cans of tomatoes, 3 cans of kidney beans, 3 tablespoons chili powder.\n\nSteps:\n1. Brown the beef with the onions, about 10 minutes.\n2. Add the rest and simmer for 60 minutes.\n\nMakes about 10 portions. You are missing kidney beans.";
+        model.will_say(&format!("{RECIPE}\n[kit:grocery add | kidney beans]"));
+        let second = reply_text(&bench.ask_with_history(Arc::new(RecordingSink::default()), "custom", "The chili.",
+            vec![("user", crate::prep::ASK), ("assistant", SUGGESTIONS)]).await);
+        assert!(second.starts_with(RECIPE) && !second.contains("[kit:"), "{second}");
+        let prompt = prompt_of(1);
+        assert!(prompt.contains("Kitchen kit is on.") && prompt.contains("Grocery kit is on."), "a cloud model gets the Grocery kit's lines with the Kitchen: {prompt}");
+        assert!(prompt.contains(crate::prep::PICK_NOTE) && !prompt.contains(crate::prep::SUGGEST_NOTE), "{prompt}");
+        assert_eq!(on_list().await, vec!["Kidney beans".to_string()]);
+        let picked = pending().await;
+        assert_eq!(picked.len(), 1, "{picked:?}");
+        assert!(picked[0].words.to_lowercase().contains("beef chili"), "{picked:?}");
+
+        // What is said next is not a choice: no note, and the dish is not kept a second time.
+        model.will_say("About three months, in closed containers.");
+        bench.ask_with_history(Arc::new(RecordingSink::default()), "custom", "How long does it keep in the freezer?",
+            vec![("user", crate::prep::ASK), ("assistant", SUGGESTIONS), ("user", "The chili."), ("assistant", RECIPE)]).await;
+        let prompt = prompt_of(2);
+        assert!(!prompt.contains(crate::prep::PICK_NOTE) && !prompt.contains(crate::prep::SUGGEST_NOTE), "{prompt}");
+        assert_eq!(pending().await.len(), 1);
+
+        // A dinner question on its own gets neither note.
+        model.will_say("An omelette.");
+        bench.ask(Arc::new(RecordingSink::default()), "custom", "what can I make tonight?", false).await;
+        let prompt = prompt_of(3);
+        assert!(prompt.contains("Kitchen kit is on.") && !prompt.contains(crate::prep::PICK_NOTE) && !prompt.contains(crate::prep::SUGGEST_NOTE), "{prompt}");
+
+        // The dish is made and added under Meals you made; the window asks, and six portions go in.
+        let meal = crate::meals::add(&bench.pool, &bench.user_id, "Beef chili").await.unwrap();
+        let now = crate::prep::frozen(&bench.pool, &bench.user_id, picked[0].id, meal.id, 6).await.unwrap();
+        assert_eq!(now, "Beef chili ×6");
+        let freezer = crate::kits::answers(&bench.pool, "kitchen").await.get("freezer").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        assert!(freezer.contains("ground beef ×3") && freezer.contains("Beef chili ×6"), "{freezer}");
+        assert!(pending().await.is_empty(), "the question is asked once");
+        assert!(crate::meals::list(&bench.pool, &bench.user_id).await[0].frozen, "the dish is noted as frozen, for every device");
+
+        // "I froze the rest of the chili", said about another dish: the app puts it in the
+        // freezer, ends its leftovers, and notes the dish as frozen. The model is not asked.
+        let soup = crate::meals::add(&bench.pool, &bench.user_id, "Lentil soup").await.unwrap();
+        let before = model.chat_requests().len();
+        let said = reply_text(&bench.ask(Arc::new(RecordingSink::default()), "custom", "I froze the rest of the lentil soup", false).await);
+        assert!(said.starts_with("In the freezer now:") && said.to_lowercase().contains("lentil soup"), "{said}");
+        assert_eq!(model.chat_requests().len(), before, "the app did this itself");
+        let soup = crate::meals::list(&bench.pool, &bench.user_id).await.into_iter().find(|m| m.id == soup.id).unwrap();
+        assert!(soup.frozen && soup.until.is_empty(), "{soup:?}");
     });
 }

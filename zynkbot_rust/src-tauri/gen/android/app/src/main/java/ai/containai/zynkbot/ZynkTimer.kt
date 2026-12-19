@@ -339,7 +339,9 @@ object ZynkTimer {
             }
         }
         changed()
-        ringingReminder = rung
+        // An alarm or timer that comes due while a reminder rings does not take the reminder's
+        // place: Stop still tells the paired devices about that reminder.
+        if (rung != null || !ringing) ringingReminder = rung
         val i = Intent(ctx, TimerRingService::class.java).putExtra("line", line).putExtra(EXTRA_KIND, kind)
         // A reminder shows its task and its notes, whatever line is spoken for it.
         rung?.let { i.putExtra("shown", ReminderPlan.shown(it)).putExtra("note", it.note) }

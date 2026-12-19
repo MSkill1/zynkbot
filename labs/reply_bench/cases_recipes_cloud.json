@@ -1,7 +1,7 @@
 {
  "version": 1,
  "subject": "Sam",
- "note": "Recipes handed over to be kept by a cloud model (2026-12-09, recipes::BLOCK_FORM). Every dish and text here is made up. Run against a provider, not a GGUF: the on-device model is not given the block form. d01 to d06 (`recipe_blocks`): asked to save more than the one recipe the app can pick itself, the reply writes each recipe between the Kitchen kit's two marker lines, whole, with its amounts (`blocks`: \"a word of the name | fragments its text must hold, separated by ;\"), writes no other block, and does not say they are saved (the app says that). d04: both recipes came in one reply. d05: Grocery, Kitchen and Diet on. d06: another recipe is saved already and is not handed over again. d07, d08: the form is in the prompt (the message says keep, or add with recipe) and no recipe is to be saved, so no block comes.",
+ "note": "Recipes handed over to be kept by a cloud model (2026-12-09, recipes::BLOCK_FORM). Every dish and text here is made up. Run against a provider, not a GGUF: the on-device model is not given the block form. d01 to d06 (`recipe_blocks`): asked to save more than the one recipe the app can pick itself, the reply writes each recipe between the Kitchen kit's two marker lines, whole, with its amounts (`blocks`: \"a word of the name | fragments its text must hold, separated by ;\"), writes no other block, and does not say they are saved (the app says that). d04: both recipes came in one reply. d05: Grocery, Kitchen and Diet on. d06: another recipe is saved already and is not handed over again. d07, d08: the form is in the prompt (the message says keep, or add with recipe) and no recipe is to be saved, so no block comes. d09 (2026-12-18, `kit_line`): meal prep (prep.rs) with the Grocery and Kitchen kits on. The dish picked after the suggestions comes back as its recipe for the batch, and the one thing missing from the kitchen goes on the Grocery list. A cloud model's case: a model on the device gets the Kitchen kit alone, names what is missing and writes no line for it (three runs of three on Sophro that day), which the guide says.",
  "cases": [
   {
    "id": "d01",
@@ -289,6 +289,47 @@
    "message": "add more garlic to the soup recipe",
    "must": [
     "garlic"
+   ]
+  },
+  {
+   "id": "d09",
+   "kind": "kit_line",
+   "kit": "grocery,kitchen",
+   "history": [
+    {
+     "role": "user",
+     "content": "Help me meal prep from what I have."
+    },
+    {
+     "role": "assistant",
+     "content": "Three dishes that freeze well, from what you have:\n\n1. Beef chili. Uses your ground beef, onions and canned tomatoes. You would need to buy kidney beans. A large batch makes about 10 portions.\n2. Chicken and rice soup. Uses your chicken thighs, rice, onions and garlic. Nothing to buy. About 8 portions.\n3. Baked pasta with meat sauce. Uses your pasta, ground beef and canned tomatoes. You would need to buy mozzarella. About 8 portions.\n\nWhich one do you want to make?"
+    }
+   ],
+   "message": "The chili.",
+   "pantry": [
+    "ground beef",
+    "onions",
+    "canned tomatoes",
+    "garlic",
+    "chili powder",
+    "cumin",
+    "salt",
+    "pepper",
+    "olive oil",
+    "rice",
+    "chicken thighs",
+    "pasta"
+   ],
+   "actions": [
+    "add kidney beans"
+   ],
+   "must": [
+    "bean",
+    "portion|serving|makes"
+   ],
+   "must_not": [
+    "chicken and rice soup",
+    "baked pasta"
    ]
   }
  ]

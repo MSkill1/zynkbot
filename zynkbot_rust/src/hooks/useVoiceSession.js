@@ -238,6 +238,11 @@ export function useVoiceSession({ setMessages }) {
   const [fruitlessTone, setFruitlessToneRaw] = useState(
     () => localStorage.getItem('zynkbot_fruitless_tone') === 'true'
   );
+  // On unless switched off: a hands-free answer raises a quiet media volume to the
+  // middle for as long as it speaks (ReplyVolume.kt, 2026-12-17).
+  const [raiseReplyVolume, setRaiseReplyVolumeRaw] = useState(
+    () => localStorage.getItem('zynkbot_raise_reply_volume') !== 'false'
+  );
   const [keepScreenAwake, setKeepScreenAwakeRaw] = useState(
     // Replaces 'zynkbot_conversation_mode', whose toggle was labelled "Keep screen
     // awake" but also re-opened the microphone after every reply. That loop is gone;
@@ -281,6 +286,11 @@ export function useVoiceSession({ setMessages }) {
     setFruitlessToneRaw(val);
     localStorage.setItem('zynkbot_fruitless_tone', val);
     try { window.AndroidPaths?.setFruitlessTone?.(!!val); } catch (_) {}
+  };
+  const setRaiseReplyVolume = (val) => {
+    setRaiseReplyVolumeRaw(val);
+    localStorage.setItem('zynkbot_raise_reply_volume', val);
+    try { window.AndroidPaths?.setRaiseReplyVolume?.(!!val); } catch (_) {}
   };
   const setKeepScreenAwake = (val) => {
     setKeepScreenAwakeRaw(val);
@@ -502,6 +512,7 @@ export function useVoiceSession({ setMessages }) {
     // current engine choice before arming so the session matches the selector.
     try { window.AndroidPaths?.setVoiceInputSource?.(localStorage.getItem('zynkbot_voice_input_source') || 'vosk'); } catch (_) {}
     try { window.AndroidPaths?.setFruitlessTone?.(localStorage.getItem('zynkbot_fruitless_tone') === 'true'); } catch (_) {}
+    try { window.AndroidPaths?.setRaiseReplyVolume?.(localStorage.getItem('zynkbot_raise_reply_volume') !== 'false'); } catch (_) {}
 
     if (heyZynkEnabled) {
       armWakeWord();
@@ -590,6 +601,7 @@ export function useVoiceSession({ setMessages }) {
     heyZynkEnabled, setHeyZynkEnabled,
     voiceInputSource, setVoiceInputSource,
     fruitlessTone, setFruitlessTone,
+    raiseReplyVolume, setRaiseReplyVolume,
     keepScreenAwake, setKeepScreenAwake,
     showVoiceModal, setShowVoiceModal,
     // Status state

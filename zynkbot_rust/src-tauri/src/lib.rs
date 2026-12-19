@@ -111,6 +111,7 @@ pub mod documents;  // a reply saved as a document, by button or by asking (2026
 pub mod scanner;  // the Scanner kit: names kept for barcodes the food database does not have (2026-12-06)
 pub mod meals;  // the Kitchen kit: dishes made, how each went, what to change next time (2026-12-06)
 pub mod dinner_ideas;  // the Kitchen kit: "Something else" after a dinner suggestion, from a list the app keeps (2026-12-17)
+pub mod prep;  // the Kitchen kit: meal prep, one dish cooked in a large batch and frozen (2026-12-18)
 pub mod freezer;  // the Kitchen kit's freezer: each thing with a count (2026-12-08)
 pub mod recipes;  // the Kitchen kit's recipes: a reply kept whole, by asking or in the window (2026-12-09)
 pub mod ensemble;
@@ -125,6 +126,7 @@ mod vosk_desktop; // Offline dictation on Linux and Windows desktop (cpal + vosk
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod openai_realtime; // Live dictation text from OpenAI's Realtime transcription session (2026-10-28)
 pub mod response_sink; // Where a chat response goes as it streams (Tauri today, native JNI later)
+pub mod stop;  // Stop, turn by turn: the device's model stops too (2026-12-18)
 #[cfg(target_os = "android")]
 mod android_jni; // ZynkCore JNI door: run the chat core natively from Kotlin
 
@@ -2304,8 +2306,8 @@ pub fn run() {
             commands::kits::todo_clear_time,
             commands::kits::todo_save_reminder,
             commands::kits::todo_not_repeated_note,
-            commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_freeze, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_meal_forget,
-            commands::kits::kitchen_recipes, commands::kits::kitchen_recipe_add, commands::kits::kitchen_recipe_set, commands::kits::kitchen_recipe_forget,
+            commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_freeze, commands::kits::kitchen_prep, commands::kits::kitchen_prep_frozen, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_plan_keep, commands::kits::kitchen_plan_drop_suggested, commands::kits::kitchen_meal_forget,
+            commands::kits::kitchen_recipes, commands::kits::kitchen_recipe_add, commands::kits::kitchen_recipe_set, commands::kits::kitchen_recipe_forget, commands::kits::kitchen_reply_recipe, commands::kits::kitchen_reply_save,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,
             commands::kits::diet_estimate, commands::kits::diet_estimate_model, commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_favorites, commands::kits::diet_favorite_keep, commands::kits::diet_favorite_forget, commands::kits::diet_favorite_log, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_delete_history, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::scan_to_kitchen, commands::kits::save_reply_document,

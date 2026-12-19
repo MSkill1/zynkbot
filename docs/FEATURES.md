@@ -145,7 +145,7 @@ The Kitchen kit knows what is in your kitchen and helps you decide what to cook.
 
 - **Setting up.** When it goes on you fill in four checklists: cupboard, fridge, freezer and spices. After that it follows what you buy on the Grocery list and what you say you are out of.
 - **The Kitchen window** lists everything in your kitchen. Check a box when you run out of something and it goes on the Grocery list. The box unchecks by itself when you buy the item and tap Done shopping. The ✕ removes an item from the kitchen for good.
-- **Ask what to make.** "What can I make tonight?" suggests from what you have, within your way of eating, allergies and refusals, and puts what is missing on the grocery list. You can also give it a recipe and ask for it keto, or for two.
+- **Ask what to make.** "What can I make tonight?" suggests from what you have, within your way of eating, allergies and refusals, and names what is missing. With a cloud model and the Grocery kit on, what is missing goes on the grocery list; the model on your device names it and leaves the list to you. You can also give it a recipe and ask for it keto, or for two.
 - **Running low.** "Running low on eggs" or "almost out of milk" puts the item on the Grocery list marked "running low", and the kitchen still counts it as there. "We're out of eggs" says it is gone.
 
 **Meals you made.** Type a dish into the Kitchen after you cook it. The next time the Kitchen opens it asks how it went, Good, OK or Not again, and whether to change anything next time. Zynkbot stops suggesting a dish you marked Not again, and it uses your note when you make the dish again. Telling it by voice what you made is not there yet.
@@ -158,10 +158,10 @@ The Kitchen kit knows what is in your kitchen and helps you decide what to cook.
 - "I froze the rest of the chili."
 - "No more chili in the freezer."
 
-**Plan my week.** The first section, This week, shows today and the seven days after it. **Plan my week** asks Zynkbot for one dinner a day: dishes you liked first, then one or two new ones from what is in the kitchen. You can also type a dish on a day yourself. **Made it** moves the dish into Meals you made. "What's for dinner tonight?" is answered from the plan.
+**Meal prep.** At the foot of the Kitchen window, **Meal prep** asks Zynkbot for two or three dishes worth cooking in a large batch from what is in your kitchen, dishes you liked first. For each it says what it uses, what you would have to buy, and about how many portions it makes. Nothing goes on the Grocery list for a suggestion. Say or type which one you want, "the chili", and you get its recipe for the large batch, with what is missing. With a cloud model and the Grocery kit on, the missing things go on your Grocery list then; the model on your device names them and leaves the list to you. After you cook the dish, add it under Meals you made. The Kitchen lists what the dish is named for, such as the ground beef, and you set what is left of each: lower the freezer's number, check Used up, or check Buy more to put it on your Grocery list. Then it asks how many portions went in the freezer. That many go into the freezer's list under the dish's name, and each one is a dinner with no cooking. By voice: "help me meal prep".
 
 **Recipes:**
-- "Save that as a recipe" keeps the recipe from the conversation, word for word. Name it with "save that as a recipe called Sunday chili".
+- The Save recipe button under a recipe, or "Save that as a recipe", keeps the recipe from the conversation, word for word. The I made it button beside it puts the dish under Meals you made, keeps the recipe as well if it is not saved yet, and opens the Kitchen, which asks how it went. The dish there has a Recipe link, so you can cook it again. Name it with "save that as a recipe called Sunday chili".
 - "Show me the chili recipe" or "read me the chili recipe" gives back the saved text itself, so no amount is ever reworded.
 - "What recipes do I have?" lists them.
 - The kit comes with one recipe, one-pan chicken and potatoes, made from things on its own starting lists. It shows how a saved recipe looks, and you can remove it.
@@ -221,7 +221,7 @@ The Diet snap-in is a food log you keep by talking. It is a paid snap-in, switch
 **Estimates for a dish the table does not have:**
 - With a cloud model in use, the app asks that model for an estimate. Only the dish and the amount are sent: no memories and no conversation.
 - The entry says it is an estimate, by which model, and what the model assumed.
-- An estimate is for that one entry. Open it and press **Keep these numbers** to use them each time you log that food.
+- An estimate is for that one entry. If the numbers look right, open it and press **Save**: they are then used each time you log that food.
 - With a model on the device, nothing is asked. The entry is logged with no numbers, and the reply tells you to tap it and fill them in. **Ask a cloud model for an estimate** on the entry is there if you have a key.
 
 Diet works without the Kitchen kit. With both on, "What can I make tonight?" keeps to what is left of your day.
@@ -329,7 +329,7 @@ Good to know:
 
 #### How much of a conversation a model reads
 
-- **A cloud model** is handed the whole conversation up to about 80,000 characters. Past that, the oldest messages are left out, and the model is told so.
+- **A cloud model** is handed the whole conversation up to about 80,000 characters. Past that, the oldest messages are left out, and the model is told so. Your first message of the conversation always goes along, so the model can say how it began.
 - **The model on the device** reads the last eight messages.
 - Asked for something from the part it cannot see, a cloud model says it is further back than it can see, and that the search in Conversation History finds it.
 - Memory keeps short facts from your own messages. It does not keep a recipe, a list or a letter the model wrote. That text stays in History, unless a kit saved it, as the Kitchen does with recipes.
@@ -358,8 +358,8 @@ Every exchange is saved in a database on your device. History is the record of w
 **Where you left off.** Zynkbot opens to the conversation you were in last, on any of your devices. **New** closes that conversation: it is not opened again by itself on any device, and it stays in History.
 
 **A sealed copy.** At the foot of an opened conversation, **Export a sealed copy** writes a file with the text and a seal made with a key kept on the device.
-- The seal shows that nothing in the file has changed since it was sealed, and which device sealed it.
-- A computer writes the file to `Documents/Zynkbot/seals`. A phone hands it to the share sheet and keeps no copy.
+- The seal shows that nothing in the file has changed since it was sealed, and which device sealed it. It does not prove the date to anyone else: the time in it is the device's own clock. Sending the file to someone the same day is what fixes the date.
+- A computer writes the file to `Documents/Zynkbot/seals`. A phone keeps no copy. After sealing it offers **Save on this phone**, which opens Android's own Save screen where you pick the folder, and **Send it**, which opens the share sheet.
 - **Check a sealed copy** opens a file and says whether it is unchanged. Any copy of Zynkbot can check a seal.
 - Zynkbot sends a sealed copy nowhere.
 
@@ -604,7 +604,7 @@ See [ENSEMBLE_MODE.md](ENSEMBLE_MODE.md) for the full account.
 A one-off question in its own window, apart from the conversation you have open. The **Quick** button is under Send.
 
 - **Ask** answers a question. Type or dictate it, and the answer comes with a Copy button.
-- **Fix the text** returns your text with grammar, spelling and clarity fixed and nothing else, ready to copy. Your wording and tone stay.
+- **Fix the text** returns your text with grammar, spelling and clarity fixed and nothing else, ready to copy. Your wording and tone stay. A dictated text is tidied as well: a run-on sentence is split into sentences, a sentence that does not make sense is repaired, and fillers, false starts and punctuation words that were spoken aloud, such as "period", are taken out.
 - **Translate** returns your text in the language you pick beside it, and nothing else. Text already in that language comes back in English.
 - **Your open conversation is not touched,** and what you had typed in its box stays there.
 - **Nothing is recalled and nothing is remembered.** A quick question is answered without your memories, and no memory is made from it.

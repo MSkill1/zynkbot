@@ -43,6 +43,8 @@
 //! ("name | text") are told to the model as recipes::line and recipes::note_for do in the
 //! app. REPLY_BENCH_RECIPES=off leaves them out, which is the prompt as it was before
 //! recipes existed; a file path there gives its recipes to every case that names none.
+//! REPLY_BENCH_ONE_KIT=off sends a model on the device every kit that fits, as before
+//! 2026-12-18; since then it gets one kit at most, as chat.rs does (kits::one_kit_start).
 //! REPLY_BENCH_ELSE=off leaves out the note for "something else" after a dinner suggestion
 //! (dinner_ideas.rs, 2026-12-17). With it, a device's model writes a list of three dinners and
 //! the reply recorded is the one the app shows from it; `listed` and `kept` hold the rest.
@@ -107,6 +109,11 @@ struct Case {
     /// question about the grocery list from changing it (kits::drop_grocery_lines_on_a_question).
     #[serde(skip)] on_device: bool,
 }
+/// A case about the week of dinners: it has planned days, asks for a week, or expects plan lines.
+fn needs_week_plan(c: &Case) -> bool {
+    !c.plan.is_empty() || crate::meals::plan_asked(&c.message) || c.actions.iter().any(|a| a.starts_with("kitchen:plan") || a.starts_with("plan "))
+}
+
 #[derive(Deserialize, Clone)]
 struct CaseMemory { content: String, #[serde(default)] days_ago: i64 }
 
@@ -214,10 +221,11 @@ fn grocery_items_of(c: &Case) -> Vec<crate::kits::KitItem> {
 
 fn kits_of(c: &Case) -> Vec<&str> { c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect() }
 
-fn routed_for(c: &Case) -> Vec<String> {
+/// What kits::route_for gathers for a message, from a case: the kits it has on, what each
+/// holds by name, and what the person said before.
+fn routing_of(c: &Case) -> (Vec<&'static crate::kits::Kit>, std::collections::HashMap<String, Vec<String>>, Vec<String>) {
     let on: Vec<&'static crate::kits::Kit> = c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty())
         .map(|id| crate::kits::get(id).unwrap_or_else(|| panic!("case {} names an unknown kit {id}", c.id))).collect();
-    if std::env::var("REPLY_BENCH_ROUTE").map_or(false, |v| v == "off") { return on.iter().map(|k| k.id.clone()).collect(); }
     let mut names: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let earlier_said: Vec<&str> = c.history.iter().filter(|t| t.role == "user").map(|t| t.content.as_str()).collect();
     for k in &on {
@@ -231,7 +239,43 @@ fn routed_for(c: &Case) -> Vec<String> {
         });
     }
     let earlier: Vec<String> = c.history.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect();
+    (on, names, earlier)
+}
+
+fn routed_for(c: &Case) -> Vec<String> {
+    let (on, names, earlier) = routing_of(c);
+    if std::env::var("REPLY_BENCH_ROUTE").map_or(false, |v| v == "off") { return on.iter().map(|k| k.id.clone()).collect(); }
     crate::kits::route_kits(&on, &c.message, &earlier, &names, &crate::kits::like_score).into_iter().map(|(id, _)| id).collect()
+}
+
+/// As chat.rs does for a model on the device (2026-12-18): one kit at most. When more than
+/// one fits and the app's own reading does not settle it, the model at `model` is asked
+/// which. REPLY_BENCH_ONE_KIT=off sends every kit that fits, as before that day.
+async fn one_kit_for(c: &Case, model: &str) -> Vec<String> {
+    let (on, names, earlier) = routing_of(c);
+    if std::env::var("REPLY_BENCH_ROUTE").map_or(false, |v| v == "off") { return on.iter().map(|k| k.id.clone()).collect(); }
+    let sent = crate::kits::route_kits(&on, &c.message, &earlier, &names, &crate::kits::like_score);
+    // Where each thing on the case's grocery list stands, as kits::route_for reads it from the list.
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let mut standing: std::collections::HashMap<String, &'static str> = std::collections::HashMap::new();
+    if on.iter().any(|k| k.id == "grocery") {
+        for n in &c.list { standing.insert(n.to_lowercase(), crate::kits::grocery_standing("needed", false, None).unwrap()); }
+        for n in &c.pantry { standing.insert(n.to_lowercase(), crate::kits::grocery_standing("bought", false, Some(&today)).unwrap()); }
+        for n in &c.low { standing.insert(n.to_lowercase(), crate::kits::grocery_standing("needed", true, None).unwrap()); }
+    }
+    let kept = match crate::kits::one_kit_start(&on, &sent, &c.message, &earlier, &names, &standing) {
+        crate::kits::OneKit::Settled(kept, _) => kept,
+        crate::kits::OneKit::Ask(question) => {
+            let m = model.to_string();
+            let said = tokio::task::spawn_blocking(move || crate::llm::local_models::aside(|| {
+                crate::llm::local_models::generate_with_local_model(&m, vec![crate::llm::Message { role: "user".into(), content: question }], Some(12), Some(0.0))
+            })).await.ok().and_then(|r| r.ok()).map(|r| r.content);
+            let (kept, how) = crate::kits::one_kit_answered(&on, &sent, &c.message, &earlier, &names, &crate::kits::like_score, said.as_deref());
+            println!("      one kit for {}: {} (of {})", c.id, how, sent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", "));
+            kept
+        }
+    };
+    kept.into_iter().map(|(id, _)| id).collect()
 }
 
 fn contains_any(hay: &str, alternatives: &str) -> bool {
@@ -306,6 +350,8 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
                     low = text.to_lowercase();
                 }
             }
+            // As chat.rs does: meal prep's suggestions change no list, whatever lines the reply wrote (prep.rs).
+            crate::prep::suggestions_only(&c.message, &mut found);
             // As chat.rs does with a model on the device: a question about the grocery list changes nothing, and a reply that was only lines becomes the list read out.
             if c.on_device && kits_of(c).contains(&"grocery") && crate::kits::drop_grocery_lines_on_a_question(&c.message, &mut found) && text.trim().is_empty() {
                 text = crate::kits::grocery_reading(&grocery_items_of(c));
@@ -498,6 +544,9 @@ async fn reply_bench() {
     let swaps: std::collections::HashMap<String, (String, String)> = std::env::var("REPLY_BENCH_SWAPS").ok()
         .map(|p| serde_json::from_str(&std::fs::read_to_string(p.replace('~', &home)).expect("swap file")).expect("swap file parses"))
         .unwrap_or_default();
+    // The week of dinners is set aside in the app (meals::WEEK_PLAN_IN_APP, 2026-12-18): the
+    // prompt is built without it and the cases that ask for it are left out, as the app is.
+    let week_plan = std::env::var("REPLY_BENCH_WEEK_PLAN").map_or(crate::meals::WEEK_PLAN_IN_APP, |v| v == "on");
     for backend in &backends {
         let is_gguf = backend.ends_with(".gguf");
         let engine = ConversationEngine::new().with_on_device(is_gguf);
@@ -509,6 +558,7 @@ async fn reply_bench() {
             println!("\n=== {} · {} · {} run(s) per case ===", model_name, variant, runs);
             let mut results = Vec::new();
             for c in &cases.cases {
+                if !week_plan && needs_week_plan(c) { println!("{}: left out, the week of dinners is set aside (REPLY_BENCH_WEEK_PLAN=on runs it)", c.id); continue; }
                 let mems = memories_of(c);
                 // Heard after the wake word: the note goes behind the words, as android_jni sends them.
                 // With a model on the device the app decides whether the words are for it, as
@@ -533,7 +583,7 @@ async fn reply_bench() {
                 let mut meal_note: Option<String> = None;
                 // As prompt_block does: of the kits the case has on, only those the message could be
                 // for (kits::route_kits). REPLY_BENCH_ROUTE=off sends them all, as before 2026-12-07.
-                let sent = routed_for(c);
+                let sent = if is_gguf && std::env::var("REPLY_BENCH_ONE_KIT").map_or(true, |v| v != "off") { one_kit_for(c, backend).await } else { routed_for(c) };
                 for kit_id in c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
                     if !sent.iter().any(|id| id == kit_id) { continue; }
                     // As chat.rs does, with no answers and an empty list; before the swaps, so a trial may reword the kit's text too.
@@ -560,16 +610,19 @@ async fn reply_bench() {
                         // As prompt_block does: the dishes follow the kit's own lines.
                         let meals: Vec<crate::meals::Meal> = c.meals.iter().enumerate().map(|(i, m)| {
                             let f: Vec<&str> = m.split('|').map(|s| s.trim()).collect();
-                            crate::meals::Meal { id: i as i32 + 1, name: f[0].to_string(), made: today.clone(), verdict: f.get(1).unwrap_or(&"").to_string(), note: f.get(2).unwrap_or(&"").to_string(), times: 1, until: String::new() }
+                            crate::meals::Meal { id: i as i32 + 1, name: f[0].to_string(), made: today.clone(), verdict: f.get(1).unwrap_or(&"").to_string(), note: f.get(2).unwrap_or(&"").to_string(), times: 1, until: String::new(), frozen: false }
                         }).collect();
                         if let Some(l) = crate::meals::line(&meals) { block.push('\n'); block.push_str(&l); }
                         let today_d = chrono::Local::now().date_naive();
                         let week: Vec<crate::meals::PlanDay> = c.plan.iter().enumerate().filter_map(|(i, m)| {
                             let (day, dish) = m.split_once('|')?;
-                            Some(crate::meals::PlanDay { id: i as i32 + 1, day: crate::meals::day_from(day.trim(), today_d)?.format("%Y-%m-%d").to_string(), dish: dish.trim().to_string() })
+                            Some(crate::meals::PlanDay { id: i as i32 + 1, day: crate::meals::day_from(day.trim(), today_d)?.format("%Y-%m-%d").to_string(), dish: dish.trim().to_string(), suggested: false })
                         }).collect();
-                        if let Some(l) = crate::meals::plan_line(&week) { block.push('\n'); block.push_str(&l); }
-                        if crate::meals::plan_asked(&c.message) { block.push('\n'); block.push_str(&crate::meals::plan_instructions()); }
+                        // The week of dinners is set aside in the app (meals::WEEK_PLAN_IN_APP): REPLY_BENCH_WEEK_PLAN=on tells the model of it as before.
+                        if week_plan {
+                            if let Some(l) = crate::meals::plan_line(&week) { block.push('\n'); block.push_str(&l); }
+                            if crate::meals::plan_asked(&c.message) { block.push('\n'); block.push_str(&crate::meals::plan_instructions()); }
+                        }
                         // As prompt_block does: the saved recipes by name, the block form for a cloud
                         // model asked to keep some, and the text of the one the message names, last.
                         let recipes = recipes_of(c);
@@ -579,7 +632,9 @@ async fn reply_bench() {
                         // A device's model is asked for a list of three, a cloud model for one other dish (dinner_ideas.rs).
                         let earlier_said: Vec<String> = c.history.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect();
                         let else_note = if std::env::var("REPLY_BENCH_ELSE").map_or(false, |v| v == "off") { None } else { crate::dinner_ideas::note(&c.message, &earlier_said, !is_gguf).map(String::from) };
-                        let notes: Vec<String> = crate::meals::note_for(&meals, &c.message).into_iter().chain(crate::recipes::note_for(&recipes, &c.message, !is_gguf)).chain(else_note).collect();
+                        // And for meal prep: what to do with the ask, and with the choice after it (prep.rs).
+                        let notes: Vec<String> = crate::meals::note_for(&meals, &c.message).into_iter().chain(crate::recipes::note_for(&recipes, &c.message, !is_gguf)).chain(else_note)
+                            .chain(crate::prep::note(&c.message, &earlier_said).map(String::from)).collect();
                         meal_note = if notes.is_empty() { None } else { Some(notes.join("\n\n")) };
                     }
                     blocks.push(block);

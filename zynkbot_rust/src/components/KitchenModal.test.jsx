@@ -4,9 +4,11 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import '@testing-library/jest-dom';
 import KitchenModal, { recipeFor } from './KitchenModal';
 import { localDay } from './GroceryListModal';
+import { setWeekPlanForTests } from '../utils/weekPlan';
+import { MEAL_PREP_ASK } from '../utils/mealPrep';
 
 // The Tauri bridge, as the app sees it: set_kit_enabled stores the answers, list_kits reads them back.
-const store = { answers: {}, grocery: [], meals: [], week: [], recipes: [] };
+const store = { answers: {}, grocery: [], meals: [], week: [], recipes: [], preps: [] };
 const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return localDay(d); };
 // react-scripts resets mocks before each test, so the bridge is given its behaviour in beforeEach.
 const mockInvoke = jest.fn();
@@ -38,13 +40,28 @@ const bridge = async (cmd, args) => {
   if (cmd === 'kitchen_meal_forget') { store.meals = store.meals.filter((m) => m.id !== args.memoryId); return null; }
   if (cmd === 'kitchen_freeze') {
     const m = store.meals.find((x) => x.id === args.memoryId);
-    store.meals = store.meals.map((x) => (x === m ? { ...x, until: '' } : x));
+    store.meals = store.meals.map((x) => (x === m ? { ...x, until: '', frozen: true } : x));
     const cur = String(store.answers.freezer || '').split(',').map((e) => e.trim()).filter(Boolean);
     const i = cur.findIndex((e) => e.toLowerCase().startsWith(m.name.toLowerCase()));
     const n = (i >= 0 ? Number(/×(\d+)/.exec(cur[i])?.[1] || 1) : 0) + args.count;
     if (i >= 0) cur[i] = `${m.name} ×${n}`; else cur.push(`${m.name} ×${n}`);
     store.answers = { ...store.answers, freezer: cur.join(', ') };
     return store.meals.find((x) => x.id === args.memoryId);
+  }
+  // Meal prep: the dishes picked for a large batch, and the portions that went in the freezer.
+  // The dish's leftovers in the fridge stay as they are.
+  if (cmd === 'kitchen_prep') return store.preps;
+  if (cmd === 'kitchen_prep_frozen') {
+    const m = store.meals.find((x) => x.id === args.memoryId);
+    store.preps = store.preps.filter((x) => x.id !== args.prepId);
+    if (!args.count) return '';
+    store.meals = store.meals.map((x) => (x === m ? { ...x, frozen: true } : x));
+    const cur = String(store.answers.freezer || '').split(',').map((e) => e.trim()).filter(Boolean);
+    const i = cur.findIndex((e) => e.toLowerCase().startsWith(m.name.toLowerCase()));
+    const n = (i >= 0 ? Number(/×(\d+)/.exec(cur[i])?.[1] || 1) : 0) + args.count;
+    if (i >= 0) cur[i] = `${m.name} ×${n}`; else cur.push(`${m.name} ×${n}`);
+    store.answers = { ...store.answers, freezer: cur.join(', ') };
+    return `${m.name} ×${n}`;
   }
   if (cmd === 'kitchen_meal_keep') {
     const until = args.until === 'finished' ? '' : args.until === 'keep' ? 'keep' : inDays(Number(args.until));
@@ -70,7 +87,10 @@ let startOpen = ALL_OPEN;
 const mockConfirm = jest.fn();
 const notify = jest.fn();
 beforeEach(() => {
-  mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; store.week = []; store.recipes = [];
+  mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; store.week = []; store.recipes = []; store.preps = [];
+  // The week of dinners is set aside for 1.0 (utils/weekPlan.js): off, as the app ships. The
+  // tests of the code that is kept switch it on for themselves.
+  setWeekPlanForTests(false);
   mockConfirm.mockResolvedValue(true);
   startOpen = ALL_OPEN;
 });
@@ -266,7 +286,9 @@ test('a note typed under a dish has a Save button, which says when it is saved',
   await waitFor(() => expect(within(screen.getByTestId('meal-7')).getByLabelText('Save the note for Brisket')).toHaveTextContent('Saved ✓'));
 });
 
+// Kept code, switched off in the app (utils/weekPlan.js): this test runs it with the week on.
 test('this week: eight days, a dish typed on a day is planned, Made it moves it to the meals, and Plan my week asks Zynkbot', async () => {
+  setWeekPlanForTests(true);
   render(<Host />);
   await waitFor(() => expect(screen.getByText('nothing planned')).toBeInTheDocument());
   const boxes = screen.getAllByLabelText(/^Dinner on /);
@@ -330,6 +352,7 @@ test('the freezer counts: + and − change a count, − at one takes the thing o
 });
 
 test('Froze it moves a dish into the freezer, so many portions, and ends its leftovers in the fridge', async () => {
+  localStorage.clear();
   render(<Host />);
   fireEvent.change(await screen.findByLabelText('What did you make?'), { target: { value: 'chili' } });
   fireEvent.keyDown(screen.getByLabelText('What did you make?'), { key: 'Enter' });
@@ -342,6 +365,10 @@ test('Froze it moves a dish into the freezer, so many portions, and ends its lef
   await waitFor(() => expect(screen.getByLabelText('Leftovers of chili: none counted')).toBeInTheDocument());
   expect(mockInvoke).toHaveBeenCalledWith('kitchen_freeze', { memoryId: 500, count: 3 });
   await waitFor(() => expect(screen.getByLabelText('3 chili')).toBeInTheDocument());
+  // The three portions are the dish itself: the window does not ask whether making the chili used them up.
+  const card = screen.getByRole('group', { name: 'About the chili' });
+  expect(within(card).queryByText(/What is left\?/)).not.toBeInTheDocument();
+  expect(within(card).getByText(/How did it go/)).toBeInTheDocument();
 });
 
 test('a dish with no leftovers counted says "Leftovers?", and a tap gives them', async () => {
@@ -461,4 +488,312 @@ test('after a dinner was suggested the window offers Something else, which close
   expect(onClose).toHaveBeenCalled();
   expect(onSomethingElse).toHaveBeenCalledTimes(1);
   expect(onAsk).not.toHaveBeenCalled();
+});
+
+// "What is left?" (Matt, 2026-12-18 and 2026-12-19): Plan my week built a dinner on a brisket
+// he had eaten, because the kitchen hears that something was used only when told. First each
+// thing was a question with "Used one" or "Used all of it"; he could not say two or three, and
+// asked for the freezer's counter and one list.
+test('after a dish is made the window lists what its name names, with what is left of each, before How did it go', async () => {
+  localStorage.clear();
+  store.answers = { cupboard: 'rice, brisket', freezer: 'ground beef ×6, pizza ×1' };
+  store.grocery = [{ id: 31, name: 'Pork chops', state: 'bought', last_bought: localDay(), bought_count: 1 }];
+  render(<Host />);
+  const made = async (dish) => {
+    fireEvent.change(screen.getByLabelText('What did you make?'), { target: { value: dish } });
+    fireEvent.keyDown(screen.getByLabelText('What did you make?'), { key: 'Enter' });
+    return screen.findByRole('group', { name: `About the ${dish}` });
+  };
+  // A shelf item: "Used up" takes it out of the kitchen; rice, not named by the dish, stays.
+  let card = await made('brisket');
+  expect(within(card).getByText(/What is left\?/)).toBeInTheDocument();
+  expect(within(card).queryByText(/How did it go/)).not.toBeInTheDocument();
+  expect(within(card).queryByRole('group', { name: 'rice' })).not.toBeInTheDocument();
+  fireEvent.click(within(within(card).getByRole('group', { name: 'brisket' })).getByLabelText('Used up'));
+  fireEvent.click(within(card).getByText('Done'));
+  await waitFor(() => expect(store.answers.cupboard).toBe('rice'));
+  await within(card).findByText(/How did it go/);
+  fireEvent.click(within(card).getByText('Good'));
+  fireEvent.click(await within(card).findByText('Nothing to change'));
+
+  // The freezer counts: its own number, lowered to what is left. It does not go above what was there.
+  card = await made('ground beef tacos');
+  const beef = within(card).getByRole('group', { name: 'ground beef' });
+  expect(within(beef).getByLabelText('6 ground beef left')).toBeInTheDocument();
+  expect(within(beef).queryByLabelText('Used up')).not.toBeInTheDocument();
+  fireEvent.click(within(beef).getByLabelText('One more ground beef'));
+  expect(within(beef).getByLabelText('6 ground beef left')).toBeInTheDocument();
+  fireEvent.click(within(beef).getByLabelText('One less ground beef'));
+  fireEvent.click(within(beef).getByLabelText('One less ground beef'));
+  expect(within(beef).getByLabelText('4 ground beef left')).toBeInTheDocument();
+  expect(store.answers.freezer).toBe('ground beef ×6, pizza ×1');
+  // Some left and more wanted: on the Grocery list as running low.
+  fireEvent.click(within(beef).getByLabelText('Buy more'));
+  fireEvent.click(within(card).getByText('Done'));
+  await waitFor(() => expect(store.answers.freezer).toBe('pizza ×1, ground beef ×4'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kit_add_item', { kitId: 'grocery', userId: 'u', name: 'ground beef', section: null, quantity: null, left: true }));
+  await within(card).findByText(/How did it go/);
+  fireEvent.click(within(card).getByText('OK'));
+  fireEvent.click(await within(card).findByText('Nothing to change'));
+
+  // Something bought from the Grocery list, used up and wanted again: back on the list, as out.
+  card = await made('pork chops with cheddar');
+  const chops = within(card).getByRole('group', { name: 'Pork chops' });
+  fireEvent.click(within(chops).getByLabelText('Used up'));
+  fireEvent.click(within(chops).getByLabelText('Buy more'));
+  fireEvent.click(within(card).getByText('Done'));
+  await waitFor(() => expect(store.grocery[0].state).toBe('needed'));
+  expect(mockInvoke).toHaveBeenCalledWith('kit_add_item', { kitId: 'grocery', userId: 'u', name: 'Pork chops', section: null, quantity: null, left: false });
+  await within(card).findByText(/How did it go/);
+
+  // "Done" with nothing touched changes nothing, and nothing is listed twice or for a dish that names nothing.
+  fireEvent.click(within(card).getByText('Good'));
+  fireEvent.click(await within(card).findByText('Nothing to change'));
+  card = await made('pizza night');
+  expect(within(card).getByLabelText('1 pizza left')).toBeInTheDocument();
+  fireEvent.click(within(card).getByText('Done'));
+  await within(card).findByText(/How did it go/);
+  expect(store.answers.freezer).toBe('pizza ×1, ground beef ×4');
+  expect(screen.queryByText(/What is left\?/)).not.toBeInTheDocument();
+});
+
+// Two things in one dish are one list with one Done; the last of a counted thing takes its entry away.
+test('a dish that names two things lists both, and lowering the freezer to none removes the entry', async () => {
+  localStorage.clear();
+  store.answers = { cupboard: 'rice', freezer: 'ground beef ×2' };
+  store.grocery = [];
+  render(<Host />);
+  fireEvent.change(await screen.findByLabelText('What did you make?'), { target: { value: 'Ground beef and rice bake' } });
+  fireEvent.keyDown(screen.getByLabelText('What did you make?'), { key: 'Enter' });
+  const card = await screen.findByRole('group', { name: 'About the Ground beef and rice bake' });
+  const beef = within(card).getByRole('group', { name: 'ground beef' });
+  within(card).getByRole('group', { name: 'rice' });
+  fireEvent.click(within(beef).getByLabelText('One less ground beef'));
+  fireEvent.click(within(beef).getByLabelText('One less ground beef'));
+  fireEvent.click(within(beef).getByLabelText('One less ground beef'));
+  expect(within(beef).getByLabelText('0 ground beef left')).toBeInTheDocument();
+  fireEvent.click(within(card).getByText('Done'));
+  await waitFor(() => expect(store.answers.freezer).toBe(''));
+  expect(store.answers.cupboard).toBe('rice');
+  await within(card).findByText(/How did it go/);
+});
+
+test('usedBy: every word of the thing is in the dish; amounts and small words do not count', () => {
+  const { usedBy, nameWords, madeLately } = require('../utils/kitchenUsed');
+  const things = [{ name: '2lb 85/15 ground beef' }, { name: 'chicken broth' }, { name: 'chicken thighs' }, { name: 'eggs' }, { name: 'frozen peas' }];
+  expect(usedBy('Ground beef taco bowl', things).map((t) => t.name)).toEqual(['2lb 85/15 ground beef']);
+  expect(usedBy('chicken thighs in peanut sauce', things).map((t) => t.name)).toEqual(['chicken thighs']);
+  expect(usedBy('Egg and pea fried rice', things).map((t) => t.name)).toEqual(['eggs', 'frozen peas']);
+  expect(usedBy('lentil soup', things)).toEqual([]);
+  expect(nameWords('2lb 85/15 Ground Beef (2 lb)')).toEqual(['ground', 'beef']);
+  expect(madeLately('2026-12-18', '2026-12-18') && madeLately('2026-12-17', '2026-12-18')).toBe(true);
+  expect(madeLately('2026-12-10', '2026-12-18')).toBe(false);
+});
+
+// Matt, 2026-12-18: Plan my week made "all these meals pop up that I didn't necessarily decide on".
+// Kept code, switched off in the app (utils/weekPlan.js): this test runs it with the week on.
+test('suggested dinners are kept one by one or all at once, and the rest can be cleared; the week opens by itself for them', async () => {
+  setWeekPlanForTests(true);
+  startOpen = {};
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return localDay(d); };
+  store.answers = { cupboard: 'rice, brisket' };
+  store.week = [{ id: 701, day: day(1), dish: 'Brisket', suggested: true }, { id: 702, day: day(2), dish: 'Tuna salad', suggested: true }, { id: 703, day: day(3), dish: 'Tacos', suggested: false }];
+  const was = mockInvoke.getMockImplementation();
+  mockInvoke.mockImplementation(async (cmd, args) => {
+    if (cmd === 'kitchen_plan_keep') { store.week = store.week.map((p) => (p.id === args.memoryId ? { ...p, suggested: false } : p)); return store.week.find((p) => p.id === args.memoryId); }
+    if (cmd === 'kitchen_plan_drop_suggested') { const n = store.week.filter((p) => p.suggested).length; store.week = store.week.filter((p) => !p.suggested); return n; }
+    return was(cmd, args);
+  });
+  render(<Host />);
+  const group = await screen.findByRole('group', { name: 'Suggested dinners' });
+  expect(within(group).getByText(/Zynkbot suggested 2 dinners/)).toBeInTheDocument();
+  expect(screen.getByText('1 planned, 2 to choose from')).toBeInTheDocument();
+  // What a dinner uses from the kitchen is said under it; a chosen dinner has Made it, a suggested one Keep.
+  const first = screen.getByTestId(`plan-${day(1)}`);
+  expect(within(first).getByText(/Suggested, not planned yet\. Uses your brisket\./)).toBeInTheDocument();
+  expect(within(first).queryByText('Made it')).not.toBeInTheDocument();
+  expect(within(screen.getByTestId(`plan-${day(3)}`)).getByText('Made it')).toBeInTheDocument();
+  fireEvent.click(within(first).getByLabelText('Keep Brisket'));
+  await waitFor(() => expect(store.week.find((p) => p.id === 701).suggested).toBe(false));
+  await within(screen.getByTestId(`plan-${day(1)}`)).findByText('Made it');
+  await screen.findByText(/Zynkbot suggested a dinner/);
+  fireEvent.click(screen.getByText('Clear the rest'));
+  await waitFor(() => expect(store.week.map((p) => p.id)).toEqual([701, 703]));
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Suggested dinners' })).not.toBeInTheDocument());
+});
+
+// The model on the device chosen: one line at the top says its suggestions can be wrong
+// (Matt, 2026-12-19). With any other model the line is not there.
+test('a note about the model on this device stands at the top only while that model is chosen', async () => {
+  const { rerender } = render(<KitchenModal kit={{ ...baseKit, answers: store.answers }} userId="u" onClose={() => {}} onAsk={onAsk} notify={notify} startOpen={startOpen} />);
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kitchen_prep', { userId: 'u' }));
+  expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  rerender(<KitchenModal kit={{ ...baseKit, answers: store.answers }} userId="u" onClose={() => {}} onAsk={onAsk} notify={notify} startOpen={startOpen} ownModel />);
+  expect(screen.getByRole('note')).toHaveTextContent('Note: You are using the model on this device. It is small, and its cooking suggestions can be wrong. For better answers, choose a larger model.');
+});
+
+// Meal prep (Matt, 2026-12-18) stands in the place of Plan my week: "a way for you to look at
+// what was in your kitchen and then do meal prep, where you cook a large amount of chili,
+// freeze most of it." The week of dinners is set aside: nothing of it shows, whatever is saved.
+test('the window has no This week and no Plan my week; Meal prep closes it and asks Zynkbot', async () => {
+  store.week = [{ id: 701, day: inDays(1), dish: 'Brisket', suggested: true }, { id: 703, day: inDays(3), dish: 'Tacos', suggested: false }];
+  const onClose = jest.fn();
+  render(<KitchenModal kit={{ ...baseKit, answers: store.answers }} userId="u" onClose={onClose} onAsk={onAsk} notify={notify} startOpen={startOpen} />);
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kitchen_prep', { userId: 'u' }));
+  expect(screen.queryByRole('button', { name: /This week/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Plan my week' })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/^Dinner on /)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Zynkbot suggested/)).not.toBeInTheDocument();
+  expect(screen.queryByText('Tacos')).not.toBeInTheDocument();
+  expect(mockInvoke).not.toHaveBeenCalledWith('kitchen_week', expect.anything());
+  // The button says what it is for in a line under it, and sends its own sentence.
+  expect(screen.getByText(/Zynkbot suggests dishes worth cooking in a large batch from what you have\./)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Meal prep' }));
+  expect(onClose).toHaveBeenCalled();
+  expect(onAsk).toHaveBeenCalledWith(MEAL_PREP_ASK);
+  expect(MEAL_PREP_ASK).toBe('Help me meal prep from what I have.');
+});
+
+test('a dish picked for a large batch is asked about the freezer once: after what it used up, before How did it go', async () => {
+  localStorage.clear();
+  store.answers = { cupboard: 'rice, brisket', freezer: 'pizza ×1' };
+  store.preps = [{ id: 40, words: 'the brisket one | Big-Batch Brisket Chili | Makes about 10 portions.', day: localDay() }];
+  render(<Host />);
+  fireEvent.change(await screen.findByLabelText('What did you make?'), { target: { value: 'Brisket chili' } });
+  fireEvent.keyDown(screen.getByLabelText('What did you make?'), { key: 'Enter' });
+  const card = await screen.findByRole('group', { name: 'About the Brisket chili' });
+  // First what it used up, as for any dish.
+  expect(within(card).getByRole('group', { name: 'brisket' })).toBeInTheDocument();
+  expect(within(card).queryByText(/portions went in the freezer/)).not.toBeInTheDocument();
+  fireEvent.click(within(card).getByText('Done'));
+  // Then the freezer: four to begin with, + and − change it.
+  await within(card).findByText(/How many portions went in the freezer\?/);
+  expect(within(card).queryByText(/How did it go/)).not.toBeInTheDocument();
+  expect(within(card).getByLabelText('4 portion')).toBeInTheDocument();
+  fireEvent.click(within(card).getByLabelText('One portion more'));
+  fireEvent.click(within(card).getByLabelText('One portion more'));
+  fireEvent.click(within(card).getByLabelText('One portion less'));
+  expect(within(card).getByLabelText('5 portion')).toBeInTheDocument();
+  fireEvent.click(within(card).getByText('Into the freezer'));
+  await within(card).findByText(/How did it go/);
+  expect(mockInvoke).toHaveBeenCalledWith('kitchen_prep_frozen', { userId: 'u', prepId: 40, memoryId: 500, count: 5 });
+  expect(notify).toHaveBeenCalledWith('In the freezer now: Brisket chili ×5.');
+  // Five are in the freezer's list, the pizza is as it was, and the leftovers in the fridge stay.
+  await waitFor(() => expect(screen.getByLabelText('5 Brisket chili')).toBeInTheDocument());
+  expect(store.answers.freezer).toBe('pizza ×1, Brisket chili ×5');
+  // The five portions are the dish itself: they are not listed as something the dish used
+  // (seen in the phone-shaped view, 2026-12-18), and the question about how it went stays.
+  expect(within(card).queryByText(/What is left\?/)).not.toBeInTheDocument();
+  expect(within(card).getByText(/How did it go/)).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Leftovers of Brisket chili: clears/)).toBeInTheDocument();
+  expect(within(card).queryByText(/portions went in the freezer/)).not.toBeInTheDocument();
+});
+
+test('"None" leaves the freezer alone and is not asked again; a dish that was not picked is never asked', async () => {
+  localStorage.clear();
+  store.answers = { freezer: 'pizza ×1' };
+  store.preps = [{ id: 41, words: 'the chili | Big-Batch Beef Chili', day: localDay() }];
+  const view = render(<Host />);
+  const made = async (dish) => {
+    fireEvent.change(await screen.findByLabelText('What did you make?'), { target: { value: dish } });
+    fireEvent.keyDown(screen.getByLabelText('What did you make?'), { key: 'Enter' });
+    return screen.findByRole('group', { name: `About the ${dish}` });
+  };
+  // Scrambled eggs was no batch: straight to how it went.
+  let card = await made('Scrambled eggs');
+  expect(within(card).getByText(/How did it go/)).toBeInTheDocument();
+  expect(within(card).queryByText(/portions went in the freezer/)).not.toBeInTheDocument();
+  fireEvent.click(within(card).getByText('Good'));
+  fireEvent.click(await within(card).findByText('Nothing to change'));
+  // The chili was: asked, and "None" changes nothing in the freezer.
+  card = await made('Chili');
+  await within(card).findByText(/How many portions went in the freezer\?/);
+  fireEvent.click(within(card).getByText('None'));
+  await within(card).findByText(/How did it go/);
+  // The app is told, with no portions, so the batch is answered for on every device.
+  expect(mockInvoke).toHaveBeenCalledWith('kitchen_prep_frozen', { userId: 'u', prepId: 41, memoryId: 501, count: 0 });
+  expect(store.preps).toEqual([]);
+  expect(notify).not.toHaveBeenCalledWith(expect.stringMatching(/In the freezer now/));
+  expect(store.answers.freezer).toBe('pizza ×1');
+  // The next time the Kitchen is opened it does not ask again about that dish.
+  view.unmount();
+  render(<Host />);
+  card = await screen.findByRole('group', { name: 'About the Chili' });
+  expect(within(card).getByText(/How did it go/)).toBeInTheDocument();
+  expect(within(card).queryByText(/portions went in the freezer/)).not.toBeInTheDocument();
+});
+
+// Matt's own case, and the dishes Meal prep suggests first: a dish that already has its answer
+// to "How did it go?". Until 2026-12-18 the box at the top was shown only for a dish without
+// that answer, so such a dish was never asked what it used up or how much of it was frozen.
+test('a dish that was rated before is still asked, each time it is made, what it used up and what went in the freezer', async () => {
+  localStorage.clear();
+  store.answers = { freezer: 'brisket ×2, pizza ×1' };
+  store.meals = [{ id: 500, name: 'Brisket chili', made: inDays(-1), verdict: 'good', note: 'less paprika', times: 3, until: inDays(3) }];
+  store.preps = [{ id: 40, words: 'the chili | Big-Batch Brisket Chili', day: inDays(-2) }];
+  const view = render(<Host />);
+  let card = await screen.findByRole('group', { name: 'About the Brisket chili' });
+  fireEvent.click(within(within(card).getByRole('group', { name: 'brisket' })).getByLabelText('One less brisket'));
+  fireEvent.click(within(card).getByText('Done'));
+  await waitFor(() => expect(store.answers.freezer).toBe('pizza ×1, brisket ×1'));
+  await within(card).findByText(/How many portions went in the freezer\?/);
+  fireEvent.click(within(card).getByText('Into the freezer'));
+  await waitFor(() => expect(store.answers.freezer).toBe('pizza ×1, brisket ×1, Brisket chili ×4'));
+  // It has its answer to "How did it go?": that is not asked again, and the box is gone.
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'About the Brisket chili' })).not.toBeInTheDocument());
+  expect(screen.queryByText(/How did it go/)).not.toBeInTheDocument();
+  expect(store.meals[0].verdict).toBe('good');
+
+  // Opened again the same day: nothing is asked twice.
+  view.unmount();
+  const second = render(<Host />);
+  await screen.findByLabelText('What did you make?');
+  expect(screen.queryByRole('group', { name: 'About the Brisket chili' })).not.toBeInTheDocument();
+
+  // The same dish made again today is a new making: the brisket is asked about again. The
+  // portions of yesterday's batch are still noted until the app says otherwise; here it does
+  // (meals.rs: a dish made again is a new making, of which nothing is frozen yet).
+  second.unmount();
+  store.meals = [{ ...store.meals[0], made: localDay(), times: 4, frozen: false }];
+  render(<Host />);
+  card = await screen.findByRole('group', { name: 'About the Brisket chili' });
+  expect(within(card).getByText(/What is left\?/)).toBeInTheDocument();
+  expect(within(card).getByRole('group', { name: 'brisket' })).toBeInTheDocument();
+});
+
+test('a dish made longer ago than yesterday is asked neither question; one never rated is still asked how it went', async () => {
+  localStorage.clear();
+  store.answers = { freezer: 'brisket ×2' };
+  store.meals = [{ id: 500, name: 'Brisket', made: inDays(-3), verdict: 'good', note: '', times: 1, until: '' }];
+  store.preps = [{ id: 40, words: 'the brisket | Smoked brisket', day: inDays(-4) }];
+  const view = render(<Host />);
+  await screen.findByLabelText('What did you make?');
+  expect(screen.queryByRole('group', { name: 'About the Brisket' })).not.toBeInTheDocument();
+  view.unmount();
+  store.meals = [{ ...store.meals[0], verdict: '' }];
+  render(<Host />);
+  const card = await screen.findByRole('group', { name: 'About the Brisket' });
+  expect(within(card).getByText(/How did it go/)).toBeInTheDocument();
+  expect(within(card).queryByText(/What is left\?/)).not.toBeInTheDocument();
+  expect(within(card).queryByText(/portions went in the freezer/)).not.toBeInTheDocument();
+});
+
+// A second device: the portions went into the freezer on the phone. The dish says so (the
+// app's note with it), and the window here does not ask whether making it used them up.
+test('portions frozen on another device are not asked about here, and a frozen ingredient of the same name still is', async () => {
+  localStorage.clear();
+  store.answers = { freezer: 'Beef chili ×6, pizza ×1' };
+  store.meals = [{ id: 500, name: 'Beef chili', made: localDay(), verdict: '', note: '', times: 1, until: inDays(4), frozen: true }];
+  const view = render(<Host />);
+  let card = await screen.findByRole('group', { name: 'About the Beef chili' });
+  expect(within(card).getByText(/How did it go/)).toBeInTheDocument();
+  expect(within(card).queryByText(/What is left\?/)).not.toBeInTheDocument();
+  // Nothing of this making was frozen: "Brisket" in the freezer is the meat, and it is asked about.
+  view.unmount();
+  store.answers = { freezer: 'brisket ×1' };
+  store.meals = [{ id: 501, name: 'Brisket', made: localDay(), verdict: '', note: '', times: 1, until: inDays(4), frozen: false }];
+  render(<Host />);
+  card = await screen.findByRole('group', { name: 'About the Brisket' });
+  expect(within(card).getByText(/What is left\?/)).toBeInTheDocument();
+  expect(within(card).getByRole('group', { name: 'brisket' })).toBeInTheDocument();
 });

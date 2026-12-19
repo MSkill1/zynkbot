@@ -26,7 +26,13 @@ import androidx.core.app.NotificationCompat
 class TimerRingService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
-    private var stopped = false
+    @Volatile private var stopped = false
+    /** A ring (its spoken line, then the tone) is under way. A second timer, alarm or
+     *  reminder that comes due meanwhile is shown and joins this ring: until 2026-12-18 it
+     *  started a second tone, Stop silenced only the newer one, and the older one rang on
+     *  with no Stop anywhere (Matt, both phones, an alarm and a reminder at 9:00). */
+    private var ringingNow = false
+    @Volatile private var round = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -72,18 +78,27 @@ class TimerRingService : Service() {
 
         ZynkTimer.ringing = true
         ZynkTimer.changed()
+        if (ringingNow) {
+            // The notification above now shows this one; the ring already under way is its ring too.
+            Log.i(TAG, "A second ring came due while one was ringing: shown, one ring kept")
+            return START_NOT_STICKY
+        }
+        ringingNow = true
+        stopped = false
+        val mine = ++round
         Thread {
             // Say it first, then ring. say() pauses the wake detector while it speaks and
             // re-arms it after, so "Hey Zynk" works during the ring.
-            try { NativeVoiceAnswerer.say(this, line) } catch (e: Exception) { Log.w(TAG, "say: ${e.message}") }
-            if (!stopped) main.post { startRing() }
+            try { NativeVoiceAnswerer.say(this, line, raiseVolume = false) } catch (e: Exception) { Log.w(TAG, "say: ${e.message}") }
+            if (!stopped && mine == round) main.post { startRing() }
         }.start()
-        main.postDelayed({ finish() }, (ZynkTimer.RING_SECONDS + 8) * 1000L) // 8 s allowance for the spoken line
+        main.postDelayed({ if (mine == round) finish() }, (ZynkTimer.RING_SECONDS + 8) * 1000L) // 8 s allowance for the spoken line
         return START_NOT_STICKY
     }
 
     private fun startRing() {
-        if (stopped) return
+        // One tone at a time: a second player would have no one to stop it.
+        if (stopped || player != null) return
         try {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -100,6 +115,7 @@ class TimerRingService : Service() {
     private fun finish() {
         if (stopped) return
         stopped = true
+        ringingNow = false
         try { player?.stop(); player?.release() } catch (_: Exception) {}
         player = null
         try { NativeVoiceAnswerer.stopSpeaking() } catch (_: Exception) {}

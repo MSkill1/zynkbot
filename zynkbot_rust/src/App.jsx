@@ -39,6 +39,7 @@ import KitsPanel from "./components/KitsPanel";
 import GroceryListModal from "./components/GroceryListModal";
 import TodoModal from "./components/TodoModal";
 import KitchenModal from "./components/KitchenModal";
+import { isOwnModel } from "./components/OwnModelNote";
 import { picturesToCarry, speaksOfAPicture } from './utils/picturesToCarry';
 import { withKeptPictures } from './utils/keptPictures';
 import { makeClosedWatch, askAboutShownThread, CLOSED_ELSEWHERE_NOTICE } from './utils/closedElsewhere';
@@ -61,9 +62,17 @@ import { translateMode } from './utils/translate';
 import { useVoiceSession, parseVoiceCommand, shouldSpeakReply, nativeTurnsToMessages } from './hooks/useVoiceSession';
 import useTodoReminders from './hooks/useTodoReminders';
 import { dueWords } from './utils/zynkTimer';
-import { SOMETHING_ELSE, somethingElseOffered } from './utils/dinnerAsk';
+import { SOMETHING_ELSE, somethingElseOffered, dinnersToChoose } from './utils/dinnerAsk';
+import { makeSendTurns } from './utils/sendTurns';
 import { confirmDialog, messageDialog } from './utils/confirmDialog';
 import { tooLongNotice, textBlockOf } from './utils/fileTooLong';
+
+// The person's message a reply answers: the nearest one before it.
+const askedBefore = (messages, idx) => {
+  for (let i = idx - 1; i >= 0; i--) if (messages[i].role === 'user') return typeof messages[i].content === 'string' ? messages[i].content : undefined;
+  return undefined;
+};
+
 
 // How many of the thread's messages go to the backend with a new one (see handleSend).
 const THREAD_MESSAGES_SENT = 2000;
@@ -324,6 +333,10 @@ export default function App() {
   const [tipIdx, setTipIdx] = useState(() => Math.floor(Math.random() * TIPS.length));
   const [editingMessageId, setEditingMessageId] = useState(null);
   const isSendingRef = useRef(false); // synchronous guard against concurrent sends
+  // Sends are numbered, and Stop marks every send begun so far (utils/sendTurns.js, 2026-12-18):
+  // a send stopped while the phone's own model was still reading settles late, and must not
+  // end the waiting state of the send that followed it, show an error, or speak.
+  const sendTurns = useRef(makeSendTurns()).current;
   const [modelType, setModelType] = useState(() => {
     return localStorage.getItem('zynkbot_preferred_model') || 'local';
   });
@@ -567,6 +580,11 @@ export default function App() {
   const [reportContext, setReportContext] = useState('');
   const openReport = (context = '') => { setReportContext(context || ''); setShowReport(true); };
   const [showAbout, setShowAbout] = useState(false);
+  // The version, for the About row of System Controls on a phone (2026-12-19). The header
+  // that holds the About button is hidden at phone width, so a tester could read the
+  // version nowhere in the app (KI-230).
+  const [appVersion, setAppVersion] = useState('');
+  useEffect(() => { invoke('app_version').then((v) => setAppVersion(v || '')).catch(() => {}); }, []);
   const [showDemoGuide, setShowDemoGuide] = useState(false);
   const [showWhyZynkbot, setShowWhyZynkbot] = useState(false);
   const [showUserIdentity, setShowUserIdentity] = useState(false);
@@ -598,6 +616,7 @@ export default function App() {
   const [listKit, setListKit] = useState(null);
   const [todoKit, setTodoKit] = useState(null);   // the To-do list's window (2026-12-06)
   const [kitchenKit, setKitchenKit] = useState(null);   // the Kitchen kit's window (2026-12-04)
+  const [kitchenStart, setKitchenStart] = useState(null); // a section the Kitchen window opens with (I made it, with no dish known)
   const [scanOpen, setScanOpen] = useState(false);     // the Scanner kit's window (2026-12-06)
   const [dietKit, setDietKit] = useState(null);         // the Diet snap-in's food log (2026-12-06)
   const loadKits = useCallback(async () => {
@@ -1340,7 +1359,43 @@ export default function App() {
     }
   };
 
-  const handleResumeSession = ({ sessionId: resumedId, messages: pastMessages, scrollToEnd = true }) => {
+  // "I made it" under a recipe (RecipeButtons.jsx): the dish goes under Meals you made, as
+  // typing it there does, and the Kitchen window opens with Meals you made open: its questions
+  // are asked at the top. A recipe whose dish the app could not name has the name typed there.
+  const madeIt = async (dish) => {
+    const kit = kitsOn.find((k) => k.id === 'kitchen');
+    if (!kit) return;
+    if (dish) {
+      try { await invoke('kitchen_meal_add', { userId, name: dish }); }
+      catch (e) { notify(`Not added: ${e}`, 6000); return; }
+    }
+    // Meals you made stands open, with the dish at its top: a second press, when the dish
+    // has had its answers, would otherwise open a window that shows nothing of it. A toast
+    // said so before and was gone before it could be read (Matt, 2026-12-19).
+    setKitchenStart({ meals: true });
+    setKitchenKit(kit);
+  };
+
+  // Put one message of the thread on screen in the middle and mark it for a few seconds.
+  // Twice, because a long thread's pictures and markdown settle after the first paint.
+  const showMessage = (id) => {
+    for (const [i, ms] of [300, 1000].entries()) {
+      setTimeout(() => {
+        const el = document.getElementById(`message-${id}`);
+        if (!el) return;
+        el.scrollIntoView({ behavior: i === 0 ? 'smooth' : 'auto', block: 'center' });
+        if (i > 0) return;
+        el.classList.add('message-highlight');
+        setTimeout(() => el.classList.add('message-highlight-fade'), 2500);
+        setTimeout(() => el.classList.remove('message-highlight', 'message-highlight-fade'), 4500);
+      }, ms);
+    }
+  };
+
+  // `atMessageId`: Resume pressed in History while a found place was on screen. The thread
+  // opens at that message, not at its end (Matt, 2026-12-19: "it is not opening to the point
+  // where it says" the word he had searched for).
+  const handleResumeSession = ({ sessionId: resumedId, messages: pastMessages, scrollToEnd = true, atMessageId = null }) => {
     // Put on screen by hand (History, a memory's conversation): whether it is open is not
     // known yet, so a thread opened closed, to read, is not cleared (closedElsewhere.js).
     // It is asked about once it is on screen: found open, a New pressed elsewhere from
@@ -1355,6 +1410,7 @@ export default function App() {
     // Open at the last message, not the first. The old code looked for an element
     // id that nothing has, so a resumed thread stayed at the top (2026-11-01). Three
     // passes because a long thread's pictures and markdown settle after the first paint.
+    if (atMessageId != null && (pastMessages || []).some((m) => m.id === atMessageId)) { userScrolledUpRef.current = true; showMessage(atMessageId); return; }
     if (!scrollToEnd) return;
     userScrolledUpRef.current = false;
     for (const ms of [50, 300, 900]) {
@@ -1378,16 +1434,7 @@ export default function App() {
       if (!pastMessages || pastMessages.length === 0) { notify('That conversation is empty'); return; }
       memoryManagerRef.current?.close();
       handleResumeSession({ sessionId: src.session_id, messages: pastMessages || [], scrollToEnd: src.message_id == null });
-      if (src.message_id != null) {
-        setTimeout(() => {
-          const el = document.getElementById(`message-${src.message_id}`);
-          if (!el) return;
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          el.classList.add('message-highlight');
-          setTimeout(() => el.classList.add('message-highlight-fade'), 2500);
-          setTimeout(() => el.classList.remove('message-highlight', 'message-highlight-fade'), 4500);
-        }, 300);
-      }
+      if (src.message_id != null) showMessage(src.message_id);
     } catch (e) {
       notify(`Could not open the conversation: ${e}`, 6000);
     }
@@ -1828,6 +1875,7 @@ export default function App() {
 
     if (isSendingRef.current) return; // prevent re-entrant calls before React re-renders
     isSendingRef.current = true;
+    const mySend = sendTurns.begin();
     const skipUserMessageAdd = options.skipUserMessageAdd === true;
     // Regenerate and edit-and-resend pass the history explicitly. They trim the old
     // reply out of the list with setMessages() and then call this function, but
@@ -1894,6 +1942,13 @@ export default function App() {
       }
       setAttachedFiles([]);
     }
+    // A message sent again (Regenerate, or edited and saved) brings the pictures it was
+    // first sent with. Until 2026-12-18 only its words went: two photos and a question
+    // failed at one model, and the question regenerated at another arrived without them.
+    if (!imageData && Array.isArray(options.images) && options.images.length > 0) {
+      imageData = options.images;
+      userQuery = userQuery || message;
+    }
 
     // NOTE: Contradiction checking has been moved to async background task in Rust backend
     // This allows the conversation to flow naturally without blocking on contradiction checks
@@ -1914,6 +1969,9 @@ export default function App() {
       setMessages(prev => [...prev, userMessage]);
     }
 
+    // Known to the catch and the finally below: the reply's placeholder and its token listener.
+    let streamId = null;
+    let unlisten = null;
     try {
       console.log('=== SENDING TO RUST BACKEND ===');
       console.log('Message:', message);
@@ -1948,7 +2006,7 @@ export default function App() {
       console.log('KB Enabled:', kbEnabled);
 
       // Add a streaming placeholder message immediately so the user sees tokens as they arrive
-      const streamId = Date.now() + 1;
+      streamId = Date.now() + 1;
       setMessages(prev => [...prev, {
         id: streamId,
         role: 'assistant',
@@ -1958,7 +2016,7 @@ export default function App() {
       }]);
 
       // Listen for token events from the Rust streaming backend
-      const unlisten = await listen('stream-token', (event) => {
+      unlisten = await listen('stream-token', (event) => {
         setMessages(prev => prev.map(msg =>
           msg.id === streamId
             ? { ...msg, content: msg.content + event.payload }
@@ -1981,7 +2039,7 @@ export default function App() {
         mode: chatMode === 'normal' ? undefined : chatMode === 'translate' ? translateMode() : chatMode,
       });
 
-      unlisten(); // Stop listening for tokens — stream is complete
+      unlisten(); unlisten = null; // Stop listening for tokens — stream is complete
       // The model's one-line record of the picture goes under the message that carried it,
       // the same way the thread stores it (2026-10-28).
       if (response?.picture_note) {
@@ -2060,7 +2118,8 @@ export default function App() {
       console.log('Recalled memories:', assistantMessage.recalled_memories);
 
       setMessages(prev => prev.map(msg => msg.id === streamId ? assistantMessage : msg));
-      if (speak) { setSpeakingMessageId(streamId); voice.speakResponse(assistantMessage.content); }
+      // Not spoken when the person pressed Stop: what was written before the stop stays on screen.
+      if (speak && !sendTurns.stopped(mySend)) { setSpeakingMessageId(streamId); voice.speakResponse(assistantMessage.content); }
 
       console.log('[App] Metadata set:', {
         model_backend: response.model_backend,
@@ -2076,6 +2135,15 @@ export default function App() {
 
     } catch (error) {
       console.error('Error sending message to Rust:', error);
+      // The person pressed Stop before this reply began (the phone's own model was loading, or
+      // reading the prompt): nothing was written, nothing failed, and there is no error to show.
+      // What was written before a later stop stays, and only its waiting state ends.
+      if (sendTurns.stopped(mySend)) {
+        setMessages(prev => prev
+          .map(msg => (msg.id === streamId ? { ...msg, isStreaming: false } : msg))
+          .filter(msg => !(msg.id === streamId && !String(msg.content || '').trim())));
+        return;
+      }
       // A turn the backend refused keeps its pictures on screen but they no longer travel
       // with later turns (2026-11-01: two pictures a local model refused were re-sent to
       // Claude with the next one, and it described the wrong picture).
@@ -2097,8 +2165,14 @@ export default function App() {
         }];
       });
     } finally {
-      isSendingRef.current = false;
-      setIsLoading(false);
+      // The listener was left on after a failed send, and wrote every later reply's words into
+      // that send's error message as well.
+      if (unlisten) { try { unlisten(); } catch (_) {} }
+      // A send stopped earlier that settles now leaves the newer send's waiting state alone.
+      if (sendTurns.newest(mySend)) {
+        isSendingRef.current = false;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -2126,6 +2200,7 @@ export default function App() {
   // cleared so a fresh Send can be sent right away.
   const handleStopGeneration = async () => {
     voice.stopTts();
+    sendTurns.stopAll();
     setIsLoading(false);
     isSendingRef.current = false;
     try {
@@ -2156,13 +2231,13 @@ export default function App() {
     if (idx === -1) return;
     // Update content and drop anything after (usually a stale assistant reply)
     const truncated = messages.slice(0, idx + 1).map((m, i) =>
-      i === idx ? { ...m, content: newContent } : m
+      i === idx ? { ...m, content: newContent, sendFailed: false } : m
     );
     setMessages(truncated);
     // Regenerate response — skip re-adding the user message since it's already in the
     // list, and send the history up to (not including) the edited message: the
     // message itself travels separately, and the stale reply must not.
-    await handleSendMessage(newContent, { skipUserMessageAdd: true, history: truncated.slice(0, idx) });
+    await handleSendMessage(newContent, { skipUserMessageAdd: true, history: truncated.slice(0, idx), images: messages[idx].images });
   };
 
   const handleCancelEdit = () => setEditingMessageId(null);
@@ -2177,7 +2252,7 @@ export default function App() {
     const prompt = messages[lastUserIdx].content;
     const history = messages.slice(0, lastUserIdx);
     setMessages(history);
-    await handleSendMessage(prompt, { history });
+    await handleSendMessage(prompt, { history, images: messages[lastUserIdx].images });
   };
 
   // Execute web search when user confirms
@@ -2530,6 +2605,15 @@ export default function App() {
           accent="#f1fa8c"
           onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
         />
+        {/* About, on a phone only: a computer has it at the top of the window. The row
+            itself says the version (Matt, 2026-12-19: pressing and holding the app's icon
+            for Android's App info "doesn't sound like it should be the only way"). */}
+        {isMobile && <ControlsMenuButton
+          icon="ℹ️"
+          title="About"
+          subtitle={appVersion ? `Zynkbot version ${appVersion}` : 'Which version this is, and where to get help'}
+          onClick={() => setShowAbout(true)}
+        />}
         {/* What a newcomer does not need sits behind one "Advanced" line (Matt, 2026-12-11;
             it was "More" from 2026-12-03): asking several models at once, sharing files
             with other people, the lab's ZynkCluster on the desktop, the beta's experiments,
@@ -3144,7 +3228,11 @@ export default function App() {
                         onSpeak={msg.role === 'assistant' && !msg.isStreaming ? (speakingId === msg.id ? stopSpeaking : () => handleSpeakMessage(msg)) : undefined}
                         isSpeaking={speakingId === msg.id}
                         onStop={msg.isStreaming && isLoading && !waitingShown ? handleStopGeneration : undefined}
+                        kitchenOn={msg.role === 'assistant' && kitsOn.some((k) => k.id === 'kitchen')}
+                        askedBefore={msg.role === 'assistant' ? askedBefore(messages, idx) : undefined}
+                        onMadeIt={madeIt}
                         onSomethingElse={elseOffered && idx === messages.length - 1 ? askSomethingElse : undefined}
+                        onChooseDinners={!isLoading && idx === messages.length - 1 && dinnersToChoose(msg) && kitsOn.some((k) => k.id === 'kitchen') ? () => setKitchenKit(kitsOn.find((k) => k.id === 'kitchen')) : undefined}
                         isEditing={editingMessageId === msg.id}
                         onSaveEdit={(newContent) => handleSaveEdit(msg.id, newContent)}
                         onCancelEdit={handleCancelEdit}
@@ -3922,6 +4010,8 @@ export default function App() {
         ownModel={!!modelType && (modelType.endsWith('.gguf') || modelType.startsWith('local'))}
         fruitlessTone={voice.fruitlessTone}
         onFruitlessToneChange={voice.setFruitlessTone}
+        raiseReplyVolume={voice.raiseReplyVolume}
+        onRaiseReplyVolumeChange={voice.setRaiseReplyVolume}
         wakeWordModelReady={voice.wakeWordModelReady}
         wakeState={voice.wakeState}
         wakeWordDownloadProgress={voice.wakeWordDownloadProgress}
@@ -3938,7 +4028,7 @@ export default function App() {
       <DietEstimate on={kitsOn.some((k) => k.id === 'diet')} backend={modelType} notify={notify} />
       {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
       {todoKit && <TodoModal kit={todoKit} userId={userId} notify={notify} onClose={() => setTodoKit(null)} />}
-      {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onSomethingElse={elseOffered ? askSomethingElse : undefined} onClose={() => setKitchenKit(null)} />}
+      {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onSomethingElse={elseOffered ? askSomethingElse : undefined} startOpen={kitchenStart || undefined} ownModel={isOwnModel(modelType)} onClose={() => { setKitchenKit(null); setKitchenStart(null); }} />}
       {scanOpen && <ScanModal userId={userId} notify={notify} groceryOn={kitsOn.some((k) => k.id === 'grocery')} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} dietOn={kitsOn.some((k) => k.id === 'diet')} onClose={() => setScanOpen(false)} />}
       {dietKit && <DietModal kit={kitsOn.find((k) => k.id === dietKit.id) || dietKit} userId={userId} notify={notify} backend={modelType} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} onChanged={loadKits} onClose={() => setDietKit(null)} />}
 

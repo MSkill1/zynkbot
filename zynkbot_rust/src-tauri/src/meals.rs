@@ -41,6 +41,13 @@ pub struct Meal {
     /// 10 days").
     #[serde(default)]
     pub until: String,
+    /// Portions of this making went into the freezer under the dish's name (the tag
+    /// `frozen:<day>`, true while the day is `made`). The freezer's entry of that name is
+    /// then the dish itself, and the Kitchen window does not ask whether making the dish
+    /// used it up (KI-216). Kept with the dish and not on one device, so a second device
+    /// does not ask either. The dish made again is a new making, and the note is gone.
+    #[serde(default)]
+    pub frozen: bool,
 }
 
 /// How long leftovers count, unless told otherwise.
@@ -64,6 +71,7 @@ fn words(verdict: &str) -> &'static str {
 fn tags_of(m: &Meal) -> Vec<String> {
     let mut t = vec![KIT_TAG.to_string(), MEAL_TAG.to_string(), format!("made:{}", m.made), format!("times:{}", m.times)];
     if !m.until.is_empty() { t.push(format!("until:{}", m.until)); }
+    if m.frozen { t.push(format!("frozen:{}", m.made)); }
     if !m.verdict.is_empty() { t.push(format!("verdict:{}", m.verdict)); }
     if !m.note.is_empty() { t.push(format!("note:{}", m.note)); }
     t
@@ -81,7 +89,9 @@ fn from_row(id: i32, title: Option<String>, raw_tags: &str) -> Option<Meal> {
     let tags = crate::kits::parse_tags(raw_tags);
     if !tags.iter().any(|t| t == MEAL_TAG) { return None; }
     let v = |p: &str| crate::kits::tag_value(&tags, p).unwrap_or("").to_string();
-    Some(Meal { id, name: title.unwrap_or_default(), made: v("made:"), verdict: v("verdict:"), note: v("note:"), times: v("times:").parse().unwrap_or(1), until: v("until:") })
+    let made = v("made:");
+    let frozen = !made.is_empty() && v("frozen:") == made;
+    Some(Meal { id, name: title.unwrap_or_default(), made, verdict: v("verdict:"), note: v("note:"), times: v("times:").parse().unwrap_or(1), until: v("until:"), frozen })
 }
 
 /// The dishes, newest first.
@@ -114,12 +124,12 @@ pub async fn add(pool: &SqlitePool, user_id: &str, name: &str) -> Result<Meal, S
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let until = (chrono::Local::now() + chrono::Duration::days(LEFTOVER_DAYS)).format("%Y-%m-%d").to_string();
     if let Some(mut m) = list(pool, user_id).await.into_iter().find(|m| m.name.to_lowercase() == name.to_lowercase()) {
-        if m.made != today { m.times += 1; m.made = today; }
+        if m.made != today { m.times += 1; m.made = today; m.frozen = false; }
         if m.until != "keep" { m.until = until; }
         save(pool, &m).await?;
         return Ok(m);
     }
-    let mut m = Meal { id: 0, name, made: today, verdict: String::new(), note: String::new(), times: 1, until };
+    let mut m = Meal { id: 0, name, made: today, verdict: String::new(), note: String::new(), times: 1, until, frozen: false };
     m.id = crate::memory::insert_memory(pool, Some(&m.name), &text_of(&m), Some("kit"), None, None, None, None,
         Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
     crate::kits::write_tags(pool, m.id, &tags_of(&m)).await?;
@@ -149,6 +159,14 @@ pub async fn set_until(pool: &SqlitePool, id: i32, until: Option<&str>) -> Resul
         }
     };
     save(pool, &m).await?;
+    Ok(m)
+}
+
+/// Portions of this making went into the freezer under the dish's name: by Froze it, by the
+/// meal prep question, or by "I froze the rest of the chili" (`Meal::frozen`).
+pub async fn mark_frozen(pool: &SqlitePool, id: i32) -> Result<Meal, String> {
+    let mut m = one(pool, id).await?;
+    if !m.frozen { m.frozen = true; save(pool, &m).await?; }
     Ok(m)
 }
 
@@ -201,7 +219,10 @@ pub fn line(meals: &[Meal]) -> Option<String> {
     let parts: Vec<String> = told.iter().filter(|m| m.verdict != "bad").map(|m| {
         if m.verdict.is_empty() { format!("{}.", m.name) } else { format!("{}: {}.", m.name, words(&m.verdict)) }
     }).collect();
-    let no: Vec<&str> = told.iter().filter(|m| m.verdict == "bad").map(|m| m.name.as_str()).collect();
+    // Every dish marked Not again, however long ago (2026-12-19). Until then only those
+    // among the newest TOLD were named, so a dish refused nine dishes ago could be
+    // suggested again; the Kitchen tour says "Zynkbot is then told not to suggest it".
+    let no: Vec<&str> = meals.iter().filter(|m| m.verdict == "bad").map(|m| m.name.as_str()).collect();
     let mut s = String::new();
     if !parts.is_empty() { s.push_str(&format!("Dishes made in this kitchen, newest first. {}", parts.join(" "))); }
     if !no.is_empty() { s.push_str(&format!("{}Never suggest {}: the user would not make it again.", if s.is_empty() { "" } else { " " }, no.join(" or "))); }
@@ -241,19 +262,63 @@ pub fn note_for(meals: &[Meal], message: &str) -> Option<String> {
 
 const PLAN_TAG: &str = "plan";
 
+/// The week of dinners is set aside for 1.0 (Matt, 2026-12-18). What he had asked for on
+/// 3 December was meal prep, one dish cooked in a large batch and frozen, and that is what
+/// the Kitchen offers now (prep.rs); of the week he said "planning out your whole dinner
+/// might not really be practical", and that two planning features are confusing at a first
+/// launch. He asked for the code to be kept: it is all here, in kits.rs where the block and
+/// the plan lines are handled, and in the Kitchen window (KitchenModal.jsx, the `weekPlan`
+/// part), and this is its switch. docs/ROADMAP.md lists it for after 1.0. While it is false
+/// the model is told of no plan and asked for none, a plan line in a reply is not applied,
+/// and the window shows no This week. To bring it back: true here, and WEEK_PLAN in
+/// src/utils/weekPlan.js.
+pub const WEEK_PLAN_IN_APP: bool = false;
+
+#[cfg(test)]
+thread_local! { static WEEK_PLAN_OFF_IN_THIS_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// Is the week of dinners on? In the tests it is, so the code that is kept stays working;
+/// a test of the app as it ships switches it off for itself (week_plan_off_in_this_test).
+pub fn week_plan_on() -> bool {
+    #[cfg(test)]
+    { return !WEEK_PLAN_OFF_IN_THIS_TEST.with(|c| c.get()); }
+    #[cfg(not(test))]
+    { WEEK_PLAN_IN_APP }
+}
+
+#[cfg(test)]
+pub fn week_plan_off_in_this_test(off: bool) { WEEK_PLAN_OFF_IN_THIS_TEST.with(|c| c.set(off)); }
+
+/// With the week of dinners set aside, a plan line in a reply is taken out before anything is
+/// applied or said of it. Returns how many went.
+pub fn drop_plan_lines_when_off(actions: &mut Vec<crate::kits::KitAction>) -> usize {
+    if week_plan_on() { return 0; }
+    let before = actions.len();
+    actions.retain(|a| !(a.kit == "kitchen" && a.verb == "plan"));
+    before - actions.len()
+}
+/// A dinner Zynkbot suggested for a day and the person has not chosen yet (Matt, 2026-12-18:
+/// Plan my week made "all these meals pop up that I didn't necessarily decide on", one of
+/// them on a brisket he had eaten). A week asked for is written as suggestions; the Kitchen
+/// window shows them to keep or drop, and only a kept one is a plan.
+const IDEA_TAG: &str = "idea";
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PlanDay {
     pub id: i32,
     /// YYYY-MM-DD.
     pub day: String,
     pub dish: String,
+    /// Suggested by Zynkbot, not chosen yet.
+    #[serde(default)]
+    pub suggested: bool,
 }
 
 fn plan_from_row(id: i32, title: Option<String>, raw_tags: &str) -> Option<PlanDay> {
     let tags = crate::kits::parse_tags(raw_tags);
     if !tags.iter().any(|t| t == PLAN_TAG) { return None; }
     let day = crate::kits::tag_value(&tags, "day:")?.to_string();
-    Some(PlanDay { id, day, dish: title.unwrap_or_default() })
+    Some(PlanDay { id, day, dish: title.unwrap_or_default(), suggested: tags.iter().any(|t| t == IDEA_TAG) })
 }
 
 fn plan_text(p: &PlanDay) -> String { format!("Kitchen: {} planned for {}.", p.dish, p.day) }
@@ -268,7 +333,8 @@ pub async fn week(pool: &SqlitePool, user_id: &str) -> Vec<PlanDay> {
         .filter_map(|(id, t, tags)| plan_from_row(id, t, tags.as_deref().unwrap_or("[]")))
         .filter(|p| !p.dish.is_empty()).partition(|p| p.day >= today);
     if !gone.is_empty() { let _ = crate::kits::delete_rows(pool, &gone.iter().map(|p| p.id).collect::<Vec<_>>()).await; }
-    keep.sort_by(|a, b| a.day.cmp(&b.day).then(b.id.cmp(&a.id)));
+    // One dinner a day: a chosen one before a suggested one, then the newest.
+    keep.sort_by(|a, b| a.day.cmp(&b.day).then(a.suggested.cmp(&b.suggested)).then(b.id.cmp(&a.id)));
     keep.dedup_by(|a, b| a.day == b.day);
     keep
 }
@@ -298,11 +364,58 @@ pub async fn plan_set(pool: &SqlitePool, user_id: &str, day: chrono::NaiveDate, 
     let day = day.format("%Y-%m-%d").to_string();
     let old: Vec<i32> = week(pool, user_id).await.into_iter().filter(|p| p.day == day).map(|p| p.id).collect();
     if !old.is_empty() { crate::kits::delete_rows(pool, &old).await?; }
-    let mut p = PlanDay { id: 0, day, dish };
+    let mut p = PlanDay { id: 0, day, dish, suggested: false };
     p.id = crate::memory::insert_memory(pool, Some(&p.dish), &plan_text(&p), Some("kit"), None, None, None, None,
         Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
     crate::kits::write_tags(pool, p.id, &[KIT_TAG.to_string(), PLAN_TAG.to_string(), format!("day:{}", p.day)]).await?;
     Ok(p)
+}
+
+/// A dinner suggested for a day. A day the person has already chosen a dinner for is left
+/// alone (None); an earlier suggestion for the day is replaced.
+pub async fn plan_suggest(pool: &SqlitePool, user_id: &str, day: chrono::NaiveDate, dish: &str) -> Result<Option<PlanDay>, String> {
+    let dish = clean(dish, 80);
+    if dish.is_empty() { return Err("No dish named.".into()); }
+    let day = day.format("%Y-%m-%d").to_string();
+    let there: Vec<PlanDay> = all_plans(pool, user_id).await.into_iter().filter(|p| p.day == day).collect();
+    if there.iter().any(|p| !p.suggested) { return Ok(None); }
+    if !there.is_empty() { crate::kits::delete_rows(pool, &there.iter().map(|p| p.id).collect::<Vec<_>>()).await?; }
+    let mut p = PlanDay { id: 0, day, dish, suggested: true };
+    p.id = crate::memory::insert_memory(pool, Some(&p.dish), &format!("Kitchen: {} suggested for {}.", p.dish, p.day), Some("kit"), None, None, None, None,
+        Some(user_id), NAMESPACE, true, false, Some(serde_json::json!([])), None, None, None).await.map_err(|e| e.to_string())?;
+    crate::kits::write_tags(pool, p.id, &[KIT_TAG.to_string(), PLAN_TAG.to_string(), IDEA_TAG.to_string(), format!("day:{}", p.day)]).await?;
+    Ok(Some(p))
+}
+
+/// "Keep" on a suggested dinner: it is the plan for its day.
+pub async fn plan_keep(pool: &SqlitePool, id: i32) -> Result<PlanDay, String> {
+    let r: Option<(i32, Option<String>, Option<String>)> = sqlx::query_as("SELECT id, title, tags FROM memories WHERE id = ? AND namespace = ?")
+        .bind(id).bind(NAMESPACE).fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    let mut p = r.and_then(|(id, t, tags)| plan_from_row(id, t, tags.as_deref().unwrap_or("[]"))).ok_or_else(|| "That suggestion is gone.".to_string())?;
+    crate::kits::write_tags(pool, p.id, &[KIT_TAG.to_string(), PLAN_TAG.to_string(), format!("day:{}", p.day)]).await?;
+    p.suggested = false;
+    Ok(p)
+}
+
+/// Every suggestion not kept is dropped: "Clear the rest".
+pub async fn plan_drop_suggested(pool: &SqlitePool, user_id: &str) -> Result<usize, String> {
+    let ids: Vec<i32> = all_plans(pool, user_id).await.into_iter().filter(|p| p.suggested).map(|p| p.id).collect();
+    if ids.is_empty() { return Ok(0); }
+    crate::kits::delete_rows(pool, &ids).await
+}
+
+/// Every plan row from today on, chosen and suggested, more than one a day when there is.
+async fn all_plans(pool: &SqlitePool, user_id: &str) -> Vec<PlanDay> {
+    let rows: Vec<(i32, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, tags FROM memories WHERE user_id = ? AND namespace = ? AND tags LIKE ? ORDER BY id DESC")
+        .bind(user_id).bind(NAMESPACE).bind(format!("%\"{}\"%", PLAN_TAG)).fetch_all(pool).await.unwrap_or_default();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    rows.into_iter().filter_map(|(id, t, tags)| plan_from_row(id, t, tags.as_deref().unwrap_or("[]"))).filter(|p| !p.dish.is_empty() && p.day >= today).collect()
+}
+
+/// What the app adds under a reply whose dinners were written as suggestions.
+pub fn suggested_note(n: usize) -> Option<String> {
+    (n > 0).then(|| "Nothing is planned yet. Open the Kitchen to keep the dinners you want.".to_string())
 }
 
 /// The ✕ on a planned day.
@@ -336,6 +449,8 @@ pub fn plan_line(week: &[PlanDay]) -> Option<String> {
 /// Today's and tomorrow's dinners are named so: the model is not told the date, and "what's
 /// for dinner tonight?" must find tonight's (bench k14, 2026-12-07).
 pub fn plan_line_on(week: &[PlanDay], today: chrono::NaiveDate) -> Option<String> {
+    // A dinner only suggested is not a plan: the model is told what the person chose.
+    let week: Vec<&PlanDay> = week.iter().filter(|p| !p.suggested).collect();
     if week.is_empty() { return None; }
     let parts: Vec<String> = week.iter().map(|p| {
         let day = chrono::NaiveDate::parse_from_str(&p.day, "%Y-%m-%d").map(|d| {
@@ -359,7 +474,7 @@ mod tests {
     #[test]
     fn leftovers_count_for_four_days_and_are_told_and_can_be_kept_or_finished() {
         let today = "2026-12-07";
-        let m = |until: &str| Meal { id: 1, name: "brisket".into(), made: "2026-12-06".into(), verdict: String::new(), note: String::new(), times: 1, until: until.into() };
+        let m = |until: &str| Meal { id: 1, name: "brisket".into(), made: "2026-12-06".into(), verdict: String::new(), note: String::new(), times: 1, until: until.into(), frozen: false };
         assert!(has_leftovers(&m("2026-12-10"), today) && has_leftovers(&m("keep"), today) && !has_leftovers(&m("2026-12-06"), today) && !has_leftovers(&m(""), today));
         assert_eq!(finished_dish("we finished the brisket").as_deref(), Some("brisket"));
         assert_eq!(finished_dish("The chili is all gone.").as_deref(), Some("chili"));
@@ -424,6 +539,33 @@ mod tests {
         assert!(week(&pool, "u").await.iter().all(|p| p.dish != "old"));
     }
 
+    /// Matt, 2026-12-18: Plan my week filled the days with dinners he had not chosen. A week
+    /// asked for is suggestions; a kept one is a plan; a day he chose himself is left alone.
+    #[tokio::test]
+    async fn a_suggested_dinner_is_not_a_plan_until_it_is_kept() {
+        let pool = pool().await;
+        let d = |m, d| chrono::NaiveDate::from_ymd_opt(2027, m, d).unwrap();
+        plan_set(&pool, "u", d(6, 1), "tacos").await.unwrap();
+        assert!(plan_suggest(&pool, "u", d(6, 1), "brisket").await.unwrap().is_none(), "a chosen day keeps its dinner");
+        plan_suggest(&pool, "u", d(6, 2), "chili").await.unwrap().unwrap();
+        let s = plan_suggest(&pool, "u", d(6, 2), "stir fry").await.unwrap().unwrap();
+        plan_suggest(&pool, "u", d(6, 3), "soup").await.unwrap().unwrap();
+        let w = week(&pool, "u").await;
+        assert_eq!(w.iter().map(|p| (p.dish.as_str(), p.suggested)).collect::<Vec<_>>(), vec![("tacos", false), ("stir fry", true), ("soup", true)]);
+        assert_eq!(plan_line(&w).unwrap(), "Dinners planned: Tuesday tacos.", "the model is told only what was chosen");
+        let kept = plan_keep(&pool, s.id).await.unwrap();
+        assert!(!kept.suggested);
+        assert_eq!(plan_line(&week(&pool, "u").await).unwrap(), "Dinners planned: Tuesday tacos; Wednesday stir fry.");
+        assert_eq!(plan_drop_suggested(&pool, "u").await.unwrap(), 1);
+        assert_eq!(week(&pool, "u").await.iter().map(|p| p.dish.as_str()).collect::<Vec<_>>(), vec!["tacos", "stir fry"]);
+        // A dinner typed on a day replaces a suggestion for it.
+        plan_suggest(&pool, "u", d(6, 4), "pizza").await.unwrap().unwrap();
+        plan_set(&pool, "u", d(6, 4), "salmon").await.unwrap();
+        assert_eq!(week(&pool, "u").await.iter().filter(|p| p.day == "2027-06-04").map(|p| (p.dish.as_str(), p.suggested)).collect::<Vec<_>>(), vec![("salmon", false)]);
+        assert_eq!(suggested_note(0), None);
+        assert!(suggested_note(7).unwrap().starts_with("Nothing is planned yet."));
+    }
+
     async fn pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         for m in sqlx::migrate!("./migrations").iter() {
@@ -484,13 +626,47 @@ mod tests {
         assert_eq!(list(&pool, "u").await.len(), 2);
     }
 
+    /// Portions of a making went into the freezer (KI-216): the note is kept with the dish,
+    /// it survives the dish's other changes, and the dish made again is a new making.
+    #[tokio::test]
+    async fn portions_frozen_are_noted_for_that_making_and_not_for_the_next() {
+        let pool = pool().await;
+        let chili = add(&pool, "u", "Chili").await.unwrap();
+        assert!(!chili.frozen);
+        assert!(mark_frozen(&pool, chili.id).await.unwrap().frozen);
+        // Read back from the database, and kept through an answer and a change to the leftovers.
+        assert!(list(&pool, "u").await[0].frozen);
+        assert!(set(&pool, chili.id, Some("good"), None).await.unwrap().frozen);
+        assert!(set_until(&pool, chili.id, None).await.unwrap().frozen);
+        // Entered again the same day it is the same making.
+        assert!(add(&pool, "u", "chili").await.unwrap().frozen);
+        // Made again on a later day: a new making, of which nothing is frozen yet.
+        let mut old = one(&pool, chili.id).await.unwrap();
+        old.made = "2026-11-20".into();
+        save(&pool, &old).await.unwrap();
+        assert!(one(&pool, chili.id).await.unwrap().frozen, "the note belongs to the day it was made");
+        let again = add(&pool, "u", "Chili").await.unwrap();
+        assert_eq!((again.id, again.times, again.frozen, again.verdict.as_str()), (chili.id, 2, false, "good"));
+        assert!(!list(&pool, "u").await[0].frozen);
+        // A note left from another day does not count for this one.
+        crate::kits::write_tags(&pool, chili.id, &[KIT_TAG.to_string(), MEAL_TAG.to_string(), format!("made:{}", again.made), "times:2".into(), "frozen:2026-11-20".into()]).await.unwrap();
+        assert!(!one(&pool, chili.id).await.unwrap().frozen);
+        assert!(mark_frozen(&pool, 999_999).await.is_err());
+    }
+
     #[test]
     fn the_model_is_told_the_last_few_dishes_and_the_note_of_the_one_named() {
         assert_eq!(line(&[]), None);
-        let m = |name: &str, verdict: &str, note: &str| Meal { id: 1, name: name.into(), made: "2026-12-06".into(), verdict: verdict.into(), note: note.into(), times: 1, until: String::new() };
+        let m = |name: &str, verdict: &str, note: &str| Meal { id: 1, name: name.into(), made: "2026-12-06".into(), verdict: verdict.into(), note: note.into(), times: 1, until: String::new(), frozen: false };
         let meals = [m("Chili con carne", "good", "less paprika."), m("meatloaf", "bad", ""), m("Tacos", "ok", "warm the tortillas first"), m("soup", "", "")];
         assert_eq!(line(&meals).unwrap(), "Dishes made in this kitchen, newest first. Chili con carne: liked it. Tacos: it was OK. soup. Never suggest meatloaf: the user would not make it again.");
         assert_eq!(line(&meals[1..2]).unwrap(), "Never suggest meatloaf: the user would not make it again.");
+        // A dish refused long ago is still named, though only the newest few are listed.
+        let mut many: Vec<Meal> = (1..=TOLD + 2).map(|i| m(&format!("dish {i}"), "good", "")).collect();
+        many.push(m("liver and onions", "bad", ""));
+        let told = line(&many).unwrap();
+        assert!(told.ends_with("Never suggest liver and onions: the user would not make it again."), "{told}");
+        assert!(told.contains(&format!("dish {TOLD}: liked it.")) && !told.contains(&format!("dish {}:", TOLD + 1)), "{told}");
         assert_eq!(note_for(&meals, "What can I make tonight from what I have?"), None);
         assert_eq!(note_for(&meals, "I'm making chili again tonight. Anything I should do differently?").unwrap(),
             "The last time the user made Chili con carne, they wrote this down for next time: \"less paprika\". Tell them.");

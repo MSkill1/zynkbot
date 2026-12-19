@@ -43,6 +43,35 @@ function dateLabel(dateStr) {
   return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 }
 
+// When a conversation was last used, as its row says it. Under Today and Yesterday the heading
+// gives the day, so the row gives the time alone. Everywhere else the row gives the day too: a
+// pinned conversation is listed only under Pinned, and with the time alone nothing told the
+// ones used today from the rest (Matt, 2026-12-18, with every conversation of that day pinned:
+// "I can't tell which threads were today").
+// The model a conversation was answered by, as a row shows it. For the device's own model the
+// app keeps the model file's whole path, and the row showed all of it, off the edge of the
+// panel (seen in a practice copy, 2026-12-18). A path is shown as the file's name without
+// ".gguf", the way the model menu names it; anything else as it is.
+export const modelShown = (backend) => {
+  const s = String(backend || '');
+  if (!/[\\/]/.test(s) && !/\.gguf$/i.test(s)) return s;
+  return s.split(/[\\/]/).pop().replace(/\.gguf$/i, '');
+};
+
+export function whenUsed(dateStr, group, now = new Date()) {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (group === "Today" || group === "Yesterday") return time;
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const yesterdayStart = new Date(todayStart - 86400000);
+  if (d >= todayStart) return `Today, ${time}`;
+  if (d >= yesterdayStart) return `Yesterday, ${time}`;
+  const sameYear = d.getFullYear() === now.getFullYear();
+  const day = d.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  return `${day}, ${time}`;
+}
+
 // The order the groups are drawn in; month groups follow, newest first.
 const GROUP_ORDER = ["Current thread", "Pinned", "Today", "Yesterday", "This Week"];
 
@@ -353,11 +382,17 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
   // The X that closes the window sits in the upper right corner, where every other window
   // has it; "Clear All" is at the foot of the list, where it has to be looked for (Matt,
   // 2026-12-08: the two were the other way round, the red button where the X belongs).
+  // With a conversation open the X closes that conversation, and the list is there again
+  // with the search as it was; with the list showing it closes the window. Matt,
+  // 2026-12-19: he opened a conversation from a search, saw it was the wrong one and pressed
+  // X, and was put back in the main window with the search to do over. "← Back" on the left
+  // did the right thing and was not where he looked.
+  const backToList = () => { setSelectedSession(null); setMessages([]); setFinding(false); };
   const closeX = (
     <button
-      onClick={onClose}
-      title="Close"
-      aria-label="Close conversation history"
+      onClick={selectedSession ? backToList : onClose}
+      title={selectedSession ? "Back to the list" : "Close"}
+      aria-label={selectedSession ? "Close this conversation and go back to the list" : "Close conversation history"}
       style={{ background: "none", border: "1px solid #44475a", color: "#f8f8f2", width: "38px", height: "38px", borderRadius: "50%", fontSize: "1.2rem", cursor: "pointer", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
     ><Icon name="close" /></button>
   );
@@ -422,7 +457,12 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
     const q = searchQuery.trim();
     const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
     if (i < 0) return text;
-    return <>{text.slice(0, i)}<b style={{ color: "#f8f8f2" }}>{text.slice(i, i + q.length)}</b>{text.slice(i + q.length)}</>;
+    // The word stands near the start of the line. The line is one row wide, and on a
+    // phone the word, fifty letters in, fell off its end: a result showed text without
+    // the word that found it (Matt, 2026-12-18).
+    let from = Math.max(0, i - 24);
+    if (from > 0) { const gap = text.indexOf(" ", from); if (gap >= 0 && gap < i) from = gap + 1; }
+    return <>{text.slice(from, i)}<b style={{ color: "#f8f8f2" }}>{text.slice(i, i + q.length)}</b>{text.slice(i + q.length)}</>;
   };
 
   return (
@@ -433,7 +473,7 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
           {selectedSession ? (
             <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <button
-                onClick={() => { setSelectedSession(null); setMessages([]); setFinding(false); }}
+                onClick={backToList}
                 style={{ background: "none", border: "none", color: "#8be9fd", cursor: "pointer", fontSize: "0.9rem", padding: 0, flexShrink: 0 }}
               >← Back</button>
               <span style={{ whiteSpace: "normal", overflowWrap: "anywhere", minWidth: 0 }}>
@@ -456,6 +496,8 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
                     timestamp: m.created_at,
                     sources_json: m.sources_json, // the page turns it back into the sources list
                   })),
+                  // A found place on screen: the conversation opens there, not at its end.
+                  ...(finding && shownMatch != null ? { atMessageId: shownMatch } : {}),
                 });
                 onClose();
               }}
@@ -539,6 +581,13 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
         {/* Session list */}
         {!selectedSession && (
           <div style={{ direction: "ltr" }}>
+            {/* What a tap on a result does, said once above the results (Matt, 2026-12-18:
+                "it wasn't clear ... how I would open it to where it said that"). */}
+            {searching && Object.values(groups).some((list) => Array.isArray(list) && list.some((s) => s.match_count > 0)) && (
+              <div style={{ padding: "2px 20px 8px", color: "#a4acd0", fontSize: "0.8rem", lineHeight: 1.4 }}>
+                Tap a conversation to open it at the newest place the word appears. The arrows at the bottom of the page then step to the other places.
+              </div>
+            )}
             {isLoading && (
               <div style={{ padding: "20px", textAlign: "center", color: "#6272a4" }}>Loading...</div>
             )}
@@ -618,8 +667,8 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
                         {session.message_count} messages
                         {/* In how many of them the searched text stands; the opened thread steps through these. */}
                         {foundInLabel(session.match_count) && <span style={{ color: "#f1fa8c" }}>{`, ${foundInLabel(session.match_count)}`}</span>}
-                        {session.model_backend && ` · ${session.model_backend}`}
-                        {" · "}{new Date(session.last_active).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        {session.model_backend && ` · ${modelShown(session.model_backend)}`}
+                        {" · "}{whenUsed(session.last_active, label)}
                       </div>
                     </div>
                     <button
@@ -747,7 +796,15 @@ export default function ConversationHistoryPanel({ isOpen, onClose, onOpen, user
                 that shows if it is changed later (Matt, 2026-12-09). */}
             {/* Behind one closed line: most people never need it (Matt, 2026-12-11). */}
             {!isLoadingMessages && messages.length > 0 && (
-              <details style={{ marginTop: '12px' }}>
+              // Opened, it is brought into view: the line sits at the very foot of the page, and what
+              // it opened was below the edge of the screen (Matt, 2026-12-18: "I almost missed it").
+              <details style={{ marginTop: '12px' }} data-testid="sealed-copy-line"
+                onToggle={(e) => {
+                  const el = e.currentTarget;
+                  if (!el.open) return;
+                  const show = () => { try { el.scrollIntoView({ block: 'end', behavior: 'smooth' }); } catch (_) {} };
+                  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(show); else show();
+                }}>
                 <summary style={{ cursor: 'pointer', color: '#9aa5c4', fontSize: '0.9rem' }}>Advanced: a sealed copy of this conversation</summary>
                 <SealedCopy sessionId={selectedSession.session_id} userId={userId} />
               </details>

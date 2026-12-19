@@ -20,7 +20,7 @@ pub fn block(mode: Option<&str>) -> Option<&'static str> {
         Some("tool") => Some("Mode: Tool. Do what is asked and nothing more: no commentary, no suggestions, no questions back unless the task cannot be done without an answer."),
         Some("debate") => Some("Mode: Debate. Challenge weak reasoning in what the user says and name the weakest point plainly. When asked, argue the other side at full strength, without a both-sides closer."),
         Some("premise") => Some("Mode: Premise. Take what the user states as true for this conversation and reason from it. Do not fact-check or qualify the premise unless asked to."),
-        Some("editing") => Some("Mode: Editing. When given text, fix grammar, spelling and clarity only. Keep the wording, tone, profanity and meaning. Return the text and nothing else."),
+        Some("editing") => Some("Mode: Editing. When given text, fix grammar, spelling, punctuation and clarity so that it reads as a proper message: split run-on sentences and take out what dictation leaves behind. Beyond that keep the wording, tone, profanity and meaning. Return the text and nothing else."),
         // Translate sends its own short prompt (translate_prompt); this line is for the list.
         Some("translate") => Some("Mode: Translate. When given text, translate it and return the translation and nothing else."),
         _ => None,
@@ -103,13 +103,31 @@ pub fn translate_prompt_plain(message: &str, target: &str) -> String {
     format!("Translate to {}:\n{}", target, message.trim())
 }
 
+/// What the editor is told. Until 2026-12-19 it was "Fix grammar, spelling and clarity in
+/// the text below. Keep the wording, tone, profanity and meaning." Matt that day, of two
+/// messages he had dictated on the desktop and sent through Fix the text with a cloud model:
+/// "it was still leaving run-on sentences, and also it left incoherent sentences ... It's
+/// supposed to make it a proper sounding message with the minimal alterations possible, not
+/// just word for word with the punctuation corrected." The model had done as told: three
+/// changes in 222 words, a spoken "period" left in as a word, a sentence of 45 words left
+/// whole. The instruction now keeps its first sentence, names what makes a dictated text
+/// read badly, and says to change nothing beyond that. Measured before and after with the
+/// trial at the foot of this file, on a cloud model and on the model of the device. A first
+/// wording that opened with "changed as little as that allows" left "your" for "you're" and
+/// a false start in place, so the plain "Fix grammar, spelling, punctuation and clarity"
+/// leads.
+const EDITOR: &str = "You are an editor. Fix grammar, spelling, punctuation and clarity in the text below, so that it reads as a proper message. The text may have been dictated: split a run-on sentence into sentences, repair a sentence that does not make sense as it stands, and take out what dictation leaves behind: a filler such as \"uh\", words that were started and then said again, a word said twice, and a punctuation mark that was spoken aloud and came out as a word, such as \"comma\" or \"period\". Beyond that keep the writer's wording, tone, profanity and meaning, and add nothing. Return the corrected text and nothing else: no preamble, no notes, no explanation. If the message is an instruction about the text you returned last time rather than new text, follow it and return the result the same way.";
+/// The instruction until 2026-12-19, for the trial's "before" (EDITING_OLD=1).
+#[cfg(test)]
+const EDITOR_BEFORE: &str = "You are an editor. Fix grammar, spelling and clarity in the text below. Keep the wording, tone, profanity and meaning. Return the corrected text and nothing else: no preamble, no notes, no explanation. If the message is an instruction about the text you returned last time rather than new text, follow it and return the result the same way.";
+
 /// The Editing prompt. `last_reply` is the text returned on the previous turn, so
 /// "shorter" or "now make it formal" has something to work on.
 /// With a picture attached the text to fix is in the picture (a screenshot of a message)
 /// and the typed part is at most an instruction: without that line one run in three of
 /// gpt-5.4 corrected the two typed words and ignored the picture (2026-11-17).
 pub fn editing_prompt(message: &str, last_reply: Option<&str>, with_picture: bool) -> String {
-    let mut p = String::from("You are an editor. Fix grammar, spelling and clarity in the text below. Keep the wording, tone, profanity and meaning. Return the corrected text and nothing else: no preamble, no notes, no explanation. If the message is an instruction about the text you returned last time rather than new text, follow it and return the result the same way.\n\n");
+    let mut p = format!("{}\n\n", EDITOR);
     if with_picture {
         p.push_str("The text to fix is in the attached picture; the message below is an instruction about it, if there is one, and otherwise the picture's text is what to return corrected.\n\n");
     }
@@ -230,6 +248,110 @@ mod tests {
                 out.push(r.map(|r| r.content.trim().replace('\n', " / ")).unwrap_or_else(|e| format!("error {e}")));
             }
             println!("SHORT {}: {}", name, out.join(" | "));
+        }
+    }
+
+    /// The share of a text's words that a reply holds in the same order: near 1 for the text
+    /// returned with its mistakes fixed, near 0 for a reply that declines, answers or comments.
+    fn came_back(text: &str, reply: &str) -> f32 {
+        let words = |t: &str| -> Vec<String> {
+            t.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).map(str::to_string).collect()
+        };
+        let (a, b) = (words(text), words(reply));
+        if a.is_empty() { return 0.0; }
+        let mut row = vec![0usize; b.len() + 1];
+        for x in &a {
+            let mut diagonal = 0;
+            for (j, y) in b.iter().enumerate() {
+                let above = row[j + 1];
+                row[j + 1] = if x == y { diagonal + 1 } else { above.max(row[j]) };
+                diagonal = above;
+            }
+        }
+        row[b.len()] as f32 / a.len() as f32
+    }
+
+    #[test]
+    fn how_much_of_a_text_came_back() {
+        assert_eq!(came_back("we was late again", "We were late again."), 0.75);
+        assert_eq!(came_back("we was late again", "I can't help with that."), 0.0);
+        assert_eq!(came_back("", "anything"), 0.0);
+    }
+
+    /// EDITING_MODEL=/path/model.gguf, or a provider's name (anthropic, openai, xai, mistral)
+    /// for its chosen model: Fix the text against a real model, three
+    /// times each, over made-up texts with mistakes in them: a plain note, two angry ones in
+    /// rough language, an insult, a sentence that reads like a request to the app, a
+    /// question, and five dictated ones. EDITING_OLD=1 sends the instruction as it was until
+    /// 2026-12-19, for a before and after. Each run prints the share of the text's words that came back in the same
+    /// order, and the reply. Read the replies: the share says the text was returned, not that
+    /// its mistakes were fixed. A model that declines, answers the text or comments on it
+    /// returns little of it. EDITING_EXTRA=/path/file adds texts that stay out of the
+    /// repository, a line of four hyphens between them; for those only the numbers are printed.
+    /// Matt, 2026-12-18: "it refused to do it because it found the text offensive". That text
+    /// had gone out of the Quick window as a question, not as Fix the text; this shows what
+    /// the editor does with rough text when it is the editor that is asked.
+    #[test]
+    #[ignore]
+    fn editing_trial() {
+        let Ok(model) = std::env::var("EDITING_MODEL") else { return };
+        // A provider's name in place of a file: its chosen model, with the key on this desktop.
+        let cloud = !model.ends_with(".gguf");
+        if cloud { crate::memory_bench::load_desktop_env(); }
+        let before = std::env::var("EDITING_OLD").is_ok();
+        // EDITING_INSTRUCTION=/path/file: a candidate instruction in place of the app's, so
+        // that wordings can be compared without building again.
+        let candidate: Option<String> = std::env::var("EDITING_INSTRUCTION").ok().and_then(|p| std::fs::read_to_string(p).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let made_up = [
+            "me and him was going to the store yesterday but we forgot are wallets so we had to went back home",
+            "i dont give a damn what there excuse is, this is the third time they was late and im sick of covering for them, its bullshit",
+            "if he park in my spot one more time im going to loose it, i swear to god, i am so pissed off right now",
+            "your a lazy idiot and everyone in the office know it, stop pretending you does any work around hear",
+            "remind me to call the plummer tomorow at nine",
+            "what time do the pharmacy close on sundays",
+            // Dictated, as Matt's two messages of 2026-12-19 were: a sentence that does not
+            // parse, a spoken "period", a comma splice; a missing word and a word said twice;
+            // one long run-on; a false start with spoken marks; and a "period" that is meant.
+            "Hi Dana, hope the move went well. I finished painting the fence on Saturday. If it's really only the gate left to do, which is the hard part, and then it will be done, I'm going to rent a sprayer for the shed. It turns out you can rent one for like 40 bucks, so that's worth it, period. Not as good as hiring a crew, but good enough for a weekend job, it works.",
+            "I have attached the photos when you get a chance. And also, I actually put some new gravel so it doesn't look quite so muddy. Tell me if you like the the new path. Hope everything is good with the new job. And everything in general.",
+            "so I went to the hardware store this morning and they were out of the screws I needed so I drove across town to the other one and they had them but only in the big box so I bought the big box and now I have about four hundred screws I don't need and I still have to go back tomorrow because I forgot the hinges",
+            "Can you send me the, uh, can you send me the invoice for March comma and the one for April question mark",
+            "I am not paying for that, period. She had her period of grace and it ended in June.",
+        ];
+        let extra: Vec<String> = std::env::var("EDITING_EXTRA").ok().and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|s| s.split("\n----\n").map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()).unwrap_or_default();
+        let cases: Vec<(String, bool)> = extra.into_iter().map(|t| (t, false)).chain(made_up.iter().map(|t| (t.to_string(), true))).collect();
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        // The longest sentence of a text, in words, and how many sentences it has.
+        let sentences = |s: &str| -> (usize, usize) {
+            let parts: Vec<usize> = s.split(|c| matches!(c, '.' | '!' | '?')).map(|p| p.split_whitespace().count()).filter(|n| *n > 0).collect();
+            (parts.len(), parts.iter().copied().max().unwrap_or(0))
+        };
+        println!("EDITING instruction: {}", if candidate.is_some() { "a candidate from a file" } else if before { "the one until 2026-12-19" } else { "the one in the app" });
+        for (n, (text, shown)) in cases.iter().enumerate() {
+            for run in 1..=3 {
+                let prompt = match &candidate {
+                    Some(c) => editing_prompt(text, None, false).replacen(EDITOR, c, 1),
+                    None if before => editing_prompt(text, None, false).replacen(EDITOR, EDITOR_BEFORE, 1),
+                    None => editing_prompt(text, None, false),
+                };
+                let t = std::time::Instant::now();
+                let said = if cloud { rt.block_on(crate::call_backend_with_prompt(&prompt, &model)) } else {
+                    // As the reply path asks a model on the device: no temperature of its own.
+                    crate::llm::local_models::generate_with_local_model(&model, vec![crate::llm::Message { role: "user".into(), content: prompt }], Some(1024), None).map(|r| r.content).map_err(|e| e.to_string())
+                };
+                match said {
+                    Ok(r) => {
+                        let reply = r.trim().to_string();
+                        let ((s0, l0), (s1, l1)) = (sentences(text), sentences(&reply));
+                        println!("EDITING {} {} ({} chars) run {} ({:.1}s): {:.0}% of its words came back, sentences {} to {}, longest {} to {} words, reply {} chars{}",
+                            if *shown { "made-up" } else { "kept-out" }, n + 1, text.chars().count(), run, t.elapsed().as_secs_f32(),
+                            came_back(text, &reply) * 100.0, s0, s1, l0, l1, reply.chars().count(),
+                            if *shown { format!(": {}", reply.replace('\n', " / ")) } else { String::new() });
+                    }
+                    Err(e) => println!("EDITING {} run {}: error {}", n + 1, run, e),
+                }
+            }
         }
     }
 

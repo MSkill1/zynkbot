@@ -76,14 +76,21 @@ pub async fn kit_items(kit_id: String, user_id: String) -> Result<Vec<crate::kit
 
 /// An item typed into the list window.
 #[tauri::command]
-pub async fn kit_add_item(kit_id: String, user_id: String, name: String, section: Option<String>, quantity: Option<String>) -> Result<i32, String> {
+pub async fn kit_add_item(kit_id: String, user_id: String, name: String, section: Option<String>, quantity: Option<String>, left: Option<bool>) -> Result<i32, String> {
     let kit = crate::kits::get(&kit_id).ok_or("unknown kit")?;
     let pool = pool().await?;
     // A task typed with a time ("walk at 1 pm") keeps the time apart from its words (todo.rs).
     let r = if kit.id == "todo" { crate::kits::add_task(&pool, &user_id, kit, &name, &[], None).await.map(|t| t.id) }
         // A grocery item typed here says nothing of what is left: one the kitchen holds is
         // running low, any other is out (kits::add_grocery, KI-165).
-        else if kit.id == "grocery" { crate::kits::add_grocery(&pool, &user_id, kit, &name, section.as_deref(), quantity.as_deref(), None, None, true).await }
+        // `left`: the Kitchen's "What is left?" list knows which it is (2026-12-19), and says so:
+        // some left is running low, none left is out, whatever the shelves hold at that moment.
+        else if kit.id == "grocery" {
+            match crate::kits::add_grocery(&pool, &user_id, kit, &name, section.as_deref(), quantity.as_deref(), None, None, true).await {
+                Ok(id) => match left { Some(some) => crate::kits::set_low(&pool, id, some).await.map(|_| id), None => Ok(id) },
+                Err(e) => Err(e),
+            }
+        }
         else { crate::kits::add_item(&pool, &user_id, kit, &name, section.as_deref(), quantity.as_deref(), None).await };
     crate::todo::push_reminders(&pool).await;
     pool.close().await;
@@ -241,6 +248,24 @@ pub async fn kitchen_plan_clear(memory_id: i32) -> Result<(), String> {
     r
 }
 
+/// "Keep" on a dinner Zynkbot suggested: it becomes the plan for its day.
+#[tauri::command]
+pub async fn kitchen_plan_keep(memory_id: i32) -> Result<crate::meals::PlanDay, String> {
+    let pool = pool().await?;
+    let r = crate::meals::plan_keep(&pool, memory_id).await;
+    pool.close().await;
+    r
+}
+
+/// "Clear the rest": the suggestions not kept are dropped. Returns how many.
+#[tauri::command]
+pub async fn kitchen_plan_drop_suggested(user_id: String) -> Result<usize, String> {
+    let pool = pool().await?;
+    let r = crate::meals::plan_drop_suggested(&pool, &user_id).await;
+    pool.close().await;
+    r
+}
+
 /// "Made it": the planned dish goes into Meals you made and the day is cleared.
 #[tauri::command]
 pub async fn kitchen_plan_made(user_id: String, memory_id: i32) -> Result<crate::meals::Meal, String> {
@@ -267,8 +292,29 @@ pub async fn kitchen_freeze(memory_id: i32, count: u32) -> Result<crate::meals::
     let r = async {
         let m = crate::meals::set_until(&pool, memory_id, None).await?;
         crate::freezer::add(&pool, &[(m.name.clone(), count.max(1))]).await?;
-        Ok(m)
+        // The freezer's entry of this name is the dish itself from here on (KI-216).
+        crate::meals::mark_frozen(&pool, memory_id).await
     }.await;
+    pool.close().await;
+    r
+}
+
+/// Dishes picked for a large batch and not yet answered for (prep.rs, 2026-12-18).
+#[tauri::command]
+pub async fn kitchen_prep(user_id: String) -> Result<Vec<crate::prep::Picked>, String> {
+    let pool = pool().await?;
+    let r = crate::prep::pending(&pool, &user_id).await;
+    pool.close().await;
+    Ok(r)
+}
+
+/// "How many portions went in the freezer?", answered with a number: `count` portions of
+/// the dish go into the freezer and the batch is answered for. Returns the freezer's entry
+/// now. "None" is `count` 0: nothing goes in, and the batch is answered for.
+#[tauri::command]
+pub async fn kitchen_prep_frozen(user_id: String, prep_id: i32, memory_id: i32, count: u32) -> Result<String, String> {
+    let pool = pool().await?;
+    let r = crate::prep::frozen(&pool, &user_id, prep_id, memory_id, count).await;
     pool.close().await;
     r
 }
@@ -317,6 +363,22 @@ pub async fn kitchen_recipe_add(user_id: String, name: String, text: String) -> 
 }
 
 /// A recipe's name and text as changed in the window. A value left out stays as it is.
+/// Does this reply read like a recipe? For the two buttons under it. Nothing is read from
+/// the database: the page asks this of every long reply while the Kitchen kit is on.
+#[tauri::command]
+pub fn kitchen_reply_recipe(text: String, asked: Option<String>) -> Option<crate::recipes::ReplyRecipe> {
+    crate::recipes::reply_recipe(&text, asked.as_deref())
+}
+
+/// The Save recipe button under a reply. Returns the sentence to show.
+#[tauri::command]
+pub async fn kitchen_reply_save(user_id: String, text: String, asked: Option<String>) -> Result<String, String> {
+    let pool = pool().await?;
+    let r = crate::recipes::save_reply(&pool, &user_id, &text, asked.as_deref()).await;
+    pool.close().await;
+    Ok(r)
+}
+
 #[tauri::command]
 pub async fn kitchen_recipe_set(memory_id: i32, name: Option<String>, text: Option<String>) -> Result<crate::recipes::Recipe, String> {
     let pool = pool().await?;

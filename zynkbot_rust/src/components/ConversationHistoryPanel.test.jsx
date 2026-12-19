@@ -2,7 +2,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import ConversationHistoryPanel from './ConversationHistoryPanel';
+import ConversationHistoryPanel, { whenUsed, modelShown } from './ConversationHistoryPanel';
 
 // Made-up threads. "now" is the conversation on screen: the word at its start, in the reply
 // to that, and near its end, with other subjects between.
@@ -106,6 +106,8 @@ test('a search lists the conversation on screen first and says in how many messa
   expect(screen.getByText(', found in 3')).toBeInTheDocument();
   expect(screen.getByText(', found in 1')).toBeInTheDocument();
   expect(screen.queryByText(', found in 0')).not.toBeInTheDocument();
+  // What a tap does is said once above the results.
+  expect(screen.getByText(/Tap a conversation to open it at the newest place the word appears/)).toBeInTheDocument();
   // A flat list while searching: the headings are not drop-downs that could hide a result.
   expect(screen.queryByRole('button', { name: /Current thread/ })).not.toBeInTheDocument();
 });
@@ -190,6 +192,41 @@ test('Back returns to the results with the text still in the box', async () => {
   expect(bar()).not.toBeInTheDocument();
   expect(screen.getByPlaceholderText('Search conversations...')).toHaveValue('lentil');
   expect(screen.getByText(', found in 3')).toBeInTheDocument();
+});
+
+// Matt, 2026-12-19: the conversation a search led to was the wrong one, he pressed the X,
+// and the whole window closed with the search to do over.
+test('the X on an open conversation goes back to the results; on the list it closes the window', async () => {
+  const onClose = jest.fn();
+  open({ onClose });
+  await search('lentil');
+  fireEvent.click(await screen.findByText('Legumes'));
+  await waitFor(() => expect(bar()).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Close this conversation and go back to the list' }));
+  expect(onClose).not.toHaveBeenCalled();
+  expect(bar()).not.toBeInTheDocument();
+  expect(screen.getByPlaceholderText('Search conversations...')).toHaveValue('lentil');
+  expect(screen.getByText(', found in 3')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close conversation history' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test('Resume from a found place hands the page the message that was on screen; with nothing found it names none', async () => {
+  const onResume = jest.fn();
+  open({ onResume });
+  await search('lentil');
+  fireEvent.click(await screen.findByText('Supper'));
+  await waitFor(() => expect(bar()).toBeInTheDocument());
+  fireEvent.click(within(bar()).getByRole('button', { name: 'Older match' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+  expect(onResume).toHaveBeenCalledTimes(1);
+  expect(onResume.mock.calls[0][0].atMessageId).toBe(12);
+  expect(onResume.mock.calls[0][0].sessionId).toBeTruthy();
+
+  // The marking cleared with the X: the conversation opens at its end, as always.
+  fireEvent.click(within(bar()).getByRole('button', { name: 'Clear the marking' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+  expect('atMessageId' in onResume.mock.calls[1][0]).toBe(false);
 });
 
 test('a thread opened with nothing typed opens at its last message, with no bar and no marks', async () => {
@@ -277,4 +314,98 @@ test('Ctrl+F does nothing where there is no history to search (HIPAA mode)', () 
   render(<ConversationHistoryPanel isOpen={false} onClose={() => {}} onOpen={onOpen} userId="u" containmentMode="hipaa" currentSessionId="now" />);
   fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+test('the found word stands near the start of a result line, however far into the text it was', async () => {
+  const far = 'a long run of words that comes before anything of interest and then the lentils at last';
+  mockInvoke.mockImplementation(async (cmd) => (cmd === 'search_conversations' || cmd === 'get_conversation_sessions'
+    ? [session('far', 'Soup', 4, { match_snippet: far, match_count: 1 })] : []));
+  open();
+  await search('lentil');
+  const hit = await screen.findByText('lentil');
+  expect(hit.tagName).toBe('B');
+  const line = hit.parentElement.textContent;
+  // No more than a few words ahead of it, and it begins at a word.
+  expect(line.indexOf('lentil')).toBeLessThanOrEqual(26);
+  expect(far).toContain(line.slice(1, line.indexOf('lentil')).trim());
+  expect(line).not.toContain('a long run of words');
+});
+
+// Matt, 2026-12-18: the line sits at the very foot of an opened conversation, and what it
+// opened was below the edge of the screen ("I almost missed it").
+test('the sealed copy line, opened, is brought into view', async () => {
+  const { container } = open();
+  fireEvent.click(await screen.findByText('Supper'));
+  await screen.findByText('Four days in the fridge.');
+  const line = container.querySelector('[data-testid="sealed-copy-line"]');
+  expect(line).toBeInTheDocument();
+  const shown = jest.fn();
+  line.scrollIntoView = shown;
+  const frames = jest.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => { f(); return 1; });
+  // Closed again, nothing moves.
+  line.open = false;
+  fireEvent(line, new Event('toggle'));
+  expect(shown).not.toHaveBeenCalled();
+  line.open = true;
+  fireEvent(line, new Event('toggle'));
+  expect(shown).toHaveBeenCalledWith({ block: 'end', behavior: 'smooth' });
+  frames.mockRestore();
+});
+
+// Matt, 2026-12-18: every conversation he had used that day was pinned, so none stood under
+// Today, and a row gave the time of day with no day: "I can't tell which threads were today."
+describe('when a conversation was last used, on its row', () => {
+  const now = new Date(2026, 11, 18, 13, 0);                  // 18 December 2026, 1 PM, local
+  const local = (y, m, d, h, min) => new Date(y, m, d, h, min).toISOString();
+
+  test('a pinned conversation used today says Today, and one used yesterday says Yesterday', () => {
+    expect(whenUsed(local(2026, 11, 18, 12, 47), 'Pinned', now)).toMatch(/^Today, /);
+    expect(whenUsed(local(2026, 11, 17, 21, 15), 'Pinned', now)).toMatch(/^Yesterday, /);
+    expect(whenUsed(local(2026, 11, 18, 12, 47), 'Current thread', now)).toMatch(/^Today, /);
+  });
+
+  test('an older one gives its day, with the year only when it is another year', () => {
+    expect(whenUsed(local(2026, 11, 4, 18, 17), 'Pinned', now)).toMatch(/^Dec 4, /);
+    expect(whenUsed(local(2026, 10, 26, 9, 5), 'November 2026', now)).toMatch(/^Nov 26, /);
+    expect(whenUsed(local(2025, 11, 4, 18, 17), 'Pinned', now)).toMatch(/^Dec 4, 2025, /);
+  });
+
+  test('under Today and Yesterday the heading has the day, and the row keeps the time alone', () => {
+    expect(whenUsed(local(2026, 11, 18, 12, 47), 'Today', now)).not.toMatch(/Today/);
+    expect(whenUsed(local(2026, 11, 17, 21, 15), 'Yesterday', now)).not.toMatch(/Yesterday/);
+  });
+
+  test('a time that cannot be read gives nothing', () => {
+    expect(whenUsed('not a time', 'Pinned', now)).toBe('');
+  });
+
+  test('the list shows it: a pinned conversation used a minute ago reads Today', async () => {
+    const minuteAgo = new Date(Date.now() - 60000).toISOString();
+    mockInvoke.mockImplementation(async (cmd, args) => (cmd === 'list_conversation_sessions'
+      ? [session('pin', 'Kept on top', 4, { pinned: true, last_active: minuteAgo }), ...PLAIN]
+      : bridge(cmd, args)));
+    open();
+    const row = (await screen.findByText('Kept on top')).parentElement;
+    // One minute ago is today, unless the test runs in the first minute after midnight.
+    expect(row.textContent).toMatch(/Today, |Yesterday, /);
+  });
+});
+
+
+// Seen in a practice copy, 2026-12-18: a conversation answered by the device's own model showed
+// the model file's whole path in its row, running off the edge of the panel.
+test('a row names the device\'s own model by its file name, not by the whole path', async () => {
+  expect(modelShown('/data/data/ai.containai.zynkbot/files/zynkbot/models/user/Sophro-4B-memory-v1-Q4_0.gguf')).toBe('Sophro-4B-memory-v1-Q4_0');
+  expect(modelShown('C:\\Users\\sam\\AppData\\Roaming\\zynkbot\\models\\user\\Sophro-4B-memory-v1-Q4_0.gguf')).toBe('Sophro-4B-memory-v1-Q4_0');
+  expect(modelShown('claude')).toBe('claude');
+  expect(modelShown('')).toBe('');
+  mockInvoke.mockImplementation(async (cmd, args) => (cmd === 'list_conversation_sessions'
+    ? [session('now', 'Supper', 6, { model_backend: '/home/sam/.local/share/zynkbot/models/user/Sophro-4B-memory-v1-Q4_0.gguf' })]
+    : bridge(cmd, args)));
+  render(<ConversationHistoryPanel currentSessionId="x" isOpen onClose={() => {}} userId="u" containmentMode="sovereign" />);
+  const row = (await screen.findByText('Supper')).closest('div[style]').parentElement;
+  await waitFor(() => expect(document.body.textContent).toContain('Sophro-4B-memory-v1-Q4_0'));
+  expect(document.body.textContent).not.toContain('/home/sam/');
+  expect(document.body.textContent).not.toContain('.gguf');
+  expect(row).toBeTruthy();
 });

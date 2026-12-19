@@ -2131,6 +2131,114 @@ fn r4_removing_a_device_from_sync_leaves_its_file_sharing_link_working() {
     });
 }
 
+/// The devices this one lists as sync partners.
+async fn partners(p: &Peer) -> usize { p.device_rows().await.iter().filter(|r| r.3 == 1).count() }
+async fn waiting_removals(p: &Peer, told: &Peer, removed: &Peer) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM zynk_pending_removals WHERE target_peer_id = ? AND cascade_device_id = ?")
+        .bind(told.device_id()).bind(removed.device_id()).fetch_one(&p.pool).await.unwrap()
+}
+
+/// R6: a device removed on one device is out of the whole network, and its own list says
+/// so. Matt, 2026-12-19: he removed the OnePlus on the desktop; the Pixel and the laptop
+/// dropped it and refused it, and the OnePlus went on listing both as connected.
+#[test]
+fn r6_a_removed_device_lists_no_devices_and_a_device_that_left_is_one_device_gone() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        assert_eq!(partners(&b).await, 2, "the phone lists the desktop and the laptop");
+
+        a.svc.expel_device(&b.device_id()).await.expect("removed");
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        assert_ne!(a.row_of(&b.device_id()).await.map(|r| r.0), Some(1), "the desktop still syncs with the phone");
+        assert_ne!(d.row_of(&b.device_id()).await.map(|r| r.0), Some(1), "the laptop was not told to drop the phone");
+        assert_eq!(partners(&b).await, 0, "the removed phone still lists devices that refuse it");
+        assert!(b.svc.get_peers().await.iter().all(|p| !p.paired), "and still holds them as partners in memory");
+        // The two that remain are as they were.
+        assert_eq!((partners(&a).await, partners(&d).await), (1, 1));
+
+        // A device that leaves by itself says "remove me" and names nobody: one device gone.
+        let c = Peer::spawn("tablet").await;
+        c.pair_with(&a).await;
+        assert_eq!(partners(&a).await, 2);
+        c.ask_synced(&a, "/api/zynksync/notify-unsynced", serde_json::json!({ "removed_device_id": c.device_id() })).await;
+        assert_eq!(partners(&a).await, 1, "a device that left took another with it");
+        assert_eq!(a.row_of(&d.device_id()).await.map(|r| r.0), Some(1));
+
+        // A notice that names another device than this one is left alone, as before.
+        d.ask_synced(&a, "/api/zynksync/notify-unsynced", serde_json::json!({ "removed_device_id": d.device_id(), "target_device_id": b.device_id() })).await;
+        assert_eq!(a.row_of(&d.device_id()).await.map(|r| r.0), Some(1), "a notice meant for another device removed the sender");
+    });
+}
+
+/// R7: a device that is off when another is removed is told when it is next heard from.
+/// The table and the delivery were there since July 2026, and from 2026-07-24 nothing
+/// wrote to the table: the device that was off went on syncing with the removed one.
+#[test]
+fn r7_a_device_that_was_off_when_another_was_removed_is_told_when_it_is_back() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        // The laptop is off: the desktop holds an address for it where nothing answers.
+        let real: i64 = sqlx::query_scalar("SELECT port FROM zynk_devices WHERE device_id = ?").bind(d.device_id()).fetch_one(&a.pool).await.unwrap();
+        sqlx::query("UPDATE zynk_devices SET port = 1 WHERE device_id = ?").bind(d.device_id()).execute(&a.pool).await.unwrap();
+
+        a.svc.expel_device(&b.device_id()).await.expect("removed");
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert_eq!(waiting_removals(&a, &d, &b).await, 1, "nothing waits for the laptop");
+        assert_eq!(d.row_of(&b.device_id()).await.map(|r| r.0), Some(1), "the laptop cannot have heard yet");
+
+        // The laptop is back, and the desktop's heartbeat reaches it.
+        sqlx::query("UPDATE zynk_devices SET port = ? WHERE device_id = ?").bind(real).bind(d.device_id()).execute(&a.pool).await.unwrap();
+        a.svc.load_devices().await.expect("reload");
+        a.svc.flush_pending_removals_for_peer(&d.device_id(), "127.0.0.1").await;
+        assert_ne!(d.row_of(&b.device_id()).await.map(|r| r.0), Some(1), "the laptop still syncs with the removed phone");
+        assert_eq!(waiting_removals(&a, &d, &b).await, 0, "a delivered notice is not kept");
+    });
+}
+
+/// R8: a removal notice from before a device was paired again is dropped, not delivered.
+#[test]
+fn r8_a_device_paired_again_is_not_removed_by_a_notice_from_before() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        let real: i64 = sqlx::query_scalar("SELECT port FROM zynk_devices WHERE device_id = ?").bind(d.device_id()).fetch_one(&a.pool).await.unwrap();
+        sqlx::query("UPDATE zynk_devices SET port = 1 WHERE device_id = ?").bind(d.device_id()).execute(&a.pool).await.unwrap();
+        a.svc.expel_device(&b.device_id()).await.expect("removed");
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert_eq!(waiting_removals(&a, &d, &b).await, 1);
+
+        // The phone is paired with the desktop again while the laptop is still off.
+        b.pair_with(&a).await;
+        assert_eq!(a.row_of(&b.device_id()).await.map(|r| r.0), Some(1));
+
+        sqlx::query("UPDATE zynk_devices SET port = ? WHERE device_id = ?").bind(real).bind(d.device_id()).execute(&a.pool).await.unwrap();
+        a.svc.load_devices().await.expect("reload");
+        a.svc.flush_pending_removals_for_peer(&d.device_id(), "127.0.0.1").await;
+        assert_eq!(d.row_of(&b.device_id()).await.map(|r| r.0), Some(1), "a device paired again was removed by a notice from before");
+        assert_eq!(waiting_removals(&a, &d, &b).await, 0, "the old notice is still waiting");
+
+        // And a device removed for good is no longer waited for.
+        sqlx::query("UPDATE zynk_devices SET port = 1 WHERE device_id = ?").bind(d.device_id()).execute(&a.pool).await.unwrap();
+        a.svc.expel_device(&b.device_id()).await.expect("removed again");
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert_eq!(waiting_removals(&a, &d, &b).await, 1);
+        a.svc.expel_device(&d.device_id()).await.expect("the laptop is removed too");
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        assert_eq!(waiting_removals(&a, &d, &b).await, 0, "a notice waits for a device that is no sync partner");
+    });
+}
+
 /// R5: a linked device sees the folders this device shares for reading, by name and
 /// not by where they are; nothing from a row that is not this device's; nothing while
 /// the person here has paused the link.

@@ -90,3 +90,24 @@ test('a dinner suggestion carries a Something else button with its words, and on
   fireEvent.click(screen.getByRole('button', { name: 'Something else' }));
   expect(onSomethingElse).toHaveBeenCalledTimes(1);
 });
+
+// Kept code: the week of dinners is set aside for 1.0 (utils/weekPlan.js). Set aside, no reply
+// is offered the button, whatever it ends with; this test then runs the rest with the week on.
+test('a week of suggested dinners carries a Choose your dinners button, only when the page asks for it', () => {
+  const { dinnersToChoose, DINNERS_TO_CHOOSE } = require('../utils/dinnerAsk');
+  const { setWeekPlanForTests, weekPlanOn } = require('../utils/weekPlan');
+  const onChooseDinners = jest.fn();
+  const week = { role: 'assistant', content: `Monday brisket, Tuesday tacos.\n\nNothing is planned yet. ${DINNERS_TO_CHOOSE}` };
+  expect(weekPlanOn()).toBe(false);
+  expect(dinnersToChoose(week)).toBe(false);
+  setWeekPlanForTests(true);
+  expect(dinnersToChoose(week)).toBe(true);
+  expect(dinnersToChoose({ role: 'assistant', content: 'You can make a stir-fry.' })).toBe(false);
+  expect(dinnersToChoose({ role: 'user', content: DINNERS_TO_CHOOSE })).toBe(false);
+  const { rerender } = render(<ChatMessage message={week} />);
+  expect(screen.queryByRole('button', { name: 'Choose your dinners' })).not.toBeInTheDocument();
+  rerender(<ChatMessage message={week} onChooseDinners={onChooseDinners} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Choose your dinners' }));
+  expect(onChooseDinners).toHaveBeenCalledTimes(1);
+  setWeekPlanForTests(false);
+});

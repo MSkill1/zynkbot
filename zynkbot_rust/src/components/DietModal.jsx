@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import { ASK_EVENT } from './DietEstimate';
 import ControlsPage from './ControlsPage';
 import { KitVoiceButton } from './VoiceCommands';
+import OwnModelNote, { DIET_NOTE, isOwnModel } from './OwnModelNote';
 import KitMic, { withSaid } from './KitMic';
 import DietProgress from './DietProgress';
 import { localDay } from './GroceryListModal';
@@ -173,6 +174,10 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     const toMeal = edit.meal && edit.meal !== e.meal ? edit.meal : undefined;
     if (numbersChanged) change(e, { ...typed, amount: edit.amount !== e.amount ? edit.amount : undefined, meal: toMeal });
     else if (edit.amount !== e.amount) change(e, { amount: edit.amount, meal: toMeal });
+    // Save on an estimate left as it stands keeps it (Matt, 2026-12-18: he opened one, pressed
+    // Save, and it was an estimate still). Until then only three colored words in the sentence
+    // under the form did that, and they did not look like something to tap.
+    else if (isEstimate(e)) keepEstimate(e, toMeal);
     else if (toMeal) change(e, { meal: toMeal });
     else setOpen(null);
   };
@@ -264,10 +269,10 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   // hand are, for the next time the food is logged (Matt, 2026-12-09: "if the user goes in
   // and looks at it, they should be able to save it if it's correct"). The entry's own
   // numbers go back as they are, fiber included, so nothing is rounded or lost on the way.
-  const keepEstimate = async (e) => {
+  const keepEstimate = async (e, toMeal) => {
     const n = e.numbers;
     try {
-      await invoke('diet_update', { memoryId: e.id, change: { kcal: n.kcal, carbs: n.carbs, protein: n.protein, fat: n.fat, fiber: n.fiber } });
+      await invoke('diet_update', { memoryId: e.id, change: { kcal: n.kcal, carbs: n.carbs, protein: n.protein, fat: n.fat, fiber: n.fiber, ...(toMeal ? { meal: toMeal } : {}) } });
       notify?.(`Kept. These numbers are used each time you log ${e.food}.`);
       setOpen(null); await load();
     } catch (err) { notify?.(`Could not keep the numbers for ${e.food}: ${err}`); }
@@ -379,7 +384,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
                 : String(e.matched || '').startsWith('your numbers')
                 ? <>These are your numbers for {e.food}, used each time you log it. <button type="button" style={linkBtn} onClick={() => forgetOwn(e)}>Forget my numbers for this food</button></>
                 : isEstimate(e)
-                ? <>An estimate is used for this entry only. If it looks right: <button type="button" style={linkBtn} onClick={() => keepEstimate(e)}>Keep these numbers</button> and they are used each time you log {e.food}. Numbers you type here are kept the same way.</>
+                ? <>An estimate is used for this entry only. If the numbers look right, tap Save, and they are used each time you log {e.food}. Numbers you type here are kept the same way.</>
                 : <>Numbers you type here, or another food you pick, are kept for the next time you log {e.food}.</>}
             </div>
             {look && (
@@ -423,6 +428,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       subtitle={view ? `${dayName(day)}: ${whole(total.kcal)}${goals.kcal ? ` of ${whole(goals.kcal)}` : ''} kcal` : 'Loading…'}
       introKey="diet_window"
       intro={<>This is what you have eaten, added up. <b>Say or type what you ate, and how much</b>: "Hey Zynk, I had two eggs, three slices of bacon and a cup of hash browns for breakfast", or use the box below. Without an amount, one usual serving is counted. The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI. <b>Tap an entry</b> to change the amount, pick a different food, type the numbers from a package, or remove it. <b>Set your goals</b> at the bottom, for example 25 grams of carbs on keto, and the bars show how much of the day is left.</>}>
+      {isOwnModel(backend) && <OwnModelNote>{DIET_NOTE}</OwnModelNote>}
       <KitVoiceButton section="Diet snap-in" />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
         <button type="button" style={arrow} aria-label="The day before" onClick={() => setDay(shift(day, -1))}>‹</button>

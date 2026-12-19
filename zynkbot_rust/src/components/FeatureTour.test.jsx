@@ -89,3 +89,18 @@ test("a page with a tour shows a Tour button that asks the app to play it; a pag
   expect(heard).toEqual(['sync']);
   window.removeEventListener('zynk-tour', listen);
 });
+
+test("a page's Tour button pulses until its tour has been started once", () => {
+  localStorage.removeItem('zynkbot_tours_played');
+  const { unmount } = render(<ControlsPage title="Kitchen" tour="kitchen" onClose={() => {}}>x</ControlsPage>);
+  const button = screen.getByTitle(/Play the tour/);
+  expect(button.className).toContain('new');
+  fireEvent.click(button);
+  expect(button.className).not.toContain('new');
+  unmount();
+  // Played stays played, and another page's tour is still new.
+  render(<ControlsPage title="Kitchen" tour="kitchen" onClose={() => {}}>x</ControlsPage>);
+  expect(screen.getByTitle(/Play the tour/).className).not.toContain('new');
+  render(<ControlsPage title="Grocery" tour="grocery" onClose={() => {}}>y</ControlsPage>);
+  expect(screen.getAllByTitle(/Play the tour/)[1].className).toContain('new');
+});

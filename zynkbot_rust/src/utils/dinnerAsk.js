@@ -1,3 +1,5 @@
+import { weekPlanOn } from './weekPlan';
+
 // "Something else" after a dinner suggestion (Matt, 2026-12-17: "make it a button that says something else",
 // in the conversation and in the Kitchen window alike). Tester Mike, on beta 2, got the same dinner each
 // time he asked: the model on the phone answers the same question with the same words.
@@ -12,6 +14,13 @@ export const NO_MORE_DINNERS = 'I have no other dinner ideas from what is in you
 
 // What the button sends. "tonight" makes it the Kitchen kit's message by its own words.
 export const SOMETHING_ELSE = 'Something else for tonight, please.';
+
+// What the app writes under a week of suggested dinners (meals.rs, suggested_note): the reply
+// that ends with it gets a button that opens the Kitchen at This week (Matt, 2026-12-18).
+export const DINNERS_TO_CHOOSE = 'Open the Kitchen to keep the dinners you want.';
+// Only while the week of dinners is on (utils/weekPlan.js): set aside, the Kitchen has no This
+// week to open, and a reply of an older day that ends with the sentence gets no button.
+export const dinnersToChoose = (message) => weekPlanOn() && !!message && message.role === 'assistant' && String(message.content || '').includes(DINNERS_TO_CHOOSE);
 
 const plain = (s) => String(s || '').trim().toLowerCase().replace(/[‘’]/g, "'");
 

@@ -134,6 +134,18 @@
   white-space: nowrap;
 }
 .controls-page-tour:hover { background: #44475a; }
+/* A tour not yet played (2026-12-18): the pill pulses gently until it has been started
+   once. With motion reduced it holds still and carries a small dot instead. */
+.controls-page-tour.new { border-color: #8be9fd; position: relative; animation: tour-pulse 1.8s ease-out infinite; }
+@keyframes tour-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(139, 233, 253, 0.55); }
+  70% { box-shadow: 0 0 0 9px rgba(139, 233, 253, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(139, 233, 253, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .controls-page-tour.new { animation: none; }
+  .controls-page-tour.new::after { content: ''; position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border-radius: 50%; background: #8be9fd; }
+}
 .controls-page-body { padding: 14px 16px 18px; box-sizing: border-box; }
 .controls-page-body > * { max-width: 100%; box-sizing: border-box; }
 

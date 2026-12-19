@@ -117,21 +117,25 @@ object NativeVoiceAnswerer {
     }
 
     /** Speak one line outside a model turn (a timer confirmation). Same microphone
-     *  discipline as answer(): stop the wake-word loop first, re-arm afterwards. */
-    fun say(context: Context, text: String) {
+     *  discipline as answer(): stop the wake-word loop first, re-arm afterwards.
+     *  `raiseVolume` is false for a line nobody asked for just now (a timer going
+     *  off): the ring that follows is on the alarm stream and is heard anyway. */
+    fun say(context: Context, text: String, raiseVolume: Boolean = true) {
         abortRequested = false
         speechBegins()
         // Inside a turn already (a wake, the session): nothing to do. Outside one (a
         // page question answered by voice): open a turn so the detector does not hear
         // this, and close it after.
         val began = try { WakeWordService.instance?.beginTurn() ?: false } catch (_: Exception) { false }
+        val volume = if (raiseVolume) volumeHold(context) else null
         try {
             val engine = engine(context) ?: return
-            val speaker = SentenceSpeaker(engine)
+            val speaker = SentenceSpeaker(engine, volume = volume)
             currentSpeaker = speaker
             speaker.speakNow(text)
             currentSpeaker = null
         } finally {
+            volume?.release()
             speechEnds(began)
         }
     }
@@ -183,16 +187,23 @@ object NativeVoiceAnswerer {
         // A wake or the assistant session has the turn open already; then this is a
         // no-op and the owner ends the turn. Otherwise this reply is its own turn.
         val began = try { WakeWordService.instance?.beginTurn() ?: false } catch (_: Exception) { false }
+        val volume = volumeHold(context)
         try {
-            return answerInner(context, transcript)
+            return answerInner(context, transcript, volume)
         } finally {
+            volume?.release()
             speechEnds(began)
         }
     }
 
-    private fun answerInner(context: Context, transcript: String): Boolean {
+    /** The reply's hold on the media volume (ReplyVolume), or null when the Voice
+     *  settings switch is off. Nothing changes until the speaker's first sentence. */
+    private fun volumeHold(context: Context): ReplyVolume.Hold? =
+        try { if (MainActivity.raiseReplyVolume(context)) ReplyVolume.Hold(context) else null } catch (_: Exception) { null }
+
+    private fun answerInner(context: Context, transcript: String, volume: ReplyVolume.Hold?): Boolean {
         val engine = engine(context) ?: return false
-        val speaker = SentenceSpeaker(engine, leadInMs(context))
+        val speaker = SentenceSpeaker(engine, leadInMs(context), volume)
         currentSpeaker = speaker
         val outputBefore = outputState(context)
         var failure: String? = null
@@ -444,7 +455,7 @@ object NativeVoiceAnswerer {
         else -> "output type $type"
     }
 
-    private class SentenceSpeaker(private val engine: TextToSpeech, private val leadInMs: Long = 0) {
+    private class SentenceSpeaker(private val engine: TextToSpeech, private val leadInMs: Long = 0, private val volume: ReplyVolume.Hold? = null) {
         /** What the engine did with this answer, for the log (KI-163). */
         val record = SpeechRecord()
         private val buffer = StringBuilder()
@@ -592,6 +603,8 @@ object NativeVoiceAnswerer {
             if (spoken.isBlank()) return
             val id = "zynk-${System.nanoTime()}"
             pending.add(id)
+            // Here and not at the wake: only a reply that has words changes the volume.
+            volume?.raise()
             var mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             if (utterances == 0 && leadInMs > 0 && engine.playSilentUtterance(leadInMs, mode, LEAD_IN) == TextToSpeech.SUCCESS) mode = TextToSpeech.QUEUE_ADD
             val r = engine.speak(spoken, mode, null, id)

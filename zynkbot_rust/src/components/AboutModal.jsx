@@ -25,6 +25,11 @@ export default function AboutModal({ isOpen, onClose }) {
     <ControlsPage icon="ℹ️" title="About" accent="#ffb86c" closeLabel="Close" zIndex={2000} onClose={onClose}>
       {/* The shared page shell (ui-redo, 2026-11-18). */}
         {version && <p className="about-version">Zynkbot version {version}</p>}
+        {/* Where to write for help (Matt, 2026-12-19). */}
+        <p className="about-help">
+          For help, write to{' '}
+          <a href="mailto:help@containai.ai" onClick={(e) => openInBrowser(e, 'mailto:help@containai.ai')}>help@containai.ai</a>.
+        </p>
         <div className="about-section">
           <h3>Privacy-First AI Assistant</h3>
 

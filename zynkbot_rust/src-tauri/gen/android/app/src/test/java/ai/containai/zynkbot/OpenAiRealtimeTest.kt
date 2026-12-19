@@ -130,6 +130,10 @@ class OpenAiRealtimeTest {
         val vad = (((u["session"] as Map<*, *>)["audio"] as Map<*, *>)["input"] as Map<*, *>)["turn_detection"] as Map<*, *>
         assertEquals("server_vad", vad["type"])
         assertEquals(1200.0, vad["silence_duration_ms"])
+        // After "Hey Zynk" the pause is the longer one, the same as the phone's own detector's.
+        val turn = MiniJson.parse(OpenAiRealtime.sessionUpdate(OpenAiRealtime.TURN_SILENCE_MS)) as Map<*, *>
+        val turnVad = (((turn["session"] as Map<*, *>)["audio"] as Map<*, *>)["input"] as Map<*, *>)["turn_detection"] as Map<*, *>
+        assertEquals(2000.0, turnVad["silence_duration_ms"])
         assertEquals(OpenAiRealtime.TARGET_RATE / 10 * 2, OpenAiRealtime.SEND_CHUNK_BYTES)
     }
 

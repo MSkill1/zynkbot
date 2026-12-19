@@ -104,6 +104,17 @@ test('with net carbs the fiber comes off and the sum is shown; without, carbs ar
   await waitFor(() => expect(store.answers.net).toBe('yes'));
 });
 
+test('a note about the model on this device stands at the top only while that model is chosen', async () => {
+  const { rerender } = render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} backend="anthropic" />);
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_estimate_model', { backend: 'anthropic' }));
+  expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  rerender(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} backend="/data/models/user/Sophro-4B-memory-v1-Q4_0.gguf" />);
+  expect(screen.getByRole('note')).toHaveTextContent('Note: You are using the model on this device. It is small and is never asked for calories.');
+  expect(screen.getByRole('note')).toHaveTextContent('With a cloud model chosen, those are estimated for you.');
+  rerender(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+  expect(screen.queryByRole('note')).not.toBeInTheDocument();
+});
+
 test('numbers of your own say so and can be forgotten', async () => {
   store.entries = [entry({ id: 4, food: 'bone broth', amount: '1 cup', matched: 'your numbers', source: 'stated', fdc_id: null, numbers: numbers(40, 0, 9, 0) })];
   render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
@@ -388,12 +399,12 @@ test('an estimate with products online says so, and a tap opens them to use a la
   expect(screen.getAllByText("One product online also matches. Tap to use a label's numbers instead.")).toHaveLength(1);
   // An estimate with nothing online opens without asking anyone.
   fireEvent.click(screen.getByText('1 brisket hash'));
-  expect(screen.getByRole('button', { name: 'Keep these numbers' })).toBeInTheDocument();
+  expect(screen.getByText(/An estimate is used for this entry only\. If the numbers look right, tap Save/)).toBeInTheDocument();
   expect(mockInvoke).not.toHaveBeenCalledWith('diet_online_search', expect.anything());
   // The one with products shows them at once, beside the way to keep the estimate.
   fireEvent.click(screen.getByText('1 grilled salmon rice bowl'));
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_online_search', { text: 'grilled salmon rice bowl' }));
-  expect(screen.getByRole('button', { name: 'Keep these numbers' })).toBeInTheDocument();
+  expect(screen.getByText(/An estimate is used for this entry only\. If the numbers look right, tap Save/)).toBeInTheDocument();
   fireEvent.click(await screen.findByText('Hormel Chili with Beans'));
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_online_apply', expect.objectContaining({ memoryId: 7 })));
 });
@@ -404,7 +415,7 @@ test('with the lookup off an estimate does not offer products, and nothing is se
   await screen.findByText('An estimate by Claude: salmon over white rice with vegetables. Tap to change it or keep it.');
   expect(screen.queryByText(/online also match/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('1 grilled salmon rice bowl'));
-  expect(screen.getByRole('button', { name: 'Keep these numbers' })).toBeInTheDocument();
+  expect(screen.getByText(/An estimate is used for this entry only\. If the numbers look right, tap Save/)).toBeInTheDocument();
   expect(mockInvoke).not.toHaveBeenCalledWith('diet_online_search', expect.anything());
 });
 
@@ -429,7 +440,9 @@ test('an entry with no numbers says so by the list, and that the day is short by
 
 // Matt, 2026-12-09: "if the user goes in and looks at it, they should be able to save it if
 // it's correct. Just the same way that if they alter it and hit save, it would save it."
-test('an estimate that looks right is kept as the numbers for that food, with one tap', async () => {
+// Matt, 2026-12-18: he opened an estimate and pressed Save, and it was an estimate still. The
+// way to keep it was three colored words in a sentence. Save is the way now.
+test('an estimate that looks right is kept as the numbers for that food, by Save', async () => {
   store.entries = [
     entry({ id: 7, food: "Applebee's fish and chips", amount: '1', meal: 'dinner', grams: 0, numbers: numbers(1180, 101, 44, 66, 8), matched: 'estimate by Claude: battered cod and fries, a restaurant portion', fdc_id: null, source: 'stated' }),
     entry(),
@@ -438,13 +451,31 @@ test('an estimate that looks right is kept as the numbers for that food, with on
   render(<DietModal kit={kit} userId="u" kitchenOn={false} backend="anthropic" onClose={() => {}} notify={notify} />);
   // An entry from the food table has nothing to keep.
   fireEvent.click(await screen.findByText('2 eggs'));
-  expect(screen.queryByRole('button', { name: 'Keep these numbers' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/An estimate is used for this entry only/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("1 Applebee's fish and chips"));
   expect(screen.getByText(/An estimate is used for this entry only/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Keep these numbers' }));
+  expect(screen.queryByRole('button', { name: 'Keep these numbers' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   // The entry's own numbers, fiber included, exactly as they stand.
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_update', { memoryId: 7, change: { kcal: 1180, carbs: 101, protein: 44, fat: 66, fiber: 8 } }));
   await waitFor(() => expect(notify).toHaveBeenCalledWith("Kept. These numbers are used each time you log Applebee's fish and chips."));
+});
+
+test('Save on an estimate moved to another meal keeps the numbers and moves it, in one change', async () => {
+  store.entries = [entry({ id: 7, food: "Applebee's fish and chips", amount: '1', meal: 'dinner', grams: 0, numbers: numbers(1180, 101, 44, 66, 8), matched: 'estimate by Claude: battered cod and fries, a restaurant portion', fdc_id: null, source: 'stated' })];
+  render(<DietModal kit={kit} userId="u" kitchenOn={false} backend="anthropic" onClose={() => {}} />);
+  fireEvent.click(await screen.findByText("1 Applebee's fish and chips"));
+  fireEvent.change(screen.getByLabelText('Meal of this entry'), { target: { value: 'lunch' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_update', { memoryId: 7, change: { kcal: 1180, carbs: 101, protein: 44, fat: 66, fiber: 8, meal: 'lunch' } }));
+});
+
+test('Save on a food from the table, left as it stands, changes nothing', async () => {
+  store.entries = [entry()];
+  render(<DietModal kit={kit} userId="u" kitchenOn={false} onClose={() => {}} />);
+  fireEvent.click(await screen.findByText('2 eggs'));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(mockInvoke).not.toHaveBeenCalledWith('diet_update', expect.anything());
 });
 
 // Matt, 2026-12-09: "would it be better just to have it grayed out and say the phone's model

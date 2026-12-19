@@ -43,6 +43,9 @@ class OpenAiRealtime(
      *  hears it stop. On an OkHttp thread, outside this session's lock. Its ear is better
      *  than the phone's energy threshold for a voice across the room (2026-12-09). */
     private val onSpeech: ((started: Boolean) -> Unit)? = null,
+    /** The pause that closes a segment on the server: [SEGMENT_SILENCE_MS] for the mic
+     *  button, [TURN_SILENCE_MS] after "Hey Zynk", where it can also end the turn. */
+    private val segmentSilenceMs: Int = SEGMENT_SILENCE_MS,
     /** The running transcript (finished segments plus the one being spoken) on every change, on an OkHttp thread. */
     private val onLive: (String) -> Unit,
 ) {
@@ -58,6 +61,11 @@ class OpenAiRealtime(
          *  breath, and the model ends a cut-off segment with "..." (Matt, 2026-12-05:
          *  "I pause when I'm speaking and it consistently prints three periods"). */
         const val SEGMENT_SILENCE_MS = 1200
+        /** The same pause for a question after "Hey Zynk": there the server's word that the
+         *  speech stopped can end the turn (a voice the phone's own detector did not hear
+         *  start), so it is as long as the phone's own (OpenAiDictation's trailing silence,
+         *  2 s since 2026-12-19; both were 1.2 s before). */
+        const val TURN_SILENCE_MS = 2000
 
         /** A segment as it goes into the transcript: the three periods (or the single
          *  ellipsis character) the model puts where a pause cut the segment are dropped,
@@ -78,8 +86,8 @@ class OpenAiRealtime(
                 .build()
         }
 
-        fun sessionUpdate(): String =
-            """{"type":"session.update","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":$TARGET_RATE},"transcription":{"model":"${OpenAiDictation.MODEL}","language":"en"},"turn_detection":{"type":"server_vad","silence_duration_ms":$SEGMENT_SILENCE_MS}}}}}"""
+        fun sessionUpdate(silenceMs: Int = SEGMENT_SILENCE_MS): String =
+            """{"type":"session.update","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":$TARGET_RATE},"transcription":{"model":"${OpenAiDictation.MODEL}","language":"en"},"turn_detection":{"type":"server_vad","silence_duration_ms":$silenceMs}}}}}"""
 
         /** One `input_audio_buffer.append` message carrying [n] bytes of [pcm16] (little-endian, 24 kHz). */
         fun appendEvent(pcm16: ByteArray, n: Int = pcm16.size): String {
@@ -340,7 +348,7 @@ class OpenAiRealtime(
                 if (failed != null || socket !== webSocket) return
                 opened = true
                 Log.i(TAG, "Live stream connected in ${System.currentTimeMillis() - startedAt} ms (${OpenAiDictation.MODEL})")
-                if (!webSocket.send(sessionUpdate())) { failLocked("session update send failed"); return }
+                if (!webSocket.send(sessionUpdate(segmentSilenceMs))) { failLocked("session update send failed"); return }
                 if (commitOnOpen) commitLocked() else flushLocked()
             }
         }

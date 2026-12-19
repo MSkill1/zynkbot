@@ -403,19 +403,81 @@ pub async fn prompt_block(pool: &SqlitePool, user_id: &str, message: &str, earli
 /// recipe whole and the way to hand over recipes to keep (recipes.rs, 2026-12-09); the
 /// phone's own model gets neither the long text nor the extra instruction.
 pub async fn prompt_block_for(pool: &SqlitePool, user_id: &str, message: &str, earlier: &[String], cloud: bool) -> Option<String> {
+    let routed = route_for(pool, user_id, message, earlier).await?;
+    block_of(pool, user_id, message, earlier, cloud, &routed).await
+}
+
+/// The kits a message could be for, found before any of their text is put together.
+pub struct Routed {
+    on: Vec<&'static Kit>,
+    /// The kits to send, each with why (route_kits).
+    pub sent: Vec<(String, String)>,
+    names: HashMap<String, Vec<String>>,
+    /// Where each thing on the grocery list stands, by its name in small letters (grocery_standing).
+    standing: HashMap<String, &'static str>,
+    ms: u128,
+    /// For a model on the device, when one kit was kept of several: those left out, and how
+    /// the one was chosen.
+    narrowed: Option<(Vec<String>, String)>,
+}
+
+impl Routed {
+    /// The ids of the kits to send.
+    pub fn ids(&self) -> Vec<String> { self.sent.iter().map(|(id, _)| id.clone()).collect() }
+
+    /// For a model on the device: one kit at most (one_kit_start). What the app can settle
+    /// itself it settles here; Some(question) when the model is to be asked which kit,
+    /// and its reply then goes to `answered`.
+    pub fn one_kit(&mut self, message: &str, earlier: &[String]) -> Option<String> {
+        match one_kit_start(&self.on, &self.sent, message, earlier, &self.names, &self.standing) {
+            OneKit::Settled(kept, how) => { if let Some(how) = how { self.keep(kept, how); } None }
+            OneKit::Ask(question) => Some(question),
+        }
+    }
+
+    /// The model's reply to the question of `one_kit`; None when no reply came.
+    pub fn answered(&mut self, message: &str, earlier: &[String], reply: Option<&str>, seconds: f32) {
+        let like = |kit: &Kit, m: &str| if m == message { like_score(kit, m) } else { like_score_if_held(kit, m) };
+        let (kept, how) = one_kit_answered(&self.on, &self.sent, message, earlier, &self.names, &like, reply);
+        self.keep(kept, format!("{how}, {seconds:.1} s"));
+    }
+
+    fn keep(&mut self, kept: Vec<(String, String)>, how: String) {
+        let left: Vec<String> = self.sent.iter().filter(|(id, _)| !kept.iter().any(|(k, _)| k == id)).map(|(id, _)| id.clone()).collect();
+        self.sent = kept;
+        self.narrowed = Some((left, how));
+    }
+}
+
+/// Which of the kits that are on this message could be for (route_kits). None when no kit
+/// with anything to say to a model is on.
+pub async fn route_for(pool: &SqlitePool, user_id: &str, message: &str, earlier: &[String]) -> Option<Routed> {
     let on: Vec<&'static Kit> = enabled_kits(pool).await.into_iter()
         // A kit with a window and nothing to say to the model (Scanner) is not in the prompt.
         .filter(|k| !k.instructions.trim().is_empty()).collect();
     if on.is_empty() { return None; }
-    // Which of them this message could be for (route_kits).
     let started = std::time::Instant::now();
     let mut names: HashMap<String, Vec<String>> = HashMap::new();
     for kit in &on { if kit.route.is_some() { names.insert(kit.id.clone(), route_names(pool, user_id, kit, message, earlier).await); } }
     let sent = route_kits(&on, message, earlier, &names, &|kit, m| if m == message { like_score(kit, m) } else { like_score_if_held(kit, m) });
-    let not_sent: Vec<&str> = on.iter().filter(|k| !sent.iter().any(|(id, _)| id == &k.id)).map(|k| k.id.as_str()).collect();
+    let mut standing: HashMap<String, &'static str> = HashMap::new();
+    if on.iter().any(|k| k.id == "grocery") {
+        for i in list_items(pool, user_id, "grocery").await { if let Some(how) = grocery_standing(&i.state, i.low, i.last_bought.as_deref()) { standing.insert(i.name.to_lowercase(), how); } }
+    }
+    Some(Routed { on, sent, names, standing, ms: started.elapsed().as_millis(), narrowed: None })
+}
+
+/// The text of the kits `routed` holds, for the prompt. None when there is none to send.
+pub async fn block_of(pool: &SqlitePool, user_id: &str, message: &str, earlier: &[String], cloud: bool, routed: &Routed) -> Option<String> {
+    let (on, sent) = (routed.on.clone(), &routed.sent);
+    let left: &[String] = routed.narrowed.as_ref().map_or(&[], |(l, _)| l.as_slice());
+    let not_sent: Vec<&str> = on.iter().filter(|k| !sent.iter().any(|(id, _)| id == &k.id) && !left.contains(&k.id)).map(|k| k.id.as_str()).collect();
     println!("[Kits] sent: {}; not sent: {} ({} ms)",
         if sent.is_empty() { "none".to_string() } else { sent.iter().map(|(id, why)| format!("{id} ({why})")).collect::<Vec<_>>().join(", ") },
-        if not_sent.is_empty() { "none".to_string() } else { not_sent.join(", ") }, started.elapsed().as_millis());
+        if not_sent.is_empty() { "none".to_string() } else { not_sent.join(", ") }, routed.ms);
+    if let Some((left, how)) = &routed.narrowed {
+        println!("[Kits] one kit at most for the model on this device: {}; left out: {}", how, if left.is_empty() { "none".to_string() } else { left.join(", ") });
+    }
     let mut parts = Vec::new();
     // The Kitchen kit's note for a dish the message names: last of all (meals::note_for).
     let mut last: Option<String> = None;
@@ -438,21 +500,30 @@ pub async fn prompt_block_for(pool: &SqlitePool, user_id: &str, message: &str, e
             let meals = crate::meals::list(pool, user_id).await;
             if let Some(l) = crate::meals::line(&meals) { block.push('\n'); block.push_str(&l); }
             // The week's dinners, and how to write a plan when one is asked for (2026-12-07).
-            if let Some(l) = crate::meals::plan_line(&crate::meals::week(pool, user_id).await) { block.push('\n'); block.push_str(&l); }
-            if crate::meals::plan_asked(message) { block.push('\n'); block.push_str(&crate::meals::plan_instructions()); }
+            // Set aside for 1.0 (meals::WEEK_PLAN_IN_APP): the model is then told of no plan and asked for none.
+            if crate::meals::week_plan_on() {
+                if let Some(l) = crate::meals::plan_line(&crate::meals::week(pool, user_id).await) { block.push('\n'); block.push_str(&l); }
+                if crate::meals::plan_asked(message) { block.push('\n'); block.push_str(&crate::meals::plan_instructions()); }
+            }
             // The saved recipes by name, and the text of the one the message names (recipes.rs, 2026-12-09).
             let recipes = crate::recipes::list(pool, user_id).await;
             if let Some(l) = crate::recipes::line_for(&recipes, message, cloud) { block.push('\n'); block.push_str(&l); }
             if cloud && crate::recipes::several_asked(message) { block.push('\n'); block.push_str(crate::recipes::BLOCK_FORM); }
             // And the note for "something else" after a dinner was suggested (dinner_ideas.rs, 2026-12-17):
             // the device's model is asked for a list the app reads, a cloud model for one other dish.
+            // And for meal prep: what to do with the ask, and with the choice after it (prep.rs, 2026-12-18).
             let notes: Vec<String> = crate::meals::note_for(&meals, message).into_iter().chain(crate::recipes::note_for(&recipes, message, cloud))
-                .chain(crate::dinner_ideas::note(message, earlier, cloud).map(String::from)).collect();
+                .chain(crate::dinner_ideas::note(message, earlier, cloud).map(String::from))
+                .chain(crate::prep::note(message, earlier).map(String::from)).collect();
             last = if notes.is_empty() { None } else { Some(notes.join("\n\n")) };
         }
         parts.push(block);
     }
     if parts.is_empty() { return None; }
+    // How much each kit adds, in the order sent: on the phone's own model the kits' text was
+    // three quarters of a prompt that took 89 seconds to read (Matt, OnePlus, 2026-12-18).
+    println!("[Kits] sizes in characters: {}{}", parts.iter().map(|p| p.chars().count().to_string()).collect::<Vec<_>>().join(" + "),
+        last.as_ref().map_or(String::new(), |l| format!(" + a note of {}", l.chars().count())));
     parts.extend(last);
     Some(parts.join("\n\n"))
 }
@@ -639,7 +710,9 @@ fn things_named(rest: &str) -> Vec<String> {
         .iter().fold(format!(" {} ", rest), |r, cut| match r.find(cut) { Some(i) => format!("{} ", &r[..i]), None => r });
     const NOT_GROCERIES: &[&str] = &["time", "luck", "town", "options", "ideas", "money", "patience", "shape", "breath", "office", "house", "control", "stock", "range", "order",
         "business", "touch", "reach", "date", "it", "them", "this", "that", "everything", "things", "stuff", "food", "space", "room", "energy", "gas", "work", "bed", "here", "there", "mind", "pocket", "nowhere", "curiosity",
-        "battery", "cash", "fuel", "funds", "sleep", "staff", "supplies"];
+        "battery", "cash", "fuel", "funds", "sleep", "staff", "supplies",
+        // "We might run out of gas or something" put Something on the list (Matt, 2026-12-19).
+        "something", "anything", "nothing", "whatever", "somewhere", "anywhere"];
     rest.replace(" and ", ",").replace(" or ", ",").split(',').map(|i| {
         let mut i = i.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
         for lead in ["the ", "any ", "my ", "our ", "some "] { if let Some(r) = i.strip_prefix(lead) { i = r.to_string(); } }
@@ -1055,6 +1128,212 @@ pub fn route_kits(kits: &[&Kit], message: &str, earlier: &[String], names: &Hash
         if !more { break; }
     }
     kits.iter().zip(why).filter_map(|(k, w)| w.map(|w| (k.id.clone(), w))).collect()
+}
+
+// ── one kit for a model on the device ───────────────────────────────────────
+// A model on the device gets one kit at most (Matt, 2026-12-18). Four kits went with "What
+// can I make for dinner tonight?" on his phone that day: 3,046 tokens that took 96 seconds
+// to read, for a question that is the Kitchen's alone; and a model of that size follows
+// whichever kit's rules it met last. Which kit: when the app's own reading of the message
+// does not settle it, the model is asked, in a question of some 110 tokens that it reads
+// apart from the conversation (local_models::aside), and that kit goes alone. Measured on
+// the 181 messages of the routing check that need one kit, all four kits on: the kit needed
+// was the one sent for 9 in 10 asked this way, for 3 in 4 choosing by the kits' words alone
+// (pick_one; "add" and "put" are the Grocery kit's words and stand in most to-do requests).
+// The app's own checks after the reply go by every kit that fitted, sent or not (chat.rs).
+
+/// How strongly one message, by itself, points at a kit: how many of the kit's own words it
+/// says, whether it names a thing the kit holds, and how near it is to the kit's examples.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pull { pub tier: u8, pub words: usize, pub like: f32 }
+
+fn pull_of(kit: &Kit, message: &str, names: &[String], like: &dyn Fn(&Kit, &str) -> Option<f32>) -> Pull {
+    let Some(route) = kit.route.as_ref() else { return Pull { tier: 0, words: 0, like: -1.0 }; };
+    let text = route_text(message);
+    let mut words = route.words.iter().filter(|w| text.contains(&format!(" {}", w.to_lowercase()))).count();
+    if kit.id == "grocery" && (!out_of(message).is_empty() || !gone_bad(message).is_empty()) { words += 1; }
+    let said = name_words(message);
+    let named = names.iter().any(|n| name_words(n).iter().any(|w| said.contains(w)));
+    let score = like(kit, message).unwrap_or(-1.0);
+    let tier = if words > 0 { 3 } else if named { 2 } else if score >= LIKE_AT { 1 } else { 0 };
+    Pull { tier, words: words + named as usize, like: score }
+}
+
+/// The kit a message points at most strongly, of those route_kits found for it: by the kit's
+/// own words in it (the more of them, the stronger), then by a thing the kit holds that it
+/// names, then by its nearness to the kit's examples. A message that points at none
+/// ("thanks", "and a dozen of those") stays with the kit the message before it pointed at.
+/// What a model on the device gets when it gave no answer to which_kit_question.
+pub fn pick_one(kits: &[&Kit], sent: &[(String, String)], message: &str, earlier: &[String], names: &HashMap<String, Vec<String>>, like: &dyn Fn(&Kit, &str) -> Option<f32>) -> Option<(String, String)> {
+    let none: Vec<String> = Vec::new();
+    let strongest = |m: &str| -> Option<(usize, Pull)> {
+        let mut best: Option<(usize, Pull)> = None;
+        for (i, (id, _)) in sent.iter().enumerate() {
+            let Some(kit) = kits.iter().find(|k| &k.id == id) else { continue; };
+            let p = pull_of(kit, m, names.get(id).unwrap_or(&none), like);
+            if p.tier == 0 { continue; }
+            let better = match &best { None => true, Some((_, b)) => (p.tier, p.words) > (b.tier, b.words) || ((p.tier, p.words) == (b.tier, b.words) && p.like > b.like) };
+            if better { best = Some((i, p)); }
+        }
+        best
+    };
+    if sent.len() == 1 { return Some(sent[0].clone()); }
+    if let Some((i, _)) = strongest(message) { return Some(sent[i].clone()); }
+    let from = earlier.len().saturating_sub(2);
+    earlier[from..].iter().rev().find_map(|e| strongest(e)).map(|(i, _)| sent[i].clone())
+}
+
+/// What a kit is for, in words a small model can choose by; a message that is for it; and
+/// how a thing it holds is introduced (which_kit_question).
+fn about_kit(kit: &Kit) -> (&str, &'static str, &'static str) {
+    match kit.id.as_str() {
+        "grocery" => ("the shopping list, things to buy, things that ran out or went bad", "we're out of eggs", ON_THE_LIST),
+        "todo" => ("tasks, reminders, things that got done", "remind me to take the bins out at 7", "On the to-do list now"),
+        "kitchen" => ("cooking and what is in the kitchen", "what can I make tonight?", "A dish made lately"),
+        "diet" => ("what the person ate or drank", "I had two eggs and toast", "Eaten today"),
+        _ => (kit.tagline.as_str(), "", "Kept there now"),
+    }
+}
+
+const ON_THE_LIST: &str = "On the shopping list now";
+
+/// Where a thing on the grocery list stands, as the Kitchen kit's pantry reads it
+/// (kit_block_with): bought in the last two weeks, it is at home; on the list and marked low,
+/// there is still some; on the list, it is to be bought. None for what is neither (bought
+/// long ago). Told to the model with the thing's name: "On the shopping list now" for a
+/// thing that was bought sent "Do I have any peanut butter?" to the shopping list, or to no
+/// kit (reply bench, 2026-12-18).
+pub fn grocery_standing(state: &str, low: bool, last_bought: Option<&str>) -> Option<&'static str> {
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(PANTRY_DAYS)).format("%Y-%m-%d").to_string();
+    match state {
+        "needed" if low => Some("At home, running low"),
+        "needed" => Some(ON_THE_LIST),
+        "bought" if last_bought.map_or(false, |d| d >= cutoff.as_str()) => Some("At home now"),
+        _ => None,
+    }
+}
+
+/// The question a model on the device is asked when a message could be for more than one
+/// kit: which one. `held`: things the kits hold that the message names, each with how it
+/// is introduced (held_for). Some 500 characters with three kits to choose from; a shorter
+/// wording (no "ran out or went bad", no "things that got done") was right for two messages
+/// fewer of the 181, and a longer one with two examples a kit was no better
+/// (which_kit_bench, 2026-12-18).
+pub fn which_kit_question(candidates: &[&Kit], message: &str, before: Option<&str>, held: &[(String, String)]) -> String {
+    let cut = |t: &str, n: usize| -> String { let t = t.trim().replace('"', "'"); if t.chars().count() > n { format!("{}...", t.chars().take(n).collect::<String>()) } else { t } };
+    let mut q = String::from("Sort one message. The choices:\n");
+    for k in candidates { q.push_str(&format!("- {}: {}\n", k.id, about_kit(k).0)); }
+    q.push_str("- none: anything else\n\nExamples:\n");
+    for k in candidates { let e = about_kit(k).1; if !e.is_empty() { q.push_str(&format!("\"{}\" -> {{\"for\": \"{}\"}}\n", e, k.id)); } }
+    q.push_str("\"who wrote Moby Dick?\" -> {\"for\": \"none\"}\n\n");
+    for (how, thing) in held { q.push_str(&format!("{}: \"{}\"\n", how, cut(thing, 60))); }
+    if let Some(b) = before { q.push_str(&format!("The message before this one was: \"{}\"\n", cut(b, 200))); }
+    q.push_str(&format!("The message: \"{}\"\nReply with the JSON only.", cut(message, 300)));
+    q
+}
+
+/// The model's answer to which_kit_question: Some(Some(id)) for one of the candidates,
+/// Some(None) for "none", None when it names neither.
+pub fn which_kit_answer(reply: &str, candidates: &[&Kit]) -> Option<Option<String>> {
+    let low = reply.to_lowercase().replace("to-do", "todo").replace("to do", "todo");
+    // The first of the choices the reply names, wherever it stands.
+    let mut first: Option<(usize, Option<String>)> = low.find("none").map(|at| (at, None));
+    for k in candidates {
+        if let Some(at) = low.find(k.id.as_str()) { if first.as_ref().map_or(true, |(b, _)| at < *b) { first = Some((at, Some(k.id.clone()))); } }
+    }
+    first.map(|(_, k)| k)
+}
+
+/// What is settled about the one kit before any question is asked (one_kit_start).
+pub enum OneKit {
+    /// Nothing for the model to choose: the kits to send, and how that was settled when
+    /// more than one fitted.
+    Settled(Vec<(String, String)>, Option<String>),
+    /// More than one kit fits: the question for the model.
+    Ask(String),
+}
+
+/// One kit at most for a model on the device: what the app settles itself, and the question
+/// for the model when it cannot. `sent`: what route_kits found.
+pub fn one_kit_start(on: &[&Kit], sent: &[(String, String)], message: &str, earlier: &[String], names: &HashMap<String, Vec<String>>, standing: &HashMap<String, &'static str>) -> OneKit {
+    if sent.len() < 2 { return OneKit::Settled(sent.to_vec(), None); }
+    // "We're out of eggs", "the milk went bad": the app puts the thing on the list itself,
+    // whatever the model replies (add_missed_out_of). The Grocery kit's, with no question.
+    if PRE_RULE.load(std::sync::atomic::Ordering::Relaxed) && (!out_of(message).is_empty() || !gone_bad(message).is_empty()) && todo_asked(message).is_none() {
+        if let Some(g) = sent.iter().find(|(id, _)| id == "grocery") { return OneKit::Settled(vec![g.clone()], Some("the message says something is out, the Grocery kit's".into())); }
+    }
+    // What the Kitchen window's own buttons ask, in their words or the person's: "What can I
+    // make tonight?", "Something else" after it, and meal prep. The app reads these itself
+    // (dinner_ideas.rs, prep.rs), so it knows whose they are.
+    if PRE_RULE.load(std::sync::atomic::Ordering::Relaxed)
+        && (crate::dinner_ideas::asks_what_to_make(message) || crate::dinner_ideas::follows_a_dinner_question(message, earlier) || crate::prep::note(message, earlier).is_some()) {
+        if let Some(k) = sent.iter().find(|(id, _)| id == "kitchen") { return OneKit::Settled(vec![k.clone()], Some("a question the Kitchen kit's own buttons ask".into())); }
+    }
+    let candidates = choices(on, sent, message);
+    OneKit::Ask(which_kit_question(&candidates, message, earlier.last().map(|s| s.as_str()), &held_for(&candidates, message, names, standing)))
+}
+
+/// How a question opens, for asks_what_is_there.
+const QUESTION_OPENERS: &[&str] = &["what", "which", "is ", "are ", "am i ", "do i ", "do we ", "did i ", "did we ", "does ", "have i ", "have we ", "can i ", "can we ",
+    "could i ", "could we ", "anything", "any ", "how many", "how much", "how long", "how do", "how should", "when ", "where "];
+
+/// A question that asks what is there and asks for no change: it opens like a question,
+/// gives no order, and does not speak of a list.
+fn asks_what_is_there(message: &str) -> bool {
+    let m = message.trim().to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
+    QUESTION_OPENERS.iter().any(|p| m.starts_with(p))
+        && !["if not", "otherwise", "go ahead", "add ", "put ", "remove", "cross", "delete", "take "].iter().any(|p| m.contains(p))
+        && !m.contains("list")
+}
+
+/// The kits the model is given to choose from, of those that fit. Grocery and Kitchen are
+/// one subject to a small model, the food in the house, and no wording of the question kept
+/// "Do I have any peanut butter?" and "Is there any garlic powder left?" from the shopping
+/// list (three wordings tried, reply bench, 2026-12-18; answered from there, the reply was a
+/// guess). So where both fit, a question that asks for no change is not offered the Grocery
+/// kit: with a model on the device a question changes nothing on that list in any case
+/// (drop_grocery_lines_on_a_question), and the Kitchen kit shows the model the same list
+/// read as a pantry: what was bought, what is running low, what is out.
+fn choices<'a>(on: &[&'a Kit], sent: &[(String, String)], message: &str) -> Vec<&'a Kit> {
+    let fits = |id: &str| sent.iter().any(|(k, _)| k == id);
+    let no_grocery = fits("grocery") && fits("kitchen") && asks_what_is_there(message);
+    on.iter().copied().filter(|k| fits(&k.id) && !(no_grocery && k.id == "grocery")).collect()
+}
+
+/// For each of `candidates`, one thing it holds that the message names, if any, with how it
+/// is introduced to the model. `standing`: where each thing on the grocery list stands, by
+/// its name in small letters (grocery_standing); a thing with no entry there is left out.
+fn held_for(candidates: &[&Kit], message: &str, names: &HashMap<String, Vec<String>>, standing: &HashMap<String, &'static str>) -> Vec<(String, String)> {
+    let said = name_words(message);
+    let none: Vec<String> = Vec::new();
+    candidates.iter().filter_map(|k| {
+        let thing = names.get(&k.id).unwrap_or(&none).iter().find(|n| name_words(n).iter().any(|w| said.contains(w)))?;
+        let how = if k.id == "grocery" { *standing.get(&thing.to_lowercase())? } else { about_kit(k).2 };
+        Some((how.to_string(), thing.clone()))
+    }).collect()
+}
+
+/// Off in the measuring test only, to see what the rule above is worth.
+static PRE_RULE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The kit kept after the model's reply to the question of one_kit_start, and how it was
+/// chosen, for the log. `reply`: None when no reply came (the model could not be asked, or
+/// the person pressed Stop); then, and when the reply names none of the choices, the kit
+/// the message's own words point at most strongly is kept (pick_one).
+pub fn one_kit_answered(on: &[&Kit], sent: &[(String, String)], message: &str, earlier: &[String], names: &HashMap<String, Vec<String>>,
+    like: &dyn Fn(&Kit, &str) -> Option<f32>, reply: Option<&str>) -> (Vec<(String, String)>, String) {
+    let candidates = choices(on, sent, message);
+    match reply.and_then(|r| which_kit_answer(r, &candidates)) {
+        Some(Some(id)) => (sent.iter().filter(|(k, _)| k == &id).cloned().collect(), format!("the model was asked which of {} and said {}", sent.len(), id)),
+        Some(None) => (Vec::new(), format!("the model was asked which of {} and said none of them", sent.len())),
+        None => {
+            // By its own words, among the same choices the model had.
+            let offered: Vec<(String, String)> = sent.iter().filter(|(id, _)| candidates.iter().any(|k| &k.id == id)).cloned().collect();
+            let kept: Vec<(String, String)> = pick_one(on, &offered, message, earlier, names, like).into_iter().collect();
+            let by = kept.first().map_or("none".to_string(), |(id, _)| id.clone());
+            (kept, format!("{}; by the message's own words: {}", if reply.is_some() { "the model's answer named none of the choices" } else { "no answer came from the model" }, by))
+        }
+    }
 }
 
 /// "What's on my to-do list?", "what do I have to do today": a question that asks for the
@@ -1858,7 +2137,12 @@ pub fn describe(actions: &[KitAction]) -> String {
     let b = join(names(&|_| true, &["bought", "got", "done"])); if !b.is_empty() { parts.push(format!("Checked off {}.", b)); }
     let planned = actions.iter().filter(|a| a.kit == "kitchen" && a.verb == "plan").count();
     if planned == 1 { parts.push("Planned one dinner. It is in the Kitchen window.".into()); }
-    else if planned > 1 { parts.push(format!("Planned {} dinners. They are in the Kitchen window.", planned)); }
+    // Several at once is a week that was asked for: they are suggestions (meals::plan_suggest), named here
+    // because this sentence is all the reply there is.
+    else if planned > 1 {
+        let dishes = join(actions.iter().filter(|a| a.kit == "kitchen" && a.verb == "plan").filter_map(|a| a.fields.get(1).map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect());
+        parts.push(format!("Here are {} dinners for the week: {}.", planned, dishes));
+    }
     parts.join(" ")
 }
 
@@ -1890,7 +2174,9 @@ pub struct Applied { pub log: Vec<String>, pub removed: Vec<String>,
     /// To-do tasks added with a time: the task, its time, and how often when it repeats (todo.rs).
     pub reminders: Vec<Reminder>,
     /// To-do tasks whose words asked for a way of repeating the app does not do.
-    pub not_repeated: Vec<String> }
+    pub not_repeated: Vec<String>,
+    /// Dinners written as suggestions for a week that was asked for (meals::plan_suggest).
+    pub suggested: usize }
 
 /// Apply the actions to the memory rows.
 /// `message`: what the user wrote this turn, when there is one; the food log checks its
@@ -1912,6 +2198,7 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
     let mut refused = 0;
     let mut reminders = Vec::new();
     let mut not_repeated = Vec::new();
+    let mut suggested = 0usize;
     // The message's own time belongs to a task only when the reply added one task and no more.
     let lone_task = actions.iter().filter(|a| a.kit == "todo" && matches!(a.verb.as_str(), "add" | "need" | "needed")).count() == 1;
     // One thing put on a list by the whole reply: what the message says is left is about it.
@@ -1926,8 +2213,19 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
         // Kitchen kit says it means, eggs go on the Grocery list, when that kit is on.
         // "[kit:kitchen plan | Monday | chili]": a dinner planned for a day (meals.rs, 2026-12-07).
         if kit.id == "kitchen" && a.verb == "plan" {
+            // The week of dinners is set aside (meals::WEEK_PLAN_IN_APP): the line is not applied.
+            if !crate::meals::week_plan_on() { done.push("kitchen plan: the week of dinners is set aside; the line was not applied".into()); continue; }
             let dish = a.fields.get(1).map(|s| s.trim()).unwrap_or("");
+            // A whole week asked for ("plan my week") is written as suggestions, for the person
+            // to keep or drop in the Kitchen window; one dinner named for one day ("plan chili
+            // for Monday") is a plan at once (Matt, 2026-12-18).
+            let whole_week = message.map_or(false, crate::meals::plan_asked);
             match crate::meals::day_from(item, now.date()) {
+                Some(day) if !dish.is_empty() && whole_week => match crate::meals::plan_suggest(pool, user_id, day, dish).await {
+                    Ok(Some(p)) => { suggested += 1; done.push(format!("kitchen: suggested {} for {}", p.dish, p.day)) }
+                    Ok(None) => done.push(format!("kitchen: {} has a dinner chosen already; the suggestion is dropped", day)),
+                    Err(e) => done.push(format!("plan failed: {}", e)),
+                },
                 Some(day) if !dish.is_empty() => match crate::meals::plan_set(pool, user_id, day, dish).await {
                     Ok(p) => done.push(format!("kitchen: planned {} for {}", p.dish, p.day)),
                     Err(e) => done.push(format!("plan failed: {}", e)),
@@ -2048,7 +2346,7 @@ pub async fn apply_actions_at(pool: &SqlitePool, user_id: &str, actions: &[KitAc
         };
         match r { Ok(s) => done.push(s), Err(e) => done.push(format!("{} failed: {}", a.verb, e)) }
     }
-    Applied { log: done, removed, logged, unlogged, changed, not_in_log, refused, reminders, not_repeated }
+    Applied { log: done, removed, logged, unlogged, changed, not_in_log, refused, reminders, not_repeated, suggested }
 }
 
 // ── items as memory rows ─────────────────────────────────────────────────────
@@ -2854,6 +3152,11 @@ mod tests {
         for no in ["are we out of milk?", "we're not out of milk", "we are not out of eggs", "I'm out of time", "take the trash out of the kitchen", "we're out of town this week", "I had two eggs"] {
             assert!(o(no).is_empty(), "{}", no);
         }
+        // A vague word is not a thing to buy (Matt, 2026-12-19: Something was put on the list).
+        for no in ["the car could run out of gas or something", "I'm out of anything to say", "we're running out of something"] {
+            assert!(o(no).is_empty(), "{}", no);
+        }
+        assert_eq!(o("we're out of milk or something"), vec!["milk"]);
         // Food that went bad or was thrown out is gone from the kitchen too.
         assert_eq!(gone_bad("the chicken went bad"), vec!["chicken"]);
         assert_eq!(gone_bad("I was wrong, the chicken is bad."), vec!["chicken"]);
@@ -3540,11 +3843,22 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../labs/reply_bench");
         let on: Vec<&Kit> = ["todo", "grocery", "kitchen", "diet"].iter().map(|id| get(id).unwrap()).collect();
         let (mut needed, mut missed, mut by_like, mut none_total, mut none_quiet, mut sent_total, mut seen) = (0, Vec::new(), 0, 0, 0, 0usize, 0usize);
+        let (mut one_total, mut one_right) = (0, 0);
         let mut check = |label: &str, message: &str, earlier: &[String], names: &HashMap<String, Vec<String>>, need: &[String], none: bool| {
             let sent = route_kits(&on, message, earlier, names, &like_score);
             seen += 1; sent_total += sent.len();
+            // What choosing one kit by the kits' words alone would give (pick_one); the app asks
+            // the model instead (which_kit_bench has that count).
+            if !none && need.len() == 1 {
+                one_total += 1;
+                if pick_one(&on, &sent, message, earlier, names, &like_score).map(|(id, _)| id).as_ref() == Some(&need[0]) { one_right += 1; }
+            }
             if none { none_total += 1; if sent.is_empty() { none_quiet += 1; } else { println!("  for no kit, sent {:?}: {label} {message}", sent); } }
             for n in need {
+                // A task asked for in the plainest words is added by the app before any model
+                // is asked (chat.rs, todo_asked): whether the To-do kit's text would have gone
+                // with it does not matter ("I need to call the vet at 4 pm, set me an alarm").
+                if n == "todo" && todo_asked(message).is_some() { continue; }
                 needed += 1;
                 match sent.iter().find(|(id, _)| id == n) {
                     Some((_, why)) => { if why.starts_with("like") { by_like += 1; println!("  by the sentence model ({why}): {n}: {message}"); } }
@@ -3600,8 +3914,291 @@ mod tests {
         }
         println!("\n--- routing: {} of {} needed kits sent ({} of them by the sentence model alone); {} of {} messages for no kit get none; {:.1} kits a message on the kit cases, 4 before",
             needed - missed.len(), needed, by_like, none_quiet, none_total, sent_total as f32 / seen as f32);
+        println!("--- one kit by the kits' words alone (pick_one): the kit a case needs is the one picked in {} of {}", one_right, one_total);
         for m in &missed { println!("MISSED {m}"); }
         assert!(missed.is_empty(), "{} needed kits were not sent", missed.len());
+    }
+
+    /// Every message of the routing check with the kits it needs: (label, message, earlier, names, need, for no kit).
+    fn routing_cases() -> Vec<(String, String, Vec<String>, HashMap<String, Vec<String>>, Vec<String>, bool, HashMap<String, &'static str>)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../labs/reply_bench");
+        let strs = |v: &serde_json::Value| -> Vec<String> { v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
+        let mut out = Vec::new();
+        let own: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("route_cases.json")).unwrap()).unwrap();
+        for (i, c) in own["cases"].as_array().unwrap().iter().enumerate() {
+            let names: HashMap<String, Vec<String>> = c["names"].as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), strs(v))).collect()).unwrap_or_default();
+            let need = strs(&c["kits"]);
+            let none = need.is_empty();
+            // What the Grocery kit holds in these cases is on its list, to be bought.
+            let standing: HashMap<String, &'static str> = names.get("grocery").map(|g| g.iter().map(|n| (n.to_lowercase(), ON_THE_LIST)).collect()).unwrap_or_default();
+            out.push((format!("route {}", i + 1), c["message"].as_str().unwrap().to_string(), strs(&c["earlier"]), names, need, none, standing));
+        }
+        for file in ["cases_todo.json", "cases_grocery.json", "cases_kitchen.json", "cases_diet.json"] {
+            let set: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
+            for c in set["cases"].as_array().unwrap() {
+                let kits: Vec<String> = c["kit"].as_str().unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                let mut need: Vec<String> = strs(&c["actions"]).iter().map(|a| a.split_once(':').filter(|(k, _)| kits.iter().any(|x| x == k)).map(|(k, _)| k.to_string()).unwrap_or_else(|| kits[0].clone())).collect();
+                if need.is_empty() && kits.len() == 1 && !strs(&c["must"]).is_empty() { need.push(kits[0].clone()); }
+                if file == "cases_kitchen.json" && need.is_empty() { need.push("kitchen".into()); }
+                need.sort(); need.dedup();
+                let list = strs(&c["list"]);
+                let mut names: HashMap<String, Vec<String>> = HashMap::new();
+                for k in &kits {
+                    names.insert(k.clone(), match k.as_str() {
+                        "kitchen" => strs(&c["meals"]).iter().map(|m| m.split('|').next().unwrap_or("").trim().to_string()).collect(),
+                        "diet" => list.iter().map(|n| crate::diet::split_amount(n).1).collect(),
+                        _ => list.iter().cloned().chain(strs(&c["pantry"])).chain(strs(&c["low"])).collect(),
+                    });
+                }
+                let earlier: Vec<String> = c["history"].as_array().map(|h| h.iter().filter(|t| t["role"] == "user").filter_map(|t| t["content"].as_str().map(String::from)).collect()).unwrap_or_default();
+                let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                let mut standing: HashMap<String, &'static str> = HashMap::new();
+                if kits.iter().any(|k| k == "grocery") {
+                    for n in &list { standing.insert(n.to_lowercase(), grocery_standing("needed", false, None).unwrap()); }
+                    for n in strs(&c["pantry"]) { standing.insert(n.to_lowercase(), grocery_standing("bought", false, Some(&today)).unwrap()); }
+                    for n in strs(&c["low"]) { standing.insert(n.to_lowercase(), grocery_standing("needed", true, None).unwrap()); }
+                }
+                out.push((format!("{file} {}", c["id"].as_str().unwrap_or("")), c["message"].as_str().unwrap().to_string(), earlier, names, need, false, standing));
+            }
+        }
+        out
+    }
+
+    /// One kit for a model on the device, measured: with all four kits on, every message of
+    /// the routing check goes through one_kit_start, the model is asked where that says
+    /// to, and the kit kept is compared with the kit the case needs.
+    /// Needs REPLY_BENCH_MODEL=<path to a .gguf>.
+    /// Run: cargo test --features cuda --lib which_kit_bench -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn which_kit_bench() {
+        let path = std::env::var("REPLY_BENCH_MODEL").expect("REPLY_BENCH_MODEL");
+        let on: Vec<&Kit> = ["todo", "grocery", "kitchen", "diet"].iter().map(|id| get(id).unwrap()).collect();
+        let cases = routing_cases();
+        let forms: Vec<u8> = vec![0];
+        let mut said: HashMap<(String, u8), String> = HashMap::new();
+        for form in forms {
+            for pre in [false, true] {
+                PRE_RULE.store(pre, std::sync::atomic::Ordering::Relaxed);
+                let (mut one_total, mut one_right, mut asked, mut settled, mut said_none_wrongly, mut none_total, mut none_quiet, mut chars) = (0, 0, 0, 0, 0, 0, 0, 0usize);
+                for (label, message, earlier, names, need, none, standing) in &cases {
+                    if need.len() > 1 || (!*none && need.is_empty()) { continue; }
+                    let sent = route_kits(&on, message, earlier, names, &like_score);
+                    let kept = match one_kit_start(&on, &sent, message, earlier, names, standing) {
+                        OneKit::Settled(k, how) => { if how.is_some() { settled += 1; } k }
+                        OneKit::Ask(q) => {
+                            chars += q.chars().count(); asked += 1;
+                            let reply = said.entry((label.clone(), form)).or_insert_with(|| crate::llm::local_models::with_cached_session(&path, |s| crate::llm::local_models::aside(||
+                                s.generate(vec![crate::llm::Message { role: "user".to_string(), content: q.clone() }], Some(12), Some(0.0), None))).map(|r| r.content).unwrap_or_default());
+                            let (kept, how) = one_kit_answered(&on, &sent, message, earlier, names, &like_score, Some(reply.as_str()));
+                            if how.contains("named none of the choices") { println!("  UNREAD {:?}: {label} {message}", reply.trim()); }
+                            kept
+                        }
+                    };
+                    let picked = kept.first().map(|(id, _)| id.clone());
+                    if *none { none_total += 1; if picked.is_none() { none_quiet += 1; } else if pre { println!("  for no kit, kept {:?}: {label} {message}", picked); } continue; }
+                    one_total += 1;
+                    if picked.as_deref() == Some(need[0].as_str()) { one_right += 1; }
+                    else { if picked.is_none() { said_none_wrongly += 1; } if pre { println!("  WRONG: needs {}, kept {:?} of {:?}: {label} {message}", need[0], picked, sent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>()); } }
+                }
+                println!("--- the app's own reading of 'out of' {}: the kit needed is the one kept in {} of {}; the model asked {} times, {} settled by the app; {} left with no kit where one was needed; {} of {} messages for no kit get none; question about {} characters",
+                    if pre { "used" } else { "not used" }, one_right, one_total, asked, settled, said_none_wrongly, none_quiet, none_total, if asked > 0 { chars / asked } else { 0 });
+            }
+        }
+        PRE_RULE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// One kit at most for a model on the device: nothing is asked when one kit fits or the
+    /// app's own reading settles it; otherwise the model's answer is the kit kept, "none"
+    /// sends no kit, and with no usable answer the message's own words decide.
+    #[test]
+    fn a_model_on_the_device_gets_one_kit_at_most() {
+        let on: Vec<&Kit> = ["todo", "grocery", "kitchen", "diet"].iter().map(|id| get(id).unwrap()).collect();
+        let mut names: HashMap<String, Vec<String>> = HashMap::new();
+        let no_like = |_: &Kit, _: &str| -> Option<f32> { None };
+        let fits = |id: &str| (id.to_string(), "said \"a word\"".to_string());
+        // One kit fits, or none: nothing to choose and nothing asked.
+        let mut standing: HashMap<String, &'static str> = HashMap::new();
+        assert!(matches!(one_kit_start(&on, &[fits("kitchen")], "what can I make tonight?", &[], &names, &standing), OneKit::Settled(k, None) if k.len() == 1));
+        assert!(matches!(one_kit_start(&on, &[], "who wrote Moby Dick?", &[], &names, &standing), OneKit::Settled(k, None) if k.is_empty()));
+        // Several fit: the model is asked, with the kits that fit as its choices and no others.
+        let dinner = "What should I eat for dinner?";
+        let sent = vec![fits("kitchen"), fits("diet")];
+        let OneKit::Ask(q) = one_kit_start(&on, &sent, dinner, &[], &names, &standing) else { panic!("the model is asked") };
+        assert!(q.contains("- kitchen: ") && q.contains("- diet: ") && q.contains("- none: ") && !q.contains("- grocery") && !q.contains("- todo"), "{q}");
+        assert!(q.contains("The message: \"What should I eat for dinner?\"") && !q.contains("The message before"), "{q}");
+        assert!(q.chars().count() < 420, "a short question, {} characters: {q}", q.chars().count());
+        // Its answer is the kit kept, with the reason it fitted.
+        let (kept, how) = one_kit_answered(&on, &sent, dinner, &[], &names, &no_like, Some("{\"for\": \"kitchen\"}"));
+        assert_eq!(kept, vec![fits("kitchen")]);
+        assert!(how.contains("said kitchen"), "{how}");
+        // "none" sends no kit.
+        let (kept, how) = one_kit_answered(&on, &sent, dinner, &[], &names, &no_like, Some("{\"for\": \"none\"}"));
+        assert!(kept.is_empty() && how.contains("none of them"), "{how}");
+        // A kit that was not among the choices, or no answer at all (Stop, or the model could
+        // not be asked): the kit whose own words the message says most.
+        for reply in [Some("{\"for\": \"grocery\"}"), Some("I am not sure."), None] {
+            let (kept, how) = one_kit_answered(&on, &sent, dinner, &[], &names, &no_like, reply);
+            assert_eq!(kept.first().map(|(id, _)| id.as_str()), Some("kitchen"), "{reply:?}: {how}");
+            assert!(how.contains(if reply.is_some() { "named none of the choices" } else { "no answer came" }), "{how}");
+        }
+        // "We're out of eggs" is the Grocery kit's by the app's own reading: no question.
+        let three = vec![fits("grocery"), fits("kitchen"), fits("diet")];
+        assert!(matches!(one_kit_start(&on, &three, "we're out of eggs", &[], &names, &standing), OneKit::Settled(k, Some(_)) if k == vec![fits("grocery")]));
+        // What the Kitchen window's own buttons ask is the Kitchen kit's by the app's own reading
+        // too: what to make tonight, "Something else" after it, meal prep and the choice after it.
+        let said = |m: &str| vec![m.to_string()];
+        for (m, earlier) in [("What can I make for dinner tonight?", vec![]), ("Something else for tonight, please.", said("What can I make tonight from what I have?")),
+            (crate::prep::ASK, vec![]), ("The chili.", said(crate::prep::ASK))] {
+            assert!(matches!(one_kit_start(&on, &three, m, &earlier, &names, &standing), OneKit::Settled(k, Some(_)) if k == vec![fits("kitchen")]), "{m}");
+        }
+        // "Something else" with no dinner question before it is about something else, and with
+        // the Kitchen kit not among those that fit the model is asked as for any message.
+        assert!(matches!(one_kit_start(&on, &three, "Something else for tonight, please.", &[], &names, &standing), OneKit::Ask(_)));
+        assert!(matches!(one_kit_start(&on, &[fits("grocery"), fits("diet")], "What can I make for dinner tonight?", &[], &names, &standing), OneKit::Ask(_)));
+        // A thing a kit holds that the message names is told to the model, and so is the message before.
+        names.insert("todo".to_string(), vec!["fix the gate".to_string(), "call the dentist".to_string()]);
+        let OneKit::Ask(q) = one_kit_start(&on, &[fits("todo"), fits("grocery")], "the gate is fixed", &["what is on my list?".to_string()], &names, &standing) else { panic!("asked") };
+        assert!(q.contains("\"fix the gate\"") && !q.contains("dentist") && q.contains("The message before this one was: \"what is on my list?\""), "{q}");
+        // A thing on the grocery list is told as what it is there: to be bought, or at home.
+        names.insert("grocery".to_string(), vec!["Peanut butter".to_string(), "Old thing".to_string()]);
+        let asked = |standing: &HashMap<String, &'static str>, message: &str| match one_kit_start(&on, &[fits("grocery"), fits("kitchen")], message, &[], &names, standing) { OneKit::Ask(q) => q, _ => panic!("asked") };
+        standing.insert("peanut butter".to_string(), grocery_standing("needed", false, None).unwrap());
+        assert!(asked(&standing, "I found some peanut butter").contains("On the shopping list now: \"Peanut butter\""));
+        standing.insert("peanut butter".to_string(), grocery_standing("needed", true, None).unwrap());
+        assert!(asked(&standing, "I found some peanut butter").contains("At home, running low: \"Peanut butter\""));
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        standing.insert("peanut butter".to_string(), grocery_standing("bought", false, Some(&today)).unwrap());
+        assert!(asked(&standing, "I found some peanut butter").contains("At home now: \"Peanut butter\""));
+        // Bought long ago, it is neither: nothing is said of it.
+        assert_eq!(grocery_standing("bought", false, Some("2020-01-01")), None);
+        assert!(!asked(&standing, "what about the old thing?").contains("Old thing"));
+        // Where Grocery and Kitchen both fit, a question that asks for no change is not offered
+        // the Grocery kit; an order is, and so is a question about the list itself.
+        let both = [fits("grocery"), fits("kitchen")];
+        for question in ["Do I have any peanut butter?", "Is there any garlic powder left?", "What am I out of?", "What do we have in the fridge?", "Can I make a peanut butter sandwich?"] {
+            let OneKit::Ask(q) = one_kit_start(&on, &both, question, &[], &names, &standing) else { panic!("asked: {question}") };
+            assert!(q.contains("- kitchen: ") && !q.contains("- grocery: ") && q.contains("- none: "), "{question}: {q}");
+            // "grocery" is then no answer the app takes: by the words, among what was offered.
+            let (kept, _) = one_kit_answered(&on, &both, question, &[], &names, &no_like, Some("{\"for\": \"grocery\"}"));
+            assert!(kept.iter().all(|(id, _)| id == "kitchen"), "{question}: {kept:?}");
+        }
+        for other in ["add dish soap", "we need salmon for Friday", "I already have eggs", "is there milk on my grocery list?", "can you add milk?", "what is on the list for the party?"] {
+            let OneKit::Ask(q) = one_kit_start(&on, &both, other, &[], &names, &standing) else { panic!("asked: {other}") };
+            assert!(q.contains("- grocery: ") && q.contains("- kitchen: "), "{other}: {q}");
+        }
+        // With the Kitchen kit not among those that fit, the Grocery kit is offered as ever.
+        let OneKit::Ask(q) = one_kit_start(&on, &[fits("grocery"), fits("diet")], "Do I have any peanut butter?", &[], &names, &standing) else { panic!("asked") };
+        assert!(q.contains("- grocery: "), "{q}");
+        // A long message is cut: the question stays one the model reads in seconds.
+        let long = "and then there was more to say ".repeat(100);
+        let OneKit::Ask(q) = one_kit_start(&on, &three, &long, &[long.clone()], &names, &standing) else { panic!("asked") };
+        assert!(q.chars().count() < 1100, "{}", q.chars().count());
+    }
+
+    #[test]
+    fn the_models_answer_to_which_kit_is_read() {
+        let c: Vec<&Kit> = ["todo", "grocery"].iter().map(|id| get(id).unwrap()).collect();
+        assert_eq!(which_kit_answer("{\"for\": \"todo\"}", &c), Some(Some("todo".to_string())));
+        assert_eq!(which_kit_answer("{\"for\": \"to-do\"}", &c), Some(Some("todo".to_string())));
+        assert_eq!(which_kit_answer("Grocery.", &c), Some(Some("grocery".to_string())));
+        assert_eq!(which_kit_answer("{\"for\": \"grocery\"} and not none", &c), Some(Some("grocery".to_string())), "the first one named");
+        assert_eq!(which_kit_answer("{\"for\": \"none\"}", &c), Some(None));
+        assert_eq!(which_kit_answer("{\"for\": \"kitchen\"}", &c), None, "a kit that was not among the choices");
+        assert_eq!(which_kit_answer("I am not sure.", &c), None);
+        assert_eq!(which_kit_answer("", &c), None);
+    }
+
+    /// The same through the database: with a model on the device the block holds the one kit
+    /// the model named, and the kits that fitted are still known for the app's own checks.
+    #[tokio::test]
+    async fn the_block_for_a_model_on_the_device_holds_the_one_kit_named() {
+        let pool = pool().await;
+        for id in ["grocery", "kitchen", "diet"] { set_enabled(&pool, id, true).await.unwrap(); }
+        let dinner = "What should I eat for dinner?";
+        let all = prompt_block_for(&pool, "u", dinner, &[], false).await.unwrap();
+        assert!(all.contains("Kitchen kit is on.") && all.contains("Diet kit is on."), "a cloud model gets every kit that fits");
+        let mut routed = route_for(&pool, "u", dinner, &[]).await.unwrap();
+        let fitted = routed.ids();
+        assert!(fitted.len() >= 2 && fitted.contains(&"kitchen".to_string()), "{fitted:?}");
+        let question = routed.one_kit(dinner, &[]).expect("more than one kit fits: the model is asked");
+        assert!(question.contains("- kitchen: "));
+        routed.answered(dinner, &[], Some("{\"for\": \"kitchen\"}"), 3.2);
+        assert_eq!(routed.ids(), vec!["kitchen".to_string()]);
+        let one = block_of(&pool, "u", dinner, &[], false, &routed).await.unwrap();
+        assert!(one.starts_with("Kitchen kit is on.") && !one.contains("Diet kit is on.") && !one.contains("Grocery kit is on."), "{one}");
+        assert!(one.chars().count() * 2 < all.chars().count() + one.chars().count(), "shorter than all that fitted");
+        // "none": nothing is sent.
+        let mut routed = route_for(&pool, "u", dinner, &[]).await.unwrap();
+        routed.one_kit(dinner, &[]).unwrap();
+        routed.answered(dinner, &[], Some("{\"for\": \"none\"}"), 3.2);
+        assert!(block_of(&pool, "u", dinner, &[], false, &routed).await.is_none());
+        // One kit on: nothing to ask, the block as it always was.
+        for id in ["grocery", "diet", "todo"] { set_enabled(&pool, id, false).await.unwrap(); }
+        let mut routed = route_for(&pool, "u", dinner, &[]).await.unwrap();
+        assert!(routed.one_kit(dinner, &[]).is_none());
+        assert_eq!(block_of(&pool, "u", dinner, &[], false, &routed).await, prompt_block_for(&pool, "u", dinner, &[], false).await);
+    }
+
+
+    /// Meal prep (prep.rs): the model is told what to do with the ask and with the choice
+    /// after it, in the Kitchen kit's block and nowhere else; what the kit says with every
+    /// other message is unchanged. A model on the device gets the Kitchen kit alone for both,
+    /// with no question asked.
+    #[tokio::test]
+    async fn meal_prep_is_told_with_the_ask_and_the_choice_and_with_nothing_else() {
+        let pool = pool().await;
+        for id in ["grocery", "kitchen", "diet"] { set_enabled(&pool, id, true).await.unwrap(); }
+        let plain = prompt_block_for(&pool, "u", "what can I make tonight?", &[], true).await.unwrap();
+        assert!(!plain.contains("large batch"), "nothing about meal prep with an ordinary message");
+        let ask = prompt_block_for(&pool, "u", crate::prep::ASK, &[], true).await.unwrap();
+        assert!(ask.contains("Kitchen kit is on.") && ask.ends_with(crate::prep::SUGGEST_NOTE), "{ask}");
+        let earlier = vec![crate::prep::ASK.to_string()];
+        let pick = prompt_block_for(&pool, "u", "The chili.", &earlier, true).await.unwrap();
+        assert!(pick.contains("Kitchen kit is on.") && pick.ends_with(crate::prep::PICK_NOTE), "{pick}");
+        // One message on, it is an ordinary message again.
+        let later = vec![crate::prep::ASK.to_string(), "The chili.".to_string()];
+        assert!(!prompt_block_for(&pool, "u", "how long does it keep?", &later, true).await.unwrap_or_default().contains("large batch"));
+        // A model on the device: the Kitchen kit alone, settled by the app.
+        for (m, earlier) in [(crate::prep::ASK, vec![]), ("The chili.", earlier.clone())] {
+            let mut routed = route_for(&pool, "u", m, &earlier).await.unwrap();
+            assert!(routed.one_kit(m, &earlier).is_none(), "{m}: no question for the model");
+            assert_eq!(routed.ids(), vec!["kitchen".to_string()], "{m}");
+            let one = block_of(&pool, "u", m, &earlier, false, &routed).await.unwrap();
+            assert!(one.starts_with("Kitchen kit is on.") && !one.contains("Grocery kit is on.") && one.contains("large batch"), "{one}");
+        }
+    }
+
+    /// The week of dinners is set aside for 1.0 (meals::WEEK_PLAN_IN_APP): the model is told
+    /// of no plan and asked for none, and a plan line in a reply saves nothing. The tests
+    /// around this one run with it on, so that the code that is kept stays working.
+    #[tokio::test]
+    async fn with_the_week_of_dinners_set_aside_no_plan_is_told_asked_for_or_saved() {
+        assert!(!crate::meals::WEEK_PLAN_IN_APP, "the app ships with the week of dinners set aside");
+        let pool = pool().await;
+        set_enabled(&pool, "kitchen", true).await.unwrap();
+        let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+        crate::meals::plan_set(&pool, "u", tomorrow, "tacos").await.unwrap();
+        let ask = "Plan my dinners for the next seven days from what I have and the meals I have made.";
+        let on = prompt_block_for(&pool, "u", ask, &[], true).await.unwrap();
+        assert!(on.contains("Dinners planned: tomorrow tacos.") && on.contains(&crate::meals::plan_instructions()), "{on}");
+        crate::meals::week_plan_off_in_this_test(true);
+        let off = prompt_block_for(&pool, "u", ask, &[], true).await.unwrap();
+        assert!(off.contains("Kitchen kit is on.") && !off.contains("Dinners planned") && !off.contains(&crate::meals::plan_instructions()), "{off}");
+        // A plan line the model wrote all the same is not applied...
+        let line = KitAction { kit: "kitchen".into(), verb: "plan".into(), fields: vec!["Friday".into(), "chili".into()] };
+        let applied = apply_actions(&pool, "u", &[line.clone()], Some(ask)).await;
+        assert_eq!(applied.suggested, 0);
+        assert!(applied.log.iter().any(|l| l.contains("set aside")), "{:?}", applied.log);
+        let week = crate::meals::week(&pool, "u").await;
+        assert_eq!(week.iter().map(|p| p.dish.as_str()).collect::<Vec<_>>(), vec!["tacos"], "nothing was added to the week");
+        // ...and chat.rs takes it out before anything is said of it.
+        let mut acts = vec![line.clone(), KitAction { kit: "grocery".into(), verb: "add".into(), fields: vec!["eggs".into()] }];
+        assert_eq!(crate::meals::drop_plan_lines_when_off(&mut acts), 1);
+        assert_eq!(acts.len(), 1);
+        crate::meals::week_plan_off_in_this_test(false);
+        let mut acts = vec![line];
+        assert_eq!(crate::meals::drop_plan_lines_when_off(&mut acts), 0, "with the week on, the line stays");
     }
 
     #[test]

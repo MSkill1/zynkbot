@@ -283,12 +283,13 @@ export const TOURS = {
       "Tap Kits & snap-ins, then Kitchen. A window shows everything in your kitchen.",
       "Check a box in that window when you run out of something, and it goes on the Grocery list.",
       "Ask: what can I make? It answers from what is in your kitchen.",
-      "A section of the Kitchen window called This week shows today and the next seven days.",
-      "Its Plan my week button fills in seven dinners, starting with dishes you liked.",
+      "At the foot of the Kitchen window is a button called Meal prep.",
+      "Tap it and Zynkbot suggests dishes worth cooking in a large batch, from what is in your kitchen. Pick one to get the recipe, and freeze what you don't eat.",
+      "The Kitchen is only as accurate as what you tell it. When you use something up, say so, or answer when the Kitchen asks.",
       "After you cook, add the dish in the section called Meals you made. Its leftovers count as food for four days.",
       "Tap Leftovers under a dish to keep them longer, or to clear them.",
-      "You can mark a dish Not again. It is then never put in a plan again.",
-      "When Zynkbot gives you a recipe worth keeping, say: save that as a recipe.",
+      "You can mark a dish Not again. Zynkbot is then told not to suggest it.",
+      "When Zynkbot gives you a recipe worth keeping, tap Save recipe under it.",
       "Saved recipes are kept in the Kitchen window, in the section called Recipes.",
       "The kit comes with one recipe, one-pan chicken and potatoes, to show how a saved recipe looks. You can remove it or add your own.",
     ],
@@ -331,9 +332,25 @@ export const TOURS = {
 
 export const tourTitle = (id) => TOURS[id]?.title || '';
 
+/** Which tours this device has started at least once. A page's Tour button pulses until
+ *  its tour is among them (Matt, 2026-12-18: an indicator for someone new, "like the tour
+ *  button is pulsing"). Kept on the device only. */
+const PLAYED_KEY = 'zynkbot_tours_played';
+export function tourPlayed(id) {
+  try { return JSON.parse(localStorage.getItem(PLAYED_KEY) || '[]').includes(id); } catch (_) { return false; }
+}
+function markTourPlayed(id) {
+  try {
+    const seen = JSON.parse(localStorage.getItem(PLAYED_KEY) || '[]');
+    if (!seen.includes(id)) localStorage.setItem(PLAYED_KEY, JSON.stringify([...seen, id]));
+  } catch (_) { /* storage refused: the button keeps pulsing, nothing else is lost */ }
+  try { window.dispatchEvent(new CustomEvent('zynk-tour-played', { detail: id })); } catch (_) { /* no window */ }
+}
+
 /** Ask the app to play a tour, from anywhere: the app listens for this in one place. */
 export function playTour(id) {
   if (!TOURS[id]) return;
+  markTourPlayed(id);
   try { window.dispatchEvent(new CustomEvent('zynk-tour', { detail: id })); } catch (_) { /* no window: nothing to play on */ }
 }
 

@@ -16,7 +16,6 @@ import android.provider.AlarmClock
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
-import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.view.View
 import android.webkit.WebView
@@ -81,6 +80,13 @@ class MainActivity : TauriActivity() {
         fun fruitlessTone(context: Context): Boolean =
             context.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
                 .getBoolean(VOICE_PREFS_FRUITLESS_TONE, false)
+
+        // Voice settings toggle "Raise the volume for spoken answers" (ReplyVolume). On
+        // by default: a reply nobody can hear is the failure it exists to prevent.
+        private const val VOICE_PREFS_RAISE_REPLY_VOLUME = "raise_reply_volume"
+        fun raiseReplyVolume(context: Context): Boolean =
+            context.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(VOICE_PREFS_RAISE_REPLY_VOLUME, true)
     }
 
     private var webViewRef: WeakReference<WebView>? = null
@@ -166,6 +172,44 @@ class MainActivity : TauriActivity() {
                 try { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) } catch (_: Exception) {}
                 val msg = (e.message ?: "failed").replace("\\", "\\\\").replace("'", "\\'")
                 js("window.__zmvReject&&window.__zmvReject('$msg');window.__zmvResolve=null;window.__zmvReject=null;")
+            }
+        }.start()
+    }
+
+    // "Save on this phone" for a sealed copy of a conversation (Matt, 2026-12-18: the share
+    // sheet on his phone listed apps to send to and no folder to save in). The system's own
+    // Save screen: the person picks the place, and the text is written there and nowhere
+    // else. The app keeps no copy, and nothing goes into the Zynkbot folder, which linked
+    // devices can list, unless the person picks it. The page waits on window.__zsvResolve
+    // (the saved file's name) and window.__zsvReject ('cancelled' or 'failed').
+    private var pendingSaveText: String? = null
+    private fun saveTextDone(script: String) {
+        val wv = webViewRef?.get() ?: return
+        wv.post { wv.evaluateJavascript("$script;window.__zsvResolve=null;window.__zsvReject=null;", null) }
+    }
+    private val saveTextLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val text = pendingSaveText
+        pendingSaveText = null
+        if (uri == null || text == null) {
+            saveTextDone("window.__zsvReject&&window.__zsvReject('cancelled')")
+            return@registerForActivityResult
+        }
+        Thread {
+            try {
+                contentResolver.openOutputStream(uri, "wt")?.use { out -> out.write(text.toByteArray(Charsets.UTF_8)) }
+                    ?: throw IllegalStateException("could not open the place chosen")
+                val name = try {
+                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                } catch (_: Exception) { null }
+                saveTextDone("window.__zsvResolve&&window.__zsvResolve(${org.json.JSONObject.quote(name ?: "")})")
+            } catch (e: Exception) {
+                // Nothing half-written is left behind under the name the person chose.
+                try { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) } catch (_: Exception) {}
+                Log.w("ZynkShare", "a text file could not be saved: ${e.javaClass.simpleName}")
+                saveTextDone("window.__zsvReject&&window.__zsvReject('failed')")
             }
         }.start()
     }
@@ -356,6 +400,12 @@ class MainActivity : TauriActivity() {
                 .putBoolean(VOICE_PREFS_FRUITLESS_TONE, on).apply()
         }
 
+        @JavascriptInterface
+        fun setRaiseReplyVolume(on: Boolean) {
+            getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(VOICE_PREFS_RAISE_REPLY_VOLUME, on).apply()
+        }
+
         /** {"total","real","false","needed"} for the wake-clip export button. */
         @JavascriptInterface
         fun getWakeClipStats(): String = WakeWordService.clipStats(this@MainActivity).toString()
@@ -376,9 +426,27 @@ class MainActivity : TauriActivity() {
             return true
         }
 
+        /** A sealed copy of a conversation saved where the person chooses, through the system's
+         *  own Save screen (2026-12-18). Returns false if the screen could not be asked for;
+         *  the outcome comes through window.__zsvResolve / window.__zsvReject. */
+        @JavascriptInterface
+        fun saveTextFile(name: String, text: String): Boolean {
+            pendingSaveText = text
+            runOnUiThread {
+                try { saveTextLauncher.launch(SharedTextFile.safeName(name)) }
+                catch (e: Exception) {
+                    pendingSaveText = null
+                    Log.w("ZynkShare", "the Save screen could not be opened: ${e.javaClass.simpleName}")
+                    saveTextDone("window.__zsvReject&&window.__zsvReject('failed')")
+                }
+            }
+            return true
+        }
+
         /** A problem report or a sealed copy of a conversation, as a file through the system
-         *  share sheet (2026-12-09): the person chooses where it goes (email, Files, a
-         *  messenger). The file is written into the app's cache, never into the Zynkbot
+         *  share sheet (2026-12-09): the person chooses the app it goes to (email, a messenger).
+         *  On some phones no app in that sheet saves to a folder; saveTextFile above is for that.
+         *  The file is written into the app's cache, never into the Zynkbot
          *  folder, which linked devices can list. Returns false if it could not be made. */
         @JavascriptInterface
         fun shareTextFile(name: String, text: String, mime: String, subject: String): Boolean {
@@ -1349,18 +1417,15 @@ class MainActivity : TauriActivity() {
             v.setPadding(0, bars.top, 0, bars.bottom)
             insets
         }
-        // Set before super so the window flag is in place before the activity is shown.
-        // Allows the full-screen-intent to launch this activity over a PIN-locked screen.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
-        }
+        // The app itself never shows over the lock screen: a locked phone shows its lock
+        // screen, whatever was open when it went to sleep. Until 2026-12-19 this place asked
+        // to be shown when locked and to turn the screen on. That was left from August, when
+        // a wake with the screen off handed its words to this activity. Since 2026-11-04 the
+        // assistant session answers "Hey Zynk" and nothing opens this activity over a locked
+        // screen, but the lines stayed, and the whole app could be used without unlocking
+        // whenever it had been on screen when the phone went to sleep (Mike, issue 37).
+        // Only the timer's Stop page (TimerStopActivity) shows over the lock screen.
+        // LockScreenTest holds this.
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
             != PackageManager.PERMISSION_GRANTED) {

@@ -42,13 +42,18 @@ class EndpointerTest {
         return false
     }
 
-    @Test fun `a voice at ordinary loudness starts it and a second of quiet ends it`() {
+    @Test fun `a voice at ordinary loudness starts it and two seconds of quiet end it`() {
         val e = endpointer()
         assertFalse(feed(e, 30, 1000))
         assertFalse(speak(e, 900, 2000))
         assertFalse("already started: the service's word changes nothing", e.startNow())
         assertFalse(e.endsOutside)
-        assertTrue(feed(e, 30, 1500))
+        // A pause to think does not end the question (1.2 s did until 2026-12-19), and the
+        // quiet is counted anew after it.
+        assertFalse("a pause of a second and a half ended the question", feed(e, 30, 1600))
+        assertFalse(speak(e, 900, 800))
+        assertFalse(feed(e, 30, 1600))
+        assertTrue(feed(e, 30, 480))
         assertTrue(e.result().isNotEmpty())
     }
 
