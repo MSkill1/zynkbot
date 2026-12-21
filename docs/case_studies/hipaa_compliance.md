@@ -4,7 +4,7 @@
 
 ## Why This Exists
 
-Commercial AI solutions claim HIPAA compliance through vendor BAAs (business associate agreements) and trust-based infrastructure. You send PHI to their servers, they promise it's handled correctly, and you hope their black-box filtering catches everything. Reported detection rates range from 60-85% — but these numbers aren't independently verified and don't necessarily account for conversational variations ("my social is 219907812" vs "SSN: 219-90-7812") - how third-party corporate AI handles PHI is opaque.  Private and identifiable health data is sent over the internet to remote servers and stored.  Models are potentially trained on that data.
+Commercial AI solutions claim HIPAA compliance through vendor BAAs (business associate agreements) and trust-based infrastructure. You send PHI to their servers, they promise it's handled correctly, and you hope their black-box filtering catches everything. Their detection rates aren't independently verified and don't necessarily account for conversational variations ("my social is 219907812" vs "SSN: 219-90-7812") - how third-party corporate AI handles PHI is opaque.  Private and identifiable health data is sent over the internet to remote servers and stored.  Models are potentially trained on that data.
 
 Zynkbot demonstrates **architectural compliance**: PHI is stopped at the routing layer before the LLM ever processes it. A message with a structured identifier in it is not sent, and identifiers in recalled text are removed before the model call. This isn't cosmetic filtering of outputs—the language model never sees protected information to begin with. The containment code is transparent, auditable, and runs locally under your control.
 
@@ -34,9 +34,9 @@ Advantage: Even if the LLM is compromised or exfiltrated, it never saw the PHI. 
 
 **Audit Logging:** Daily JSON logs record every PHI detection, content block, and allowed conversation with timestamps. Basic format for prototype—production would require cryptographic signatures and tamper-proof storage.
 
-## Why Zynkbot Beats "Certified" Black Boxes
+## What Is Different Here: the Rules Can Be Read
 
-Commercial vendors claim production-ready compliance but won't publish their PHI detection accuracy rates. How can a system be production-ready for healthcare if it's not achieving 99%+ PHI blocking? The industry accepts 70-85% because measuring accuracy is hard and vendors control the testing methodology.
+Commercial vendors claim production-ready compliance but won't publish their PHI detection accuracy rates. How can a system be production-ready for healthcare if it's not achieving 99%+ PHI blocking? Measuring accuracy is hard, and vendors control the testing methodology.
 
 Zynkbot's current regex-based implementation is ten patterns, with its misses listed in the HIPAA guide and no measured accuracy figure: **honest about limitations**. But the architectural approach enables significant improvement: a specialized AI model for PHI detection (similar to how TinyBERT handles safety classification locally) could catch what the patterns miss through contextual understanding rather than brittle pattern matching. The key difference is full transparency and auditability - you control the containment logic and can verify every decision.
 

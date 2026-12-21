@@ -16,7 +16,7 @@ export const INTRO_SCREENS = [
   "It is locked before it leaves this device, with a key only your devices hold.",
   "The company that stores it cannot read it. Neither can we.",
   "The storage is a free Cloudflare account that belongs to you, not to us.",
-  "Setting it up is a little fiddly. It takes about ten minutes, and you do it once.",
+  "It takes about ten minutes to set up, and you do it once.",
   "I will walk you through it, one step at a time.",
   "After that, one tap on Backup saves everything. One tap on Restore brings it back, on this device or a new one.",
 ];
@@ -34,6 +34,19 @@ export const INTRO_SCREENS_HOSTED = [
   "One tap on Backup saves everything. One tap on Restore brings it back, on this device or a new one.",
 ];
 
+// Before Zynk Backup opens to everyone, a beta tester can use it free, with nothing to set
+// up, so there too the introduction is about Zynk Backup (Matt, 2026-12-21: "we need the
+// introduction about Zynk Backup"). Until then a new tester's first sight of Storage was
+// the introduction above, which leads to the ten-minute setup at Cloudflare and never
+// names Zynk Backup. These are the screens of where it is sold, with the price screen
+// replaced; the closing button opens the sign-in (`onUse`).
+export const INTRO_SCREENS_BETA = [
+  ...INTRO_SCREENS.slice(0, 5),
+  "Whoever stores it cannot read it. That includes us.",
+  "During the beta, Zynk Backup stores it for you, free. Nothing to set up.",
+  "One tap on Backup saves everything. One tap on Restore brings it back, on this device or a new one.",
+];
+
 // Long enough to read each screen twice at an easy pace.
 export const screenMs = (text) => Math.max(3500, 1500 + text.split(/\s+/).length * 380);
 
@@ -42,11 +55,11 @@ const round = { background: 'none', border: '1px solid #44475a', color: '#f8f8f2
 const solid = { background: '#50fa7b', border: 'none', color: '#282a36', fontWeight: 'bold', fontSize: '0.95rem', padding: '12px 20px', borderRadius: '8px', cursor: 'pointer', minHeight: '44px' };
 const plain = { background: 'none', border: '1px solid #44475a', color: '#f8f8f2', fontSize: '0.95rem', padding: '12px 20px', borderRadius: '8px', cursor: 'pointer', minHeight: '44px' };
 
-export function BackupIntro({ onClose, onSteps, hosted = false }) {
+export function BackupIntro({ onClose, onSteps, onUse, hosted = false, beta = false }) {
   // One past the last screen is the closing card with its buttons.
   const [at, setAt] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const screens = hosted ? INTRO_SCREENS_HOSTED : INTRO_SCREENS;
+  const screens = beta ? INTRO_SCREENS_BETA : hosted ? INTRO_SCREENS_HOSTED : INTRO_SCREENS;
   const end = at >= screens.length;
 
   useEffect(() => {
@@ -65,8 +78,8 @@ export function BackupIntro({ onClose, onSteps, hosted = false }) {
         {end ? (
           <div key="end" style={{ animation: 'zynk-intro-in 0.5s ease', display: 'flex', flexDirection: 'column', gap: '14px', alignItems: 'center', maxWidth: '420px' }}>
             <div style={{ fontSize: '1.5rem', lineHeight: 1.4, marginBottom: '8px' }}>Ready when you are.</div>
-            {hosted
-              ? <button style={{ ...solid, width: '100%' }} onClick={onClose}>Use Zynk Backup</button>
+            {(hosted || beta)
+              ? <button style={{ ...solid, width: '100%' }} onClick={beta && onUse ? onUse : onClose}>Use Zynk Backup</button>
               : <button style={{ ...solid, width: '100%' }} onClick={onSteps}>Show me the steps</button>}
             <button style={{ ...plain, width: '100%' }} onClick={() => { setAt(0); setPlaying(true); }}><Icon name="again" /> Play it again</button>
             <button style={{ ...plain, width: '100%', border: 'none', color: '#9aa5c4' }} onClick={onClose}>Not now</button>

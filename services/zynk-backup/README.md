@@ -141,6 +141,12 @@ an address is on the list; once `INVITE_ONLY` is `"0"` every address is treated 
 again and the list is not read. The app's own switch is `OPEN` in
 `zynkbot_rust/src-tauri/src/commands/zynk_backup.rs`: false grays the box.
 
+**The beta door.** While `BETA_SIGNUP` is `"1"` (and `INVITE_ONLY` is `"1"`), any address
+may ask for a code, and its first sign-in puts it on the invites table: the account is
+free, like a hand-invited one. Nobody has to be added by hand. Set it to `"0"` and deploy
+to close the door; everyone already on the table keeps their account. How many came in:
+`SELECT COUNT(*) FROM invites` and `SELECT COUNT(*) FROM accounts`, by count only.
+
 A free account, for a tester: after they have signed in once,
 `scripts/grant_free.sh their@address` marks the account free.
 

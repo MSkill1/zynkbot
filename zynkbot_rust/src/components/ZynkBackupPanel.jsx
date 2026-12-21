@@ -32,8 +32,10 @@ const day = (seconds) => new Date(seconds * 1000).toLocaleDateString(undefined, 
  * `stamp` is any value that changes when a backup or a restore has been tried, so what
  * the panel says about the account and its newest backup is asked for again (seen in the
  * trial of 2026-12-09: "Nothing is stored yet" stood under "Backed up 27 memories").
+ * `askSignIn` is a number that goes up when the introduction's closing button is pressed
+ * before the opening: the greyed box then shows its sign-in, as its own line does.
  */
-export default function ZynkBackupPanel({ onChange, stamp }) {
+export default function ZynkBackupPanel({ onChange, stamp, askSignIn = 0 }) {
   const [state, setState] = useState(null);
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -41,8 +43,10 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState(null); // { bad: boolean, text }
   // Before the service opens to everyone (state.open false) the box is greyed, with one
-  // line. A person with an invitation opens the sign-in here (Matt, 2026-12-11).
+  // line. A beta tester opens the sign-in here (Matt, 2026-12-11; since 2026-12-21 the
+  // service sends a code to any address that asks, so the line no longer speaks of an invitation).
   const [invited, setInvited] = useState(false);
+  useEffect(() => { if (askSignIn) setInvited(true); }, [askSignIn]);
   const changed = useRef(onChange);
   changed.current = onChange;
 
@@ -57,7 +61,8 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
       // The payment has arrived: the line that asked for it has nothing left to say.
       if (s?.account?.can_upload) setNote((n) => (n?.pay ? null : n));
       // `soon`: the service exists and has not opened, so the box above is greyed.
-      changed.current?.({ offered, soon: Boolean(s?.available) && !offered, payHere: offered && Boolean(s?.pay_here), signedIn, on: signedIn && Boolean(s?.account?.can_upload) });
+      // `beforeOpening`: the paid service has not opened; a tester who is signed in is not shown a price.
+      changed.current?.({ offered, soon: Boolean(s?.available) && !offered, beforeOpening: Boolean(s?.available) && s?.open === false, payHere: offered && Boolean(s?.pay_here), signedIn, on: signedIn && Boolean(s?.account?.can_upload) });
       return s;
     } catch (e) {
       console.debug('[Zynk Backup] state:', e);
@@ -103,7 +108,7 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
           <div style={{ fontSize: '0.82rem', color: '#f8f8f2', lineHeight: 1.45, marginTop: '4px' }}>Opens with version 1.0.</div>
         </div>
         <div>
-          <button onClick={() => setInvited(true)} style={{ background: 'none', border: 'none', padding: 0, color: '#6272a4', fontSize: '0.78rem', textDecoration: 'underline', cursor: 'pointer', fontFamily: 'inherit' }}>I have an invitation</button>
+          <button onClick={() => setInvited(true)} style={{ background: 'none', border: 'none', padding: 0, color: '#6272a4', fontSize: '0.78rem', textDecoration: 'underline', cursor: 'pointer', fontFamily: 'inherit' }}>Beta testers: try Zynk Backup now</button>
         </div>
       </div>
     );
@@ -181,7 +186,7 @@ export default function ZynkBackupPanel({ onChange, stamp }) {
         <>
           <div style={text}>
             {closed
-              ? 'Invited to try Zynk Backup before it opens? Sign in with the email address your invitation went to: we send it a code. Your backup is locked on this device before it leaves, with a key only your devices have, so we cannot read it.'
+              ? 'Testing the beta? Zynk Backup is free for you. Sign in with your email address: we send it a code. Your backup is locked on this device before it leaves, with a key only your devices have, so we cannot read it.'
               : state.pay_here
               ? 'We keep your backup for you, so there is no storage to set up. It is locked on this device before it leaves, with a key only your devices have, so we cannot read it. $3 a month or $30 a year. Sign in with your email address: we send it a code. New here? Sign in the same way, then choose a plan.'
               : 'Already have Zynk Backup? Sign in with your email address: we send it a code. Your backup is locked on this device before it leaves, with a key only your devices have, so we cannot read it.'}

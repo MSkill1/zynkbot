@@ -279,8 +279,8 @@ export const TOURS = {
     screens: [
       "The Kitchen kit knows what food and ingredients you have, and what you have cooked.",
       "When it goes on, check what you have in four lists: cupboard, fridge, freezer and spices.",
-      "Tell it what you have: add marinara to my kitchen. Put six pounds of hamburger in the freezer.",
       "Tap Kits & snap-ins, then Kitchen. A window shows everything in your kitchen.",
+      "To add something, open its list in that window and type it in the box. In the freezer, each thing has a count: tap + when one goes in, − when one comes out.",
       "Check a box in that window when you run out of something, and it goes on the Grocery list.",
       "At the foot of the Kitchen window, tap the green button called What can I make tonight? It proposes three meals from what is in your kitchen. If a meal needs one or two more things, it says what.",
       "At the foot of the Kitchen window is a button called Meal prep.",
@@ -288,7 +288,7 @@ export const TOURS = {
       "The Kitchen is only as accurate as what you tell it. When you use something up, say so, or answer when the Kitchen asks.",
       "After you cook, add the dish in the section called Meals you made. Its leftovers count as food for four days.",
       "Tap Leftovers under a dish to keep them longer, or to clear them.",
-      "After a meal the Kitchen asks: Save this to your recipes? Answer No and the dish is not kept. Or save it as it was, or with a note on what to do differently.",
+      "After a meal made from a recipe, the Kitchen asks: Save this to your recipes? Answer No and the dish is not kept. Or save it as it was, or with a note on what to do differently.",
       "When Zynkbot gives you a recipe worth keeping, tap Save recipe under it.",
       "Saved recipes are kept in the Kitchen window, in the section called Recipes.",
       "The kit comes with one recipe, one-pan chicken and potatoes, to show how a saved recipe looks. You can remove it or add your own.",

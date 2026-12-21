@@ -64,6 +64,7 @@ import useTodoReminders from './hooks/useTodoReminders';
 import { dueWords } from './utils/zynkTimer';
 import { SOMETHING_ELSE, somethingElseOffered, dinnersToChoose } from './utils/dinnerAsk';
 import { makeSendTurns } from './utils/sendTurns';
+import { tellThePhone } from './utils/hipaaVoice';
 import { confirmDialog, messageDialog } from './utils/confirmDialog';
 import { tooLongNotice, textBlockOf } from './utils/fileTooLong';
 
@@ -186,6 +187,10 @@ const parseSources = (text) => {
   if (!text) return undefined;
   try { const v = JSON.parse(text); return v && Array.isArray(v.results) && v.results.length ? v : undefined; } catch (_) { return undefined; }
 };
+
+// HIPAA mode: no kit is live, and this is what a tap on their grayed button says.
+const NO_KITS = [];
+const KITS_OFF_NOTE = 'Kits and snap-ins are off in HIPAA mode.';
 
 export default function App() {
   // Persistent user ID from backend (shared across all YOUR devices)
@@ -549,6 +554,9 @@ export default function App() {
   useEffect(() => {
     containmentModeRef.current = containmentMode;
     try { localStorage.setItem('zynkbot_containment_mode', containmentMode); } catch (_) {}
+    // In HIPAA mode dictation stays on the device: the phone's own code is told the engine
+    // again whenever the mode changes (utils/hipaaVoice.js).
+    tellThePhone();
   }, [containmentMode]);
   useEffect(() => {
     invoke('get_containment_mode')
@@ -613,6 +621,15 @@ export default function App() {
   // Kits (2026-11-27): the ones switched on, for the ready-made buttons above the message box; and the
   // kit whose list window is open.
   const [kitsOn, setKitsOn] = useState([]);
+  // Kits and snap-ins are off in HIPAA mode (Matt, 2026-12-21: "when in HIPAA mode ...
+  // disable all kits and snap-ins"). The button that opens them stays where it is, grayed,
+  // and says why when tapped, and so do their two lines in System Controls. Nothing a kit
+  // adds to the conversation is offered (Save recipe, I made it, Something else, the cart
+  // reminder, the food estimate): those read `kitsLive`. The backend acts on no kit in that
+  // mode either (commands/chat.rs, kits_off).
+  const kitsOff = containmentMode === 'hipaa';
+  const kitsLive = kitsOff ? NO_KITS : kitsOn;
+  const sayKitsOff = () => notify(KITS_OFF_NOTE, 6000);
   const [listKit, setListKit] = useState(null);
   const [todoKit, setTodoKit] = useState(null);   // the To-do list's window (2026-12-06)
   const [kitchenKit, setKitchenKit] = useState(null);   // the Kitchen kit's window (2026-12-04)
@@ -655,7 +672,7 @@ export default function App() {
   // "Something else" under a dinner suggestion and in the Kitchen window (Matt, 2026-12-17; tester Mike
   // got the same dinner each time). Offered while the newest message is a finished dinner suggestion and
   // the Kitchen kit is on; it sends one fixed message, as a kit's ready-made message does.
-  const elseOffered = !isLoading && kitsOn.some((k) => k.id === 'kitchen') && somethingElseOffered(messages);
+  const elseOffered = !isLoading && kitsLive.some((k) => k.id === 'kitchen') && somethingElseOffered(messages);
   const askSomethingElse = () => handleSendMessage(SOMETHING_ELSE);
   // Getting Started leads the System Controls list until onboarding has been completed
   // on this device (or the user unticks it on the Getting Started page); then it sits
@@ -1370,7 +1387,7 @@ export default function App() {
   // typing it there does, and the Kitchen window opens with Meals you made open: its questions
   // are asked at the top. A recipe whose dish the app could not name has the name typed there.
   const madeIt = async (dish) => {
-    const kit = kitsOn.find((k) => k.id === 'kitchen');
+    const kit = kitsLive.find((k) => k.id === 'kitchen');
     if (!kit) return;
     if (dish) {
       try { await invoke('kitchen_meal_add', { userId, name: dish }); }
@@ -1609,7 +1626,7 @@ export default function App() {
     if (voice.isTtsSpeaking && speakingMessageId === msg.id) { voice.stopTts(); setSpeakingMessageId(null); return; }
     setSpeakingMessageId(msg.id);
     const ok = await voice.speakResponse(msg.content);
-    if (ok === false) { setSpeakingMessageId(null); notify('Read aloud needs an OpenAI key (System Controls → Current Model)', 6000); }
+    if (ok === false) { setSpeakingMessageId(null); notify(containmentMode === 'hipaa' ? 'Read aloud uses OpenAI, so it is off in HIPAA mode.' : 'Read aloud needs an OpenAI key (System Controls → Current Model)', 6000); }
   };
 
   // Conflict Resolution Handlers. The dialog closes the moment the user confirms;
@@ -2592,18 +2609,20 @@ export default function App() {
         <ControlsMenuButton
           icon="🧰"
           title="Kits"
-          subtitle={kitsOn.some((k) => k.kind !== 'snapin') ? `On: ${kitsOn.filter((k) => k.kind !== 'snapin').map((k) => k.name).join(', ')}` : 'Give your memory a job: groceries, the kitchen'}
+          subtitle={kitsOff ? 'Off in HIPAA mode' : kitsOn.some((k) => k.kind !== 'snapin') ? `On: ${kitsOn.filter((k) => k.kind !== 'snapin').map((k) => k.name).join(', ')}` : 'Give your memory a job: groceries, the kitchen'}
           accent="#50fa7b"
-          onClick={() => setControlsPage('kits')}
+          dim={kitsOff}
+          onClick={() => (kitsOff ? sayKitsOff() : setControlsPage('kits'))}
         />
         {/* Snap-ins have their own line again now that one exists (Diet; Matt, 2026-12-06).
             From 2026-12-03 they sat under More, when all of them were only planned. */}
         <ControlsMenuButton
           icon="snapins"
           title="Snap-ins"
-          subtitle={kitsOn.some((k) => k.kind === 'snapin') ? `On: ${kitsOn.filter((k) => k.kind === 'snapin').map((k) => k.name).join(', ')}` : 'Diet: a food log by voice. More planned'}
+          subtitle={kitsOff ? 'Off in HIPAA mode' : kitsOn.some((k) => k.kind === 'snapin') ? `On: ${kitsOn.filter((k) => k.kind === 'snapin').map((k) => k.name).join(', ')}` : 'Diet: a food log by voice. More planned'}
           accent="#ff79c6"
-          onClick={() => setControlsPage('snap')}
+          dim={kitsOff}
+          onClick={() => (kitsOff ? sayKitsOff() : setControlsPage('snap'))}
         />
         <ControlsMenuButton
           icon="❓"
@@ -3235,11 +3254,11 @@ export default function App() {
                         onSpeak={msg.role === 'assistant' && !msg.isStreaming ? (speakingId === msg.id ? stopSpeaking : () => handleSpeakMessage(msg)) : undefined}
                         isSpeaking={speakingId === msg.id}
                         onStop={msg.isStreaming && isLoading && !waitingShown ? handleStopGeneration : undefined}
-                        kitchenOn={msg.role === 'assistant' && kitsOn.some((k) => k.id === 'kitchen')}
+                        kitchenOn={msg.role === 'assistant' && kitsLive.some((k) => k.id === 'kitchen')}
                         askedBefore={msg.role === 'assistant' ? askedBefore(messages, idx) : undefined}
                         onMadeIt={madeIt}
                         onSomethingElse={elseOffered && idx === messages.length - 1 ? askSomethingElse : undefined}
-                        onChooseDinners={!isLoading && idx === messages.length - 1 && dinnersToChoose(msg) && kitsOn.some((k) => k.id === 'kitchen') ? () => setKitchenKit(kitsOn.find((k) => k.id === 'kitchen')) : undefined}
+                        onChooseDinners={!isLoading && idx === messages.length - 1 && dinnersToChoose(msg) && kitsLive.some((k) => k.id === 'kitchen') ? () => setKitchenKit(kitsLive.find((k) => k.id === 'kitchen')) : undefined}
                         isEditing={editingMessageId === msg.id}
                         onSaveEdit={(newContent) => handleSaveEdit(msg.id, newContent)}
                         onCancelEdit={handleCancelEdit}
@@ -3482,7 +3501,7 @@ export default function App() {
                   {/* On a phone the kits opener is a full button in the grid beside Send
                       (Matt, 2026-12-11: "it's going to be used all the time and it's really
                       small and at the very edge of the screen"). */}
-                  {!isMobile && <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} onAnswers={openKitAnswers} disabled={isLoading} />}
+                  {!isMobile && <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} onAnswers={openKitAnswers} disabled={isLoading} off={kitsOff} onOff={sayKitsOff} />}
                   {/* KB Search Button — three states: off / on-next / locked */}
                   <button
                     onClick={() => {
@@ -3826,7 +3845,7 @@ export default function App() {
                     sheet rises above it. Nothing is drawn while no kit is on. */}
                 {isMobile && kitsOn.length > 0 && (
                   <div style={{ position: 'relative', gridColumn: 2, gridRow: 2 }}>
-                    <KitRow big kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} onAnswers={openKitAnswers} disabled={isLoading} />
+                    <KitRow big kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} onAnswers={openKitAnswers} disabled={isLoading} off={kitsOff} onOff={sayKitsOff} />
                   </div>
                 )}
 
@@ -4031,8 +4050,8 @@ export default function App() {
         onKeepScreenAwakeChange={voice.setKeepScreenAwake}
       />
 
-      <CartReminder on={kitsOn.some((k) => k.id === 'grocery')} userId={userId} notify={notify} />
-      <DietEstimate on={kitsOn.some((k) => k.id === 'diet')} backend={modelType} notify={notify} />
+      <CartReminder on={kitsLive.some((k) => k.id === 'grocery')} userId={userId} notify={notify} />
+      <DietEstimate on={kitsLive.some((k) => k.id === 'diet')} backend={modelType} notify={notify} />
       {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
       {todoKit && <TodoModal kit={todoKit} userId={userId} notify={notify} onClose={() => setTodoKit(null)} />}
       {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onSomethingElse={elseOffered ? askSomethingElse : undefined} startOpen={kitchenStart || undefined} ownModel={isOwnModel(modelType)} onClose={() => { setKitchenKit(null); setKitchenStart(null); }} />}

@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react';
+import { dictationInUse } from '../utils/hipaaVoice';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -54,7 +55,8 @@ export function useVoiceInput() {
 
   const isAndroid = () => !!window.VoskBridge;
   // 'vosk' (offline, no punctuation) or 'openai' (cloud Whisper). Persists in localStorage.
-  const getSource = () => localStorage.getItem('zynkbot_voice_input_source') || 'vosk';
+  // In HIPAA mode it is 'vosk' whatever was chosen (utils/hipaaVoice.js).
+  const getSource = () => dictationInUse();
 
   // ── Android path (both engines, through the Kotlin bridge) ───────────────
 

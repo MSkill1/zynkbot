@@ -296,3 +296,181 @@ fn default_device_name() -> String {
         raw
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own for one test, removed when the test ends. Never the device's
+    /// real one: each test makes its own manager, and none calls the functions above that
+    /// read this device's identity.
+    struct Folder(PathBuf);
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let d = std::env::temp_dir().join(format!("zynkbot-identity-{}-{}", name, Uuid::new_v4()));
+            fs::create_dir_all(&d).unwrap();
+            Folder(d)
+        }
+        fn manager(&self) -> IdentityManager { IdentityManager::new(Some(self.0.clone())) }
+        fn file(&self, name: &str) -> PathBuf { self.0.join(name) }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn a_new_folder_gets_an_owner_and_a_device_and_keeps_them() {
+        let f = Folder::new("new");
+        let first = f.manager().get_identity().unwrap();
+        assert!(Uuid::parse_str(&first.user_id).is_ok());
+        assert!(Uuid::parse_str(&first.device_id).is_ok());
+        assert_ne!(first.user_id, first.device_id);
+        assert!(first.user_id_file.ends_with(".zynk_user_id"));
+        assert!(first.device_id_file.ends_with(".zynk_device_id"));
+        assert_eq!(fs::read_to_string(f.file(".zynk_user_id")).unwrap(), first.user_id);
+        assert_eq!(fs::read_to_string(f.file(".zynk_device_id")).unwrap(), first.device_id);
+        // The next start of the app, and every one after it, reads the same two.
+        for _ in 0..3 {
+            let again = f.manager().get_identity().unwrap();
+            assert_eq!(again.user_id, first.user_id);
+            assert_eq!(again.device_id, first.device_id);
+        }
+    }
+
+    #[test]
+    fn an_id_is_read_without_the_space_and_line_end_around_it() {
+        let f = Folder::new("trim");
+        fs::write(f.file(".zynk_user_id"), "  owner-as-stored \n").unwrap();
+        fs::write(f.file(".zynk_device_id"), "\tdevice-as-stored\r\n").unwrap();
+        let m = f.manager();
+        assert_eq!(m.get_or_create_user_id().unwrap(), "owner-as-stored");
+        assert_eq!(m.get_or_create_device_id().unwrap(), "device-as-stored");
+        // Reading changes nothing in the files.
+        assert_eq!(fs::read_to_string(f.file(".zynk_user_id")).unwrap(), "  owner-as-stored \n");
+    }
+
+    #[test]
+    fn an_empty_id_file_is_filled_with_a_new_id() {
+        let f = Folder::new("empty");
+        fs::write(f.file(".zynk_user_id"), " \n").unwrap();
+        fs::write(f.file(".zynk_device_id"), "").unwrap();
+        let m = f.manager();
+        let owner = m.get_or_create_user_id().unwrap();
+        let device = m.get_or_create_device_id().unwrap();
+        assert!(Uuid::parse_str(&owner).is_ok());
+        assert!(Uuid::parse_str(&device).is_ok());
+        assert_eq!(fs::read_to_string(f.file(".zynk_user_id")).unwrap(), owner);
+        assert_eq!(fs::read_to_string(f.file(".zynk_device_id")).unwrap(), device);
+    }
+
+    #[test]
+    fn joining_another_owner_changes_the_owner_and_keeps_the_device() {
+        let f = Folder::new("join");
+        let m = f.manager();
+        let before = m.get_identity().unwrap();
+        // Pairing hands this device the owner of the network it joins.
+        m.set_user_id("11111111-2222-3333-4444-555555555555").unwrap();
+        let after = m.get_identity().unwrap();
+        assert_eq!(after.user_id, "11111111-2222-3333-4444-555555555555");
+        assert_eq!(after.device_id, before.device_id);
+        // And it is what the next start reads.
+        assert_eq!(f.manager().get_or_create_user_id().unwrap(), "11111111-2222-3333-4444-555555555555");
+    }
+
+    #[test]
+    fn a_new_device_id_keeps_the_owner_and_a_full_reset_changes_both() {
+        let f = Folder::new("reset");
+        let m = f.manager();
+        let first = m.get_identity().unwrap();
+        let device = m.reset_device_only().unwrap();
+        assert_ne!(device, first.device_id);
+        let second = m.get_identity().unwrap();
+        assert_eq!(second.device_id, device);
+        assert_eq!(second.user_id, first.user_id);
+
+        let (owner, device) = m.reset_all().unwrap();
+        assert_ne!(owner, first.user_id);
+        assert_ne!(device, second.device_id);
+        let third = m.get_identity().unwrap();
+        assert_eq!((third.user_id, third.device_id), (owner, device));
+    }
+
+    #[test]
+    fn the_device_name_is_none_until_one_is_set_and_a_bad_one_is_refused() {
+        let f = Folder::new("name");
+        let m = f.manager();
+        assert!(!m.has_custom_device_name());
+        assert_eq!(m.get_custom_device_name(), None);
+
+        m.set_device_name("  Den computer \n").unwrap();
+        assert!(m.has_custom_device_name());
+        assert_eq!(m.get_custom_device_name().as_deref(), Some("Den computer"));
+        assert_eq!(fs::read_to_string(f.file(".zynk_device_name")).unwrap(), "Den computer");
+
+        // An empty name, or one too long, is refused and the earlier name stays.
+        assert_eq!(m.set_device_name("   ").unwrap_err(), "Device name must not be empty");
+        assert_eq!(m.set_device_name(&"x".repeat(41)).unwrap_err(), "Device name must be 40 characters or fewer");
+        assert_eq!(m.get_custom_device_name().as_deref(), Some("Den computer"));
+
+        // Forty characters are allowed, counted as characters and not as bytes.
+        let forty = "é".repeat(40);
+        assert_eq!(forty.len(), 80);
+        m.set_device_name(&forty).unwrap();
+        assert_eq!(m.get_custom_device_name(), Some(forty));
+
+        // A name file that holds only space counts as no name.
+        fs::write(f.file(".zynk_device_name"), " \n").unwrap();
+        assert!(!m.has_custom_device_name());
+    }
+
+    #[test]
+    fn the_conversation_on_screen_is_kept_for_a_hands_free_question() {
+        let f = Folder::new("session");
+        let m = f.manager();
+        assert_eq!(m.get_current_session_id(), None);
+        m.set_current_session_id("  session-2026-12-21-a \n").unwrap();
+        assert_eq!(m.get_current_session_id().as_deref(), Some("session-2026-12-21-a"));
+        // What the next start reads.
+        assert_eq!(f.manager().get_current_session_id().as_deref(), Some("session-2026-12-21-a"));
+
+        assert_eq!(m.set_current_session_id(" ").unwrap_err(), "Session id must be 1-80 characters");
+        assert_eq!(m.set_current_session_id(&"s".repeat(81)).unwrap_err(), "Session id must be 1-80 characters");
+        assert_eq!(m.get_current_session_id().as_deref(), Some("session-2026-12-21-a"));
+        m.set_current_session_id(&"s".repeat(80)).unwrap();
+        assert_eq!(m.get_current_session_id(), Some("s".repeat(80)));
+    }
+
+    #[test]
+    fn the_explaining_file_is_written_with_the_first_owner_and_never_overwritten() {
+        let f = Folder::new("info");
+        let m = f.manager();
+        assert!(!f.file(".zynk_user_info.txt").exists());
+        m.get_or_create_user_id().unwrap();
+        assert!(f.file(".zynk_user_info.txt").exists());
+        // A person's own words in it stay, also when a new owner is made later.
+        fs::write(f.file(".zynk_user_info.txt"), "my own note").unwrap();
+        fs::remove_file(f.file(".zynk_user_id")).unwrap();
+        m.get_or_create_user_id().unwrap();
+        assert_eq!(fs::read_to_string(f.file(".zynk_user_info.txt")).unwrap(), "my own note");
+        // The device id needs no such file.
+        let g = Folder::new("info-device");
+        g.manager().get_or_create_device_id().unwrap();
+        assert!(!g.file(".zynk_user_info.txt").exists());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_written_gives_an_error_in_words() {
+        let f = Folder::new("unwritable");
+        // A file stands where the folder should be, so nothing can be written under it.
+        fs::write(f.file("not-a-folder"), "x").unwrap();
+        let m = IdentityManager::new(Some(f.file("not-a-folder")));
+        assert!(m.get_or_create_user_id().unwrap_err().starts_with("Failed to write user_id: "));
+        assert!(m.get_or_create_device_id().unwrap_err().starts_with("Failed to write device_id: "));
+        assert!(m.set_user_id("someone").unwrap_err().starts_with("Failed to write user_id: "));
+        assert!(m.set_device_name("Den").unwrap_err().starts_with("Failed to write device name: "));
+        assert!(m.set_current_session_id("s1").unwrap_err().starts_with("Failed to write current session: "));
+        assert!(m.get_identity().is_err());
+        assert_eq!(m.get_custom_device_name(), None);
+        assert_eq!(m.get_current_session_id(), None);
+    }
+}

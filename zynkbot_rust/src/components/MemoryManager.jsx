@@ -124,23 +124,25 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
             <h3 style={{ margin: 0 }}>Recent Memories {!isExpanded && `(${memories.length}${pendingCount > 0 ? ` +${pendingCount}` : ''})`}</h3>
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
+            {/* The Memory Manager opens in every mode (Matt, 2026-12-21: it stays open in
+                HIPAA mode). Until then this button was grayed in HIPAA mode, with "Memory
+                storage is disabled in HIPAA mode", while the Memory Manager line in System
+                Controls opened the same window; a phone has only that line. */}
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                if (!isHipaaMode) setShowModal(true);
+                setShowModal(true);
               }}
-              disabled={isHipaaMode}
-              title={isHipaaMode ? 'Memory storage is disabled in HIPAA mode' : 'Open Memory Manager'}
+              title="Open Memory Manager"
               style={{
                 padding: '6px 12px',
                 borderRadius: '4px',
                 border: 'none',
-                background: isHipaaMode ? '#44475a' : '#bd93f9',
-                color: isHipaaMode ? '#6272a4' : '#fff',
-                cursor: isHipaaMode ? 'not-allowed' : 'pointer',
+                background: '#bd93f9',
+                color: '#fff',
+                cursor: 'pointer',
                 fontSize: '0.85rem',
-                fontWeight: 'bold',
-                opacity: isHipaaMode ? 0.6 : 1
+                fontWeight: 'bold'
               }}
             >
               <Icon name="memory" /> Memory Manager

@@ -182,7 +182,7 @@ Jordan makes an **informed decision** (PostgreSQL) with confidence, having:
 - API models only receive the specific query (Zynkbot doesn't send full codebase context)
 - All responses logged locally for later reference
 
-### Why Ensemble Mode Reduces Hallucinations
+### Why Asking Several Models Can Catch an Error
 
 When a single AI model produces a confident-sounding wrong answer, there is nothing in the output to flag it as uncertain. Hallucinations are dangerous precisely because models state them with the same tone as correct answers.
 
@@ -190,7 +190,7 @@ Ensemble Mode attacks this problem through a simple principle: **different model
 
 The synthesis step makes disagreement visible rather than hiding it. When models diverge on a specific fact — a version number, an API behavior, a performance characteristic — the consensus analysis flags it explicitly rather than picking one answer and presenting it as settled. Jordan can see that the models disagree on whether Postgres can handle 100k writes/sec without partitioning, and can treat that specific sub-question as unresolved rather than trusting whichever single model she happened to ask first.
 
-**Estimated effect:** Claude's assessment on multi-model ensemble approaches for factual technical questions suggests a reduction in factual errors in the range of 30–50% compared to querying a single model, with the strongest gains on questions that have objectively correct answers — version numbers, API signatures, architectural trade-offs with measurable consequences. The improvement is smaller for subjective or creative questions where "consensus" is less meaningful. These are general research findings; Zynkbot does not yet have its own benchmarks for this.
+**What to expect:** The gain is largest on questions that have objectively correct answers — version numbers, API signatures, architectural trade-offs with measurable consequences. It is smaller for subjective or creative questions where "consensus" is less meaningful. Zynkbot does not yet have its own benchmarks for this, so no figure is given here.
 
 The cases where Ensemble Mode adds the most value are exactly the cases where hallucination is most costly: a wrong database recommendation, an incorrect API behavior, a fabricated library version that doesn't exist. 
 

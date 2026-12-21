@@ -126,7 +126,7 @@ On mobile, this extends to images and search results. When Child Mode is active,
 
 ## A Note on Privacy and API Usage
 
-When Child Mode processes a conversation through an AI model, Zynkbot calls the **API** provided by Anthropic or OpenAI — not their consumer products (Claude.ai or ChatGPT). This distinction matters for privacy.
+In Child Mode, Zynkbot answers with a model from OpenAI and checks every message with OpenAI's moderation service. When it comes to child safety, local models are not reliable enough yet, and this is not something to take chances with. Zynkbot calls OpenAI's **API** — not its consumer product (ChatGPT). This distinction matters for privacy.
 
 Both Anthropic and OpenAI explicitly state in their API terms of service that:
 - API inputs and outputs are **not** used to train their models
@@ -135,7 +135,7 @@ Both Anthropic and OpenAI explicitly state in their API terms of service that:
 
 This means that even though an AI model is involved in evaluating your child's questions, the content of those questions is not being collected to build a behavioral profile of your child on a third-party server. The conversation happens, the response is returned, and it is not retained for advertising, model training, or any other purpose beyond a short-term safety/abuse window required by the provider (typically 30 days, then deleted).
 
-All memories, conversation history, and personal context that Zynkbot stores about a child **remain on the device**, under parental control, and are never transmitted to Anthropic or OpenAI.
+What Zynkbot stores about a child is **kept on the device**, under parental control. With each question, the memories that fit it and the recent conversation go to OpenAI, which answers.
 
 ---
 

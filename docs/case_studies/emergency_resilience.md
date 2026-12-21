@@ -6,9 +6,9 @@
 
 ## A Different Mode: Zynkbot as Shared Local Infrastructure
 
-Most of this documentation describes Zynkbot as a personal AI companion — one person, one device, one memory vault. But Zynkbot can also run as a shared server on a local network, where multiple users connect from their own devices and query a common knowledge base. In this configuration, there is no personal companion relationship. Instead, a single Zynkbot instance hosts a shared knowledge base and coordinates communication between connected devices via ZChat and ZynkSync. Each user interacts through their own device, but the knowledge base and coordination layer are shared.
+Most of this documentation describes Zynkbot as a personal AI companion — one person, one device, one memory vault. But Zynkbot can also serve a group on a local network. One computer runs the language model and shares it with the phones and tablets paired to it. It shows them a folder of documents through ZynkLink, and each device takes a copy into its own knowledge base. In this configuration, there is no personal companion relationship. Memories entered on one device reach all the others through ZynkSync, and two linked devices can message each other through ZChat. Each user works on their own device, with the same documents and the same shared memory.
 
-This deployment model — a low-cost local server, a shared knowledge base, no internet required — is what makes the following scenarios possible.
+This deployment model — a low-cost local server, the same documents on every device, no internet required — is what makes the following scenarios possible.
 
 ---
 
@@ -16,7 +16,7 @@ This deployment model — a low-cost local server, a shared knowledge base, no i
 
 A small clinic in rural Uganda serves thousands of people across a wide area. The physician, Dr. Amina, works without specialists nearby. Internet access exists but is expensive and unreliable — satellite service that costs hundreds of dollars a month and goes down regularly. When it's up, the connection is too slow for video consultations. Medical databases like UpToDate require continuous internet. When the satellite fails, those resources disappear entirely.
 
-Zynkbot runs on a refurbished mini-PC on the clinic's local WiFi network, shared across staff tablets. The knowledge base holds WHO treatment guidelines, a drug interaction database, ICD-10 diagnostic codes, and regional disease protocols — all indexed locally.
+Zynkbot runs on a refurbished mini-PC on the clinic's local WiFi network and on each staff tablet. The mini-PC shares its language model and its documents with the tablets. The knowledge base holds WHO treatment guidelines, a drug interaction database, ICD-10 diagnostic codes, and regional disease protocols — all indexed locally.
 
 A patient arrives with symptoms that don't fit an obvious diagnosis. Dr. Amina queries the knowledge base in natural language and gets a prioritized differential based on the regional disease profile and the specific symptom pattern, with the source document cited. She reviews those suggestions against her own clinical judgment before deciding on a course of action. A nurse about to administer a medication combination queries the drug interaction database and gets a warning with the relevant reference — and brings it to Dr. Amina before proceeding.
 
@@ -30,7 +30,7 @@ When the satellite eventually fails for six weeks — equipment malfunction, par
 
 A 6.8 magnitude earthquake hits San Francisco. Cell towers are overwhelmed and partially damaged, internet infrastructure is severed in affected areas, roads are blocked. Forty emergency responders — medical teams, search and rescue, coordination staff — need to share situational awareness in real time with no functional communication infrastructure.
 
-The Emergency Operations Center activates a portable Zynkbot server pre-positioned for exactly this scenario: a ruggedized laptop with battery backup that creates a local WiFi network. All forty response tablets have Zynkbot pre-installed and pair automatically via ZynkSync when they connect to the network. Within thirty minutes of the quake, the shared memory and ZChat channel are live.
+The Emergency Operations Center activates a portable Zynkbot server pre-positioned for exactly this scenario: a ruggedized laptop with battery backup that creates a local WiFi network. All forty response tablets have Zynkbot pre-installed and were paired with the server in advance, with a code typed once on each. Within thirty minutes of the quake, the shared memory is live, and linked devices can message each other through ZChat.
 
 As search teams find survivors, they record the information as Zynkbot memories — location, condition, description, triage tag. ZynkSync propagates those memories to all paired devices on the network. When a family member arrives at the EOC asking about a relative, a volunteer searches the shared memories in natural language and finds matches from across all active sites. No central dispatcher required. No radio congestion. No calls that don't connect.
 
@@ -74,15 +74,15 @@ These four scenarios share a common structure: infrastructure that well-connecte
 
 Zynkbot's architecture inverts that dependency. Semantic search, local LLM inference, and cross-device coordination run on modest hardware and require nothing beyond local power and a local network. The absence of internet is not a failure mode. It is the baseline the system is designed around.
 
-**All features described are implemented:**
+**What exists today:**
 - ✅ Local LLM inference (Llama, Qwen, and others)
 - ✅ Knowledge base RAG with semantic search
-- ✅ ZChat local messaging (no internet required)
+- ✅ ZChat local messaging between two linked devices (no internet required)
 - ✅ ZynkSync cross-device memory sharing
 - ✅ ZynkLink peer-to-peer file transfer
-- ✅ HIPAA mode and local patient records
+- ✅ HIPAA mode
 
-**Optional safety net:** ContainAI will offer a remote backup service (planned). Memories are cryptographically hashed and encrypted before leaving the device — the server stores only encrypted blobs. For deployments where hardware replacement is slow or expensive (remote clinics, disaster relief operations), this provides a zero-knowledge recovery path if a device is lost or destroyed.
+**Optional safety net:** ContainAI's backup service, Zynk Backup, opens with version 1.0 and is open to beta testers now. Memories are encrypted on the device before they leave it — the server stores only encrypted blobs it cannot read. For deployments where hardware replacement is slow or expensive (remote clinics, disaster relief operations), this provides a zero-knowledge recovery path if a device is lost or destroyed.
 
 ---
 

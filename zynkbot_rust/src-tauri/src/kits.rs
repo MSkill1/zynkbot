@@ -1514,6 +1514,11 @@ pub fn drop_copied_examples(message: &str, actions: &mut Vec<KitAction>) -> Vec<
     dropped
 }
 
+/// Said by the app in HIPAA mode to a plain request for a task ("remind me to call the
+/// dentist"): kits are off in that mode, so nothing is saved, and the model, asked, may
+/// answer as if a reminder were set (Matt, 2026-12-21).
+pub const OFF_IN_HIPAA: &str = "Kits and snap-ins are off in HIPAA mode. Nothing was saved.";
+
 /// The plainest ways of asking for a task, read by the app: "remind me to X", "don't let me
 /// forget to X", "add X to my to-do list", "put X on my to-do list". The task in the
 /// person's words, or None for anything less plain (the model's to read).

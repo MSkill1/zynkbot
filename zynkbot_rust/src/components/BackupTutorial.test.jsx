@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { BackupIntro, BackupSteps, INTRO_SCREENS, INTRO_SCREENS_HOSTED, screenMs } from './BackupTutorial';
+import { BackupIntro, BackupSteps, INTRO_SCREENS, INTRO_SCREENS_HOSTED, INTRO_SCREENS_BETA, screenMs } from './BackupTutorial';
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { jest.useRealTimers(); });
@@ -62,8 +62,30 @@ test('where Zynk Backup can be bought the introduction speaks of it alone, and e
   expect(onSteps).not.toHaveBeenCalled();
 });
 
+// Matt, 2026-12-21: "we need the introduction about Zynk Backup". Before the opening a beta
+// tester uses it free; the introduction had led a new tester to the setup at Cloudflare.
+test('before Zynk Backup opens the introduction tells a beta tester of it, and ends on its sign-in', () => {
+  const onSteps = jest.fn();
+  const onClose = jest.fn();
+  const onUse = jest.fn();
+  render(<BackupIntro beta onClose={onClose} onSteps={onSteps} onUse={onUse} />);
+  fireEvent.click(screen.getByLabelText('Pause'));
+  const seen = [];
+  for (let i = 0; i < INTRO_SCREENS_BETA.length; i += 1) { seen.push(words()); fireEvent.click(screen.getByLabelText('Next screen')); }
+  expect(seen).toEqual(INTRO_SCREENS_BETA);
+  // The same opening as the other two, so nothing jumps when the answer about the service arrives late.
+  expect(seen.slice(0, 5)).toEqual(INTRO_SCREENS.slice(0, 5));
+  expect(seen).toContain('During the beta, Zynk Backup stores it for you, free. Nothing to set up.');
+  expect(seen.join(' ')).not.toMatch(/Cloudflare|of your own|fiddly|ten minutes|\$|a month|a year/i);
+  expect(screen.queryByText('Show me the steps')).toBeNull();
+  fireEvent.click(screen.getByText('Use Zynk Backup'));
+  expect(onUse).toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(onSteps).not.toHaveBeenCalled();
+});
+
 test('no screen of the introduction is long, and each stays up long enough to read', () => {
-  for (const s of [...INTRO_SCREENS, ...INTRO_SCREENS_HOSTED]) {
+  for (const s of [...INTRO_SCREENS, ...INTRO_SCREENS_HOSTED, ...INTRO_SCREENS_BETA]) {
     expect(s.split(/\s+/).length).toBeLessThanOrEqual(24);
     expect(screenMs(s)).toBeGreaterThanOrEqual(3500);
   }
@@ -74,7 +96,7 @@ const steps = (props = {}) => render(
 );
 
 // Matt, 2026-12-09: where Zynk Backup is offered, nothing names a free way, and that
-// includes the set-up steps behind "Advanced: other storage".
+// includes the set-up steps a device with storage of its own can still open.
 test('where Zynk Backup is offered, the set-up steps do not say what is free', () => {
   localStorage.clear();
   const { container, unmount } = steps({ hosted: true });

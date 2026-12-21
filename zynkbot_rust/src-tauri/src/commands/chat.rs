@@ -299,6 +299,15 @@ pub async fn generate_reply(
     // (the search write-up, the second pass of a hands-free search) carries such text
     // in the message, so it is cleaned rather than refused.
     let is_hipaa = containment_mode.to_lowercase() == "hipaa";
+    // In HIPAA mode the log gets no words of the message, of a search or of the reply
+    // (containment.rs, for_log).
+    crate::containment::keep_words_out_of_log(is_hipaa);
+    // Kits and snap-ins are off in HIPAA mode (Matt, 2026-12-21: "when in HIPAA mode ...
+    // disable all kits and snap-ins"). Until then a sentence such as "remind me to call
+    // ..." was saved as a task and sent to the paired devices in that mode too. No kit acts
+    // on a message, none answers from its list, and no kit's lines or contents go into the
+    // prompt; the message goes to the model like any other.
+    let kits_off = is_hipaa;
     let mut phi_removed: crate::containment::PhiFound = Vec::new();
     let (message, user_query) = if is_hipaa {
         let (clean, found) = crate::containment::redact_phi(&message);
@@ -494,7 +503,7 @@ pub async fn generate_reply(
     // recipe", "add marinara to my kitchen", "put six pounds of hamburger in the freezer", "I
     // took a chili out of the freezer" and "we finished the brisket" itself, here, before any
     // model was asked. What is left is the sentence the Grocery list uses too.
-    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
+    if !kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
         // "We're out of chili": whatever else happens to the message (the Grocery kit puts it on
         // the list), the freezer no longer holds it.
         // Not what is only running low ("we're running out of chili": some is left).
@@ -558,7 +567,16 @@ pub async fn generate_reply(
     // 2026-12-07: "I don't have any problem with having the user begin with a command phrase
     // like add to the to-do list, if that makes it easier"). Anything said more loosely
     // still goes to the model with the kit's instructions.
-    let plain_task = if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) { crate::kits::todo_asked(&query) } else { None };
+    // In HIPAA mode kits are off and no task is saved. Such a sentence still went to the
+    // model, which may answer as if a reminder were set: the app answers it itself and says
+    // what is so (Matt, 2026-12-21). No model is asked and nothing is stored.
+    if kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && crate::kits::todo_asked(&query).is_some() {
+        let text = crate::kits::OFF_IN_HIPAA.to_string();
+        println!("[Kits] off in HIPAA mode: a plain request for a task is answered by the app, nothing is saved");
+        sink.token(&text);
+        return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("todo".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
+    }
+    let plain_task = if !kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) { crate::kits::todo_asked(&query) } else { None };
     if let Some(task) = plain_task {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             // "Remind me to get bread" with the Grocery kit on: the app puts bread on the Grocery
@@ -629,7 +647,7 @@ pub async fn generate_reply(
     // "What's on my to-do list?" (kits.rs, 2026-12-06): the app reads the list itself. No model
     // call: the phone's model, asked, read back a task from the kit's own example that was
     // not on the list.
-    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && crate::kits::asks_about_todo(&query) {
+    if !kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && crate::kits::asks_about_todo(&query) {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             if crate::kits::is_enabled(&pool, "todo").await {
                 let text = crate::kits::todo_reading(&crate::kits::list_items(&pool, &user_id, "todo").await);
@@ -665,7 +683,7 @@ pub async fn generate_reply(
     // reads the list itself, as it does for the To-do list. The phone's model, asked, wrote the
     // kit's own example lines or read the example's items out as if they were on the list. A
     // cloud model reads the list right and is still asked.
-    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && is_local_backend(&forced_backend) && crate::kits::asks_about_grocery(&query) {
+    if !kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && is_local_backend(&forced_backend) && crate::kits::asks_about_grocery(&query) {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             if crate::kits::is_enabled(&pool, "grocery").await {
                 let text = crate::kits::grocery_reading(&crate::kits::list_items(&pool, &user_id, "grocery").await);
@@ -709,7 +727,7 @@ pub async fn generate_reply(
         let said_alone = message == query || crate::voice_prefs::for_device(&message) == query;
         let turns: Vec<(String, String)> = conversation_history.as_ref().map(|h| h.iter().map(|t| (t.role.clone(), t.content.clone())).collect()).unwrap_or_default();
         let earlier: Vec<String> = turns.iter().filter(|(role, _)| role == "user").map(|(_, text)| text.clone()).collect();
-        if image_data.is_some() || lean_editing || skip_containment.unwrap_or(false) || kb_enabled.unwrap_or(false) || save_request.is_some()
+        if kits_off || image_data.is_some() || lean_editing || skip_containment.unwrap_or(false) || kb_enabled.unwrap_or(false) || save_request.is_some()
             || !said_alone || explicit_remember(&query).is_some() || crate::dinner_ideas::question_of(&query, &earlier).is_none() { None }
         else {
             match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
@@ -815,7 +833,8 @@ pub async fn generate_reply(
     // the integrity of a conversation": a remark that follows on from a reply is not answered.
     let message = if hands_free && image_data.is_none() && is_local_backend(&forced_backend) {
         let on: Vec<String> = match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-            Ok(pool) => { let ids = crate::kits::enabled_kits(&pool).await.iter().map(|k| k.id.clone()).collect(); pool.close().await; ids }
+            Ok(pool) if !kits_off => { let ids = crate::kits::enabled_kits(&pool).await.iter().map(|k| k.id.clone()).collect(); pool.close().await; ids }
+            Ok(pool) => { pool.close().await; Vec::new() }
             Err(_) => Vec::new(),
         };
         let on: Vec<&str> = on.iter().map(|s| s.as_str()).collect();
@@ -991,9 +1010,9 @@ pub async fn generate_reply(
         .filter(|e| !stop_words.contains(e.as_str()) && e.len() > 1)  // Keep entities longer than 1 char
         .collect();
 
-    println!("[RUST] ✅ Extracted {} meaningful entities from query: {:?}",
+    println!("[RUST] ✅ Extracted {} meaningful entities from query: {}",
         query_entities.len(),
-        query_entities.iter().take(10).collect::<Vec<_>>());
+        crate::containment::for_log(&format!("{:?}", query_entities.iter().take(10).collect::<Vec<_>>())));
 
     // Connect to database
     let db_url = crate::db::get_db_url();
@@ -1039,7 +1058,7 @@ pub async fn generate_reply(
     };
 
     let query_hints = crate::memory::query_hints(&query);
-    println!("[RUST] Query hints: namespaces {:?}, words {:?}", query_hints.namespaces, query_hints.words);
+    println!("[RUST] Query hints: namespaces {:?}, words {}", query_hints.namespaces, crate::containment::for_log(&format!("{:?}", query_hints.words)));
     let recalled_memories = if no_recall {
         println!("[Mode] {}: no memory recall", if crate::chat_modes::is_translate(mode.as_deref()) { "translate" } else if lean_editing { "editing" } else if make_request.is_some() { "the Kitchen's own request" } else { "quick question" });
         Vec::new()
@@ -1239,7 +1258,7 @@ pub async fn generate_reply(
     let mut kit_routed: Vec<String> = Vec::new();
     // Held from the question to the reply, so no background call takes the model between them.
     let mut kit_guard: Option<crate::llm::local_models::ForegroundGuard> = None;
-    let kit_block = if lean_editing { None } else {
+    let kit_block = if lean_editing || kits_off { None } else {
         match crate::kits::route_for(&db_pool, &user_id, &query, &earlier_said).await {
             None => None,
             // The Kitchen's own request (dinner_ideas.rs): which kits fitted is kept for the
@@ -1830,7 +1849,7 @@ pub async fn generate_reply(
         let after_marker = &reply_text[after_pos..];
         let query_end = after_marker.find('\n').unwrap_or(after_marker.len());
         let query = after_marker[..query_end].trim().trim_matches(|c: char| matches!(c, '"' | '\'' | '“' | '”' | '[' | ']' | '*')).trim().to_string();
-        println!("[RUST] Suggested search query: {}", query);
+        println!("[RUST] Suggested search query: {}", crate::containment::for_log(&query));
         if query.is_empty() { None } else { Some(query) }
     } else {
         None
@@ -1845,7 +1864,7 @@ pub async fn generate_reply(
         let search_query = web_search_query.clone().unwrap_or_default();
         sink.event("web-search", serde_json::json!({ "query": search_query }));
         sink.event("chat-status", serde_json::json!("Searching the web…"));
-        println!("[RUST] Hands-free auto search: {}", search_query);
+        println!("[RUST] Hands-free auto search: {}", crate::containment::for_log(&search_query));
         let mut context = format!("Here are the web search results for \"{}\":\n\n", search_query);
         // The sources go back with the reply so the chat can show the same "View n
         // search sources" drop-down a typed search gets; page bodies stay out of it.
@@ -2692,6 +2711,7 @@ pub async fn run_ensemble(
     // HIPAA mode: a question, or attached file text, with an identifier in it is not
     // sent, as in generate_reply. The refusal is the error the Ensemble window shows.
     let is_hipaa = containment_mode.to_lowercase() == "hipaa";
+    crate::containment::keep_words_out_of_log(is_hipaa);
     let mut phi_removed: crate::containment::PhiFound = Vec::new();
     if is_hipaa {
         let (_, found) = crate::containment::redact_phi(&message);
@@ -2956,7 +2976,7 @@ pub async fn run_ensemble(
                 &message
             };
 
-            println!("[Ensemble] 🔍 Searching web for: {}", search_query);
+            println!("[Ensemble] 🔍 Searching web for: {}", crate::containment::for_log(&search_query));
 
             // Trigger web search with 5-second timeout
             match tokio::time::timeout(

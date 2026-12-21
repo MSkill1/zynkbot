@@ -62,9 +62,9 @@ Zynkbot retrieves the relevant memories. They're in his local memory database.
 
 A few days before his departure flight, Daniel prepares his phone for the border crossing. This is standard practice for journalists leaving high-risk countries: assume the device will be searched, and carry nothing you can't explain.
 
-He exports his full Zynkbot database — memories, embeddings, and Knowledge Base index — to a USB drive, or if he has internet and a ContainAI account, to our encrypted server.  He ships the USB home ahead of his flight through a trusted courier. Then, working through the Memory Manager, he deletes his field notes and interview summaries one by one, or just clears his memories entirely. He removes the sensitive research documents from the Knowledge Base. When he's done, his phone has Zynkbot installed with only the travel guides and phrasebooks he loaded before departure — the same innocuous content any tourist might carry.
+When he has a connection, he backs up to Zynk Backup, ContainAI's backup service. His memories and conversations are encrypted on the phone before they leave it, with a key only he has, so someone watching the network can see that a connection was made, not what was sent. He has set a passphrase for the backup: the sentence that opens it again on any device. Then he wipes the phone. A factory reset removes everything on it. Uninstalling Zynkbot removes the app with its memories, conversations, Knowledge Base and log.
 
-His records aren't gone. They're on a USB drive already in transit to his apartment or on a cryptographically hashed secure server. The phone is clean.  Daniel can uninstall Zynkbot entirely for the crossing and reinstall afterwards if he is concerned.
+His records aren't gone. They're in his backup, which only he can open. The phone he carries through the checkpoint holds none of his work.
 
 This isn't deception — it's basic operational security that journalists have practiced in paper form for decades. The records are intact. They're just not on this device anymore.
 
@@ -72,7 +72,7 @@ This isn't deception — it's basic operational security that journalists have p
 
 ## After: Reconstructing the Record
 
-Back home, Daniel restores from his USB export and picks up where he left off. His full memory history, interview summaries, and research context are intact.
+Back home, Daniel installs Zynkbot again, signs in to Zynk Backup, types his passphrase and restores. He picks up where he left off. His full memory history, interview summaries, and research context are intact.
 
 He now faces a different problem. He's applying for a grant that requires documentation of his work history — published pieces, client relationships, payment records. He's a freelancer. He's worked with cash transfers and informal arrangements, some with outlets that no longer exist. He doesn't have clean bank statements for everything.
 
@@ -93,11 +93,11 @@ Nothing was fabricated. Everything came from records he kept himself.
 | Capability | What It Does Here |
 |---|---|
 | **Knowledge Base RAG** | Gigabytes of indexed reference material searchable offline — maps, language, research |
-| **Offline-first operation** | No internet required for any of this — local LLM, local embeddings, local search |
-| **Local database storage** | Notes, memories, and interview summaries never leave the device |
+| **Offline-first operation** | No internet required in the field — local LLM, local embeddings, local search |
+| **Local database storage** | Notes, memories, and interview summaries are kept on the device |
 | **ZynkLink file sync** | KB transferred from desktop to phone over local WiFi — no cloud intermediary |
 | **Memory Manager** | Delete individual memories before a checkpoint — surgical, not all-or-nothing |
-| **Database export/import** | Full backup to USB drive; restore to any device after wipe or loss |
+| **Zynk Backup** | Encrypted backup of memories and conversations before a wipe; restore to any device afterwards |
 | **Persistent memory search** | Reconstruct a year of fragmented payment and publication records from stored notes |
 | **Sovereign Mode** | Full local autonomy for users who need it — constraints still under active consideration |
 
@@ -105,7 +105,7 @@ Nothing was fabricated. Everything came from records he kept himself.
 
 ## A Note on Sovereign Mode
 
-Most of this scenario runs in standard Zynkbot operation — no special mode required. The Knowledge Base, offline search, memory storage, Memory Manager, and database export are all core features.
+Most of this scenario runs in standard Zynkbot operation — no special mode required. The Knowledge Base, offline search, memory storage, Memory Manager, and backup are all core features.
 
 Sovereign Mode becomes relevant at the boundary where Zynkbot is helping reconstruct records for external use — a visa application, a grant submission, documentation for legal proceedings. In those cases, a user may need Zynkbot to assist with tasks that a remote API would refuse on policy grounds, regardless of whether the underlying data is legitimate and the purpose is lawful.
 
@@ -119,7 +119,7 @@ Zynkbot can assist with those requests because it runs locally, because the data
 
 Journalists, researchers, aid workers, and activists routinely operate in conditions where the standard tools of digital life are unavailable or dangerous. Cloud-dependent AI makes those conditions worse — it adds another service that requires connectivity, creates another data trail, and depends on infrastructure that can be blocked or subpoenaed.
 
-Zynkbot's offline-first architecture was designed, in part, for exactly this kind of work. The data is yours. The processing happens on your hardware. ContainAI cannot produce your private records even if compelled. If you use the optional backup service, your data is cryptographically hashed before it leaves your device; we store only encrypted blobs we cannot read. You decide who sees your data.
+Zynkbot's offline-first architecture was designed, in part, for exactly this kind of work. The data is yours. The processing happens on your hardware. ContainAI cannot produce your private records even if compelled. If you use the optional backup service, your data is encrypted on your device before it leaves; we store only encrypted blobs we cannot read. You decide who sees your data.
 
 > *"It's not on our servers. It's not our memory."*
 

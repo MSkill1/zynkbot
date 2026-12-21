@@ -604,7 +604,7 @@ pub async fn search_and_answer(api_key: &str, model: &str, query: &str, on_token
         "stream": true,
         "input": format!("Search the web for: {}\n\nAnswer directly and concisely from what you find. Do not narrate the searching or describe your process.", query),
     });
-    println!("[Rust OpenAI] Web search through GPT ({}): {}", model, query);
+    println!("[Rust OpenAI] Web search through GPT ({}): {}", model, crate::containment::for_log(query));
     stream_responses(OPENAI_RESPONSES_URL, api_key, &body, on_token).await
 }
 

@@ -395,7 +395,7 @@ pub async fn get_memory(memory_id: i32) -> Result<Option<Memory>, String> {
             is_syncable, is_shareable,
             event_type, event_date,
             link_count, is_ephemeral, expires_at,
-            entities_detected, original_text,
+            entities_detected, original_text, tags, temporal_status,
             NULL as similarity
         FROM memories
         WHERE id = ?"
@@ -1748,4 +1748,644 @@ pub async fn find_memory_source(memory_id: i32) -> Result<MemorySource, String> 
             .bind(&session_id).fetch_optional(&pool).await.map_err(|e| e.to_string())?;
     }
     Ok(MemorySource { session_id: Some(session_id), session_exists: true, session_title, message_id })
+}
+
+#[cfg(test)]
+mod command_tests {
+    //! The Memory Manager's commands, each run against a throwaway database (2026-12-21;
+    //! until then no test reached them). A command opens the database by itself through
+    //! `crate::db::get_db_url()`, so each test points the app's data folder at a new temp
+    //! folder with XDG_DATA_HOME. That variable belongs to the whole process, so a test
+    //! holds the chat harness's lock while it runs, and it refuses to go on unless the app
+    //! really uses the new folder. The people and what they say are made up.
+    use super::*;
+    use sqlx::SqlitePool;
+
+    struct Home { dir: std::path::PathBuf, pool: SqlitePool }
+
+    impl Home {
+        async fn new() -> Home {
+            let dir = std::env::temp_dir().join(format!("zynkbot-memory-commands-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(dir.join("zynkbot")).unwrap();
+            std::env::set_var("XDG_DATA_HOME", &dir);
+            assert_eq!(crate::db::get_app_data_dir(), dir.join("zynkbot"), "the app is not using the test data folder");
+            let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(4)
+                .after_connect(|conn, _| Box::pin(async move {
+                    sqlx::query("PRAGMA busy_timeout=15000").execute(&mut *conn).await?;
+                    Ok(())
+                }))
+                .connect(&crate::db::get_db_url()).await.expect("open the test database");
+            sqlx::migrate!("./migrations").run(&pool).await.expect("migrate the test database");
+            Home { dir, pool }
+        }
+
+        /// One memory of `user` in `namespace`; `said` is the message it came from.
+        async fn add(&self, user: &str, namespace: &str, title: &str, content: &str, said: Option<&str>) -> i32 {
+            memory::insert_memory(&self.pool, Some(title), content, Some("conversation"), Some("talk-1"), None, None, None,
+                Some(user), namespace, true, false, Some(serde_json::json!([])), None, None, said).await.expect("store a memory")
+        }
+
+        async fn run(&self, sql: &str) {
+            sqlx::query(sql).execute(&self.pool).await.unwrap_or_else(|e| panic!("{}: {}", sql, e));
+        }
+
+        async fn text(&self, sql: &str) -> Option<String> {
+            sqlx::query_scalar::<_, Option<String>>(sql).fetch_optional(&self.pool).await
+                .unwrap_or_else(|e| panic!("{}: {}", sql, e)).flatten()
+        }
+
+        async fn count(&self, sql: &str) -> i64 {
+            sqlx::query_scalar::<_, i64>(sql).fetch_one(&self.pool).await.unwrap_or_else(|e| panic!("{}: {}", sql, e))
+        }
+
+        async fn column(&self, column: &str, id: i32) -> Option<String> {
+            self.text(&format!("SELECT {} FROM memories WHERE id = {}", column, id)).await
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+    }
+
+    fn on_a_new_database<F: std::future::Future<Output = ()>>(f: F) {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(f)
+    }
+
+    fn ids(list: &[Memory]) -> Vec<i32> { list.iter().map(|m| m.id).collect() }
+
+    fn s(v: &str) -> Option<String> { Some(v.to_string()) }
+
+    #[test]
+    fn the_list_leaves_out_zynkbots_own_memories_and_the_rows_a_kit_keeps() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dog = home.add("sam", "personal", "Dog", "Sam has a dog named Biscuit", None).await;
+            let fences = home.add("sam", "work", "Work", "Sam builds fences", None).await;
+            let bike = home.add("alex", "personal", "Bike", "Alex rides a bike to work", None).await;
+            let own = home.add("system", "_zynkbot", "About Zynkbot", "Zynkbot keeps memories on the device", None).await;
+            // A row a kit keeps (a logged lunch), and beside it a memory in the same
+            // namespace that was said in conversation.
+            let lunch = home.add("sam", "diet", "Lunch", "Two eggs", None).await;
+            home.run(&format!("UPDATE memories SET source_type = 'kit' WHERE id = {}", lunch)).await;
+            let sugar = home.add("sam", "diet", "Sugar", "Sam eats no sugar", None).await;
+
+            let all = ids(&list_memories(None, None, None, None, None, None).await.unwrap());
+            for id in [dog, fences, bike, sugar] { assert!(all.contains(&id), "memory {} is missing from {:?}", id, all); }
+            assert!(!all.contains(&own), "Zynkbot's own memory is listed");
+            assert!(!all.contains(&lunch), "a kit's row is listed as a memory");
+        });
+    }
+
+    #[test]
+    fn the_list_is_newest_first_and_each_filter_narrows_it() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dog = home.add("sam", "personal", "Dog", "Sam has a dog named Biscuit", None).await;
+            let fences = home.add("sam", "work", "Work", "Sam builds fences", None).await;
+            let dentist = home.add("sam", "personal", "Dentist", "Sam sees the dentist on Friday", None).await;
+            let bike = home.add("alex", "personal", "Bike", "Alex rides a bike to work", None).await;
+            home.run(&format!("UPDATE memories SET created_at = '2026-03-01 09:00:00' WHERE id = {}", dog)).await;
+            home.run(&format!("UPDATE memories SET created_at = '2026-03-02 09:00:00', session_id = 'talk-2' WHERE id = {}", fences)).await;
+            home.run(&format!("UPDATE memories SET created_at = '2026-03-03 09:00:00', event_type = 'appointment' WHERE id = {}", dentist)).await;
+            home.run(&format!("UPDATE memories SET created_at = '2026-03-04 09:00:00' WHERE id = {}", bike)).await;
+
+            assert_eq!(ids(&list_memories(None, None, None, None, None, None).await.unwrap()), vec![bike, dentist, fences, dog]);
+            assert_eq!(ids(&list_memories(s("sam"), None, None, None, None, None).await.unwrap()), vec![dentist, fences, dog]);
+            assert_eq!(ids(&list_memories(s("sam"), None, s("personal"), None, None, None).await.unwrap()), vec![dentist, dog]);
+            assert_eq!(ids(&list_memories(None, s("talk-2"), None, None, None, None).await.unwrap()), vec![fences]);
+            assert_eq!(ids(&list_memories(None, None, None, s("appointment"), None, None).await.unwrap()), vec![dentist]);
+            assert_eq!(ids(&list_memories(None, None, None, None, s("2026-03-02"), s("2026-03-03")).await.unwrap()), vec![dentist, fences]);
+            assert!(list_memories(s("nobody"), None, None, None, None, None).await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn one_memory_is_read_with_its_fields_and_a_missing_one_is_none() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dog = home.add("sam", "personal", "Dog", "Sam has a dog named Biscuit", Some("I got a dog, Biscuit")).await;
+            let got = get_memory(dog).await.unwrap().expect("the memory is there");
+            assert_eq!((got.id, got.title.as_deref(), got.content.as_str(), got.namespace.as_str()),
+                       (dog, Some("Dog"), "Sam has a dog named Biscuit", "personal"));
+            assert_eq!(got.user_id.as_deref(), Some("sam"));
+            assert_eq!(got.original_text.as_deref(), Some("I got a dog, Biscuit"));
+            assert!(get_memory(dog + 1000).await.unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn a_replaced_memory_read_alone_says_it_was_replaced() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let old = home.add("sam", "personal", "Home", "Sam lives in Dover", None).await;
+            memory::set_temporal_status(&home.pool, old, Some("superseded")).await.unwrap();
+            let listed = list_memories(s("sam"), None, None, None, None, None).await.unwrap();
+            assert_eq!(listed[0].temporal_status.as_deref(), Some("superseded"), "the list");
+            let got = get_memory(old).await.unwrap().expect("the memory is there");
+            assert_eq!(got.temporal_status.as_deref(), Some("superseded"), "the memory read alone");
+        });
+    }
+
+    #[test]
+    fn an_edit_changes_what_is_given_and_leaves_the_rest() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dog = home.add("sam", "personal", "Dog", "Sam has a dog named Biscuit", Some("I got a dog, Biscuit")).await;
+
+            assert!(update_memory(dog, s("The dog"), None, None).await.unwrap());
+            assert_eq!(home.column("title", dog).await.as_deref(), Some("The dog"));
+            assert_eq!(home.column("content", dog).await.as_deref(), Some("Sam has a dog named Biscuit"));
+            assert_eq!(home.column("namespace", dog).await.as_deref(), Some("personal"));
+            assert_eq!(home.column("original_text", dog).await.as_deref(), Some("I got a dog, Biscuit"));
+
+            assert!(update_memory(dog, None, None, s("family")).await.unwrap());
+            assert_eq!(home.column("namespace", dog).await.as_deref(), Some("family"));
+            assert_eq!(home.column("title", dog).await.as_deref(), Some("The dog"));
+
+            // No such memory: nothing changes, and the command says so.
+            assert!(!update_memory(dog + 1000, s("x"), None, None).await.unwrap());
+
+            // Zynkbot's own memories cannot be edited.
+            let own = home.add("system", "_zynkbot", "About Zynkbot", "Zynkbot keeps memories on the device", None).await;
+            let refused = update_memory(own, s("x"), None, None).await.unwrap_err();
+            assert!(refused.contains("Cannot edit system memories"), "{}", refused);
+            assert_eq!(home.column("title", own).await.as_deref(), Some("About Zynkbot"));
+        });
+    }
+
+    #[test]
+    fn an_edit_of_the_text_stores_the_new_text_with_a_new_embedding() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let pet = home.add("sam", "personal", "Pet", "Sam has a dog named Biscuit", None).await;
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM memories WHERE id = {} AND embedding IS NULL", pet)).await, 1);
+
+            assert!(update_memory(pet, None, s("Sam has a cat named Pepper"), None).await.unwrap());
+            assert_eq!(home.column("content", pet).await.as_deref(), Some("Sam has a cat named Pepper"));
+            assert_eq!(home.column("title", pet).await.as_deref(), Some("Pet"));
+            let bytes = home.count(&format!("SELECT COALESCE(length(embedding), 0) FROM memories WHERE id = {}", pet)).await;
+            assert!(bytes > 0 && bytes % 4 == 0, "the embedding is {} bytes", bytes);
+        });
+    }
+
+    #[test]
+    fn a_passing_fact_that_is_kept_stays_and_the_cleanup_takes_only_what_ran_out() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let parked = home.add("sam", "personal", "Parking", "Sam parked on level 3", None).await;
+            let parcel = home.add("sam", "personal", "Parcel", "A parcel comes on Friday", None).await;
+            let code = home.add("sam", "personal", "Gate code", "The gate code is on the fridge", None).await;
+            for (id, when) in [(parked, "-1 day"), (parcel, "+1 day"), (code, "-1 day")] {
+                home.run(&format!("UPDATE memories SET is_ephemeral = 1, expires_at = datetime('now', '{}') WHERE id = {}", when, id)).await;
+            }
+
+            assert!(keep_memory(code).await.unwrap());
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM memories WHERE id = {} AND is_ephemeral = 0 AND expires_at IS NULL", code)).await, 1);
+
+            let done = cleanup_expired_memories().await.unwrap();
+            assert_eq!(done["deleted_count"], 1, "{}", done);
+            let left = ids(&list_memories(None, None, None, None, None, None).await.unwrap());
+            assert!(!left.contains(&parked), "the fact that ran out is still there");
+            assert!(left.contains(&parcel) && left.contains(&code), "{:?}", left);
+        });
+    }
+
+    #[test]
+    fn deleting_a_memory_takes_its_links_with_it_and_records_the_deletion() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dog = home.add("sam", "personal", "Dog", "Sam has a dog named Biscuit", None).await;
+            let vet = home.add("sam", "personal", "Vet", "Biscuit sees the vet in May", None).await;
+            create_memory_link(vet, dog, "related".into(), None, None).await.unwrap();
+
+            assert!(delete_memory(dog).await.unwrap());
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM memories WHERE id = {}", dog)).await, 0);
+            assert_eq!(home.count("SELECT COUNT(*) FROM memory_links").await, 0, "a link to the deleted memory is left");
+            // The deletion is recorded by the text's fingerprint, so that a sync cannot
+            // bring the memory back.
+            use sha2::{Digest, Sha256};
+            let print = format!("{:x}", Sha256::digest("Sam has a dog named Biscuit".as_bytes()));
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM deleted_memory_hashes WHERE content_hash = '{}'", print)).await, 1);
+
+            assert!(!delete_memory(dog).await.unwrap(), "a second delete of the same memory claims to have deleted it");
+
+            let own = home.add("system", "_zynkbot", "About Zynkbot", "Zynkbot keeps memories on the device", None).await;
+            let refused = delete_memory(own).await.unwrap_err();
+            assert!(refused.contains("Cannot delete system memories"), "{}", refused);
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM memories WHERE id = {}", own)).await, 1);
+        });
+    }
+
+    #[test]
+    fn a_link_is_made_read_from_both_ends_changed_and_removed() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dog = home.add("sam", "personal", "Dog", "Sam has a dog named Biscuit", None).await;
+            let vet = home.add("sam", "personal", "Vet", "Sam has no pets", None).await;
+
+            let made = create_memory_link(vet, dog, "contradicts".into(), None, s("said in May")).await.unwrap();
+            assert_eq!(made["success"], true);
+            let link = made["link_id"].as_i64().unwrap() as i32;
+
+            let from_vet = get_memory_links(vet).await.unwrap();
+            assert_eq!(from_vet["count"], 1);
+            assert_eq!(from_vet["links"][0]["related_memory"]["id"], dog);
+            assert_eq!(from_vet["links"][0]["related_memory"]["title"], "Dog");
+            assert_eq!(from_vet["links"][0]["relation_type"], "contradicts");
+            assert_eq!(from_vet["links"][0]["created_by"], "user");
+            let confidence = from_vet["links"][0]["confidence"].as_f64().unwrap();
+            assert!((confidence - 0.8).abs() < 0.001, "a link made with no confidence given has {}", confidence);
+            let from_dog = get_memory_links(dog).await.unwrap();
+            assert_eq!(from_dog["links"][0]["related_memory"]["id"], vet, "read from the other end, the link shows the first memory");
+
+            assert_eq!(get_memory_contradictions(dog).await.unwrap()["count"], 1);
+            let near = get_memory_graph(vet, None).await.unwrap();
+            assert_eq!((&near["depth"], &near["count"]), (&serde_json::json!(1), &serde_json::json!(1)), "{}", near);
+            assert_eq!(near["nodes"][0]["memory_id"], dog);
+
+            let changed = update_memory_link(link, s("related"), Some(0.5), None).await.unwrap();
+            assert_eq!(changed["success"], true);
+            assert_eq!(get_memory_contradictions(dog).await.unwrap()["count"], 0);
+            assert_eq!(home.text(&format!("SELECT notes FROM memory_links WHERE id = {}", link)).await.as_deref(), Some("said in May"));
+
+            // A kind of link the app does not store is refused.
+            let refused = create_memory_link(vet, dog, "supports".into(), None, None).await.unwrap_err();
+            assert!(refused.contains("Invalid relation_type"), "{}", refused);
+
+            assert_eq!(delete_memory_link(link).await.unwrap()["success"], true);
+            assert_eq!(delete_memory_link(link).await.unwrap()["success"], false);
+            assert_eq!(get_memory_links(vet).await.unwrap()["count"], 0);
+        });
+    }
+
+    /// Two stored memories that contradict each other, as the on-device model's card finds them.
+    async fn pair(home: &Home, n: usize) -> (i32, i32) {
+        let old = home.add("sam", "personal", "Home", &format!("Sam lives in Dover ({})", n), None).await;
+        let new = home.add("sam", "personal", "Home", &format!("Sam lives in Salem ({})", n), None).await;
+        memory::create_memory_link(&home.pool, new, old, "contradicts", 0.9, None, "system").await.unwrap();
+        (new, old)
+    }
+
+    fn links_between(a: i32, b: i32) -> String {
+        format!("SELECT COUNT(*) FROM memory_links WHERE (source_memory_id = {a} AND target_memory_id = {b}) OR (source_memory_id = {b} AND target_memory_id = {a})")
+    }
+
+    async fn choose(new: i32, old: i32, decision: &str, explanation: Option<&str>) -> Result<serde_json::Value, String> {
+        resolve_stored_conflict(new, old, decision.to_string(), explanation.map(str::to_string), "sam".into(), "talk-1".into()).await
+    }
+
+    #[test]
+    fn a_card_about_two_stored_memories_does_what_was_chosen() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+
+            // The new one is right: the old one becomes history, linked "updates".
+            let (new, old) = pair(&home, 1).await;
+            assert_eq!(choose(new, old, "keep_new", None).await.unwrap()["action"], "kept_new");
+            assert_eq!(home.column("temporal_status", old).await.as_deref(), Some("superseded"));
+            assert_eq!(home.count(&links_between(new, old)).await, 1);
+            assert_eq!(home.text(&format!("SELECT relation_type FROM memory_links WHERE source_memory_id = {} AND target_memory_id = {}", new, old)).await.as_deref(), Some("updates"));
+            // "Undo replacement" in the Memory Manager makes the old one current again.
+            assert!(restore_memory(old).await.unwrap());
+            assert_eq!(home.column("temporal_status", old).await, None);
+            assert_eq!(home.count(&links_between(new, old)).await, 0);
+
+            // The old one is right: the new one is deleted.
+            let (new, old) = pair(&home, 2).await;
+            assert_eq!(choose(new, old, "keep_old", None).await.unwrap()["action"], "kept_old");
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM memories WHERE id = {}", new)).await, 0);
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM memories WHERE id = {}", old)).await, 1);
+
+            // Not a contradiction: both stay, with no link between them.
+            let (new, old) = pair(&home, 3).await;
+            assert_eq!(choose(new, old, "not_a_contradiction", None).await.unwrap()["action"], "not_a_contradiction");
+            assert_eq!(home.count(&links_between(new, old)).await, 0);
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM memories WHERE id IN ({}, {})", new, old)).await, 2);
+
+            // Keep both: the link stays as it was.
+            let (new, old) = pair(&home, 4).await;
+            assert_eq!(choose(new, old, "keep_both", None).await.unwrap()["action"], "kept_both");
+            assert_eq!(home.text(&format!("SELECT relation_type FROM memory_links WHERE source_memory_id = {}", new)).await.as_deref(), Some("contradicts"));
+
+            // Keep both, as related: the link is renamed.
+            let (new, old) = pair(&home, 5).await;
+            assert_eq!(choose(new, old, "keep_both_related", None).await.unwrap()["action"], "kept_both_related");
+            assert_eq!(home.text(&format!("SELECT relation_type FROM memory_links WHERE source_memory_id = {}", new)).await.as_deref(), Some("related"));
+
+            // An explanation left empty stores nothing.
+            let (new, old) = pair(&home, 6).await;
+            let before = home.count("SELECT COUNT(*) FROM memories").await;
+            assert_eq!(choose(new, old, "both_with_explanation", Some("   ")).await.unwrap()["action"], "kept_both");
+            assert_eq!(home.count("SELECT COUNT(*) FROM memories").await, before);
+
+            // A choice the app does not know is an error, not a silent success.
+            let refused = choose(new, old, "merge", None).await.unwrap_err();
+            assert!(refused.contains("Unknown decision"), "{}", refused);
+        });
+    }
+
+    #[test]
+    fn an_explanation_for_two_memories_is_stored_and_linked_to_both() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let (new, old) = pair(&home, 1).await;
+            let done = choose(new, old, "both_with_explanation", Some("Sam moved in June")).await.unwrap();
+            assert_eq!(done["action"], "both_with_explanation");
+            let explanation = done["explanation_id"].as_i64().unwrap() as i32;
+            assert_eq!(home.column("content", explanation).await.as_deref(), Some("Sam moved in June"));
+            assert_eq!(home.column("source_type", explanation).await.as_deref(), Some("user_explanation"));
+            assert_eq!(home.column("user_id", explanation).await.as_deref(), Some("sam"));
+            assert_eq!(home.count(&format!(
+                "SELECT COUNT(*) FROM memory_links WHERE source_memory_id = {} AND relation_type = 'resolves' AND target_memory_id IN ({}, {})",
+                explanation, new, old)).await, 2);
+            assert_eq!(home.count(&links_between(new, old)).await, 1, "the two memories keep their own link");
+        });
+    }
+
+    #[test]
+    fn the_words_you_said_change_for_every_fact_that_came_from_that_message() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let said = "I got a dog and I build fences now";
+            let dog = home.add("sam", "personal", "Dog", "Sam has a dog", Some(said)).await;
+            let work = home.add("sam", "work", "Work", "Sam builds fences", Some(said)).await;
+            let bike = home.add("sam", "personal", "Bike", "Sam has a bike", Some("I have a bike")).await;
+            let other = home.add("alex", "personal", "Dog", "Alex has a dog", Some(said)).await;
+
+            assert_eq!(update_memory_original_text(dog, "  I got a dog and I build decks now  ".into()).await.unwrap(), 2);
+            for id in [dog, work] {
+                assert_eq!(home.column("original_text", id).await.as_deref(), Some("I got a dog and I build decks now"));
+            }
+            assert_eq!(home.column("original_text", bike).await.as_deref(), Some("I have a bike"));
+            assert_eq!(home.column("original_text", other).await.as_deref(), Some(said), "another person's memory was changed");
+
+            // Emptied, the words are taken off that one memory.
+            assert_eq!(update_memory_original_text(bike, "   ".into()).await.unwrap(), 1);
+            assert_eq!(home.column("original_text", bike).await, None);
+
+            assert_eq!(update_memory_original_text(bike + 1000, "x".into()).await.unwrap_err(), "Memory not found");
+            let own = home.add("system", "_zynkbot", "About Zynkbot", "Zynkbot keeps memories on the device", Some("x")).await;
+            assert_eq!(update_memory_original_text(own, "y".into()).await.unwrap_err(), "Cannot edit system memories.");
+            assert_eq!(home.column("original_text", own).await.as_deref(), Some("x"));
+        });
+    }
+
+    #[test]
+    fn a_card_waits_until_it_is_answered_and_is_answered_once() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            for (user, payload) in [
+                ("sam", r#"{"kind":"contradiction","new_memory_id":1}"#),
+                ("sam", "not json"),
+                ("sam", r#"{"kind":"update","new_memory_id":2}"#),
+                ("alex", r#"{"kind":"contradiction","new_memory_id":3}"#),
+            ] {
+                sqlx::query("INSERT INTO memory_cards (user_id, payload_json) VALUES (?, ?)")
+                    .bind(user).bind(payload).execute(&home.pool).await.unwrap();
+            }
+
+            let waiting = list_pending_memory_cards("sam".into()).await.unwrap();
+            assert_eq!(waiting.len(), 2, "a card that cannot be read is passed over: {:?}", waiting);
+            assert_eq!((&waiting[0]["kind"], &waiting[1]["kind"]), (&serde_json::json!("contradiction"), &serde_json::json!("update")));
+            let first = waiting[0]["card_id"].as_i64().unwrap();
+
+            assert!(answer_memory_card(first, "keep_new".into()).await.unwrap());
+            assert!(!answer_memory_card(first, "keep_old".into()).await.unwrap(), "a card was answered twice");
+            assert_eq!(home.text(&format!("SELECT decision FROM memory_cards WHERE id = {}", first)).await.as_deref(), Some("keep_new"));
+
+            let waiting = list_pending_memory_cards("sam".into()).await.unwrap();
+            assert_eq!(waiting.len(), 1);
+            assert_eq!(waiting[0]["kind"], "update");
+            assert_eq!(list_pending_memory_cards("alex".into()).await.unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn namespaces_are_counted_for_one_person_without_the_rows_a_kit_keeps() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            home.add("sam", "personal", "Dog", "Sam has a dog named Biscuit", None).await;
+            home.add("sam", "personal", "Bike", "Sam has a bike", None).await;
+            home.add("sam", "work", "Work", "Sam builds fences", None).await;
+            home.add("alex", "personal", "Bike", "Alex rides a bike to work", None).await;
+            let lunch = home.add("sam", "diet", "Lunch", "Two eggs", None).await;
+            home.run(&format!("UPDATE memories SET source_type = 'kit' WHERE id = {}", lunch)).await;
+
+            let sams = get_namespaces(s("sam")).await.unwrap();
+            assert_eq!(sams["total"], 2, "{}", sams);
+            assert_eq!(sams["namespaces"][0], serde_json::json!({"namespace": "personal", "count": 2}));
+            assert_eq!(sams["namespaces"][1], serde_json::json!({"namespace": "work", "count": 1}));
+            let everyone = get_namespaces(None).await.unwrap();
+            assert_eq!(everyone["namespaces"][0], serde_json::json!({"namespace": "personal", "count": 3}));
+        });
+    }
+
+    #[test]
+    fn a_memorys_source_is_its_conversation_and_the_message_it_came_from() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+
+            // A memory made outside any conversation.
+            let loose = home.add("sam", "personal", "Bike", "Sam has a bike", None).await;
+            home.run(&format!("UPDATE memories SET session_id = NULL WHERE id = {}", loose)).await;
+            let source = find_memory_source(loose).await.unwrap();
+            assert!(source.session_id.is_none() && !source.session_exists && source.message_id.is_none());
+
+            // A memory whose conversation is no longer there.
+            let orphan = home.add("sam", "personal", "Car", "Sam drives a truck", None).await;
+            let source = find_memory_source(orphan).await.unwrap();
+            assert_eq!(source.session_id.as_deref(), Some("talk-1"));
+            assert!(!source.session_exists && source.message_id.is_none());
+
+            home.run("INSERT INTO conversation_sessions (session_id, user_id, title) VALUES ('talk-2', 'sam', 'Fence plans')").await;
+            for (role, text, at) in [
+                ("user", "I got a dog, Biscuit", "2026-03-01 09:00:00"),
+                ("assistant", "Congratulations!", "2026-03-01 09:00:05"),
+                ("user", "The fence needs forty posts", "2026-03-01 09:10:00"),
+            ] {
+                sqlx::query("INSERT INTO conversation_messages (session_id, user_id, role, content, created_at) VALUES ('talk-2', 'sam', ?, ?, ?)")
+                    .bind(role).bind(text).bind(at).execute(&home.pool).await.unwrap();
+            }
+            let first = home.count("SELECT id FROM conversation_messages WHERE content = 'I got a dog, Biscuit'").await;
+            let last = home.count("SELECT id FROM conversation_messages WHERE content = 'The fence needs forty posts'").await;
+
+            // The message with the same words, even when the memory was written later.
+            let dog = home.add("sam", "personal", "Dog", "Sam has a dog named Biscuit", Some("I got a dog, Biscuit")).await;
+            home.run(&format!("UPDATE memories SET session_id = 'talk-2', created_at = '2026-03-01 09:10:30' WHERE id = {}", dog)).await;
+            let source = find_memory_source(dog).await.unwrap();
+            assert!(source.session_exists);
+            assert_eq!(source.session_title.as_deref(), Some("Fence plans"));
+            assert_eq!(source.message_id, Some(first));
+
+            // Words that match no message: the last thing the person said before the
+            // memory was written.
+            let posts = home.add("sam", "work", "Posts", "The fence needs forty posts", Some("reworded since")).await;
+            home.run(&format!("UPDATE memories SET session_id = 'talk-2', created_at = '2026-03-01 09:10:03' WHERE id = {}", posts)).await;
+            assert_eq!(find_memory_source(posts).await.unwrap().message_id, Some(last));
+
+            // Written before anything was said: the start of the conversation.
+            let early = home.add("sam", "work", "Plan", "Sam plans a fence", None).await;
+            home.run(&format!("UPDATE memories SET session_id = 'talk-2', created_at = '2026-02-28 08:00:00' WHERE id = {}", early)).await;
+            assert_eq!(find_memory_source(early).await.unwrap().message_id, Some(first));
+
+            assert_eq!(find_memory_source(early + 1000).await.err().as_deref(), Some("Memory not found"));
+        });
+    }
+
+    #[test]
+    fn the_whole_map_holds_one_persons_memories_and_the_links_among_them() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dog = home.add("sam", "personal", "Dog", "Sam walks Biscuit in Dover", Some("I walk Biscuit in Dover")).await;
+            let vet = home.add("sam", "personal", "Vet", "Biscuit sees the vet in Dover", None).await;
+            let bike = home.add("alex", "personal", "Bike", "Alex rides a bike to work", None).await;
+            memory::create_memory_link(&home.pool, vet, dog, "related", 0.7, None, "system").await.unwrap();
+            memory::create_memory_link(&home.pool, bike, dog, "related", 0.7, None, "system").await.unwrap();
+            memory::set_temporal_status(&home.pool, vet, Some("superseded")).await.unwrap();
+
+            let map = get_full_memory_graph(s("sam"), None).await.unwrap();
+            assert_eq!(map["memory_count"], 2, "{}", map);
+            assert_eq!(map["link_count"], 1, "a link to another person's memory is no part of this person's map");
+            let node = |id: i32| map["memories"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+            assert_eq!(node(dog)["original_text"], "I walk Biscuit in Dover");
+            assert_eq!(node(vet)["temporal_status"], "superseded");
+
+            let everyone = get_full_memory_graph(None, None).await.unwrap();
+            assert_eq!((&everyone["memory_count"], &everyone["link_count"]), (&serde_json::json!(3), &serde_json::json!(2)));
+            let work = get_full_memory_graph(s("sam"), s("work")).await.unwrap();
+            assert_eq!((&work["memory_count"], &work["link_count"]), (&serde_json::json!(0), &serde_json::json!(0)));
+        });
+    }
+
+    /// A memory that waits for the card's answer, as the screen hands it back.
+    fn waiting(content: &str) -> String {
+        serde_json::json!({ "content": content, "title": "Home", "embedding": vec![0.0f32; 384], "original_text": content }).to_string()
+    }
+
+    /// What the model said of the new memory's relations to stored ones.
+    fn relations(list: &[(i32, &str, &str)]) -> String {
+        serde_json::Value::Array(list.iter().map(|(id, kind, reason)| serde_json::json!({
+            "memory_id": id, "relationship_type": kind, "reason": reason, "confidence": 0.9
+        })).collect()).to_string()
+    }
+
+    /// The card's answer when the new memory is not stored yet (a cloud model is in use).
+    async fn answer(new_text: &str, old: i32, decision: &str, explanation: Option<&str>, relations: String) -> Result<serde_json::Value, String> {
+        resolve_memory_conflict_v2(waiting(new_text), old, decision.to_string(), explanation.map(str::to_string),
+            relations, "sam".into(), "talk-1".into()).await
+    }
+
+    fn link_kind(from: i32, to: i32) -> String {
+        format!("SELECT relation_type FROM memory_links WHERE source_memory_id = {} AND target_memory_id = {}", from, to)
+    }
+
+    fn stored(done: &serde_json::Value) -> i32 {
+        done["new_memory_id"].as_i64().unwrap_or_else(|| panic!("no new memory in {}", done)) as i32
+    }
+
+    #[test]
+    fn the_card_for_a_memory_not_yet_stored_does_what_was_chosen() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dover = home.add("sam", "personal", "Home", "Sam lives in Dover", None).await;
+            let job = home.add("sam", "work", "Work", "Sam builds fences in Dover", None).await;
+            let all = "SELECT COUNT(*) FROM memories";
+            let two_towns = || relations(&[(dover, "contradicts", "two towns")]);
+
+            // The old one is right: the new statement is not stored at all.
+            let before = home.count(all).await;
+            let done = answer("Sam lives in Salem", dover, "keep_old", None, two_towns()).await.unwrap();
+            assert_eq!(done["action"], "kept_old");
+            assert_eq!(home.count(all).await, before);
+
+            // Not a contradiction: the new one is stored with no link to the old one, and
+            // with the other link the model found. A relation of the kind "none" makes no link.
+            let done = answer("Sam has a cabin in Salem", dover, "not_a_contradiction", None,
+                relations(&[(dover, "contradicts", "two towns"), (job, "related", "the same person's places"), (dover, "none", "")])).await.unwrap();
+            assert_eq!(done["action"], "not_a_contradiction");
+            let cabin = stored(&done);
+            assert_eq!(home.column("content", cabin).await.as_deref(), Some("Sam has a cabin in Salem"));
+            assert_eq!(home.column("user_id", cabin).await.as_deref(), Some("sam"));
+            assert_eq!(home.column("original_text", cabin).await.as_deref(), Some("Sam has a cabin in Salem"));
+            assert_eq!(home.text(&link_kind(cabin, dover)).await, None);
+            assert_eq!(home.text(&link_kind(cabin, job)).await.as_deref(), Some("related"));
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM memory_links WHERE source_memory_id = {}", cabin)).await, 1);
+
+            // Keep both: stored, and linked as a contradiction the person has seen.
+            let done = answer("Sam lives in Salem in winter", dover, "keep_both", None, two_towns()).await.unwrap();
+            assert_eq!(done["action"], "kept_both");
+            let winter = stored(&done);
+            assert_eq!(home.text(&link_kind(winter, dover)).await.as_deref(), Some("contradicts"));
+            assert_eq!(home.text(&format!("SELECT notes FROM memory_links WHERE source_memory_id = {}", winter)).await.as_deref(), Some("user_acknowledged"));
+
+            // Keep both on the "Is this an update?" form: the two are linked as related.
+            let done = answer("Sam rents a room in Salem", dover, "keep_both", None,
+                relations(&[(dover, "contradicts", "Possibly an update: a newer home")])).await.unwrap();
+            let room = stored(&done);
+            assert_eq!(home.text(&link_kind(room, dover)).await.as_deref(), Some("related"));
+            assert_eq!(home.count(&format!("SELECT COUNT(*) FROM memory_links WHERE source_memory_id = {}", room)).await, 1);
+
+            // The new one is right: it is stored, and the old one becomes history.
+            let done = answer("Sam lives in Salem", dover, "keep_new", None,
+                relations(&[(dover, "contradicts", "two towns"), (job, "related", "the same person's places")])).await.unwrap();
+            assert_eq!(done["action"], "kept_new");
+            let salem = stored(&done);
+            assert_eq!(home.column("temporal_status", dover).await.as_deref(), Some("superseded"));
+            assert_eq!(home.text(&link_kind(salem, dover)).await.as_deref(), Some("updates"));
+            assert_eq!(home.text(&link_kind(salem, job)).await.as_deref(), Some("related"));
+            assert_eq!(home.column("temporal_status", salem).await, None);
+
+            // A choice the app does not know, and a memory it cannot read, are errors.
+            let before = home.count(all).await;
+            let refused = answer("Sam lives in Salem", dover, "merge", None, two_towns()).await.unwrap_err();
+            assert!(refused.contains("Invalid decision"), "{}", refused);
+            let refused = resolve_memory_conflict_v2("not json".into(), dover, "keep_both".into(), None, two_towns(), "sam".into(), "talk-1".into()).await.unwrap_err();
+            assert!(refused.contains("Failed to parse pending memory"), "{}", refused);
+            assert_eq!(home.count(all).await, before, "a refused answer stored something");
+        });
+    }
+
+    #[test]
+    fn the_card_for_a_memory_not_yet_stored_keeps_an_explanation_linked_to_both() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dover = home.add("sam", "personal", "Home", "Sam lives in Dover", None).await;
+
+            let done = answer("Sam lives in Salem", dover, "both_with_explanation", Some("Sam moved in June"),
+                relations(&[(dover, "contradicts", "two towns")])).await.unwrap();
+            assert_eq!(done["action"], "resolved_with_explanation");
+            let salem = stored(&done);
+            assert_eq!(home.text(&link_kind(salem, dover)).await.as_deref(), Some("contradicts"));
+            let explanation = home.count("SELECT id FROM memories WHERE source_type = 'user_explanation'").await as i32;
+            assert_eq!(home.column("content", explanation).await.as_deref(), Some("Sam moved in June"));
+            assert_eq!(home.count(&format!(
+                "SELECT COUNT(*) FROM memory_links WHERE source_memory_id = {} AND relation_type = 'resolves' AND target_memory_id IN ({}, {})",
+                explanation, salem, dover)).await, 2);
+
+            // With the box left empty the two are stored and linked, and nothing more.
+            let before = home.count("SELECT COUNT(*) FROM memories").await;
+            let done = answer("Sam lives in Salem in winter", dover, "both_with_explanation", Some("  "),
+                relations(&[(dover, "contradicts", "two towns")])).await.unwrap();
+            assert_eq!(home.text(&link_kind(stored(&done), dover)).await.as_deref(), Some("contradicts"));
+            assert_eq!(home.count("SELECT COUNT(*) FROM memories").await, before + 1);
+        });
+    }
 }

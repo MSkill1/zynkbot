@@ -185,6 +185,31 @@ pub fn audit_phi_refused(place: &str, found: &PhiFound) {
     log_hipaa_audit("phi_detection_blocked", json!({ "where": place, "blocked": true, "found": counts }));
 }
 
+// ---------------------------------------------------------------------------
+// The app's log in HIPAA mode (Matt, 2026-12-21: yes to "write no words of a message into
+// it while the mode is HIPAA"). The log file never leaves the device by itself, but Report
+// a problem sends its last lines, and a patient's name in a question would stand in them:
+// in the words picked out of the message for the memory search, in what was searched for
+// on the web, and in the start of a reply. While HIPAA is the mode of the turn being
+// answered those lines give a length and no words. The question itself was kept out
+// already (2026-11-12).
+// ---------------------------------------------------------------------------
+static WORDS_OUT_OF_LOG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set at the start of every turn, and when the mode is changed on the page.
+pub fn keep_words_out_of_log(on: bool) {
+    WORDS_OUT_OF_LOG.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What a log line may hold of `text`: the text itself, or in HIPAA mode its length.
+pub fn for_log(text: &str) -> String {
+    for_log_when(WORDS_OUT_OF_LOG.load(std::sync::atomic::Ordering::Relaxed), text)
+}
+
+pub(crate) fn for_log_when(hipaa: bool, text: &str) -> String {
+    if hipaa { format!("({} characters; HIPAA mode)", text.chars().count()) } else { text.to_string() }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContainmentLayer {
     mode: ContainmentMode,
@@ -944,6 +969,17 @@ pub(crate) fn contains_word(haystack: &str, needle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_hipaa_mode_a_log_line_gets_a_length_and_no_words() {
+        assert_eq!(for_log_when(false, "call Ana Lopez"), "call Ana Lopez");
+        let quiet = for_log_when(true, "call Ana Lopez");
+        assert_eq!(quiet, "(14 characters; HIPAA mode)");
+        assert!(!quiet.contains("Ana") && !quiet.contains("Lopez"));
+        // A list of picked-out words is handed over as one text.
+        let words = format!("{:?}", vec!["ana", "lopez", "metformin"]);
+        assert!(!for_log_when(true, &words).contains("metformin"));
+    }
 
     #[test]
     fn word_lists_match_whole_words_only() {

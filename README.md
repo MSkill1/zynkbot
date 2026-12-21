@@ -96,7 +96,7 @@ Once Zynkbot is on both your phone and desktop, open System Controls → ZynkSyn
 - **Memory Relationships** - Every memory keeps its links to the others: what it updates, what it contradicts, what came from the same message. Shown in words on each memory, and as a picture in the Memory Manager
 - **Cross-Device Sync** - ZynkSync syncs memories, conversations and settings across your own devices; each phone learns your voice through its own microphone
 - **Backup** - Encrypted backup of memories, conversations, keys and voice profile, locked on your device before it leaves; a fresh install restores itself from it. Today it goes to a storage bucket of your own. Zynk Backup, a backup that ContainAI keeps for you with no storage to set up, opens with version 1.0
-- **Hey Zynk** - Hands-free on Android: a wake word that answers only the voice it has been taught and learns the tries it missed when you answer "Was that you?", with timers, alarms and a stopwatch by voice
+- **Hey Zynk** - Hands-free on Android: a wake word that checks for the voice it has been taught and learns the tries it missed when you answer "Was that you?", with timers, alarms and a stopwatch by voice
 - **File Sharing** - ZynkLink transfers files directly between paired Zynkbot users
 - **ZChat** - Direct device-to-device messaging without cloud relay
 - **Web Search** - On-demand live web search when current information is needed: through your cloud model's own search tool, or Brave, a SearXNG server or DuckDuckGo for local models
@@ -131,7 +131,7 @@ v1.0 depends on what we learn in this phase. If you have a GitHub account, [open
 
 ### Why Rust
 
-Rust was a constraint, not a preference. Zynkbot has to run on Windows, Linux, and Android with one maintainer, and every platform needs local inference — embeddings, entity extraction, safety classification, and GGUF models all running on-device. Rust is the only stack where every one of those pieces is first-class: [Candle](https://github.com/huggingface/candle) for embeddings and NER, `llama-cpp-2` for GGUF inference, ONNX for wake-word detection, and Vosk for offline speech. Flutter or React Native would have meant a Rust core behind FFI anyway, plus a second runtime to feed it. Kotlin Multiplatform was the real alternative, and it would have cost the desktop build.
+Rust was a constraint, not a preference. Zynkbot has to run on Windows, Linux, and Android with one maintainer, and every platform needs local inference — embeddings, entity extraction, safety classification, and GGUF models all running on-device. Rust is the only stack where every one of those pieces is first-class: [Candle](https://github.com/huggingface/candle) for embeddings and NER, and `llama-cpp-2` for GGUF inference. Two pieces sit outside Rust: offline speech uses Vosk, a C++ library, and wake-word detection uses ONNX in the Android part of the app. Flutter or React Native would have meant a Rust core behind FFI anyway, plus a second runtime to feed it. Kotlin Multiplatform was the real alternative, and it would have cost the desktop build.
 
 The tradeoff is real: with Tauri, the platform-specific work — foreground services, wake locks, lock-screen behavior — is harder than it would be in a native Android project. That cost is explained here.
 
@@ -313,7 +313,7 @@ Switch between any configured backend mid-conversation without losing context.
 
 **Ensemble Mode:**
 
-Query multiple models simultaneously with the same prompt, then have a coordinator model evaluate all responses and synthesize the best answer. The coordinator doesn't average or vote — it identifies where models agree (treated as higher confidence), where they disagree (the better-supported position is chosen or the claim is marked uncertain), and where one model adds something the others missed. No fact can appear in the synthesized answer that wasn't independently produced by at least one of the queried models.
+Query multiple models simultaneously with the same prompt, then have a coordinator model evaluate all responses and synthesize the best answer. The coordinator doesn't average or vote — it identifies where models agree (treated as higher confidence), where they disagree (the better-supported position is chosen or the claim is marked uncertain), and where one model adds something the others missed. The coordinator is told to use only what the models produced.
 
 The coordinator is automatically selected from whatever models you have configured, preferring the highest-capability one available (Claude → Grok → GPT → local).
 

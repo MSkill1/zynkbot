@@ -253,3 +253,120 @@ pub async fn enrich_memory_backlog(user_id: String, backend: String) -> Result<s
 
     Ok(serde_json::json!({ "queued": total, "status": "started" }))
 }
+
+/// The report behind the About page, on a data folder of the test's own. The background
+/// pass over older memories is left out: it asks a model. Every text is made up.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Home { dir: std::path::PathBuf, pool: sqlx::SqlitePool }
+
+    impl Home {
+        async fn new() -> Home {
+            let dir = std::env::temp_dir().join(format!("zynkbot-report-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(dir.join("zynkbot")).unwrap();
+            std::env::set_var("XDG_DATA_HOME", &dir);
+            assert_eq!(crate::db::get_app_data_dir(), dir.join("zynkbot"), "the app is not using the test data folder");
+            let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(4)
+                .after_connect(|conn, _| Box::pin(async move {
+                    sqlx::query("PRAGMA busy_timeout=15000").execute(&mut *conn).await?;
+                    Ok(())
+                }))
+                .connect(&crate::db::get_db_url()).await.expect("open the test database");
+            sqlx::migrate!("./migrations").run(&pool).await.expect("migrate the test database");
+            Home { dir, pool }
+        }
+
+        /// One stored row, written `days_ago` days back. `source` is how it came in:
+        /// "conversation", "hands_free", "kit", "demo_data".
+        async fn add(&self, user: &str, namespace: &str, source: &str, title: &str, days_ago: i64) -> i32 {
+            let id = crate::memory::insert_memory(&self.pool, Some(title), &format!("{} (the text)", title), Some(source),
+                Some("talk-1"), None, None, None, Some(user), namespace, true, false, Some(serde_json::json!([])),
+                None, None, None).await.expect("store a row");
+            self.run(&format!("UPDATE memories SET created_at = datetime('now', '-{} days') WHERE id = {}", days_ago, id)).await;
+            id
+        }
+
+        async fn run(&self, sql: &str) {
+            sqlx::query(sql).execute(&self.pool).await.unwrap_or_else(|e| panic!("{}: {}", sql, e));
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+    }
+
+    fn on_a_new_database<F: std::future::Future<Output = ()>>(f: F) {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(f)
+    }
+
+    /// One field of every line of one of the report's lists.
+    fn column<'a>(report: &'a serde_json::Value, list: &str, field: &str) -> Vec<&'a str> {
+        report[list].as_array().unwrap_or_else(|| panic!("the report has no list {}", list))
+            .iter().map(|line| line[field].as_str().unwrap_or("")).collect()
+    }
+
+    /// A list of counted things as "name count" lines.
+    fn counted(list: &serde_json::Value, name: &str) -> Vec<String> {
+        list.as_array().unwrap().iter().map(|x| format!("{} {}", x[name].as_str().unwrap_or(""), x["count"])).collect()
+    }
+
+    #[test]
+    fn the_report_counts_one_persons_memories_newest_first() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let dog = home.add("sam", "personal", "conversation", "A dog named Biscuit", 5).await;
+            let fence = home.add("sam", "work", "conversation", "The fence job in Dover", 3).await;
+            let gate = home.add("sam", "work", "hands_free", "The gate code changed", 1).await;
+            home.add("alex", "personal", "conversation", "A bike with a flat tire", 2).await;
+            home.add("sam", "_zynkbot", "system", "What Zynkbot is", 0).await;
+            home.add("sam", "personal", "demo_data", "A made-up sample", 0).await;
+            home.run(&format!("UPDATE memories SET event_date = '2026-03-14T00:00:00+00:00', tags = '[\"Dog\",\"pets\"]' WHERE id = {}", dog)).await;
+            home.run(&format!("UPDATE memories SET event_date = '2026-06-02T00:00:00+00:00', tags = '[\"dog\"]' WHERE id = {}", fence)).await;
+            home.run(&format!("UPDATE memories SET provenance_json = '{{\"requested\":true}}' WHERE id = {}", fence)).await;
+            home.run(&format!("UPDATE memories SET sentiment_label = 'positive' WHERE id IN ({}, {})", dog, fence)).await;
+            crate::memory::create_memory_link(&home.pool, fence, gate, "related", 0.9, None, "user").await.unwrap();
+            let names = |name: &str, kind: &str| crate::memory_extras::EntityOut { name: name.into(), kind: kind.into() };
+            crate::memory::insert_memory_entities(&home.pool, dog, &[names("Biscuit", "thing")]).await.unwrap();
+            crate::memory::insert_memory_entities(&home.pool, fence, &[names("Dover", "place"), names("Biscuit", "thing")]).await.unwrap();
+            crate::memory::insert_memory_entities(&home.pool, gate, &[names("Alex", "person")]).await.unwrap();
+            home.run("INSERT INTO conversation_sessions (session_id, user_id, last_extraction) VALUES ('talk-1', 'sam', 'stored'), ('talk-2', 'sam', NULL), ('talk-3', 'sam', 'stored'), ('talk-9', 'alex', 'stored')").await;
+            home.run("INSERT INTO conversation_messages (session_id, user_id, role, content) VALUES ('talk-1', 'sam', 'user', 'Hello'), ('talk-1', 'sam', 'assistant', 'Hello, Sam'), ('talk-9', 'alex', 'user', 'Hi')").await;
+
+            let report = get_memory_report("sam".into()).await.unwrap();
+            let totals = &report["totals"];
+            assert_eq!(totals["memories"], 3, "{}", totals);
+            assert_eq!((&totals["dated"], &totals["tagged"], &totals["links"], &totals["entities"]),
+                (&serde_json::json!(2), &serde_json::json!(2), &serde_json::json!(1), &serde_json::json!(4)), "{}", totals);
+            assert_eq!((&totals["sessions"], &totals["messages"]), (&serde_json::json!(3), &serde_json::json!(2)), "{}", totals);
+            // Not yet gone over by the background pass: the two with no mark on them.
+            assert_eq!(totals["pending_enrichment"], 2, "{}", totals);
+            assert!(totals["first_at"].as_str().unwrap() < totals["last_at"].as_str().unwrap());
+            chrono::DateTime::parse_from_rfc3339(report["generated_at"].as_str().unwrap()).expect("the time the report was made");
+
+            assert_eq!(counted(&report["namespaces"], "name"), ["work 2", "personal 1"]);
+            assert_eq!(counted(&report["tags"], "tag"), ["dog 2", "pets 1"]);
+            assert_eq!(counted(&report["entities"]["thing"], "name"), ["Biscuit 2"]);
+            assert_eq!(counted(&report["entities"]["place"], "name"), ["Dover 1"]);
+            assert_eq!(counted(&report["entities"]["person"], "name"), ["Alex 1"]);
+            assert_eq!(counted(&report["entities"]["org"], "name"), [] as [&str; 0]);
+            assert_eq!(counted(&report["tone"], "label"), ["positive 2", "neutral 1"]);
+            assert_eq!(counted(&report["extraction"], "outcome"), ["stored 2", "not recorded 1"]);
+
+            assert_eq!(column(&report, "recent", "title"), ["The gate code changed", "The fence job in Dover", "A dog named Biscuit"]);
+            assert_eq!(column(&report, "timeline", "title"), ["The fence job in Dover", "A dog named Biscuit"]);
+            assert_eq!(column(&report, "timeline", "day"), ["2026-06-02", "2026-03-14"]);
+            assert_eq!(column(&report, "hands_free", "title"), ["The gate code changed"]);
+            assert_eq!(column(&report, "requested", "title"), ["The fence job in Dover"]);
+            assert_eq!(list_requested_memory_ids("sam".into()).await.unwrap(), [fence as i64]);
+            assert!(list_requested_memory_ids("alex".into()).await.unwrap().is_empty());
+
+            // Someone with nothing stored gets an empty report, not an error.
+            let empty = get_memory_report("nobody".into()).await.unwrap();
+            assert_eq!(empty["totals"]["memories"], 0);
+            assert!(empty["recent"].as_array().unwrap().is_empty());
+        });
+    }
+}

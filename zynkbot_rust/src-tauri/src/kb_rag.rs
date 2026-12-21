@@ -696,7 +696,7 @@ pub async fn search_kb_chunks(
     top_k: usize,
     include_system_docs: bool,
 ) -> Result<Vec<KBSearchResult>, String> {
-    println!("[KB RAG] Searching: {}", query);
+    println!("[KB RAG] Searching: {}", crate::containment::for_log(query));
 
     // Extract potential filenames and file references from query
     // Strategy 1: Direct filename mentions (e.g., "requirements.txt", "config.json")
@@ -732,7 +732,7 @@ pub async fn search_kb_chunks(
     }
 
     if !potential_filenames.is_empty() {
-        println!("[KB RAG] Detected potential file references in query: {:?}", potential_filenames);
+        println!("[KB RAG] Detected potential file references in query: {}", crate::containment::for_log(&format!("{:?}", potential_filenames)));
     }
 
     // Generate query embedding

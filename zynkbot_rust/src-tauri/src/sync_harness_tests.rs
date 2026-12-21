@@ -2784,3 +2784,57 @@ fn k13_a_receipt_for_a_slice_picked_under_an_earlier_identity_is_not_counted() {
         assert!(crate::sync_outbox::cursor_row(&n.pool, &a.device_id()).await.unwrap().is_some(), "the send under the shared id was never finished");
     });
 }
+
+/// Matt, 2026-12-21: "go ahead and delete the saved Cloudflare details". A device signed in
+/// to Zynk Backup takes the four settings of its earlier storage out of the key file, the
+/// run and its own record, and takes none back from a paired device that still holds them.
+/// A device that is not signed in keeps them.
+#[test]
+fn b37_a_device_signed_in_to_zynk_backup_drops_its_own_storage_settings_and_takes_none_back() {
+    let _env = crate::chat_harness_tests::hold_env();
+    let _alone = alone();
+    let data = EnvDir::new();
+    rt_test(async {
+        use crate::commands::models::{forget_own_storage_when_signed_in, OWN_STORAGE_KEYS};
+        std::env::remove_var(crate::commands::zynk_backup::PASS_KEY);
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        b.pair_with(&a).await;
+        let rows = |pool: sqlx::SqlitePool| async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sync_secrets WHERE name LIKE 'R2\\_%' ESCAPE '\\'").fetch_one(&pool).await.unwrap()
+        };
+        for key in OWN_STORAGE_KEYS {
+            crate::commands::models::apply_env_key(key, "made-up-for-the-test").unwrap();
+            crate::sync_outbox::record_secret(&a.pool, key, "made-up-for-the-test").await.unwrap();
+        }
+        std::fs::write(data.dir.join("zynkbot").join(".env"), format!("{}MISTRAL_MODEL=kept\n", data.env_file())).unwrap();
+
+        // Not signed in: Backup still goes to that storage, so everything stays.
+        assert_eq!(forget_own_storage_when_signed_in(&a.pool).await, 0);
+        assert_eq!(rows(a.pool.clone()).await, 4);
+        assert!(OWN_STORAGE_KEYS.iter().all(|k| std::env::var(k).is_ok() && data.env_file().contains(&format!("{}=", k))));
+
+        // Signed in: the four leave the file, the run and the record; the rest stays.
+        std::env::set_var(crate::commands::zynk_backup::PASS_KEY, "a-pass-made-up-for-the-test");
+        assert_eq!(forget_own_storage_when_signed_in(&a.pool).await, 4);
+        assert_eq!(rows(a.pool.clone()).await, 0);
+        assert!(OWN_STORAGE_KEYS.iter().all(|k| std::env::var(k).is_err()));
+        assert!(!data.env_file().contains("R2_") && data.env_file().contains("MISTRAL_MODEL=kept"), "{}", data.env_file().len());
+        // A second start finds nothing to do.
+        assert_eq!(forget_own_storage_when_signed_in(&a.pool).await, 0);
+
+        // A paired device that still holds them hands them over: none is taken.
+        for key in OWN_STORAGE_KEYS {
+            crate::sync_outbox::record_secret(&b.pool, key, "still-held-on-the-phone").await.unwrap();
+        }
+        b.sync_with(&a).await;
+        a.sync_with(&b).await;
+        assert_eq!(rows(a.pool.clone()).await, 0, "the desktop took the settings back from the phone");
+        assert!(OWN_STORAGE_KEYS.iter().all(|k| std::env::var(k).is_err()), "a setting is back in the run");
+        assert!(!data.env_file().contains("R2_"), "a setting is back in the key file");
+
+        std::env::remove_var(crate::commands::zynk_backup::PASS_KEY);
+        let _ = data;
+    });
+}
+

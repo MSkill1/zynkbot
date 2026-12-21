@@ -875,7 +875,10 @@ pub async fn insert_memory(
     .bind(namespace)
     .bind(is_syncable)
     .bind(is_shareable)
-    .bind(entities_detected)
+    // The column takes no NULL, and its default of '[]' does not apply to a NULL that is
+    // handed over. A caller with no list (the explanation typed on the card about two
+    // stored memories, KI-245) was refused by the database: it gets the empty list.
+    .bind(entities_detected.unwrap_or_else(|| serde_json::json!([])))
     .bind(event_type)
     .bind(event_date)
     .bind(original_text)

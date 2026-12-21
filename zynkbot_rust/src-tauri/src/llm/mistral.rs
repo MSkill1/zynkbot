@@ -24,7 +24,7 @@ async fn request(api_key: &str, model: &str, query: &str, on_token: super::OnTok
         "store": false,
         "stream": true,
     });
-    println!("[Rust Mistral] Web search through Mistral ({}): {}", model, query);
+    println!("[Rust Mistral] Web search through Mistral ({}): {}", model, crate::containment::for_log(query));
     let response = reqwest::Client::new()
         .post(MISTRAL_CONVERSATIONS_URL)
         .header("Authorization", format!("Bearer {}", api_key))

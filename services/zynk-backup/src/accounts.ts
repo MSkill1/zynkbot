@@ -30,6 +30,15 @@ export function normalEmail(v: unknown): string | null {
  */
 export const inviteOnly = (env: Env): boolean => env.INVITE_ONLY === "1";
 
+/**
+ * The beta door (BETA_SIGNUP = "1"; Matt, 2026-12-21: a beta tester downloads the app,
+ * asks for a code and uses the backup at once, with nobody adding them by hand). While it
+ * is open, any address may ask for a code, and the first sign-in puts the address on the
+ * invitation list. So its account is free like a hand-invited one, and it keeps its place
+ * when the door is closed again ("0"). It has no effect once the service is open to all.
+ */
+export const betaSignup = (env: Env): boolean => env.BETA_SIGNUP === "1";
+
 export async function isInvited(env: Env, email: string): Promise<boolean> {
 	return (await env.DB.prepare("SELECT 1 AS one FROM invites WHERE email = ?").bind(email).first()) !== null;
 }
@@ -41,7 +50,7 @@ export async function isInvited(env: Env, email: string): Promise<boolean> {
  * about them can be learned. Once open, every address is treated alike again.
  */
 export async function mayEnter(env: Env, email: string): Promise<boolean> {
-	if (!inviteOnly(env)) return true;
+	if (!inviteOnly(env) || betaSignup(env)) return true;
 	return (await isInvited(env, email)) || (await accountByEmail(env, email)) !== null;
 }
 
@@ -265,6 +274,11 @@ export async function finishSignIn(env: Env, email: string, code: string, now: n
 	)
 		.bind(randomHex(16), email, randomHex(32), now, now)
 		.run();
+	// Through the beta door, the first proof of an address is its invitation. Only a typed
+	// code counts: an address that was merely asked about is not put on the list.
+	if (inviteOnly(env) && betaSignup(env)) {
+		await env.DB.prepare("INSERT OR IGNORE INTO invites (email, created_at) VALUES (?, ?)").bind(email, now).run();
+	}
 	// An invited person, before the service opens, has a free account. One who has paid keeps theirs.
 	if (inviteOnly(env) && (await isInvited(env, email))) {
 		await env.DB.prepare("UPDATE accounts SET status = 'free', plan = 'free', grace_until = NULL, updated_at = ? WHERE email = ? AND status = 'none'")

@@ -528,6 +528,14 @@ Matt: "Just a checkbox so that the elderly person doesn't have to think about wh
 
 **To settle before it is built.** What "best" means and who sets the order, most likely the person who sets the device up, once. The switch must not move a question from a model on the device to a cloud model unless that was chosen: where a question goes is the privacy choice Zynkbot is built around. And the app has to say which model answered.
 
+### About me also tracks your kits and snap-ins (Matt, 2026-12-21; a possible feature for after version 1.0, not designed)
+
+Matt: "put that on the roadmap as a future potential feature. Having About Me also track your kits and snap-ins."
+
+**What exists today.** The About me page in the Memory Manager is a report on what a person's memories say about them: counts, people and places, a timeline. It has no part of its own for the kits and snap-ins.
+
+**The idea.** A part of the page for what the kits and snap-ins keep: the Grocery list, the To-do list, the kitchen and the food log. Nothing is designed, and until then the page stays as it is.
+
 ### Forgetting a whole subject at once (Matt, 2026-12-19; after version 1.0, not designed)
 
 Matt: "We need a way to let a user purge something from the memory system that they don't want without trying to go back and isolate individual memories, because once it reaches thousands of interconnected memories, that's going to be impossible for a user to do."

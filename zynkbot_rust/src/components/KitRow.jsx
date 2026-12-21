@@ -29,11 +29,14 @@ import Icon, { KitIcon } from './Icon';
  * really clear that what you need to do is go back to where you originally started". With
  * one such kit on, the button goes straight to its questions; with several, the sheet asks
  * which one first.
+ *
+ * off (Matt, 2026-12-21: "when in HIPAA mode ... disable all kits and snap-ins"): the button
+ * stays where it is, grayed, and opens nothing; a tap calls onOff, which says why.
  */
 /** The colour of each kit's edge in the phone's column; any other kit gets the slate one. */
 const KIT_EDGE = { todo: '#8be9fd', grocery: '#50fa7b', kitchen: '#ffb86c', diet: '#ff79c6', scanner: '#bd93f9' };
 
-export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, onAnswers, disabled = false, big = false }) {
+export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, onAnswers, disabled = false, big = false, off = false, onOff }) {
   const [open, setOpen] = useState(false);
   // The sheet's second list: which kit's answers to change (2026-12-19).
   const [answersOpen, setAnswersOpen] = useState(false);
@@ -57,6 +60,21 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, onAnswer
         fontSize: '0.9rem', background: 'none', border: '1px dashed #6272a4', color: '#8be9fd' }
     : { ...pill, background: 'none', border: '1px dashed #6272a4', color: '#8be9fd' };
   const hint = { color: '#9aa5c4', fontSize: '0.75rem', lineHeight: 1.3, textAlign: 'left', whiteSpace: 'normal' };
+  if (off) {
+    return (
+      <button type="button" onClick={() => onOff?.()} aria-disabled="true"
+        title="Kits and snap-ins are off in HIPAA mode" aria-label="Kits and snap-ins are off in HIPAA mode"
+        style={big
+          ? { width: '100%', height: '100%', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', whiteSpace: 'normal',
+              background: '#44475a', color: '#6272a4', border: 'none', borderRadius: '8px', cursor: 'not-allowed', opacity: 0.5, fontWeight: 'bold', fontSize: '0.75rem' }
+          : { height: '28px', padding: '0 10px', display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap',
+              background: '#44475a', color: '#6272a4', border: 'none', borderRadius: '6px', cursor: 'not-allowed', opacity: 0.5, fontWeight: 'bold', fontSize: '0.7rem' }}>
+        {big
+          ? <><Icon name="kits" /><span style={{ lineHeight: 1.15, textAlign: 'left' }}>Kits &amp;<br />snap-ins</span></>
+          : <><Icon name="kits" /> Kits &amp; snap-ins</>}
+      </button>
+    );
+  }
   return (
     <>
       <button type="button" onClick={() => (open ? close() : setOpen(true))} disabled={disabled} aria-expanded={open}

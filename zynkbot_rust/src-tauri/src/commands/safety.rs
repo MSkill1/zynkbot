@@ -31,6 +31,7 @@ pub async fn set_containment_mode(mode: String) -> Result<String, String> {
     let saved = save_containment_mode(&pool, &mode).await;
     pool.close().await;
     saved?;
+    containment::keep_words_out_of_log(mode.to_lowercase() == "hipaa");
 
     Ok(format!("Containment mode set to: {}", mode))
 }
@@ -63,6 +64,36 @@ pub(crate) async fn saved_containment_mode(pool: &sqlx::SqlitePool) -> String {
         _ => "sovereign".to_string(),
     }
 }
+
+/// Whether HIPAA is the mode saved on this device. For the paths that do not come through
+/// the page: the dictation commands in lib.rs, and a hands-free turn the phone answers
+/// with its screen off.
+pub(crate) async fn hipaa_saved() -> bool {
+    match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+        Ok(pool) => { let mode = saved_containment_mode(&pool).await; pool.close().await; mode == "hipaa" }
+        Err(_) => false,
+    }
+}
+
+/// The mode a hands-free turn on the phone runs in: the mode saved on this device (Matt,
+/// 2026-12-21). The phone's own code (Kotlin, NativeVoiceAnswerer) hands "sovereign" over
+/// with every question, so until that day a question asked with the screen off was
+/// answered outside the chosen mode: a phone set to Child mode answered it without Child
+/// mode's check, a phone set to Guardian mode without Guardian's, and a phone set to HIPAA
+/// mode saved a task said aloud and sent it to the paired devices. When the saved mode
+/// cannot be read, the mode handed over is kept.
+pub(crate) async fn mode_for_hands_free(given: String) -> String {
+    match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+        Ok(pool) => { let mode = saved_containment_mode(&pool).await; pool.close().await; mode }
+        Err(_) => given,
+    }
+}
+
+/// Said by the dictation commands when asked to send sound to OpenAI in HIPAA mode (Matt,
+/// 2026-12-21: "Disable voice through OpenAI in HIPAA mode"). The page does not ask: in
+/// that mode it starts the engine on the device whatever the Voice page says. This is the
+/// second lock on the same door.
+pub(crate) const OPENAI_VOICE_OFF: &str = "Dictation through OpenAI is off in HIPAA mode. Dictation on this device still works.";
 
 /// Initialize the Candle-based safety classifier on app startup
 #[tauri::command]

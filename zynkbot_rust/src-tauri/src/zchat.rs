@@ -125,7 +125,11 @@ pub async fn send_message(
     })
 }
 
-/// Get chat messages with a specific device
+/// Get chat messages with a specific device.
+/// Ordered by the moment (`julianday`), not by the stored text of the time: a message this
+/// device sent is stored as `2026-12-21 14:05:00`, one it received as
+/// `2026-12-21T14:03:00+00:00`, and as text a space sorts before a `T`, so on one day every
+/// sent message stood before every received one (KI-247).
 #[allow(dead_code)]
 pub async fn get_messages(
     pool: &SqlitePool,
@@ -147,9 +151,9 @@ pub async fn get_messages(
             FROM zchat_messages
             WHERE ((from_device_id = ? AND to_device_id = ?)
                 OR (from_device_id = ? AND to_device_id = ?))
-              AND sent_at > ?
+              AND julianday(sent_at) > julianday(?)
               AND id IS NOT NULL
-            ORDER BY sent_at ASC
+            ORDER BY julianday(sent_at) ASC
             LIMIT 100
             "#,
         )
@@ -171,7 +175,7 @@ pub async fn get_messages(
             WHERE ((from_device_id = ? AND to_device_id = ?)
                OR (from_device_id = ? AND to_device_id = ?))
               AND id IS NOT NULL
-            ORDER BY sent_at DESC
+            ORDER BY julianday(sent_at) DESC
             LIMIT 100
             "#,
         )
@@ -369,7 +373,7 @@ pub async fn get_undelivered_messages(
         WHERE from_device_id = ? AND to_device_id = ?
           AND delivered_at IS NULL
           AND id IS NOT NULL
-        ORDER BY sent_at ASC
+        ORDER BY julianday(sent_at) ASC
         LIMIT 100
         "#,
     )
@@ -501,4 +505,231 @@ pub async fn deliver_to_peer(transport: &Transport, to_device_id: &str) -> Resul
     println!("[ZChat] ✓ Delivered {} messages to {}...", messages.len(), &to_device_id[..8]);
 
     Ok(messages.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A database of its own for one test, in a folder that is removed when the test ends.
+    /// Every text is made up.
+    struct Db { dir: std::path::PathBuf, pool: SqlitePool }
+
+    impl Db {
+        async fn new() -> Db {
+            let dir = std::env::temp_dir().join(format!("zynkbot-zchat-{}", Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let pool = SqlitePool::connect(&format!("sqlite://{}?mode=rwc", dir.join("zynkbot.db").display()))
+                .await.expect("open the test database");
+            sqlx::migrate!("./migrations").run(&pool).await.expect("migrate the test database");
+            Db { dir, pool }
+        }
+
+        async fn count(&self, sql: &str) -> i64 {
+            sqlx::query_scalar::<_, i64>(sql).fetch_one(&self.pool).await.unwrap()
+        }
+
+        /// This device sends a message, and the row is dated as if that had been
+        /// `minutes_ago`, in the form the database itself gives a new message.
+        async fn sent(&self, from: Uuid, to: Uuid, owner: Uuid, text: &str, minutes_ago: i64) -> Uuid {
+            let done = send_message(&self.pool, from, to, text.to_string(), owner).await.unwrap();
+            let id = Uuid::parse_str(&done.message_id).unwrap();
+            sqlx::query("UPDATE zchat_messages SET sent_at = datetime('now', ?) WHERE id = ?")
+                .bind(format!("-{} minutes", minutes_ago)).bind(id).execute(&self.pool).await.unwrap();
+            id
+        }
+
+        /// The other device delivers a message it wrote `minutes_ago`.
+        async fn received(&self, from: Uuid, to: Uuid, owner: Uuid, text: &str, minutes_ago: i64) -> Uuid {
+            let m = from_another_device(from, to, owner, text, Utc::now() - chrono::Duration::minutes(minutes_ago));
+            let id = Uuid::parse_str(&m.id).unwrap();
+            assert_eq!(deliver_messages(&self.pool, vec![m]).await.unwrap().received_count, 1);
+            id
+        }
+    }
+
+    impl Drop for Db {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+    }
+
+    fn from_another_device(from: Uuid, to: Uuid, owner: Uuid, text: &str, sent: DateTime<Utc>) -> DeliverMessageData {
+        DeliverMessageData {
+            id: Uuid::new_v4().to_string(),
+            from_device_id: from.to_string(),
+            to_device_id: to.to_string(),
+            message_text: text.to_string(),
+            sent_at: sent.to_rfc3339(),
+            user_id: owner.to_string(),
+        }
+    }
+
+    fn texts(r: &GetMessagesResponse) -> Vec<&str> {
+        r.messages.iter().map(|m| m.message_text.as_str()).collect()
+    }
+
+    /// A computer, a phone, a tablet, and the one person they belong to.
+    fn devices() -> (Uuid, Uuid, Uuid, Uuid) {
+        (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4())
+    }
+
+    #[tokio::test]
+    async fn a_message_is_stored_and_shown_in_its_own_conversation() {
+        let db = Db::new().await;
+        let (desk, phone, tablet, owner) = devices();
+
+        let done = send_message(&db.pool, desk, phone, "The fence posts are in the shed".into(), owner).await.unwrap();
+        assert!(done.success);
+        let id = Uuid::parse_str(&done.message_id).expect("the message's id");
+        DateTime::parse_from_rfc3339(&done.sent_at).expect("the time it was sent");
+        send_message(&db.pool, desk, tablet, "Bring the level".into(), owner).await.unwrap();
+
+        let with_phone = get_messages(&db.pool, desk, phone, None).await.unwrap();
+        assert_eq!(with_phone.count, 1);
+        assert_eq!(texts(&with_phone), ["The fence posts are in the shed"]);
+        let m = &with_phone.messages[0];
+        assert_eq!(m.id, id.to_string());
+        assert_eq!(m.from_device_id, desk.to_string());
+        assert_eq!(m.to_device_id, phone.to_string());
+        assert!(m.is_mine, "a message this device sent is its own");
+        assert_eq!((m.delivered_at.as_deref(), m.read_at.as_deref()), (None, None));
+
+        // Asked from the other end, the same message is not that device's own.
+        let other_end = get_messages(&db.pool, phone, desk, None).await.unwrap();
+        assert_eq!(texts(&other_end), ["The fence posts are in the shed"]);
+        assert!(!other_end.messages[0].is_mine);
+
+        // The conversation with the tablet holds only its own message, and two devices
+        // that never wrote to each other have none.
+        assert_eq!(texts(&get_messages(&db.pool, desk, tablet, None).await.unwrap()), ["Bring the level"]);
+        assert_eq!(get_messages(&db.pool, phone, tablet, None).await.unwrap().count, 0);
+    }
+
+    #[tokio::test]
+    async fn a_message_of_only_spaces_is_refused() {
+        let db = Db::new().await;
+        let (desk, phone, _, owner) = devices();
+        let refused = send_message(&db.pool, desk, phone, "  \n ".into(), owner).await.unwrap_err();
+        assert_eq!(refused, "message_text cannot be empty");
+        assert_eq!(db.count("SELECT COUNT(*) FROM zchat_messages").await, 0);
+    }
+
+    #[tokio::test]
+    async fn what_another_device_delivers_is_stored_once() {
+        let db = Db::new().await;
+        let (desk, phone, _, owner) = devices();
+        let written = Utc::now() - chrono::Duration::minutes(5);
+        let first = from_another_device(phone, desk, owner, "On my way", written);
+        let second = from_another_device(phone, desk, owner, "Ten minutes", written + chrono::Duration::minutes(1));
+
+        let got = deliver_messages(&db.pool, vec![first.clone(), second.clone()]).await.unwrap();
+        assert_eq!((got.success, got.received_count), (true, 2));
+
+        // The other device sends again what it has no confirmation for, with one new
+        // message: only the new one is stored.
+        let third = from_another_device(phone, desk, owner, "Here", written + chrono::Duration::minutes(2));
+        let again = deliver_messages(&db.pool, vec![first.clone(), second, third]).await.unwrap();
+        assert_eq!(again.received_count, 1);
+        assert_eq!(db.count("SELECT COUNT(*) FROM zchat_messages").await, 3);
+        assert_eq!(deliver_messages(&db.pool, vec![]).await.unwrap().received_count, 0);
+
+        // Each keeps the id and the time its sender gave it, and is not this device's own.
+        let shown = get_messages(&db.pool, desk, phone, None).await.unwrap();
+        assert_eq!(texts(&shown), ["On my way", "Ten minutes", "Here"]);
+        assert_eq!(shown.messages[0].id, first.id);
+        let kept = DateTime::parse_from_rfc3339(&shown.messages[0].sent_at).unwrap().with_timezone(&Utc);
+        assert_eq!(kept.timestamp(), written.timestamp());
+        assert!(shown.messages.iter().all(|m| !m.is_mine));
+
+        // A message with no text is left out; one whose id or time cannot be read is an error.
+        let empty = from_another_device(phone, desk, owner, "", written);
+        assert_eq!(deliver_messages(&db.pool, vec![empty]).await.unwrap().received_count, 0);
+        let mut no_id = from_another_device(phone, desk, owner, "Hello", written);
+        no_id.id = "seven".into();
+        assert!(deliver_messages(&db.pool, vec![no_id]).await.unwrap_err().contains("Invalid message id"));
+        let mut no_time = from_another_device(phone, desk, owner, "Hello", written);
+        no_time.sent_at = "this morning".into();
+        assert!(deliver_messages(&db.pool, vec![no_time]).await.unwrap_err().contains("Invalid timestamp"));
+        assert_eq!(db.count("SELECT COUNT(*) FROM zchat_messages").await, 3);
+    }
+
+    #[tokio::test]
+    async fn a_conversation_is_listed_in_the_order_it_was_written() {
+        // What this device sent and what the other one sent, minutes apart on one day.
+        let db = Db::new().await;
+        let (desk, phone, _, owner) = devices();
+        db.received(phone, desk, owner, "Are the posts in?", 9).await;
+        db.sent(desk, phone, owner, "In the shed", 7).await;
+        db.received(phone, desk, owner, "And the gravel?", 5).await;
+        db.sent(desk, phone, owner, "Friday", 3).await;
+
+        let shown = get_messages(&db.pool, desk, phone, None).await.unwrap();
+        assert_eq!(texts(&shown), ["Are the posts in?", "In the shed", "And the gravel?", "Friday"]);
+        assert_eq!(shown.messages.iter().map(|m| m.is_mine).collect::<Vec<_>>(), [false, true, false, true]);
+    }
+
+    #[tokio::test]
+    async fn a_message_is_unread_until_it_is_marked_and_is_marked_once() {
+        let db = Db::new().await;
+        let (desk, phone, tablet, owner) = devices();
+        let first = db.received(phone, desk, owner, "On my way", 6).await;
+        let second = db.received(phone, desk, owner, "Ten minutes", 5).await;
+        db.received(tablet, desk, owner, "Battery is low", 4).await;
+        db.sent(desk, phone, owner, "See you then", 3).await;
+
+        assert_eq!(get_unread_count(&db.pool, desk, phone).await.unwrap(), 2);
+        assert_eq!(get_unread_count(&db.pool, desk, tablet).await.unwrap(), 1);
+
+        assert_eq!(mark_read(&db.pool, vec![first]).await.unwrap(), 1);
+        assert_eq!(get_unread_count(&db.pool, desk, phone).await.unwrap(), 1);
+        // Marked again together with the second: only the second is new.
+        assert_eq!(mark_read(&db.pool, vec![first, second]).await.unwrap(), 1);
+        assert_eq!(mark_read(&db.pool, vec![first, second]).await.unwrap(), 0);
+        assert_eq!(mark_read(&db.pool, vec![]).await.unwrap(), 0);
+        assert_eq!(mark_read(&db.pool, vec![Uuid::new_v4()]).await.unwrap(), 0, "an id that is not stored");
+
+        assert_eq!(get_unread_count(&db.pool, desk, phone).await.unwrap(), 0);
+        assert_eq!(get_unread_count(&db.pool, desk, tablet).await.unwrap(), 1, "another device's messages were marked");
+        let shown = get_messages(&db.pool, desk, phone, None).await.unwrap();
+        for m in shown.messages.iter().filter(|m| !m.is_mine) {
+            DateTime::parse_from_rfc3339(m.read_at.as_deref().expect("a read message has its time")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn what_the_other_device_has_not_confirmed_waits_oldest_first() {
+        let db = Db::new().await;
+        let (desk, phone, tablet, owner) = devices();
+        let first = db.sent(desk, phone, owner, "The gate code changed", 8).await;
+        db.sent(desk, phone, owner, "Ask Alex for it", 6).await;
+        db.sent(desk, tablet, owner, "Charge the tablet", 5).await;
+        db.received(phone, desk, owner, "Will do", 4).await;
+
+        let waiting = get_undelivered_messages(&db.pool, desk, phone).await.unwrap();
+        assert_eq!(waiting.iter().map(|m| m.message_text.as_str()).collect::<Vec<_>>(), ["The gate code changed", "Ask Alex for it"]);
+        let m = &waiting[0];
+        assert_eq!(m.id, first.to_string());
+        assert_eq!((m.from_device_id.as_str(), m.to_device_id.as_str()), (desk.to_string().as_str(), phone.to_string().as_str()));
+        assert_eq!(m.user_id, owner.to_string());
+        DateTime::parse_from_rfc3339(&m.sent_at).expect("a time the other device can read");
+
+        // The other device confirms the first: it is marked once and waits no longer.
+        assert_eq!(mark_delivered(&db.pool, vec![first]).await.unwrap(), 1);
+        assert_eq!(mark_delivered(&db.pool, vec![first]).await.unwrap(), 0);
+        assert_eq!(mark_delivered(&db.pool, vec![]).await.unwrap(), 0);
+        let waiting = get_undelivered_messages(&db.pool, desk, phone).await.unwrap();
+        assert_eq!(waiting.iter().map(|m| m.message_text.as_str()).collect::<Vec<_>>(), ["Ask Alex for it"]);
+        assert_eq!(get_undelivered_messages(&db.pool, desk, tablet).await.unwrap().len(), 1);
+
+        let shown = get_messages(&db.pool, desk, phone, None).await.unwrap();
+        assert!(shown.messages[0].delivered_at.is_some());
+        assert!(shown.messages[1].delivered_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_time_that_cannot_be_read_is_an_error() {
+        let db = Db::new().await;
+        let (desk, phone, _, _) = devices();
+        let refused = get_messages(&db.pool, desk, phone, Some("this morning".into())).await.unwrap_err();
+        assert!(refused.contains("Invalid timestamp format"), "{}", refused);
+    }
 }

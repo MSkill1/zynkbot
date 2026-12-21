@@ -1147,6 +1147,11 @@ async fn apply_secret(tx: &mut Transaction<'_, Sqlite>, sec: &SyncSecret) -> Res
         eprintln!("[ZynkSync] outbox: key '{}' is not propagatable, ignored", sec.name);
         return Ok(false);
     }
+    // A device signed in to Zynk Backup holds no settings of a storage of its own
+    // (`forget_own_storage_when_signed_in`), and takes none from a paired device that still does.
+    if crate::commands::models::OWN_STORAGE_KEYS.contains(&sec.name.as_str()) && crate::commands::models::own_storage_retired() {
+        return Ok(false);
+    }
     let ours: Option<(String, DateTime<Utc>, i64)> = sqlx::query_as("SELECT value, updated_at, revision FROM sync_secrets WHERE name = ?")
         .bind(&sec.name).fetch_optional(&mut **tx).await.map_err(|e| format!("outbox: read secret: {}", e))?;
     if let Some((value, at, rev)) = &ours {

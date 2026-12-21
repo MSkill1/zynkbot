@@ -82,3 +82,116 @@ test('a key that works is saved and offered to the other devices', async () => {
   expect(called('check_r2_key')).toBe(true);
   expect(screen.queryByText(/does not work yet/)).toBeNull();
 });
+
+// Matt, 2026-12-21: a beta tester should "get their code, and start using backup immediately
+// without friction". Before Zynk Backup opens to everyone, the page had led a device with
+// no storage of its own to the ten-minute setup at Cloudflare.
+const R2 = { R2_ENDPOINT: 'https://x.r2.cloudflarestorage.com', R2_ACCESS_KEY_ID: 'id', R2_SECRET_ACCESS_KEY: 'secret', R2_BUCKET: 'my-backups' };
+const beforeOpening = (keys = {}) => mockInvoke.mockImplementation(async (cmd) => {
+  if (cmd === 'get_api_keys') return keys;
+  if (cmd === 'zynk_backup_state') return { available: true, open: false, signed_in: false, pay_here: true };
+  if (cmd === 'get_r2_config_status') return { configured: Boolean(keys.R2_ENDPOINT), zynk: false };
+  return {};
+});
+
+test('before Zynk Backup opens, a new tester is told of Zynk Backup, and the introduction ends on its sign-in', async () => {
+  beforeOpening();
+  render(<CloudBackupSettings />);
+  await screen.findByText('This is your cloud backup.');
+  await screen.findByText('Beta testers: try Zynk Backup now');
+  fireEvent.click(screen.getByLabelText('Pause'));
+  const seen = [];
+  while (screen.queryByTestId('intro-words')) {
+    seen.push(screen.getByTestId('intro-words').textContent);
+    fireEvent.click(screen.getByLabelText('Next screen'));
+  }
+  expect(seen).toContain('During the beta, Zynk Backup stores it for you, free. Nothing to set up.');
+  expect(seen.join(' ')).not.toMatch(/Cloudflare|fiddly|ten minutes/);
+  expect(screen.queryByText('Show me the steps')).toBeNull();
+  // The closing button opens the sign-in of the greyed box.
+  expect(screen.queryByLabelText('Your email address')).toBeNull();
+  fireEvent.click(screen.getByText('Use Zynk Backup'));
+  expect(screen.queryByText('Ready when you are.')).toBeNull();
+  expect(await screen.findByLabelText('Your email address')).toBeInTheDocument();
+  expect(screen.getByText(/Testing the beta\? Zynk Backup is free for you\./)).toBeInTheDocument();
+});
+
+// Matt, 2026-12-21: "can we just get rid of that? All of the secret keys and stuff?"
+test('before Zynk Backup opens, the page names it, and a new device is offered no storage of its own', async () => {
+  beforeOpening();
+  localStorage.setItem('zynk_backup_intro_seen', '1');
+  render(<CloudBackupSettings />);
+  await screen.findByText('Beta testers: try Zynk Backup now');
+  expect(screen.getByText(/Zynk Backup, where ContainAI keeps the backup for you, opens with version 1\.0\. Beta testers can use it now\./)).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/Until then a backup goes to storage of your own|ten minutes|Cloudflare/);
+  expect(screen.queryByText('Endpoint URL')).toBeNull();
+  expect(screen.queryByText(/Setup steps/)).toBeNull();
+  // No line leads to them any more.
+  expect(screen.queryByText(/other storage/i)).toBeNull();
+  expect(screen.queryByPlaceholderText('Access Key ID')).toBeNull();
+  // The key that locks the backup is part of Zynk Backup too, and stays.
+  expect(screen.getByText('The key.')).toBeInTheDocument();
+});
+
+test('before Zynk Backup opens, a device with storage of its own shows it until it is signed in', async () => {
+  beforeOpening(R2);
+  render(<CloudBackupSettings />);
+  await screen.findByDisplayValue('my-backups');
+  await screen.findByText('Beta testers: try Zynk Backup now');
+  await new Promise((r) => setTimeout(r, 20));
+  // No introduction by itself, the boxes in the open, and no closed line.
+  expect(screen.queryByText('This is your cloud backup.')).toBeNull();
+  expect(screen.getByText('Endpoint URL')).toBeInTheDocument();
+  expect(screen.queryByText(/Advanced: other storage/)).toBeNull();
+  expect(screen.getByText(/Setup steps/)).toBeInTheDocument();
+  expect(screen.getByText('Set up')).toBeInTheDocument();
+});
+
+// A signed-in device asks the service what its account is before it knows that it is signed
+// in. Until 2026-12-21 the Cloudflare boxes stood on the page for that moment.
+test('nothing of a storage of one\'s own is drawn before the Zynk Backup state is known', async () => {
+  let answer;
+  mockInvoke.mockImplementation(async (cmd) => {
+    if (cmd === 'get_api_keys') return { R2_ENDPOINT: 'https://x.r2.cloudflarestorage.com', R2_ACCESS_KEY_ID: 'id', R2_SECRET_ACCESS_KEY: 'secret', R2_BUCKET: 'my-backups' };
+    if (cmd === 'zynk_backup_state') return new Promise((r) => { answer = r; });
+    return {};
+  });
+  render(<CloudBackupSettings />);
+  await waitFor(() => expect(called('get_api_keys')).toBe(true));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByText('Endpoint URL')).toBeNull();
+  expect(document.body.textContent).not.toMatch(/Cloudflare/);
+  // The service answers that this device is signed in: still nothing of them.
+  answer({ available: true, signed_in: true, email: 'someone@example.com', account: { status: 'free', can_upload: true, can_download: true } });
+  await screen.findByText(/Backup and Restore on this device now use Zynk Backup/);
+  expect(screen.queryByText('Endpoint URL')).toBeNull();
+  expect(screen.queryByDisplayValue('my-backups')).toBeNull();
+});
+
+// Matt, 2026-12-21: "show the free beta screens instead". A tester who is signed in before
+// the paid service opens was played the paid service's screens, with its price, under a
+// box that says "This account is free."
+test('before Zynk Backup opens, a tester who is signed in is played the beta introduction, with no price', async () => {
+  mockInvoke.mockImplementation(async (cmd) => {
+    if (cmd === 'get_api_keys') return {};
+    if (cmd === 'zynk_backup_state') return { available: true, open: false, signed_in: true, pay_here: true, email: 'someone@example.com', account: { status: 'free', can_upload: true, can_download: true } };
+    if (cmd === 'get_r2_config_status') return { configured: true, zynk: true };
+    return {};
+  });
+  render(<CloudBackupSettings />);
+  await screen.findByText(/This account is free\./);
+  fireEvent.click(screen.getByText(/Play the introduction/));
+  fireEvent.click(await screen.findByLabelText('Pause'));
+  const seen = [];
+  while (screen.queryByTestId('intro-words')) {
+    seen.push(screen.getByTestId('intro-words').textContent);
+    fireEvent.click(screen.getByLabelText('Next screen'));
+  }
+  expect(seen).toContain('During the beta, Zynk Backup stores it for you, free. Nothing to set up.');
+  expect(seen.join(' ')).not.toMatch(/\$3|\$30|Cloudflare/);
+  // Signed in already: the last button closes the introduction and opens no sign-in.
+  fireEvent.click(screen.getByText('Use Zynk Backup'));
+  expect(screen.queryByText('Ready when you are.')).toBeNull();
+  expect(screen.queryByLabelText('Your email address')).toBeNull();
+});
+

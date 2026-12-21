@@ -303,6 +303,9 @@ pub extern "system" fn Java_ai_containai_zynkbot_ZynkCore_nativeSendMessage<'loc
     let message = format!("{transcript}\n\n{HANDS_FREE_NOTE}");
     let result = runtime.block_on(async move {
         let history = load_recent_turns(&session_id).await;
+        // The turn runs in the mode saved on this device, whatever was handed over
+        // (commands/safety.rs, mode_for_hands_free).
+        let containment_mode = crate::commands::safety::mode_for_hands_free(containment_mode).await;
         crate::commands::chat::generate_reply(
             sink,
             message,

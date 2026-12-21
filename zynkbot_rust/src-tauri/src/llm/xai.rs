@@ -157,7 +157,7 @@ pub async fn search_and_answer(api_key: &str, model: &str, query: &str, on_token
         "stream": true,
         "input": [{"role": "user", "content": format!("Search the web for: {}\n\nAnswer directly and concisely from what you find. Do not narrate the searching or describe your process.", query)}],
     });
-    println!("[Rust xAI] Web search through Grok ({}): {}", model, query);
+    println!("[Rust xAI] Web search through Grok ({}): {}", model, crate::containment::for_log(query));
     let mut answer = super::openai::stream_responses(XAI_RESPONSES_URL, api_key, &body, on_token).await?;
     for s in &mut answer.sources {
         if s.title.trim().is_empty() || s.title.trim().chars().all(|c| c.is_ascii_digit()) {

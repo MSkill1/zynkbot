@@ -53,3 +53,20 @@ describe('the voice for reading aloud', () => {
     expect(replyVoice()).toBe('alloy');
   });
 });
+
+describe('the Voice page in HIPAA mode (Matt, 2026-12-21)', () => {
+  beforeEach(() => { localStorage.removeItem('zynkbot_containment_mode'); window.WakeWordBridge = { startOnBoot: () => true, setStartOnBoot: () => {}, enrollStatus: () => '{}' }; });
+  afterEach(() => { localStorage.removeItem('zynkbot_containment_mode'); delete window.WakeWordBridge; });
+
+  test('a line under Dictation Engine says dictation stays on the device and replies are not read aloud', () => {
+    localStorage.setItem('zynkbot_containment_mode', 'hipaa');
+    page({ voiceInputSource: 'openai' });
+    expect(screen.getByText(/HIPAA mode is on\. Dictation runs on this device whatever is chosen here, and replies are not read aloud in the app, because that uses OpenAI\./)).toBeTruthy();
+  });
+
+  test('in any other mode the line is not there', () => {
+    localStorage.setItem('zynkbot_containment_mode', 'sovereign');
+    page({ voiceInputSource: 'openai' });
+    expect(screen.queryByText(/HIPAA mode is on/)).toBeNull();
+  });
+});

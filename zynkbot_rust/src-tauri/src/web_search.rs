@@ -162,7 +162,7 @@ pub async fn search_duckduckgo(query: &str, max_results: usize) -> Result<Search
         Ok(gap) if !gap.is_zero() => tokio::time::sleep(gap).await,
         Ok(_) => {}
     }
-    println!("[WebSearch] Searching DuckDuckGo Lite for: {}", query);
+    println!("[WebSearch] Searching DuckDuckGo Lite for: {}", crate::containment::for_log(query));
 
     // DDG Lite has lighter bot detection than the main HTML endpoint
     let url = format!("https://lite.duckduckgo.com/lite/?q={}", urlencoding::encode(query));
@@ -409,7 +409,7 @@ fn from_answer(query: &str, a: crate::llm::WebAnswer, engine: &str) -> SearchRes
 
 pub async fn search_brave(query: &str, max_results: usize, key: &str) -> Result<SearchResponse, String> {
     let url = format!("https://api.search.brave.com/res/v1/web/search?q={}&count={}", urlencoding::encode(query), max_results.clamp(1, 20));
-    println!("[WebSearch] Brave Search for: {}", query);
+    println!("[WebSearch] Brave Search for: {}", crate::containment::for_log(query));
     let response = reqwest::Client::new()
         .get(&url)
         .header("Accept", "application/json")
@@ -448,7 +448,7 @@ pub fn brave_results(query: &str, v: &serde_json::Value, max_results: usize) -> 
 pub async fn search_searxng(query: &str, max_results: usize, base_url: &str) -> Result<SearchResponse, String> {
     let base = base_url.trim().trim_end_matches('/');
     let url = format!("{}/search?q={}&format=json", base, urlencoding::encode(query));
-    println!("[WebSearch] SearXNG ({}) for: {}", base, query);
+    println!("[WebSearch] SearXNG ({}) for: {}", base, crate::containment::for_log(query));
     let response = reqwest::Client::builder()
         .user_agent("Zynkbot")
         .timeout(std::time::Duration::from_secs(20))

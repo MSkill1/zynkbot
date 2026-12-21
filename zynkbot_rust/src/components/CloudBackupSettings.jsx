@@ -29,21 +29,27 @@ export default function CloudBackupSettings({ onShowKey, onClearAll, stamp, onZy
   // set up once and the way is forgotten by the time it is needed again.
   const [showIntro, setShowIntro] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
-  // Where Zynk Backup is offered, the settings for storage of the person's own sit behind
-  // one closed line, and no wording here presents them as a way to pay nothing (Matt,
-  // 2026-12-09: "I don't want any reference to any kind of free way to do this"). A device
-  // that already has them filled in shows them as before: its backups still go there.
-  const [showOwn, setShowOwn] = useState(false);
+  // Storage of the person's own is no longer offered here (Matt, 2026-12-21, after signing
+  // in to Zynk Backup and finding the Cloudflare boxes still under it: "can we just get rid
+  // of that? All of the secret keys and stuff?"). Until that day its settings sat behind a
+  // closed line, "Advanced: other storage". The boxes are drawn only where they are what a
+  // Backup pressed now would use: on a device that has them filled in and is not signed in
+  // to Zynk Backup, and in a build that has no Zynk Backup at all.
+  // Goes up when the introduction's closing button is pressed before Zynk Backup has
+  // opened: the greyed box then shows its sign-in.
+  const [askSignIn, setAskSignIn] = useState(0);
   // True once Cloudflare has taken the key: at Save, or already so when the panel opened.
   const [works, setWorks] = useState(false);
   // What ZynkBackupPanel found: the service exists (offered), this device is signed in to
-  // it, and a backup can be stored there (on). While signed in, backups go there and the
-  // storage of the person's own below is kept and not used. `onZynk` tells the window
+  // it, and a backup can be stored there (on). While signed in, backups go there, and
+  // storage of the person's own is neither used nor shown. `onZynk` tells the window
   // around this panel, whose key window words a passphrase differently then.
   const [zynk, setZynk] = useState({ offered: false, payHere: false, signedIn: false, on: false });
   const tell = useRef(onZynk);
   tell.current = onZynk;
-  const zynkFound = useCallback((z) => { setZynk(z); tell.current?.(z); }, []);
+  // `found`: the panel has answered. Until then nothing of the storage of one's own is
+  // drawn: a signed-in device asks the service first, and the boxes stood there meanwhile.
+  const zynkFound = useCallback((z) => { setZynk({ ...z, found: true }); tell.current?.(z); }, []);
 
   // Cloudflare's own rule for a bucket name (developers.cloudflare.com/r2/buckets/create-buckets):
   // lower-case letters, numbers and hyphens, 3 to 63 characters, not starting or ending with a
@@ -137,7 +143,14 @@ export default function CloudBackupSettings({ onShowKey, onClearAll, stamp, onZy
   // "Set up" means a backup pressed now has somewhere to go: Zynk Backup with a
   // subscription that takes it while signed in, the person's own storage otherwise.
   const arranged = zynk.signedIn ? zynk.on : configured;
-  const ownOpen = !zynk.offered || configured || showOwn || showSteps;
+  // Before Zynk Backup opens to everyone a beta tester can use it free, so the page is
+  // then laid out as where it is offered: the introduction is about Zynk Backup, and
+  // storage of one's own is not offered (Matt, 2026-12-21: a tester should "get their
+  // code, and start using backup immediately without friction"; the page had led a new
+  // tester to the ten-minute setup at Cloudflare). A device with storage of its own
+  // filled in shows it until it is signed in to Zynk Backup.
+  const soon = !zynk.offered && Boolean(zynk.soon);
+  const ownOpen = showSteps || (Boolean(zynk.found) && ((!zynk.offered && !soon) || (configured && !zynk.signedIn)));
 
   // The three boxes for what Cloudflare shows: in the panel, and on the steps' fifth page.
   const keyBoxes = (
@@ -180,16 +193,11 @@ export default function CloudBackupSettings({ onShowKey, onClearAll, stamp, onZy
       <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
         <b style={{ color: '#f8f8f2' }}>Backup</b> copies every memory on this device to the cloud. <b style={{ color: '#f8f8f2' }}>Restore</b> brings a backup back onto this device, or onto a new one; memories already here are kept, and a memory you deleted after the backup was made stays deleted.
       </div>
-      <ZynkBackupPanel onChange={zynkFound} stamp={stamp} />
-      {zynk.signedIn && configured && (
-        <div style={{ fontSize: '0.82rem', color: '#ffb86c', lineHeight: 1.5 }}>
-          While this device is signed in to Zynk Backup, the storage of your own below is kept and not used.
-        </div>
-      )}
+      <ZynkBackupPanel onChange={zynkFound} stamp={stamp} askSignIn={askSignIn} />
       <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
         Backups are encrypted before they leave this device, with a key that stays on your own devices.
-        {!zynk.offered && (zynk.soon
-          ? <>{' '}Zynk Backup, where ContainAI keeps the backup for you, opens with version 1.0. Until then a backup goes to storage of your own: a Cloudflare R2 bucket, set up once, in about ten minutes.</>
+        {zynk.found && !zynk.offered && (zynk.soon
+          ? <>{' '}Zynk Backup, where ContainAI keeps the backup for you, opens with version 1.0. Beta testers can use it now.</>
           : <>{' '}They are stored in a Cloudflare R2 bucket of your own: a free account, set up once, in about ten minutes.</>)}
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
           <button onClick={() => setShowIntro(true)} title="A short introduction: what the backup is and why to have one" style={tutorialButton}>
@@ -202,13 +210,7 @@ export default function CloudBackupSettings({ onShowKey, onClearAll, stamp, onZy
           )}
         </div>
       </div>
-      {!ownOpen && (
-        <button onClick={() => setShowOwn(true)} aria-expanded="false"
-          style={{ alignSelf: 'flex-start', background: 'none', border: 'none', color: '#6272a4', fontSize: '0.8rem', padding: '4px 0', cursor: 'pointer' }}>
-          ▸ Advanced: other storage
-        </button>
-      )}
-      {ownOpen && zynk.offered && (
+      {ownOpen && (zynk.offered || soon) && (
         <div style={{ fontSize: '0.82rem', color: '#9aa5c4', lineHeight: 1.5 }}>
           Other storage: a Cloudflare R2 bucket you set up yourself.
         </div>
@@ -251,7 +253,12 @@ export default function CloudBackupSettings({ onShowKey, onClearAll, stamp, onZy
         </div>
       )}
       {!showSteps && statusLine}
-      {showIntro && <BackupIntro hosted={zynk.offered && zynk.payHere} onClose={() => setShowIntro(false)} onSteps={() => { setShowIntro(false); setShowSteps(true); }} />}
+      {/* Until the paid service opens, the introduction is the beta's: a tester who is signed in
+          was shown "for $3 a month or $30 a year" under a box that says "This account is free."
+          (Matt, 2026-12-21: "show the free beta screens instead"). Signed in, its last button
+          only closes it. */}
+      {showIntro && <BackupIntro hosted={zynk.offered && zynk.payHere} beta={soon || (zynk.signedIn && Boolean(zynk.beforeOpening))} onClose={() => setShowIntro(false)} onSteps={() => { setShowIntro(false); setShowSteps(true); }}
+        onUse={soon ? () => { setShowIntro(false); setAskSignIn((n) => n + 1); } : undefined} />}
       {showSteps && (
         <BackupSteps
           hosted={zynk.offered}

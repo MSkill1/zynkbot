@@ -161,6 +161,12 @@ impl Bench {
                   "MISTRAL_API_KEY", "LOCAL_MODEL_PATH", "ZYNK_MODEL_BACKEND"] {
             std::env::remove_var(k);
         }
+        // No model file is loaded by a bench. A development machine keeps one in models/user,
+        // and at the third exchange of a conversation the app names the conversation with it
+        // (thread_names.rs): two gigabytes onto the graphics card in the middle of a test, and
+        // a model left loaded for whichever test runs next. The name of a file that is not
+        // there keeps that from happening; Drop takes the setting away again.
+        std::env::set_var("LOCAL_MODEL_PATH", dir.join("no-model-file-in-a-bench.gguf"));
         assert_eq!(crate::db::get_app_data_dir(), dir.join("zynkbot"), "the app is not using the test data dir");
 
         let url = format!("sqlite://{}?mode=rwc", dir.join("zynkbot").join("zynkbot.db").display());
@@ -183,6 +189,16 @@ impl Bench {
             sink, message.to_string(), self.user_id.clone(), self.session_id.clone(),
             backend.to_string(), "sovereign".to_string(),
             None, None, Some(!store_memories), Some(false), None, None, false, None, None,
+        ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
+        serde_json::to_value(&resp).unwrap()
+    }
+
+    /// The same in a containment mode of the test's choosing (`ask` is always Sovereign).
+    async fn ask_in(&self, sink: Arc<dyn ResponseSink>, backend: &str, message: &str, containment: &str) -> serde_json::Value {
+        let resp = crate::commands::chat::generate_reply(
+            sink, message.to_string(), self.user_id.clone(), self.session_id.clone(),
+            backend.to_string(), containment.to_string(),
+            None, None, Some(true), Some(false), None, None, false, None, None,
         ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
         serde_json::to_value(&resp).unwrap()
     }
@@ -220,7 +236,10 @@ impl Bench {
 }
 
 impl Drop for Bench {
-    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+    fn drop(&mut self) {
+        std::env::remove_var("LOCAL_MODEL_PATH");
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 /// Records what the chat path sends to the screen.
@@ -1215,5 +1234,106 @@ fn c21_what_can_i_make_is_a_request_of_its_own() {
         bench.ask(Arc::new(RecordingSink::default()), "custom", "What can I make tonight?", false).await;
         let prompt = prompt_of(before + 3);
         assert!(!prompt.starts_with("You are Zynkbot, a kitchen assistant.") && prompt.contains("Kitchen kit is on.") && prompt.contains("MEMORY LINE"), "{prompt}");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c22. Kits and snap-ins are off in HIPAA mode (Matt, 2026-12-21: "when in HIPAA mode ...
+//      disable all kits and snap-ins"). The app adds no task, reads no list, changes no
+//      freezer count and builds no Kitchen request of its own; no kit's lines and nothing a
+//      kit holds reach the model; the message goes to the model like any other. A plain
+//      request for a task is the one exception: the app answers it and says that nothing
+//      was saved, because the model, asked, may answer as if a reminder were set. The
+//      same words in Sovereign mode, on the same data, are still acted on.
+// ---------------------------------------------------------------------------
+#[test]
+fn c22_in_hipaa_mode_no_kit_acts_and_none_reaches_the_model() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        crate::kits::set_enabled(&bench.pool, "grocery", true).await.unwrap();
+        crate::kits::set_enabled(&bench.pool, "kitchen", true).await.unwrap();
+        let shelf: serde_json::Map<String, serde_json::Value> = serde_json::from_value(serde_json::json!({
+            "cupboard": "pasta, marinara sauce", "fridge": "eggs, mozzarella", "freezer": "chicken breasts ×4", "spices": "salt" })).unwrap();
+        crate::kits::set_answers(&bench.pool, "kitchen", &shelf).await.unwrap();
+        let kit_rows = || async {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memories WHERE user_id = ? AND namespace IN ('todo', 'grocery', 'kitchen', 'diet')")
+                .bind(&bench.user_id).fetch_one(&bench.pool).await.unwrap()
+        };
+        let prompt_of = |n: usize| FakeModel::prompt_of(&model.chat_requests()[n]);
+        let rows_before = kit_rows().await;
+        let shelf_before = crate::kits::answers(&bench.pool, "kitchen").await;
+
+        // A plain request for a task: the app's own sentence, and no model is asked.
+        for asked_for in ["Remind me every Friday at nine to write the blog post", "add call the plumber to my to-do list"] {
+            let said = bench.ask_in(Arc::new(RecordingSink::default()), "custom", asked_for, "hipaa").await;
+            assert_eq!(reply_text(&said), crate::kits::OFF_IN_HIPAA, "{asked_for}");
+            assert_eq!(reply_text(&said), "Kits and snap-ins are off in HIPAA mode. Nothing was saved.");
+        }
+        assert_eq!(model.chat_requests().len(), 0, "the model was asked for a plain reminder in HIPAA mode");
+        // While the turn is a HIPAA turn the log lines get lengths and no words.
+        assert_eq!(crate::containment::for_log("call the plumber"), "(16 characters; HIPAA mode)");
+
+        let said_in_hipaa = ["What's on my to-do list?", "we're out of eggs", crate::dinner_ideas::ASK_MESSAGE];
+        for (n, message) in said_in_hipaa.into_iter().enumerate() {
+            model.will_say("The model's own words.");
+            let said = bench.ask_in(Arc::new(RecordingSink::default()), "custom", message, "hipaa").await;
+            assert_eq!(reply_text(&said), "The model's own words.", "{message}");
+            assert_eq!(model.chat_requests().len(), n + 1, "the model was not asked: {message}");
+            let prompt = prompt_of(n);
+            for kit_words in ["kit is on.", "snap-in is on", "[kit:", "marinara", "mozzarella", "chicken breasts", "You are Zynkbot, a kitchen assistant."] {
+                assert!(!prompt.contains(kit_words), "\"{kit_words}\" reached the model in HIPAA mode: {prompt}");
+            }
+        }
+        assert_eq!(kit_rows().await, rows_before, "a kit stored or changed a row in HIPAA mode");
+        assert_eq!(crate::kits::answers(&bench.pool, "kitchen").await, shelf_before, "the kitchen was changed in HIPAA mode");
+
+        // Sovereign mode, the same data: the app adds the task itself and asks no model.
+        let asked = model.chat_requests().len();
+        let said = bench.ask(Arc::new(RecordingSink::default()), "custom", "Remind me every Friday at nine to write the blog post", false).await;
+        assert_eq!(reply_text(&said), "Added write the blog post to your to-do list. I'll remind you every Friday at 9:00 AM.");
+        assert_eq!(model.chat_requests().len(), asked, "the model was asked for a plain reminder");
+        assert_eq!(kit_rows().await, rows_before + 1);
+        // And the log lines of a turn in another mode hold their words again.
+        assert_eq!(crate::containment::for_log("call the plumber"), "call the plumber");
+        // And a message a kit fits gets that kit's lines again.
+        model.will_say("Pasta with marinara.");
+        bench.ask(Arc::new(RecordingSink::default()), "custom", "What can I make tonight?", false).await;
+        assert!(prompt_of(asked).contains("Kitchen kit is on."), "{}", prompt_of(asked));
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c23. HIPAA mode and the voice (Matt, 2026-12-21: "Disable voice through OpenAI in HIPAA
+//      mode"). The command that sends a recording to OpenAI refuses when HIPAA is the saved
+//      mode, before it looks for a key; and a hands-free turn the phone answers with its
+//      screen off runs in the mode saved on the device, whichever it is (the phone's own
+//      code hands "sovereign" over with every question).
+// ---------------------------------------------------------------------------
+#[test]
+fn c23_in_hipaa_mode_no_recording_goes_to_openai_and_a_hands_free_turn_keeps_the_mode() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        // One second of a tone: long and loud enough that the command would send it.
+        let mut wav = vec![0u8; 44];
+        for i in 0..16000 { let v = ((i as f32 * 0.2).sin() * 12000.0) as i16; wav.extend_from_slice(&v.to_le_bytes()); }
+
+        // Nothing saved is Sovereign: the command gets as far as the key, and the bench has none.
+        assert!(!crate::commands::safety::hipaa_saved().await);
+        let refused = crate::transcribe_audio(wav.clone()).await.unwrap_err();
+        assert!(refused.contains("OPENAI_API_KEY"), "{refused}");
+        assert_eq!(crate::commands::safety::mode_for_hands_free("sovereign".to_string()).await, "sovereign");
+
+        crate::commands::safety::save_containment_mode(&bench.pool, "hipaa").await.unwrap();
+        assert!(crate::commands::safety::hipaa_saved().await);
+        assert_eq!(crate::transcribe_audio(wav).await.unwrap_err(), crate::commands::safety::OPENAI_VOICE_OFF);
+        assert_eq!(crate::commands::safety::mode_for_hands_free("sovereign".to_string()).await, "hipaa");
+        for chosen in ["child", "guardian", "witness", "sovereign"] {
+            crate::commands::safety::save_containment_mode(&bench.pool, chosen).await.unwrap();
+            assert_eq!(crate::commands::safety::mode_for_hands_free("sovereign".to_string()).await, chosen);
+        }
     });
 }

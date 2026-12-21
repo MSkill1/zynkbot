@@ -87,9 +87,8 @@ Team members pair their work laptops over office WiFi. Direct messages between c
 These conversations happen constantly in every engineering team. On Slack, they create political risk — management reads "not aligned," legal flags "admission of technical problems." On ZChat, they're between two engineers on the office network, stored on their laptops only.
 
 **What makes this different from Slack or Teams:**
-- Messages not stored on company servers — not accessible to management, IT, or legal discovery
+- Messages not stored on company servers
 - No permanent record of honest technical debate
-- Legally protected activity (labor discussions under NLRA Section 7) stays off corporate infrastructure
 - Engineers can be honest without political risk
 
 **Important:** ZChat doesn't make anything illegal legal. It provides a communication channel for legitimate conversations that employees are legally entitled to have privately.

@@ -19,6 +19,8 @@ export default defineConfig(async () => {
 						EMAIL_API_KEY: "stand-in",
 						// The tests run the open service; the invitation tests switch this themselves.
 						INVITE_ONLY: "0",
+						// The beta door is shut in the tests unless one opens it.
+						BETA_SIGNUP: "0",
 						PRICE_MONTHLY: "price_month",
 						PRICE_YEARLY: "price_year",
 						// The smallest part the storage allows, so a two-part backup stays small.

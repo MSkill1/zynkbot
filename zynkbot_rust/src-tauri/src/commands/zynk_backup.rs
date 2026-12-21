@@ -7,7 +7,7 @@
 //! in `backup.rs`, and the key never leaves the person's own devices.
 //!
 //! Before the service opens to everyone (`OPEN` false) the Storage panel shows the box
-//! greyed, with one line, and nothing here is called until a person with an invitation
+//! greyed, with one line, and nothing here is called until a beta tester
 //! signs in: the app makes no request to the service on its own. Backups go where they
 //! always went. With an empty `SERVICE` every command answers that Zynk Backup is not
 //! available and the panel shows none of it.
@@ -20,7 +20,7 @@ use std::time::Duration;
 const SERVICE: &str = "https://zynk-backup.zynk-backup.workers.dev";
 
 /// Whether Zynk Backup is open to everyone in this build. False until version 1.0: the
-/// box is greyed ("Opens with version 1.0") and only an invited person signs in.
+/// box is greyed ("Opens with version 1.0") and only a beta tester signs in.
 const OPEN: bool = false;
 
 /// Whether "Send to ContainAI" shows in Report a problem. True since the service was
@@ -638,7 +638,7 @@ mod tests {
         }
         // The built-in address is one the app will talk to.
         assert!(usable(SERVICE).is_some_and(|u| u.starts_with("https://")));
-        // Until version 1.0 the box is greyed for everyone but an invited person; opening
+        // Until version 1.0 the box is greyed for everyone but a beta tester; opening
         // it is a deliberate change here. "Send to ContainAI" shows since 2026-12-11.
         assert!(!OPEN);
         assert!(REPORTS_OPEN);

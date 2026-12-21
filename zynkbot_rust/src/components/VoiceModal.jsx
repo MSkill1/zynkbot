@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { REPLY_VOICES, replyVoice, setReplyVoice, voiceLabel } from '../utils/replyVoice';
+import { hipaaOn } from '../utils/hipaaVoice';
 import Icon from './Icon';
 import ControlsPage from './ControlsPage';
 import { VoiceCommandsModal } from './VoiceCommands';
@@ -426,6 +427,13 @@ export default function VoiceModal({
 
         {/* Dictation */}
         <p style={{ ...sectionHeadingStyle, marginTop: '12px' }}>Dictation Engine</p>
+        {/* HIPAA mode (Matt, 2026-12-21: "Disable voice through OpenAI in HIPAA mode. Use the
+            local model."): the choice below is kept and not used while the mode is on. */}
+        {hipaaOn() && (
+          <p style={{ ...mutedStyle, color: '#f1fa8c', margin: '0 0 8px' }}>
+            HIPAA mode is on. Dictation runs on this device whatever is chosen here, and replies are not read aloud in the app, because that uses OpenAI.
+          </p>
+        )}
 
         <div
           style={{

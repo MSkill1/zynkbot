@@ -571,6 +571,50 @@ pub fn forget_removed_keys(env_path: &std::path::Path) -> usize {
     gone
 }
 
+/// The four settings of a backup storage of one's own, a Cloudflare R2 bucket.
+pub const OWN_STORAGE_KEYS: &[&str] = &["R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"];
+
+/// A device signed in to Zynk Backup sends Backup and Restore there (`destination` in
+/// `commands/backup.rs`), so the settings of a storage of its own have no use on it.
+pub fn own_storage_retired() -> bool {
+    crate::commands::zynk_backup::Service::here().map_or(false, |s| s.signed_in())
+}
+
+/// Matt, 2026-12-21, signed in to Zynk Backup with the Cloudflare details of his earlier
+/// storage still saved on every device: "go ahead and delete the saved Cloudflare details".
+/// No screen removes them, and taking them out of one device by hand does not last: a
+/// paired device that still holds them hands them back. So a signed-in device takes the
+/// four out of its key file, out of this run and out of its own record at start-up, and
+/// `apply_secret` takes none back while the device is signed in. A device that is not
+/// signed in keeps them: its Backup still goes to that storage. What is stored in the
+/// bucket itself is not touched. Returns how many of the four were held; no value is printed.
+pub async fn forget_own_storage_when_signed_in(pool: &sqlx::SqlitePool) -> usize {
+    if !own_storage_retired() { return 0; }
+    let env_path = crate::db::get_app_data_dir().join(".env");
+    let file = std::fs::read_to_string(&env_path).unwrap_or_default();
+    let mut gone = 0;
+    for key in OWN_STORAGE_KEYS {
+        let in_run = std::env::var(key).is_ok();
+        let in_file = file.lines().any(|l| l.starts_with(&format!("{}=", key)));
+        let in_record = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sync_secrets WHERE name = ?")
+            .bind(key).fetch_one(pool).await.unwrap_or(0) > 0;
+        if !(in_run || in_file || in_record) { continue; }
+        if let Err(e) = remove_env_key(key) {
+            eprintln!("[Models] could not take {} out of the key file: {}", key, e);
+            continue;
+        }
+        if let Err(e) = crate::sync_outbox::forget_secret(pool, key).await {
+            eprintln!("[Models] could not take {} out of this device's record: {}", key, e);
+            continue;
+        }
+        gone += 1;
+    }
+    if gone > 0 {
+        println!("[Models] {} setting(s) of a backup storage of one's own taken out: this device is signed in to Zynk Backup", gone);
+    }
+    gone
+}
+
 /// Push several keys to every paired peer in one pass.
 ///
 /// Name under which the backup encryption key rides along with an API-key push.

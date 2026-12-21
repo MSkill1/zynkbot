@@ -1444,6 +1444,11 @@ async fn transcribe_audio(audio_data: Vec<u8>) -> Result<String, String> {
         println!("[Dictation] {:.2}s of audio, rms {:.4}: nothing said", secs, rms);
         return Ok(String::new());
     }
+    // In HIPAA mode no sound goes to OpenAI (commands/safety.rs, OPENAI_VOICE_OFF).
+    if crate::commands::safety::hipaa_saved().await {
+        println!("[Dictation] HIPAA mode: not sent to OpenAI");
+        return Err(crate::commands::safety::OPENAI_VOICE_OFF.to_string());
+    }
     let api_key = std::env::var("OPENAI_API_KEY")
         .map_err(|_| "OPENAI_API_KEY not set — add it to your .env file".to_string())?;
 
@@ -1540,6 +1545,11 @@ async fn stop_vosk_recording() -> Result<String, String> {
 /// Bypasses the broken Linux Tauri WebView getUserMedia; Windows uses browser audio instead.
 #[tauri::command]
 async fn start_openai_recording(app: tauri::AppHandle) -> Result<(), String> {
+    // In HIPAA mode no sound goes to OpenAI (commands/safety.rs, OPENAI_VOICE_OFF).
+    if crate::commands::safety::hipaa_saved().await {
+        println!("[Dictation] HIPAA mode: the stream to OpenAI is not opened");
+        return Err(crate::commands::safety::OPENAI_VOICE_OFF.to_string());
+    }
     #[cfg(target_os = "android")]
     { let _ = app; return Err("Android uses the WebAudio path for OpenAI Whisper.".to_string()); }
     #[cfg(target_os = "linux")]
@@ -2056,6 +2066,8 @@ pub fn run() {
                             Ok(_) => {}
                             Err(e) => eprintln!("[Dotenv] could not restore keys: {}", e),
                         }
+                        // After the line above, so that a sign-in put back from the records counts.
+                        crate::commands::models::forget_own_storage_when_signed_in(&pool).await;
                         match crate::kits::seed_shared_settings(&pool).await {
                             Ok(n) if n > 0 => println!("[Kits] {} setting(s) queued for the other devices", n),
                             Ok(_) => {}

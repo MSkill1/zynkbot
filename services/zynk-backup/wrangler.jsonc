@@ -34,6 +34,10 @@
     // "1": before the service opens to everyone, only invited addresses (the invites
     // table, filled by scripts/invite.sh) and existing accounts may sign in. "0": open.
     "INVITE_ONLY": "1",
+    // The beta door, only read while INVITE_ONLY is "1". "1": any address may ask for a
+    // code, and its first sign-in puts it on the invites table, so its account is free.
+    // "0": closed again; everyone already on the table keeps their account.
+    "BETA_SIGNUP": "1",
     "TRIAL_DAYS": "0",
     // After a subscription ends: restoring still works for this many days.
     "GRACE_DAYS": "30",

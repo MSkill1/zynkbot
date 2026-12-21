@@ -508,7 +508,7 @@ Your devices work together over your own network. See [NETWORKING_FEATURES.md](N
 - **ZynkLink** shares files between paired devices. Each device has its own folder, **Files from this device**, and can look into the folders of its linked devices. **Select** in a file list acts on several files at once.
 - **ZChat** sends messages from device to device.
 - **Backup** keeps an encrypted copy of your memories, conversations and keys in a storage bucket of your own, with a reminder once a week when memories have changed.
-- **Zynk Backup** opens with version 1.0. It is a backup that ContainAI keeps for you, locked on your device before it leaves, so there is no storage to set up. Until then its box in the Memory Manager is grayed. "I have an invitation" under it is for the few people asked to try it early.
+- **Zynk Backup** opens with version 1.0. It is a backup that ContainAI keeps for you, locked on your device before it leaves, so there is no storage to set up. Until then its box in the Memory Manager is grayed. Beta testers can use it now, free: tap "Beta testers: try Zynk Backup now" under the box and sign in with an email address.
 
 Nothing is sent to ContainAI's service unless you sign in to Zynk Backup, or press **Send to ContainAI** in Report a problem.
 

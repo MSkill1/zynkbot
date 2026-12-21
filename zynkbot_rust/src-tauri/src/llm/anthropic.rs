@@ -811,7 +811,7 @@ pub async fn search_and_answer(api_key: &str, model: &str, query: &str, max_sear
             {"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 3, "max_content_tokens": 20000},
         ],
     });
-    println!("[Rust Anthropic] Web search through Claude ({}): {}", model, query);
+    println!("[Rust Anthropic] Web search through Claude ({}): {}", model, crate::containment::for_log(query));
     let response = reqwest::Client::new()
         .post(ANTHROPIC_API_URL)
         .header("x-api-key", api_key)

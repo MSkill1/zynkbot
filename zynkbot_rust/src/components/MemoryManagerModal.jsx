@@ -159,7 +159,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   }, [showKeySaveModal]);
   // Where no backup storage is arranged, Backup and Restore say what to do about it. Where
   // Zynk Backup is offered the sentence names it alone (Matt, 2026-12-09: no reference to
-  // another way; the Storage panel still has "Advanced: other storage").
+  // another way; since 2026-12-21 the Storage panel offers no other way either).
   const notSetUp = (r2) => (r2?.offered
     ? 'Cloud backup is not set up on this device. Tap Storage above, then sign in to Zynk Backup.'
     : 'Cloud backup is not set up on this device. Tap Storage above and add the storage details.');

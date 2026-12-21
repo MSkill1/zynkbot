@@ -1,6 +1,6 @@
 # HIPAA Security Integration Guide
 
-*Checked against the code on 2026-11-10 (`v1`). Updated the same day: a message with an identifier in it is not sent and the user is told what was found; identifiers in recalled memories, Knowledge Base text and web pages are removed before the model call; the mode is saved; Ensemble follows it.*
+*Checked against the code on 2026-11-10 (`v1`). Updated the same day: a message with an identifier in it is not sent and the user is told what was found; identifiers in recalled memories, Knowledge Base text and web pages are removed before the model call; the mode is saved; Ensemble follows it. Brought up to date on 2026-12-21 for that day's changes: kits and snap-ins are off, no voice goes through OpenAI, the app log holds no words of a message, a hands-free question runs in the saved mode, and the Memory Manager is not disabled.*
 
 **Document Version:** 4.1
 **Purpose:** What Zynkbot's HIPAA mode does, what it does not do, and what a healthcare deployment still has to provide
@@ -167,7 +167,7 @@ These run after the identifier check and refuse the whole message. They are aime
 **5. No Memory Extraction**
 - The memory extraction pipeline does not run. No memory job is queued, including for an explicit "Remember:" request.
 - There is no automatic expiry fallback. No 8-hour value exists in the code. In `chat.rs` the variable `_is_ephemeral` is set for HIPAA mode and never used.
-- The desktop "Open Memory Manager" button is disabled, with the tooltip "Memory storage is disabled in HIPAA mode".
+- The Memory Manager stays open in HIPAA mode. No new memory is made in this mode, and what was stored before can be seen and deleted there.
 - Source: `generate_reply` in `src-tauri/src/commands/chat.rs`, `src/components/MemoryManager.jsx`
 
 **6. No Conversation History**
@@ -185,6 +185,17 @@ These run after the identifier check and refuse the whole message. They are aime
 - The app's check-in questions are off in HIPAA mode.
 - Source: `next_checkin` in `src-tauri/src/commands/checkin.rs`
 
+**9. Kits and Snap-ins Off** (since 2026-12-21)
+- No kit acts on a message, none answers from its list, and no kit's instructions or contents go into the prompt. The message goes to the model like any other.
+- A plain request for a task ("remind me to call the dentist") is answered by the app, with no model call: "Kits and snap-ins are off in HIPAA mode. Nothing was saved."
+- The **Kits & snap-ins** button by the message box and the Kits and Snap-ins lines in System Controls are grayed, and a tap says "Kits and snap-ins are off in HIPAA mode."
+- Source: `kits_off` in `generate_reply` (`src-tauri/src/commands/chat.rs`), `src/App.jsx`
+
+**10. No Voice Through OpenAI** (since 2026-12-21)
+- Dictation runs on the device whatever engine is chosen on the Voice page, and the choice is kept for the other modes. The two commands that send a recording to OpenAI refuse in this mode.
+- Replies are not read aloud in the app, because reading aloud uses OpenAI's voice. A hands-free answer on a phone is spoken by the phone's own speech engine, as in every mode.
+- Source: `src/utils/hipaaVoice.js`, `OPENAI_VOICE_OFF` in `src-tauri/src/commands/safety.rs`, `transcribe_audio` and `start_openai_recording` in `src-tauri/src/lib.rs`
+
 ---
 
 ## Known limits
@@ -194,7 +205,7 @@ This section states current behavior.
 **The mode**
 - **The mode is saved per device.** It is kept in that device's settings and is not synced. Each device has to be set once.
 - **The backend is not restricted.** Any model can be selected in HIPAA mode, including a cloud model.
-- **Android hands-free answers always use Sovereign.** `NativeVoiceAnswerer.kt` calls `nativeSendMessage` with the mode fixed to "sovereign". A hands-free voice question is handled as Sovereign whatever mode is selected: nothing is removed or refused, and history and memory behave as in Sovereign.
+- **Android hands-free answers run in the mode saved on the phone** (since 2026-12-21). `NativeVoiceAnswerer.kt` still hands "sovereign" over with every question; the Rust side replaces it with the saved mode (`mode_for_hands_free` in `commands/safety.rs`). Until that day a hands-free voice question was handled as Sovereign whatever mode was selected.
 
 **What reaches the model uncleaned**
 - **Pictures.** Nothing reads the text in an image.
@@ -213,7 +224,7 @@ This section states current behavior.
 - The medical request rules are substring matches. "What options do I have?" is refused as a diagnosis request. "How much time does it take?" is refused as a dosing request.
 
 **What is still written to disk**
-- **The app log.** `app_log.rs` writes the app's output to `logs/zynkbot.log` in the app data folder. The chat and Ensemble request lines print the typed message in the other modes (up to 1,500 characters); in HIPAA mode they print its length only (since 2026-11-12). Other lines about the request, such as the model's name and timings, are written as in every mode.
+- **The app log.** `app_log.rs` writes the app's output to `logs/zynkbot.log` in the app data folder. The chat and Ensemble request lines print the typed message in the other modes (up to 1,500 characters); in HIPAA mode they print its length only (since 2026-11-12). Since 2026-12-21 the other lines that held words do the same in HIPAA mode: the words picked out of the message for the memory search, the words of a web search, a file name looked for in the Knowledge Base, and the start of a reply from a model on the device (`for_log` in `containment.rs`). The titles of recalled memories are still written. Other lines about the request, such as the model's name and timings, are written as in every mode.
 - **Conversation rows from paths that do not check the mode:** onboarding (`store_onboarding_response` in `commands/onboarding.rs`), rows arriving from a paired device over ZynkSync (`sync_outbox.rs`), and a backup restore (`commands/backup.rs`).
 - **Memories from `insert_memory` in `lib.rs`**, which does not check the mode.
 - Memories and history stored before HIPAA mode was selected stay in the database. The recent-memories list on the desktop still shows them.
@@ -225,7 +236,7 @@ This section states current behavior.
 - Entries are not hashed or signed.
 
 **Backup**
-- The encrypted R2 backup (`backup_memories_to_r2` in `commands/backup.rs`) does not check the mode. It is started by hand from the Memory Manager window. The desktop button that opens that window is disabled in HIPAA mode. The mobile button is not.
+- The encrypted backup (`backup_memories_to_r2` in `commands/backup.rs`), to Zynk Backup or to storage of one's own, does not check the mode. It is started by hand from the Memory Manager window, which opens in HIPAA mode as in every mode.
 
 ---
 
@@ -461,12 +472,12 @@ The requirements below vary by deployment and organization size. A solo practiti
 - [ ] Encryption in transit: LAN traffic is TLS; the certificate checks of ZynkSync and ZynkLink above reviewed
 - [ ] Network listener on port 57963 reviewed against firewall policy
 - [ ] Audit logs: `logs/hipaa_audit` in the app data folder included in backup rotation
-- [ ] App log (`logs/zynkbot.log`) included in the retention policy: it holds the text of every message that passed the identifier check
+- [ ] App log (`logs/zynkbot.log`) included in the retention policy: in HIPAA mode it holds the length of a message, of a web search and of a reply in place of their words, and it still holds the titles of recalled memories
 - [ ] PHI check tested with representative examples (see above), including examples that are expected to go through unchanged
 - [ ] Medical disclaimer confirmed on health-related replies
-- [ ] No memory extraction verified: no new memories after a test session (the desktop Memory Manager button is grayed out)
+- [ ] No memory extraction verified: no new memories after a test session (look in the Memory Manager, which stays open in this mode)
 - [ ] No conversation history verified: the History button is grayed out and no new rows appear in `conversation_sessions` after a test exchange
-- [ ] Android hands-free use reviewed: it always runs in Sovereign mode
+- [ ] Android hands-free use reviewed: a question asked with the screen off runs in the mode saved on the phone
 
 ### Organizational Obligations
 

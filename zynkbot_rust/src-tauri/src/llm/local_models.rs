@@ -1059,7 +1059,7 @@ impl LocalModelSession {
         println!("[Rust Local Models] Output length: {} chars", output.len());
         println!(
             "[Rust Local Models] Output preview: {}...",
-            output.chars().take(100).collect::<String>()
+            crate::containment::for_log(&output.chars().take(100).collect::<String>())
         );
 
         let mut held = tokens;

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { hipaaOn, tellThePhone } from '../utils/hipaaVoice';
 import { replyVoice } from '../utils/replyVoice';
 import { invoke } from '@tauri-apps/api/core';
 import * as desktopTimer from '../utils/zynkTimer';
@@ -280,7 +281,8 @@ export function useVoiceSession({ setMessages }) {
     localStorage.setItem('zynkbot_voice_input_source', val);
     // The hands-free assistant session runs natively and cannot read localStorage;
     // mirror the choice into Kotlin prefs so it dictates with the same engine (2026-09-08).
-    try { window.AndroidPaths?.setVoiceInputSource?.(val); } catch (_) {}
+    // In HIPAA mode the phone is told the engine on the device (utils/hipaaVoice.js).
+    tellThePhone();
   };
   const setFruitlessTone = (val) => {
     setFruitlessToneRaw(val);
@@ -347,6 +349,8 @@ export function useVoiceSession({ setMessages }) {
   const speakResponse = async (text) => {
     if (!text?.trim()) return;
     stopTts();
+    // Reading aloud sends the reply's text to OpenAI: not in HIPAA mode (utils/hipaaVoice.js).
+    if (hipaaOn()) return false;
     try {
       const keys = await invoke('get_api_keys');
       const apiKey = keys['OPENAI_API_KEY'];
@@ -510,7 +514,7 @@ export function useVoiceSession({ setMessages }) {
     try { setIsNativeSpeaking(!!window.WakeWordBridge?.isNativeSpeaking?.()); } catch (_) {}
     // Native prefs may lag localStorage (older build, cleared app data): push the
     // current engine choice before arming so the session matches the selector.
-    try { window.AndroidPaths?.setVoiceInputSource?.(localStorage.getItem('zynkbot_voice_input_source') || 'vosk'); } catch (_) {}
+    tellThePhone();
     try { window.AndroidPaths?.setFruitlessTone?.(localStorage.getItem('zynkbot_fruitless_tone') === 'true'); } catch (_) {}
     try { window.AndroidPaths?.setRaiseReplyVolume?.(localStorage.getItem('zynkbot_raise_reply_volume') !== 'false'); } catch (_) {}
 

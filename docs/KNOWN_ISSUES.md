@@ -6,6 +6,20 @@ This file tracks known bugs, edge cases, and rough edges that do not block relea
 
 ## Memory Pipeline
 
+### KI-246 — A replaced memory opened from another memory's Relationships, or from the Map, did not say it was replaced (found 2026-12-21; fixed the same day, not yet seen on a device)
+**Status:** Fixed 2026-12-21 (Matt: "go ahead and implement the changes to the faults that you found"). Found the same day by the first tests of the Memory Manager's commands. The description below is of the fault as it was.  
+**Affected:** The Memory Manager on every device, since replaced memories are kept as history (2026-10-23).
+**Description:** Opened from the list, a memory that a newer one replaced shows "Status: replaced by a newer memory. Kept as history and left out of recall." with the button "Undo replacement", and a memory marked done shows its line with "Not done after all". Opened by a tap on its title under another memory's **Relationships**, or picked on the **Map**, the same memory shows neither the line nor the button. The newer memory's own row there still offers "Revert to previous". The command that reads one memory (`get_memory`) does not read the column that holds this (`temporal_status`); the list does.
+**Fix:** `get_memory` reads the same columns as the list, `temporal_status` among them, so the line and its button show wherever the memory is opened.  
+**Checked:** `commands::memory::command_tests::a_replaced_memory_read_alone_says_it_was_replaced`, switched on with the fix.
+
+### KI-245 — On the card about two stored memories, "Resolve with explanation" failed and the explanation was not kept (found 2026-12-21; fixed the same day, not yet seen on a device)
+**Status:** Fixed 2026-12-21 (Matt: "go ahead and implement the changes to the faults that you found ... starting with resolve and explanation"). Found the same day by the first tests of the Memory Manager's commands, and then seen in a practice copy of the app: the card closed, its error notice showed for a few seconds, and the same card came back later without the explanation that had been typed. The description below is of the fault as it was.  
+**Affected:** The card that asks about two memories that disagree, when a model on the device is chosen (the phone's own model, or a model file on a computer), since 2026-10-23. With a cloud model the card goes another way and the same choice works.
+**Description:** With a model on the device both memories are already stored when the card comes up. The choice "Resolve with explanation" then stores the typed explanation as a memory and links it to both. That store hands the database no value where it requires a list (`entities_detected`), the database refuses the row, and the card shows "Could not resolve the conflict: Failed to store the explanation" with the database's own words after it. The two memories stay as they were, still marked as contradicting, and the card stays unanswered. The card's other four choices work.
+**Fix:** a memory stored without a list of named things gets the empty list the database requires (`memory::insert_memory`), for this caller and any other.  
+**Checked:** `commands::memory::command_tests::an_explanation_for_two_memories_is_stored_and_linked_to_both`, switched on with the fix.
+
 ### KI-172 — Asked to save what a screenshot showed, the reply said it was saving and nothing was stored (Matt, 2026-12-10; fixed the same day, not yet seen on a device)
 **Status:** Fixed (found by Matt in ordinary use on the Pixel with Claude, 2026-12-10; the fix measured on made-up pictures and run through the whole chat path in tests; not yet seen on a device)  
 **Affected:** Every message with a picture, on every cloud model, since pictures could be sent at all. The phone's own model reads no pictures.
@@ -243,6 +257,13 @@ Measured on the model file the phone uses, run on the desktop, typed, three runs
 ---
 
 ## Networking
+
+### KI-247 — In ZChat, a device listed the messages it sent before the messages it received, when both were of the same day (found 2026-12-21; fixed the same day, not yet seen on a device)
+**Status:** Fixed 2026-12-21 (Matt: "go ahead and implement the changes to the faults that you found"). Found the same day by the first tests of ZChat's storage. The description below is of the fault as it was.  
+**Affected:** Every ZChat conversation in which both devices wrote on one day, on every device, since July 2026. A conversation in which one device wrote everything, or in which all of one device's messages came before the other's, looks right.
+**Description:** A message this device sends gets its time from the database, written as `2026-12-21 14:05:00`. A message another device delivers is stored with the time as that device sent it, written as `2026-12-21T14:03:00+00:00`. The list is ordered by that text, and a space sorts before a `T`, so within one day (counted in UTC) every message this device sent comes before every message it received: a question can stand below its answer. The screen shows the list in the order it is handed. Nothing is lost, and each message shows its right time. The same comparison decides which hundred messages are "the newest" in a long conversation.
+**Fix:** the lists are ordered by the moment a message was sent (`julianday(sent_at)` in `zchat.rs`), not by the text of the time, and "newer than" compares moments too. Messages already stored are listed right without any change to them.  
+**Checked:** `zchat::tests::a_conversation_is_listed_in_the_order_it_was_written`, switched on with the fix.
 
 ### KI-115 — Behind a VPN, a device's own changes reached its peers but theirs did not reach it (fixed on `v1`, 2026-12-04; for beta3)
 **Status:** Fixed on `v1` 2026-12-04 (Matt's go), harness tests b35 and b36. Reported by tester Mike by email, 2026-12-04: with a VPN on, conversations were "not always syncing across devices". Design note since KI-089 (2026-10-07).  
