@@ -116,3 +116,72 @@ test('in the beta the page says there is nothing to buy, and a kit that is on ke
   expect(await screen.findByRole('dialog', { name: 'Scanner' })).toHaveTextContent('$5, one time');
   expect(screen.queryByText('Turn it on')).not.toBeInTheDocument();
 });
+
+// Sent here from "Change your answers" in the Kits & snap-ins list (2026-12-19): the kit's
+// questions are open on arrival, with what was answered, and an emptied answer is saved empty.
+test('sent to change a kit\'s answers, the page opens its questions with what was told', async () => {
+  const q = [{ id: 'diet', text: 'Are you following a way of eating right now?' }, { id: 'household', text: 'How many people do you usually cook for?' }];
+  kits = [
+    kit({ id: 'grocery', name: 'Grocery', enabled: true, questions: [{ id: 'store', text: 'Which store do you usually shop at?' }], answers: { store: 'the corner shop' } }),
+    kit({ id: 'kitchen', name: 'Kitchen', paid: true, access: 'beta', enabled: true, questions: q, answers: { diet: 'keto', household: '2' } }),
+  ];
+  const seen = [];
+  Element.prototype.scrollIntoView = function () { seen.push(this.getAttribute('data-kit')); };
+  const notify = jest.fn();
+  // The kit has a card that says what you can say; it is for the first switch-on only.
+  kits[1].intro = ['Ask what you can make tonight.'];
+  render(<KitsPanel userId="u" openAnswers="kitchen" notify={notify} />);
+  const box = await screen.findByDisplayValue('keto');
+  // The line over the questions says what they are, for a kit that is already on.
+  expect(screen.getByText(/What you told this kit\. Zynkbot keeps the answers in mind while it is on/)).toBeInTheDocument();
+  expect(screen.getByText('Are you following a way of eating right now?')).toBeInTheDocument();
+  // Only the kit asked for: Grocery's question is not open.
+  expect(screen.queryByText('Which store do you usually shop at?')).not.toBeInTheDocument();
+  // Its card was brought into view, once: typing does not move the page again.
+  expect(seen).toEqual(['kitchen']);
+  fireEvent.change(box, { target: { value: '' } });
+  expect(seen).toEqual(['kitchen']);
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('set_kit_enabled', { kitId: 'kitchen', enabled: true, answers: { diet: '', household: '2' } }));
+  // Saved, the questions close and do not open again by themselves.
+  await waitFor(() => expect(screen.queryByText('Are you following a way of eating right now?')).not.toBeInTheDocument());
+  // The person is told it was kept, and the card for a kit just switched on stays shut.
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('Saved your answers for the Kitchen kit.'));
+  expect(screen.queryByText('Ask what you can make tonight.')).not.toBeInTheDocument();
+  delete Element.prototype.scrollIntoView;
+});
+
+test('a kit that is off, or one this page does not list, opens nothing', async () => {
+  kits = [
+    kit({ id: 'kitchen', name: 'Kitchen', paid: true, access: 'beta', enabled: false, questions: [{ id: 'diet', text: 'Are you following a way of eating right now?' }] }),
+    kit({ id: 'diet', name: 'Diet', paid: true, kind: 'snapin', access: 'beta', enabled: true, questions: [{ id: 'kcal', text: 'Calories a day?' }] }),
+  ];
+  const { unmount } = render(<KitsPanel userId="u" openAnswers="kitchen" />);
+  await screen.findByText(/Kitchen/);
+  expect(screen.queryByText('Are you following a way of eating right now?')).not.toBeInTheDocument();
+  unmount();
+  // Diet is listed on the Snap-ins page, so the Kits page opens nothing for it; the Snap-ins page does.
+  const view = render(<KitsPanel userId="u" openAnswers="diet" />);
+  await screen.findByText(/Kitchen/);
+  expect(screen.queryByText('Calories a day?')).not.toBeInTheDocument();
+  view.unmount();
+  render(<KitsPanel userId="u" kind="snapin" openAnswers="diet" />);
+  expect(await screen.findByText('Calories a day?')).toBeInTheDocument();
+});
+
+test('a kit switched on for the first time still gets its questions as questions and its card of what you can say', async () => {
+  kits = [kit({ id: 'kitchen', name: 'Kitchen', paid: true, access: 'owned', enabled: false, intro: ['Ask what you can make tonight.'],
+    questions: [{ id: 'diet', text: 'Are you following a way of eating right now?' }] })];
+  const notify = jest.fn();
+  mockInvoke.mockImplementation(async (cmd, args) => {
+    if (cmd === 'set_kit_enabled') { kits = [{ ...kits[0], enabled: args.enabled, answers: args.answers || {} }]; return null; }
+    if (cmd === 'list_kits') return { kits, future: [] };
+    return null;
+  });
+  render(<KitsPanel userId="u" notify={notify} />);
+  fireEvent.click(await screen.findByRole('checkbox'));
+  expect(screen.getByText(/A couple of questions first\. Zynkbot keeps the answers in mind while the kit is on/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Turn on'));
+  expect(await screen.findByText('Ask what you can make tonight.')).toBeInTheDocument();
+  expect(notify).not.toHaveBeenCalled();
+});

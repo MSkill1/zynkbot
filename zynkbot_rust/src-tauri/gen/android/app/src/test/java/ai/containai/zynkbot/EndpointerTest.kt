@@ -51,9 +51,13 @@ class EndpointerTest {
         // A pause to think does not end the question (1.2 s did until 2026-12-19), and the
         // quiet is counted anew after it.
         assertFalse("a pause of a second and a half ended the question", feed(e, 30, 1600))
+        assertEquals("a pause is not counted until the person goes on", 80L, e.longestPauseMs)
         assertFalse(speak(e, 900, 800))
+        // The pause the person talked through is on record, for the wake log's closing line.
+        assertEquals(1600L, e.longestPauseMs)
         assertFalse(feed(e, 30, 1600))
         assertTrue(feed(e, 30, 480))
+        assertEquals("the quiet that ends the question is not a pause inside it", 1600L, e.longestPauseMs)
         assertTrue(e.result().isNotEmpty())
     }
 

@@ -306,17 +306,18 @@ describe("the subscription over time", () => {
 		expect((await w.call("GET", "/v1/backups/latest/content", { token })).status).toBe(200);
 	});
 
-	it("follows a change of address at Stripe, unless the address is taken", async () => {
+	it("does not follow a change of address at Stripe: sign-in stays with the address that was proved", async () => {
 		const token = await w.subscribe("ann@example.com", 1);
-		await w.subscribe("bob@example.com", 2);
+		const salt = (await w.account(token)).salt;
 		await w.event("customer.updated", { id: "cus_1", email: "Bob@example.com" });
 		expect((await w.account(token)).email).toBe("ann@example.com");
-		await w.event("customer.updated", { id: "cus_1", email: "ann.new@example.com" });
-		expect((await w.account(token)).email).toBe("ann.new@example.com");
-		// Sign-in now goes by the new address, to the same account and its salt.
-		const salt = (await w.account(token)).salt;
-		const again = await w.signIn("ann.new@example.com", "203.0.113.90");
-		expect(await w.account(again)).toMatchObject({ status: "active", salt });
+		// The address that was proved still signs in, to the same account and its salt.
+		const again = await w.signIn("ann@example.com", "203.0.113.90");
+		expect(await w.account(again)).toMatchObject({ status: "active", salt, email: "ann@example.com" });
+		// The address typed at Stripe belongs to no account: proving it makes a new, empty one.
+		const other = await w.signIn("Bob@example.com", "203.0.113.91");
+		expect(await w.account(other)).toMatchObject({ status: "none" });
+		expect((await w.account(other)).salt).not.toBe(salt);
 	});
 
 	it("ends when the customer is removed at Stripe", async () => {

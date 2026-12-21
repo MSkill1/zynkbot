@@ -69,15 +69,15 @@ All four stream their replies.
 
 | Backend | Source file | Default model | Setting that overrides it |
 |---------|-------------|---------------|---------------------------|
-| Anthropic | `llm/anthropic.rs` | `claude-sonnet-5` | `ANTHROPIC_MODEL` |
-| OpenAI | `llm/openai.rs` | `gpt-5.5` | `OPENAI_MODEL` |
-| xAI (Grok) | `llm/openai.rs` (chat), `llm/xai.rs` (web search) | `grok-4.5` | `XAI_MODEL` |
+| Anthropic | `llm/anthropic.rs` | `claude-sonnet-5-5` | `ANTHROPIC_MODEL` |
+| OpenAI | `llm/openai.rs` | `gpt-6.2-sol` | `OPENAI_MODEL` |
+| xAI (Grok) | `llm/openai.rs` (chat), `llm/xai.rs` (web search) | `grok-4.7` | `XAI_MODEL` |
 | Mistral | `llm/openai.rs` (chat), `llm/mistral.rs` (web search) | `mistral-large-latest` | `MISTRAL_MODEL` |
 
 xAI and Mistral chat use the OpenAI-compatible streaming client
 (`openai::send_message_streaming`) pointed at `https://api.x.ai/v1/chat/completions` and
 `https://api.mistral.ai/v1/chat/completions`. The models each provider offers are listed
-in the API Keys window (`src/components/APIKeyModal.jsx`); the choice is saved as the
+under Keys and servers on the Current Model page (`src/components/APIKeyModal.jsx`); the choice is saved as the
 setting in the last column. That list changes often and is not repeated here.
 
 ### Custom endpoint

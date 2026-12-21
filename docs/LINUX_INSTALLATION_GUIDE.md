@@ -1,6 +1,6 @@
 # Zynkbot - Linux Installation Guide
 
-**Tested on Ubuntu. Experimental support for Debian, Arch, and Fedora.**
+**Tested on Ubuntu 24.04 and Linux Mint 22. Experimental support for Debian, Arch, and Fedora.**
 
 ---
 
@@ -30,7 +30,7 @@ git clone https://github.com/MSkill1/zynkbot.git
 cd zynkbot
 
 # 2. Run the installer
-sudo ./install.sh
+./install.sh
 
 # 3. Start Zynkbot
 ./START_ZYNKBOT.sh
@@ -75,7 +75,7 @@ The `install.sh` script automatically installs and configures:
 **Note:** No database server is required. Zynkbot uses an embedded SQLite database created automatically on first launch.
 
 **Optional (prompted during installation):**
-- 📦 Local LLM models (Llama, Qwen, Dolphin) for offline inference
+- 📦 Local LLM models (Sophro, Gemma 4, Qwen3.5, Ministral 3) for offline inference
 
 ---
 
@@ -83,7 +83,7 @@ The `install.sh` script automatically installs and configures:
 
 Before starting, ensure you have:
 
-- Ubuntu 20.04+ (tested and supported)
+- Ubuntu 24.04 or newer, Linux Mint 22 or newer (tested and supported)
 - Debian, Arch, or Fedora (experimental — installer has distro-specific branches but these have not been tested)
 - At least 4GB RAM (8GB recommended)
 - At least 15GB free disk space
@@ -108,10 +108,10 @@ cd zynkbot
 ### Step 2: Run the Installer
 
 ```bash
-sudo ./install.sh
+./install.sh
 ```
 
-> **Note:** `sudo` is required to install system packages. The installer will prompt you if it needs additional input.
+> **Note:** Run it as your normal user, without `sudo`: the installer refuses to run as root. It asks for your password itself when it installs system packages.
 
 ### Step 3: Follow Installation Prompts
 
@@ -123,7 +123,7 @@ The installer will:
 
 2. **Detect or install Rust** (~2–3 min)
    - Skipped automatically if Rust is already installed
-   - If not found, installs via rustup — press Enter to accept defaults if prompted
+   - If not found, installs via rustup with its default choices
 
 3. **Configure environment** (~1 min)
    - Creates `.env` file with all required settings
@@ -194,36 +194,38 @@ After installation, start Zynkbot anytime with:
 Zynkbot works offline with local models — API keys are not required. To add cloud provider keys:
 
 1. Start Zynkbot
-2. Click ⚙️ **Settings**
-3. Click **API Keys**
+2. Open ⚙️ **System Controls**, then **Current Model**
+3. Open **Keys and servers**
 4. Add keys for any providers you want:
    - Anthropic (Claude)
-   - OpenAI (GPT-4) — also enables Whisper voice transcription and TTS response dictation
+   - OpenAI (GPT) — also enables dictation through OpenAI and replies read aloud
    - xAI (Grok)
+   - Mistral
 
 Get keys from:
 - Anthropic: https://console.anthropic.com/settings/keys
 - OpenAI: https://platform.openai.com/api-keys
 - xAI: https://console.x.ai/
+- Mistral: https://console.mistral.ai/api-keys
 
 ### Complete Onboarding
 
-1. Click 🎯 **"Get to Know You"** button on first launch
+1. Open ⚙️ System Controls → **Getting Started** and click **Start 5-Minute Onboarding**
 2. Answer the personalization questions
 3. Zynkbot learns your preferences for better responses
 
 ### Add Documents to Knowledge Base
 
 1. Click ⚙️ System Controls → **Knowledge Base**
-2. Click **"Manage Documents"**
-3. Add `.txt`, `.md`, `.json`, or code files (PDF support coming soon)
+2. Add your files there, then index them
+3. Text, Markdown, JSON, code, PDF, saved HTML pages and Word documents are read
 4. Click the 📖 **KB button** (an open book and the letters KB, under the message box) to search them during conversation
 
 ### Next Steps
 
 1. ✅ Start Zynkbot (`./START_ZYNKBOT.sh`)
 2. 🔑 Add API keys (optional — System Controls → Current Model)
-3. 🎯 Complete onboarding ("Get to Know You" button)
+3. 🎯 Complete onboarding (System Controls → Getting Started)
 4. 📚 Add documents to Knowledge Base (optional)
 5. 💬 Start chatting — try "What can you do?"
 6. 📱 **Pair your Android phone** — install the Zynkbot APK on your phone, then open System Controls → ZynkSync on both devices to pair them. Your memory syncs automatically whenever both devices are on the same network.
@@ -238,13 +240,13 @@ Get keys from:
 - CPU: Dual-core 2GHz+
 - RAM: 4GB
 - Storage: 10GB free
-- OS: Ubuntu 20.04+
+- OS: Ubuntu 24.04 or newer, Linux Mint 22 or newer
 
 **Recommended:**
 - CPU: Quad-core 3GHz+
 - RAM: 8GB
 - Storage: 20GB free (for local models)
-- OS: Ubuntu 22.04+
+- OS: Ubuntu 24.04 or newer, Linux Mint 22 or newer
 
 **For local LLM models:**
 - RAM: 8GB+ (16GB recommended for 7B models)
@@ -292,24 +294,26 @@ source ~/.bashrc
 
 ## Uninstalling
 
-To completely remove Zynkbot:
+Run the uninstall script from the project folder. It removes the menu entry, then asks one question at a time whether to delete your data, the Rust toolchain and the project folder:
 
 ```bash
-# Remove application files
-rm -rf ~/zynkbot
+./uninstall.sh
+```
 
-# Remove cache files
-rm -rf ~/.cache/huggingface
-rm -rf ~/.config/zynkbot
+The same by hand:
 
+```bash
 # Remove desktop launcher
 rm -f ~/.local/share/applications/zynkbot.desktop
 
-# Remove database (optional — this deletes all your memories and chat history)
-rm -f ~/.local/share/zynkbot/zynkbot.db
+# Remove your data (optional — this deletes all your memories and chat history, with saved keys, logs and the window's saved choices)
+rm -rf ~/.local/share/zynkbot ~/.local/share/ai.containai.zynkbot ~/.cache/ai.containai.zynkbot
 
 # Remove Rust toolchain (optional — only if you don't use Rust for anything else)
 rustup self uninstall
+
+# Remove application files (the folder you cloned)
+rm -rf ~/zynkbot
 ```
 
 ---
@@ -433,9 +437,7 @@ sudo apt install -y clang libclang-dev
 
 **Error:** `Package 'webkit2gtk-4.1' has no installation candidate`
 
-```bash
-sudo apt install libwebkit2gtk-4.0-dev
-```
+Zynkbot needs version 4.1 of this library, and the older `libwebkit2gtk-4.0-dev` cannot stand in for it. Ubuntu 20.04 does not have it: use Ubuntu 24.04 or newer, or Linux Mint 22 or newer.
 
 ---
 
@@ -455,7 +457,7 @@ ping huggingface.co
 df -h ~   # Need at least 2GB free
 ```
 
-Models cache to `~/.cache/huggingface/hub/` — they re-download automatically on the next run if incomplete.
+The installer saves them under `zynkbot_rust/src-tauri/models/system/` and skips files that are already there: run `./install.sh` again to fetch what is missing.
 
 ---
 
@@ -488,6 +490,7 @@ sudo apt install -y \
     curl wget git build-essential cmake clang libclang-dev \
     pkg-config libssl-dev libwebkit2gtk-4.1-dev libgtk-3-dev \
     libayatana-appindicator3-dev librsvg2-dev file \
+    libasound2-dev \
     nodejs npm \
     mesa-vulkan-drivers vulkan-tools libvulkan1
 ```
@@ -503,7 +506,7 @@ nvidia-smi  # Verify after reboot
 ```bash
 sudo pacman -S --needed \
     curl wget git base-devel cmake clang openssl \
-    webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg \
+    webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg alsa-lib \
     nodejs npm
 ```
 
@@ -512,7 +515,7 @@ sudo pacman -S --needed \
 sudo dnf install -y \
     curl wget git gcc gcc-c++ cmake clang clang-devel \
     openssl-devel webkit2gtk4.1-devel gtk3-devel \
-    libappindicator-gtk3-devel librsvg2-devel \
+    libappindicator-gtk3-devel librsvg2-devel alsa-lib-devel \
     nodejs npm
 ```
 
@@ -537,7 +540,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 # Press 1 (or Enter) for default installation
 
 source $HOME/.cargo/env
-rustc --version   # Should show 1.70+
+rustc --version   # Should show 1.77.2 or newer
 cargo --version
 ```
 
@@ -565,13 +568,6 @@ ZYNK_MODEL_BACKEND=local
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 XAI_API_KEY=
-
-# Safety
-ZYNK_CONTAINMENT_MODE=sovereign
-
-# ZynkSync
-ZYNKSYNC_AUTO_SYNC=true
-ZYNKSYNC_SYNC_INTERVAL=60
 EOF
 ```
 
@@ -613,8 +609,8 @@ The first run compiles all Rust dependencies (3–5 minutes). Subsequent runs ta
 - Include: your Linux distro, GPU model, and the full terminal error output
 
 **Log locations:**
-- Application logs: terminal output where you ran `npm run tauri:dev`
-- HIPAA audit logs (if enabled): `logs/hipaa_audit/`
+- Application logs: terminal output where you ran `npm run tauri:dev`, and the file `~/.local/share/zynkbot/logs/zynkbot.log`
+- HIPAA audit logs (if enabled): `~/.local/share/zynkbot/logs/hipaa_audit/`
 
 ---
 
@@ -629,4 +625,4 @@ See the `LICENSE` file in the project root for full terms.
 
 ---
 
-*Last Updated: August 2026 — Tested on Ubuntu 22.04*
+*Last Updated: December 2026 — Tested on Ubuntu 24.04*

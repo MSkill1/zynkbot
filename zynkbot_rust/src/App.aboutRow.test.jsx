@@ -1,3 +1,4 @@
+/* eslint-disable testing-library/no-node-access */
 // The whole page with the backend stood in for: on a phone, System Controls has an About
 // row that says the version, and the About page says where to write for help (KI-230,
 // 2026-12-19). A computer keeps About at the top of the window and gets no such row.

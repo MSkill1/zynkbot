@@ -1,10 +1,12 @@
 # Zynkbot Database Schema
 
 *Checked against the code on 2026-11-10 (`v1`, a7599eb). The column tables below were
-generated from a database built by running all 28 migrations, not written by hand.*
+generated from a database built by running the migrations, not written by hand: all 28 at
+that date, and the tables and columns of `0029` to `0033` from a database built with all
+33 on 2026-12-21.*
 
 **Database:** `zynkbot.db`, SQLite, embedded in the app. There is no database server.
-**Schema source:** `zynkbot_rust/src-tauri/migrations/` (`0001` to `0028`), applied in
+**Schema source:** `zynkbot_rust/src-tauri/migrations/` (`0001` to `0033`), applied in
 order by sqlx when the app starts. sqlx records what it has applied in its own table,
 `_sqlx_migrations`.
 
@@ -14,11 +16,11 @@ order by sqlx when the app starts. sqlx records what it has applied in its own t
 
 | | Count |
 |---|---|
-| Tables created by the migrations | 31 |
+| Tables created by the migrations | 34 |
 | Full-text (FTS5) tables | 2 |
 | Views | 1 |
 | Indexes | 59 |
-| Triggers | 20 |
+| Triggers | 21 |
 
 **Where the file is** (`db::get_app_data_dir()`, `src-tauri/src/db.rs`):
 
@@ -262,7 +264,9 @@ phone the pipeline raises it a minute after the reply, when the user may have le
 ### deleted_memory_hashes
 
 Tombstones (0006). The SHA-256 of a deleted memory's text is kept here so that sync or a
-cloud restore cannot bring the memory back.
+cloud restore cannot bring the memory back. A deleted kit row (a grocery item, a task, a
+food log entry) is recorded as `sync:` followed by its `sync_id` instead, because two such
+rows may hold the same words (0032).
 
 | Column | Type | Constraints | Meaning |
 |--------|------|-------------|---------|
@@ -350,7 +354,7 @@ One row per conversation (thread).
 | `id` | INTEGER | primary key |  |
 | `session_id` | TEXT | required | A UUID; also the row's `sync_id` |
 | `user_id` | TEXT | required |  |
-| `title` | TEXT |  | The first 60 characters of the first message, until the user renames it (120 characters at most) |
+| `title` | TEXT |  | The first 60 characters of the first message, until the app names the thread itself (`thread_names.rs`, by a local model only) or the user renames it (120 characters at most) |
 | `started_at` | TEXT | required; default `datetime('now')` |  |
 | `last_active` | TEXT | required; default `datetime('now')` |  |
 | `message_count` | INTEGER | required; default `0` |  |
@@ -361,6 +365,9 @@ One row per conversation (thread).
 | `last_extraction_at` | TEXT |  | When that was |
 | `sync_id` | TEXT |  |  |
 | `pinned_at` | TEXT |  | When the pin last changed; the newest change wins between devices (0025) |
+| `closed_at` | TEXT |  | When New was last pressed on the thread, on any device; the newest wins between devices. The thread counts as closed while this is at or after `last_active` (0029) |
+| `title_by_user` | INTEGER | required; default `0` | 1 when the person typed the title; the app's own naming never writes over it (0030) |
+| `title_at` | TEXT |  | When the title was last set, by the person or by the app, so two devices can tell which title is the newer (0032) |
 
 **Unique:** `session_id`
 
@@ -643,6 +650,38 @@ It is retried on the next heartbeat.
 
 ---
 
+### zynk_pending_introductions
+
+A notice of a newly paired device that could not be delivered because the peer was off
+(0033). `target_peer_id` is to be told of `new_device_id`; the new device's name, address
+and certificate are read from `zynk_devices` when the notice goes out, at the peer's next
+accepted heartbeat. A row is deleted when its notice has arrived or was refused, and when
+either device is removed here.
+
+| Column | Type | Constraints | Meaning |
+|--------|------|-------------|---------|
+| `id` | INTEGER | primary key |  |
+| `target_peer_id` | TEXT | required | The device to be told |
+| `new_device_id` | TEXT | required | The device it is told of |
+| `created_at` | TEXT | required; default `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` | When the pairing was made; sent along as `kept_since` |
+
+**Unique:** (target_peer_id, new_device_id)
+
+---
+
+### zynk_removed_devices
+
+Devices removed from the network this device is in, and when (0033): removed here by hand,
+removed by another device that said so, or gone by their own leaving. A waiting notice
+(above) that is older than the removal is refused. A pairing by hand deletes the row.
+
+| Column | Type | Constraints | Meaning |
+|--------|------|-------------|---------|
+| `device_id` | TEXT | primary key |  |
+| `removed_at` | TEXT | required; default `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+---
+
 ### Tables kept from the earlier sync design
 
 These three are still created by the migrations. Nothing reads them for sync any more.
@@ -851,17 +890,46 @@ Messages sent directly between paired devices. They are stored on the two device
 
 ### app_settings
 
-Small values the app keeps for itself, by key. Keys in use: `memory_embedding_scheme`
-(which text the embeddings were made from, so a change re-embeds once),
-`system_docs_version` (which built-in guides are indexed) and `checkin_enabled`.
-The containment mode is not stored here or anywhere else; see
-[Containment Architecture](CONTAINMENT_ARCHITECTURE.md).
+Small values the app keeps for itself, by key. Keys in use include
+`memory_embedding_scheme` (which text the embeddings were made from, so a change re-embeds
+once), `system_docs_version` (which built-in guides are indexed), `checkin_enabled`,
+`containment_mode` (the mode chosen on this device, since 2026-11-10; see
+[Containment Architecture](CONTAINMENT_ARCHITECTURE.md)), `last_backup_at` and
+`backup_reminder_snoozed_until` (the backup reminder), and each kit's own settings
+(`kit_<id>_enabled`, `kit_<id>_answers` and others, `kits.rs`). The table is not synced:
+these values belong to the device.
 
 | Column | Type | Constraints | Meaning |
 |--------|------|-------------|---------|
 | `key` | TEXT | primary key |  |
 | `value` | TEXT |  |  |
 | `updated_at` | TEXT | default `datetime('now')` |  |
+
+---
+
+## Usage table
+
+### cloud_usage
+
+What the cloud models were sent and gave back, counted (0031, `usage_log.rs`): one row per
+day, provider and model. Counts only, nothing of what was asked or answered. Not synced:
+each device counts the calls it made itself.
+
+| Column | Type | Constraints | Meaning |
+|--------|------|-------------|---------|
+| `day` | TEXT | required | The device's own calendar day, `YYYY-MM-DD` |
+| `provider` | TEXT | required |  |
+| `model` | TEXT | required |  |
+| `calls` | INTEGER | required; default `0` |  |
+| `input_tokens` | INTEGER | required; default `0` | Billed at the full input price |
+| `cache_write_tokens` | INTEGER | required; default `0` |  |
+| `cache_read_tokens` | INTEGER | required; default `0` |  |
+| `output_tokens` | INTEGER | required; default `0` |  |
+| `searches` | INTEGER | required; default `0` | Web searches the provider ran itself |
+| `reported_usd` | REAL | required; default `0` | The provider's own figure, where it sends one |
+| `reported_calls` | INTEGER | required; default `0` | How many of the calls carried such a figure |
+
+**Primary key:** (day, provider, model)
 
 ---
 
@@ -876,13 +944,14 @@ for the two conversation tables):
 |---------|------|--------------|
 | `_ai` | after insert | Gives the row a `sync_id` when it has none (16 random bytes as hex; a session uses its `session_id`, a secret its `name`), then queues an `insert` |
 | `_au` | after update | Queues an `update`. The update that only filled in `sync_id` is skipped |
-| `_ad` | after delete | Queues a `delete`. For a memory or a message the row's text goes in `payload` |
+| `_ad` | after delete | Queues a `delete`. An ordinary memory's text goes in `payload` until `sync_outbox::seal_deleted_text` turns it into a hash; a kit's row and a message carry no text (0032) |
 
 None of them queues anything while `sync_suppress` holds a row.
 
-The other five triggers: `trg_memory_links_ai` and `trg_memory_links_ad` keep
+The other six triggers: `trg_memory_links_ai` and `trg_memory_links_ad` keep
 `memories.link_count`; `kb_chunks_ai`, `kb_chunks_au` and `kb_chunks_ad` keep the
-Knowledge Base word index.
+Knowledge Base word index; `trg_memories_kit_tombstone_ad` records a deleted kit row in
+`deleted_memory_hashes` (0032).
 
 There is no trigger on `memories.updated_at`; the code sets it when it changes a row.
 
@@ -920,7 +989,9 @@ copy "%LOCALAPPDATA%\zynkbot\zynkbot.db*" "%USERPROFILE%\zynkbot_backup\"
 To restore, close Zynkbot and copy the files back. On Android the file is inside the
 app's private storage and cannot be copied without root or a debug build.
 
-A second device is the simplest backup: a newly paired device receives everything.
+A second device is the simplest backup: a newly paired device receives the five synced
+tables (memories, their links, conversations, messages and keys). The Knowledge Base, the
+settings and ZChat messages are not synced.
 
 ---
 

@@ -30,57 +30,55 @@ export default function AboutModal({ isOpen, onClose }) {
           For help, write to{' '}
           <a href="mailto:help@containai.ai" onClick={(e) => openInBrowser(e, 'mailto:help@containai.ai')}>help@containai.ai</a>.
         </p>
+        {/* What Zynkbot is, in the words of the README's opening and of the tours (2026-12-19).
+            Matt: the page "feels like it's a little different than the language of the rest
+            of the project now". The list it replaces dated from the summer and said more than
+            is true: that the database was stored "securely" (it is not encrypted by the app),
+            that Zynkbot needs "zero trust in third parties" and that API calls "are not
+            retained" (a cloud model's company gets the question and keeps it for a time). */}
         <div className="about-section">
-          <h3>Privacy-First AI Assistant</h3>
+          <h3>What Zynkbot is</h3>
+          <p className="about-lead">An AI assistant whose memory and model live on your own devices, not on a company's servers.</p>
+          <p className="about-lead"><strong>Free. The code is public.</strong> Anyone can read it, build it, and check for themselves what it does.</p>
 
           <div className="feature-item">
-            <strong>Your Data Stays Local - Zero-Trust Architecture:</strong>
-            <p>All conversations and memories are stored securely in a local SQLite database on your device — never on external corporate servers. Unlike ChatGPT where you must trust OpenAI with your data, Zynkbot requires zero trust in third parties. You control the database, you control the models, you control the memory. Unlike websites that require user profiles, Zynkbot uses API calls which are not retained on corporate servers.  Easy setup.</p>
+            <strong>It remembers you, on your own device.</strong>
+            <p>As you talk to Zynkbot, it remembers what you tell it about yourself. What it learns about you is kept on this device. There is no account to create, and no company holds a profile of you.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Full Memory Control:</strong>
-            <p>View, edit, and delete any stored memory in real time. You own your data completely and control what your Zynkbot knows.</p>
+            <strong>You are in control of what it knows.</strong>
+            <p>A page called the Memory Manager lists every memory. You can alter a memory, delete one, or add your own. When a new fact contradicts an old one, Zynkbot asks you which is right. Under a reply, the line View recalled memories shows which memories were used for it.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Transparent Recall:</strong>
-            <p>See exactly which memories the AI retrieved for each response.</p>
+            <strong>You choose the model.</strong>
+            <p>The model you select is the AI that answers your messages. With Sophro, the model on this device, your messages go to no AI company. A cloud model such as Claude or ChatGPT is stronger on hard questions. It needs your own API key, and what you ask it goes to the company that runs it, together with up to 30 of your memories, the ones the search finds closest to your question.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Intelligent Memory Processing:</strong>
-            <p>Automatically detects contradictions and prompts you to resolve conflicts between new and existing memories—choose which is correct or explain how both can be true. Every memory undergoes factual extraction, relationship classification, semantic search, and duplicate prevention to maintain a consistent, organized memory vault without silent overwrites or preventable hallucinations.</p>
+            <strong>One memory on all your devices.</strong>
+            <p>ZynkSync gives all your devices the same set of memories. They talk to each other directly, over your own Wi-Fi, with no cloud in between. ZynkLink passes files between your Zynkbot and another person's, and ZChat is a private chat between two devices.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Customizable Safety:</strong>
-            <p>Choose your containment mode—from unrestricted conversation to child-safe filtering tailored to your needs.</p>
+            <strong>Kits and snap-ins.</strong>
+            <p>A kit gives the memory a job: a grocery list, a kitchen, a to-do list. Snap-ins are bigger add-ons, such as Diet. Some of them are paid. Zynkbot itself will always be free.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Zynking Networks (Complete Ecosystem):</strong>
-            <p>
-              <strong>ZynkSync:</strong> Secure peer-to-peer memory sharing between paired devices.<br/>
-              <strong>ZynkLink:</strong> Distributed file sharing across your private network.<br/>
-              <strong>ZChat:</strong> Direct device-to-device messaging over your local network.<br/>
-              No corporate servers required. See <em>Why Zynkbot?</em> for details.
-            </p>
+            <strong>Your documents and the web.</strong>
+            <p>The Knowledge Base lets Zynkbot answer from your own documents. When a question needs current information, Zynkbot says so and offers a web search.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Web Search & Knowledge Base:</strong>
-            <p>Built-in web search for current information. Add documents (text, PDF, Word, code files) to your Knowledge Base, turn on KB under the message box, and ask about them in conversation.</p>
+            <strong>Safety is your setting.</strong>
+            <p>A setting called Containment Mode decides what Zynkbot will and will not answer. You set it, not a company. There are five modes, from one that filters nothing to one meant for children.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Ensemble Mode:</strong>
-            <p>Query multiple AI models simultaneously (Claude, GPT, Grok, Mistral, local models) and get a synthesized consensus answer. Reduces hallucinations and improves response clarity by cross-validating across different AI systems.</p>
-          </div>
-
-          <div className="feature-item">
-            <strong>Snap-ins (Planned):</strong>
-            <p>Professional tool modules that come after version 1.0. Therapist, legal and journalist tools are planned; an early sample of the therapist journal is included.</p>
+            <strong>Ensemble.</strong>
+            <p>Ensemble asks several AI models the same question at once and gives you one answer that says where they agree and where they differ.</p>
           </div>
         </div>
 

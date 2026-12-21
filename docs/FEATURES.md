@@ -51,7 +51,7 @@ A kit is a ready-made use of Zynkbot's memory for one everyday job, such as a sh
 - instructions the model follows while the kit is on
 - a place of its own for what it stores
 - a few opening questions
-- two or three ready-made buttons, such as "My list"
+- a window of its own, opened from the **Kits & snap-ins** button by the message box
 
 A kit has no permissions of its own, and what it tells Zynkbot is shown in full on the Kits page. A kit sends nothing anywhere by itself. If you use a cloud model, the kit's lists go to that model with your message, like the rest of the conversation.
 
@@ -69,7 +69,7 @@ A kit has no permissions of its own, and what it tells Zynkbot is shown in full 
 - A paid kit that is off opens a page that says what it does, what it costs and why it is paid.
 - The only thing a kit ever sends to ContainAI is a purchase code, once, when you enter it.
 
-**The Kits & snap-ins button.** The kits and snap-ins that are on sit behind one **Kits & snap-ins** button by the message box. Tap it for one button each. One that is switched off is not in it. A kit with one ready-made message runs it at once; a kit with several shows them.
+**The Kits & snap-ins button.** The kits and snap-ins that are on sit behind one **Kits & snap-ins** button by the message box. Tap it for one button each. One that is switched off is not in it. A kit with one ready-made message runs it at once; a kit with several shows them. Under them, **Change your answers** opens what a kit asked when you switched it on, such as a way of eating or your usual store, so that you can change it or empty it.
 
 **What a kit holds is not a memory.** List items, tasks, dishes, recipes and food log entries live in their kit's own window. They stay out of the Memory Manager and out of recall. They sync between your devices and are part of the backup.
 
@@ -127,7 +127,7 @@ The Grocery kit keeps a shopping list. It is free.
 - "What's on my grocery list?" reads it back, in the order of the store's sections.
 - "Put milk back" undoes a removal.
 
-**The list window.** The **My list** button opens it:
+**The list window.** Tap **Kits & snap-ins**, then **Grocery**, to open it:
 - Items still needed are grouped by store section, with a checkbox each.
 - A check in the store moves the item to **In the cart**. **Done shopping** marks everything in the cart as bought.
 - If the cart still holds things the next day, Zynkbot asks "Did you finish shopping?" and changes nothing until you answer.
@@ -145,29 +145,24 @@ The Kitchen kit knows what is in your kitchen and helps you decide what to cook.
 
 - **Setting up.** When it goes on you fill in four checklists: cupboard, fridge, freezer and spices. After that it follows what you buy on the Grocery list and what you say you are out of.
 - **The Kitchen window** lists everything in your kitchen. Check a box when you run out of something and it goes on the Grocery list. The box unchecks by itself when you buy the item and tap Done shopping. The ✕ removes an item from the kitchen for good.
-- **Ask what to make.** "What can I make tonight?" suggests from what you have, within your way of eating, allergies and refusals, and names what is missing. With a cloud model and the Grocery kit on, what is missing goes on the grocery list; the model on your device names it and leaves the list to you. You can also give it a recipe and ask for it keto, or for two.
+- **What can I make tonight?** This is the green button at the foot of the Kitchen window. Tap it and Zynkbot proposes three meals from what you have, within your way of eating, allergies and refusals. Where a meal needs one or two more things, it names them. You can also give it a recipe and ask for it keto, or for two.
 - **Running low.** "Running low on eggs" or "almost out of milk" puts the item on the Grocery list marked "running low", and the kitchen still counts it as there. "We're out of eggs" says it is gone.
 
-**Meals you made.** Type a dish into the Kitchen after you cook it. The next time the Kitchen opens it asks how it went, Good, OK or Not again, and whether to change anything next time. Zynkbot stops suggesting a dish you marked Not again, and it uses your note when you make the dish again. Telling it by voice what you made is not there yet.
+**Meals you made.** Type a dish into the Kitchen after you cook it, or tap I made it under a recipe. When the dish has a saved recipe, the Kitchen asks "Save this to your recipes?" Answer No and the dish is not kept once its leftovers are gone. Or save it as it was, or with a note on what to do differently. The note becomes the last line of the recipe, and Zynkbot uses it when you make the dish again. A dish you only typed has no recipe and is not asked about.
 
-**Leftovers.** A dish you made counts as food in the fridge for four days. Tap "Leftovers, clears Thursday" under the dish to keep it ten more days, keep it until told, or mark it finished. "We finished the brisket" does the same by voice. **Froze it** moves the leftovers into the freezer.
+**Leftovers.** A dish you made counts as food in the fridge for four days. Tap "Leftovers, clears Thursday" under the dish to keep it ten more days, keep it until told, or mark it finished. **Froze it** moves the leftovers into the freezer.
 
-**The freezer** keeps a count of each thing, with − and + beside it. By voice:
-- "Put six pounds of hamburger in the freezer."
-- "I took a chili out of the freezer." The reply says how many are left.
-- "I froze the rest of the chili."
-- "No more chili in the freezer."
+**The freezer** keeps a count of each thing, with − and + beside it. Tap + when one goes in and − when one comes out. To add something new, type it in the box under the list, with the number first for more than one: "3 chilis". "We're out of chili" takes it out of the freezer too.
 
-**Meal prep.** At the foot of the Kitchen window, **Meal prep** asks Zynkbot for two or three dishes worth cooking in a large batch from what is in your kitchen, dishes you liked first. For each it says what it uses, what you would have to buy, and about how many portions it makes. Nothing goes on the Grocery list for a suggestion. Say or type which one you want, "the chili", and you get its recipe for the large batch, with what is missing. With a cloud model and the Grocery kit on, the missing things go on your Grocery list then; the model on your device names them and leaves the list to you. After you cook the dish, add it under Meals you made. The Kitchen lists what the dish is named for, such as the ground beef, and you set what is left of each: lower the freezer's number, check Used up, or check Buy more to put it on your Grocery list. Then it asks how many portions went in the freezer. That many go into the freezer's list under the dish's name, and each one is a dinner with no cooking. By voice: "help me meal prep".
+**Meal prep.** At the foot of the Kitchen window, **Meal prep** asks Zynkbot for two or three dishes worth cooking in a large batch from what is in your kitchen. For each it says what it uses, what you would have to buy, and about how many portions it makes. Nothing goes on the Grocery list for a suggestion. Say or type which one you want, "the chili", and you get its recipe for the large batch, with what is missing. With a cloud model and the Grocery kit on, the missing things go on your Grocery list then; the model on your device names them and leaves the list to you. After you cook the dish, add it under Meals you made. The Kitchen lists what the dish is named for, such as the ground beef, and you set what is left of each: lower the freezer's number, check Used up, or check Buy more to put it on your Grocery list. Then it asks how many portions went in the freezer. That many go into the freezer's list under the dish's name, and each one is a dinner with no cooking.
 
 **Recipes:**
-- The Save recipe button under a recipe, or "Save that as a recipe", keeps the recipe from the conversation, word for word. The I made it button beside it puts the dish under Meals you made, keeps the recipe as well if it is not saved yet, and opens the Kitchen, which asks how it went. The dish there has a Recipe link, so you can cook it again. Name it with "save that as a recipe called Sunday chili".
-- "Show me the chili recipe" or "read me the chili recipe" gives back the saved text itself, so no amount is ever reworded.
-- "What recipes do I have?" lists them.
+- The Save recipe button under a recipe keeps the recipe from the conversation, word for word. The I made it button beside it puts the dish under Meals you made, keeps the recipe as well if it is not saved yet, and opens the Kitchen, which asks "Save this to your recipes?" The dish there has a Recipe link, so you can cook it again.
+- Asking in a sentence does not save a recipe. The app says so under the reply and names the button.
+- Name a recipe in a question, "how long does the chili simmer?", and Zynkbot answers from the saved text. Ask about your recipes by that word, "which of my recipes uses salmon?", and it is told their names.
 - The kit comes with one recipe, one-pan chicken and potatoes, made from things on its own starting lists. It shows how a saved recipe looks, and you can remove it.
-- The Recipes section of the Kitchen window lists them too, with Change, Remove, and **Add a recipe** for one you paste or type.
+- The Recipes section of the Kitchen window lists them, with Change, Remove, and **Add a recipe** for one you paste or type. Tap a name to read the recipe as it was saved.
 - Saving the same recipe twice keeps one copy. A name already taken is never overwritten: the new one becomes "Chili 2".
-- Saving several at once ("save both recipes") needs a cloud model. If nothing was saved, the app says so under the reply.
 
 #### The Scanner kit
 
@@ -201,7 +196,7 @@ The Diet snap-in is a food log you keep by talking. It is a paid snap-in, switch
 - By hand: tap an entry to change the amount, pick a different food, type the numbers from a package, or remove it.
 - A correction is kept. The numbers you typed are used the next time you log that food, until you press "Forget my numbers for this food".
 
-**The Food log window.** The **Diet** button opens it:
+**The Food log window.** Tap **Kits & snap-ins**, then **Diet**, to open it:
 - the day as bars against your goals, and the entries by meal
 - a box to add an entry, and the last seven days
 - **Favorites**: foods you keep with their amounts, to log again with one tap
@@ -459,7 +454,7 @@ The query leaves your device in every case. Nothing else does. For a search with
 
 <img src="../assets/MemManager.png" alt="Memory Manager interface" width="800">
 
-The Memory Manager is where you see and manage everything Zynkbot remembers about you. Open it with the 🧠 **Memory Manager** button.
+The Memory Manager is where you see and manage everything Zynkbot remembers about you. Open it from System Controls: **Memory Manager** is the first row.
 
 - **Search and filter** by content, category or tag.
 - **Edit** a memory in place, or **delete** one or many at once.
@@ -747,7 +742,7 @@ Zynkbot's machine learning runs on the Candle framework, in Rust.
 
 The chat model on the device runs on llama.cpp. If you install a ready-made build, you need neither Python nor a compiler.
 
-**A contribution to Candle.** Running `bert-base-NER` needed a part that Candle did not have. It was written for Zynkbot and contributed back to the Candle project: [candle#3212](https://github.com/huggingface/candle/pull/3212/changes/1dd2d2c70a41d2969f13d5aa5c512251dc353773).
+**A contribution to Candle.** Running `bert-base-NER` needed a part that Candle did not have. It was written for Zynkbot and contributed back to the Candle project, where it is awaiting merge: [candle#3212](https://github.com/huggingface/candle/pull/3212/changes/1dd2d2c70a41d2969f13d5aa5c512251dc353773).
 
 ---
 

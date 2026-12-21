@@ -17,3 +17,18 @@ test('About says which version this is, at the top', async () => {
   render(<AboutModal isOpen onClose={() => {}} />);
   expect(await screen.findByText('Zynkbot version 0.9.7-beta2 (build abc1234)')).toBeInTheDocument();
 });
+
+// The page says what Zynkbot is in the project's own present words (2026-12-19). The list it
+// replaced said more than is true; these three claims and one name must not come back.
+test('About opens with what Zynkbot is, and does not claim what is not so', async () => {
+  const { container } = render(<AboutModal isOpen onClose={() => {}} />);
+  expect(screen.getByText("An AI assistant whose memory and model live on your own devices, not on a company's servers.")).toBeInTheDocument();
+  expect(screen.getByText('Free. The code is public.')).toBeInTheDocument();
+  // What goes to a cloud model's company is said plainly.
+  expect(screen.getByText(/what you ask it goes to the company that runs it, together with up to 30 of your memories, the ones the search finds closest to your question/)).toBeInTheDocument();
+  const text = container.textContent;
+  expect(text).not.toMatch(/zero trust/i);
+  expect(text).not.toMatch(/not retained/i);
+  expect(text).not.toMatch(/stored securely/i);
+  expect(text).not.toMatch(/open[ -]source/i);
+});

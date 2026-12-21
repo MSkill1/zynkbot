@@ -76,6 +76,7 @@ pub mod usage_log;      // what the cloud models cost: counts per day, provider 
 #[cfg(test)]
 mod sync_outbox_tests; // the outbox triggers (migration 0013)
 pub mod memory_extras;      // event date / namespace / tags / tone / entities from the decision call
+pub mod memory_checks;      // a short memory that only points at something, a near copy: neither is written (2026-12-20)
 pub mod einstein_demo;      // the Einstein demo set, written the way the memory system writes (2026-11-03)
 pub mod pair_exchange;      // pairing without sending the code: SPAKE2, then sealed messages (2026-12-10)
 pub mod commands;           // Tauri command handlers (extracted from lib.rs)
@@ -1705,6 +1706,62 @@ static DOWNLOAD_CANCELS: once_cell::sync::Lazy<
     std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
 > = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
+/// Set once the start-up thread is through with bringing the database up to date, whether
+/// that worked or not. The sync server waits for it (KI-243): as it starts it writes this
+/// device's row, and on a new database the table for that row is made by the set-up. The two
+/// used to run side by side with nothing between them; when the server was the quicker one
+/// it found no table, gave up, and pairing and sync stayed off until the next start.
+static DB_SET_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Waits until `flag` is set, looking every tenth of a second, for at most `limit`.
+/// True when it was set in that time.
+async fn wait_until_set(flag: &std::sync::atomic::AtomicBool, limit: std::time::Duration) -> bool {
+    let began = std::time::Instant::now();
+    while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+        if began.elapsed() >= limit {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    true
+}
+
+#[cfg(test)]
+mod wait_until_set_tests {
+    use super::wait_until_set;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn the_wait_ends_as_soon_as_the_flag_is_set() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            FLAG.store(true, Ordering::SeqCst);
+        });
+        let began = Instant::now();
+        assert!(wait_until_set(&FLAG, Duration::from_secs(20)).await);
+        let took = began.elapsed();
+        assert!(took >= Duration::from_millis(200) && took < Duration::from_secs(5), "took {:?}", took);
+    }
+
+    #[tokio::test]
+    async fn a_flag_that_is_never_set_does_not_hold_the_start_for_ever() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        let began = Instant::now();
+        assert!(!wait_until_set(&FLAG, Duration::from_millis(300)).await);
+        assert!(began.elapsed() >= Duration::from_millis(300));
+    }
+
+    #[tokio::test]
+    async fn a_flag_already_set_costs_no_time() {
+        static FLAG: AtomicBool = AtomicBool::new(true);
+        let began = Instant::now();
+        assert!(wait_until_set(&FLAG, Duration::from_secs(20)).await);
+        assert!(began.elapsed() < Duration::from_millis(50));
+    }
+}
+
 /// Auto-start HTTP server on app launch (shared by ZynkSync + ZynkLink)
 /// This runs automatically in setup() - NOT a Tauri command
 async fn auto_start_http_server() -> Result<(), String> {
@@ -2072,6 +2129,8 @@ pub fn run() {
                                 Ok(_) => println!("[System] ✅ Conversation history tables ready"),
                                 Err(e) => eprintln!("[System] ⚠️ Conversation history table setup error: {}", e),
                             }
+                            // The tables are there: the sync server may start (KI-243).
+                            DB_SET_UP.store(true, std::sync::atomic::Ordering::SeqCst);
                             // Pictures are kept for the five threads last written to; other
                             // devices may have written to newer ones since this one last ran.
                             crate::thread_pictures::tidy(&pool).await;
@@ -2081,7 +2140,11 @@ pub fn run() {
                                 eprintln!("[System] ⚠️ Could not tidy the sync queue: {}", e);
                             }
                         }
-                        Err(e) => eprintln!("[System] ⚠️ DB migration error: {}", e),
+                        Err(e) => {
+                            eprintln!("[System] ⚠️ DB migration error: {}", e);
+                            // The server is not kept waiting for a set-up that will not come.
+                            DB_SET_UP.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
                     }
 
                     // Seed system memories (idempotent - only creates if missing)
@@ -2115,6 +2178,11 @@ pub fn run() {
                     Ok(runtime) => {
                         println!("[HTTP Server] ✅ Tokio runtime created");
                         runtime.block_on(async {
+                            // Not before the database is set up (KI-243). Two minutes at most:
+                            // after that it starts as it always did.
+                            if !wait_until_set(&DB_SET_UP, std::time::Duration::from_secs(120)).await {
+                                eprintln!("[HTTP Server] ⚠️ The database set-up was not through after two minutes; starting anyway");
+                            }
                             println!("[HTTP Server] Starting shared server for ZynkSync + ZynkLink...");
                             match auto_start_http_server().await {
                                 Ok(_) => println!("[HTTP Server] ✅ Server started - ZynkSync and ZynkLink ready"),
@@ -2307,7 +2375,7 @@ pub fn run() {
             commands::kits::todo_save_reminder,
             commands::kits::todo_not_repeated_note,
             commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_freeze, commands::kits::kitchen_prep, commands::kits::kitchen_prep_frozen, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_plan_keep, commands::kits::kitchen_plan_drop_suggested, commands::kits::kitchen_meal_forget,
-            commands::kits::kitchen_recipes, commands::kits::kitchen_recipe_add, commands::kits::kitchen_recipe_set, commands::kits::kitchen_recipe_forget, commands::kits::kitchen_reply_recipe, commands::kits::kitchen_reply_save,
+            commands::kits::kitchen_recipes, commands::kits::kitchen_recipe_add, commands::kits::kitchen_recipe_set, commands::kits::kitchen_recipe_note, commands::kits::kitchen_recipe_forget, commands::kits::kitchen_reply_recipe, commands::kits::kitchen_reply_save,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,
             commands::kits::diet_estimate, commands::kits::diet_estimate_model, commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_favorites, commands::kits::diet_favorite_keep, commands::kits::diet_favorite_forget, commands::kits::diet_favorite_log, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_delete_history, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::scan_to_kitchen, commands::kits::save_reply_document,

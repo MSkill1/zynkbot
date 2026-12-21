@@ -71,10 +71,35 @@ export async function allow(env: Env, key: string, limit: number, windowSeconds:
 	return (row?.n ?? 1) <= limit;
 }
 
+/**
+ * The part of a caller's address that one household or one phone holds. An IPv4 address
+ * is taken whole. Of an IPv6 address only the first 64 bits count: a home line is handed
+ * a whole range behind those, so counting each full address let one caller pass every
+ * limit by moving within its own range (third security review, 2026-12-21).
+ */
+export function callerNet(ip: string): string {
+	const a = ip.trim().toLowerCase().split("%")[0] as string;
+	if (!a.includes(":")) return a;
+	const halves = a.split("::");
+	if (halves.length > 2) return a;
+	const groups = (s: string | undefined): string[] => (s ? s.split(":") : []);
+	const head = groups(halves[0]);
+	const tail = groups(halves[1]);
+	const last = (tail.length ? tail : head).at(-1) ?? "";
+	// An address written with an IPv4 ending ("::ffff:203.0.113.7") is that IPv4 caller.
+	if (last.includes(".")) return last;
+	const all = halves.length === 2 ? [...head, ...Array<string>(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail] : head;
+	if (all.length !== 8) return a;
+	return `${all
+		.slice(0, 4)
+		.map((g) => g.replace(/^0+(?=.)/, ""))
+		.join(":")}::/64`;
+}
+
 /** A stand-in for the caller's address in a counter's name: a keyed hash, so the address is not kept. */
 export async function callerKey(env: Env, request: Request): Promise<string> {
 	const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-	return (await hmacHex(requirePepper(env), `ip:${ip}`)).slice(0, 32);
+	return (await hmacHex(requirePepper(env), `ip:${callerNet(ip)}`)).slice(0, 32);
 }
 
 // --- The subscription, as Stripe reports it ---
@@ -128,17 +153,6 @@ export async function endForCustomer(env: Env, now: number, customerId: string):
 	)
 		.bind(now + graceSeconds(env), now, customerId)
 		.run();
-}
-
-/** The customer changed their address at Stripe: sign-in follows it, unless another account has it. */
-export async function changeEmailForCustomer(env: Env, now: number, customerId: string, email: string): Promise<void> {
-	const a = await env.DB.prepare("SELECT * FROM accounts WHERE stripe_customer_id = ?").bind(customerId).first<Account>();
-	if (!a || a.email === email) return;
-	if (await accountByEmail(env, email)) return;
-	await env.DB.batch([
-		env.DB.prepare("UPDATE accounts SET email = ?, updated_at = ? WHERE id = ?").bind(email, now, a.id),
-		env.DB.prepare("DELETE FROM codes WHERE email = ?").bind(a.email),
-	]);
 }
 
 // --- Passes ---

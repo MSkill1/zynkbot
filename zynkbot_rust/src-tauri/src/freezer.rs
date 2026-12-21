@@ -89,50 +89,6 @@ pub fn said(thing: &str) -> (String, u32) {
     match unit { Some(u) => (format!("{} ({})", name, u), count), None => (name, count) }
 }
 
-/// "I took a chili out of the freezer", "pulled two chilis from the freezer", "thawed a
-/// pound of hamburger", "no more chili in the freezer": the thing and how many came out
-/// (None is all of it). Nothing for a sentence that does not say so.
-pub fn took(message: &str) -> Option<(String, Option<u32>)> {
-    static OUT: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
-        r"(?i)^\s*(?:hey zynk,?\s+)?(?:(?:i|we)(?:\s+|'m\s+|'re\s+))?(?:just\s+|am\s+|are\s+)?(?:took|take|taking|pulled|pull|pulling|grabbed|grab|got|used|using|thawed|thaw|thawing|defrosted|defrost|defrosting)\s+(?:out\s+)?(?P<a>.+?)\s+(?:out of|from|out)\s+(?:my|the|our)\s+freezer(?P<tail>.*?)\s*[.!]*\s*$"
-    ).unwrap());
-    static THAW: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
-        r"(?i)^\s*(?:hey zynk,?\s+)?(?:(?:i|we)(?:\s+|'m\s+|'re\s+))?(?:just\s+|am\s+|are\s+)?(?:thawed|thaw|thawing|defrosted|defrost|defrosting)\s+(?:out\s+)?(?P<a>.+?)\s*(?:out|for dinner|for tonight|tonight|today|this morning)?\s*[.!]*\s*$"
-    ).unwrap());
-    static GONE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
-        r"(?i)^\s*(?:hey zynk,?\s+)?(?:no more\s+(?P<a>.+?)\s+in\s+(?:my|the|our)\s+freezer|(?:my|the|our)\s+freezer\s+(?:is|has)\s+(?:out of|no more|no)\s+(?P<b>.+?)|(?:we're|we are|i'm|i am)\s+out of\s+(?P<c>.+?)\s+in\s+(?:my|the|our)\s+freezer)\s*(?:now)?\s*[.!]*\s*$"
-    ).unwrap());
-    let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
-    if let Some(c) = GONE.captures(&m) {
-        let (name, _) = said(c.name("a").or(c.name("b")).or(c.name("c"))?.as_str());
-        return (name.chars().filter(|ch| ch.is_alphabetic()).count() >= 3).then_some((name, None));
-    }
-    let what = OUT.captures(&m).and_then(|c| c.name("a").map(|a| (a.as_str().to_string(), c.name("tail").map_or(String::new(), |t| t.as_str().to_string()))))
-        .or_else(|| THAW.captures(&m).and_then(|c| c.name("a").map(|a| (a.as_str().to_string(), String::new()))))?;
-    let (what, tail) = what;
-    let tail = tail.trim().to_lowercase();
-    if !tail.is_empty() && !["tonight", "today", "for dinner", "for tonight", "this morning", "for lunch", "for tomorrow", "to thaw", "to defrost"].iter().any(|ok| tail.starts_with(ok)) { return None; }
-    thing(&what)
-}
-
-/// The thing and the count in "a pound of hamburger", "the last of the chili" (None: all of it).
-fn thing(what: &str) -> Option<(String, Option<u32>)> {
-    let low = what.trim().to_lowercase();
-    let all = ["the last ", "the last of ", "all the ", "all of the ", "the rest of ", "the remaining ", "every "].iter().any(|p| low.starts_with(p));
-    let what = ["the last of the ", "the last of ", "the last ", "all of the ", "all the ", "the rest of the ", "the rest of ", "the remaining "].iter().fold(low.clone(), |w, p| w.strip_prefix(p).map(|s| s.to_string()).unwrap_or(w));
-    let (name, n) = said(&what);
-    let name = name.trim_end_matches(" out").to_string();
-    if name.chars().filter(|ch| ch.is_alphabetic()).count() < 3 || name.split_whitespace().count() > 6 { return None; }
-    Some((name, if all { None } else { Some(n) }))
-}
-
-/// Whether a thing put in the freezer came out of the fridge, so its leftovers there are
-/// finished: "I froze the rest of the chili", "put the leftover chili in the freezer".
-pub fn moved_from_fridge(message: &str) -> bool {
-    let m = message.to_lowercase();
-    ["froze", "freezing", "rest of", "leftover", "left over", "what was left", "remaining"].iter().any(|w| m.contains(w))
-}
-
 async fn write(pool: &SqlitePool, answers: &mut serde_json::Map<String, serde_json::Value>, items: &[(String, u32)]) -> Result<(), String> {
     answers.insert(LIST.to_string(), serde_json::Value::String(join(items)));
     crate::kits::set_answers(pool, "kitchen", answers).await
@@ -166,82 +122,6 @@ pub async fn take(pool: &SqlitePool, name: &str, n: Option<u32>) -> Result<Optio
     if left == 0 { items.remove(i); } else { items[i].1 = left; }
     write(pool, &mut answers, &items).await?;
     Ok(Some((had, left)))
-}
-
-/// What came of "I took X out of the freezer".
-#[derive(Debug, Clone, PartialEq)]
-pub enum Taken {
-    /// The entry as the freezer has it, and how many are left.
-    Took(String, u32),
-    /// Several entries fit what was said: their names.
-    Which(Vec<String>),
-    /// Nothing fits: what the freezer holds.
-    Missing(Vec<(String, u32)>),
-}
-
-/// The words a name is known by: "2lb 85/15 Ground Beef (2 lb)" -> 2lb, 8515, ground, beef.
-fn words(name: &str) -> Vec<String> {
-    let (n, _) = parse_entry(name);
-    let n = n.split(" (").next().unwrap_or("").trim().to_lowercase();
-    let mut w: Vec<String> = n.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty()).collect();
-    if let Some(last) = w.last_mut() { *last = singular(last); }
-    w
-}
-
-/// Which entries a said name means. The one of that very name; else every entry that
-/// holds all the words said ("ground beef" for "85/15 ground beef"), or whose own words
-/// were all said ("chili" for "the leftover chili"). By the words, not by meaning:
-/// "hamburger" does not find "ground beef". Matt, 2026-12-18: nobody says a thing's name
-/// exactly as the list has it.
-pub fn fitting(items: &[(String, u32)], name: &str) -> Vec<usize> {
-    if let Some(i) = items.iter().position(|(have, _)| same(have, name)) { return vec![i]; }
-    let said = words(name);
-    if said.is_empty() { return Vec::new(); }
-    items.iter().enumerate().filter(|(_, (have, _))| {
-        let w = words(have);
-        !w.is_empty() && (said.iter().all(|s| w.contains(s)) || w.iter().all(|x| said.contains(x)))
-    }).map(|(i, _)| i).collect()
-}
-
-/// Takes `n` of the thing said out (None: all of it), finding it by its words.
-pub async fn take_said(pool: &SqlitePool, name: &str, n: Option<u32>) -> Result<Taken, String> {
-    let mut answers = crate::kits::answers(pool, "kitchen").await;
-    let mut items = entries(&answers);
-    let fit = fitting(&items, name);
-    match fit.len() {
-        0 => Ok(Taken::Missing(items)),
-        1 => {
-            let i = fit[0];
-            let left = match n { Some(n) => items[i].1.saturating_sub(n.max(1)), None => 0 };
-            let had = items[i].0.clone();
-            if left == 0 { items.remove(i); } else { items[i].1 = left; }
-            write(pool, &mut answers, &items).await?;
-            Ok(Taken::Took(had, left))
-        }
-        _ => Ok(Taken::Which(fit.iter().map(|i| items[*i].0.clone()).collect())),
-    }
-}
-
-/// What the app says when it cannot tell which entry is meant, or finds none.
-pub fn not_taken_text(name: &str, taken: &Taken) -> String {
-    let plain = name.split(" (").next().unwrap_or(name).trim();
-    match taken {
-        Taken::Which(names) => format!("More than one thing in the freezer fits {}: {}. Say which one came out.", plain, names.join(", ")),
-        Taken::Missing(items) if items.is_empty() => "Your freezer list is empty, so nothing was taken off it.".to_string(),
-        Taken::Missing(items) => format!("I don't see {} in the freezer by that name. It holds: {}. Say which one came out.", plain, join(items)),
-        Taken::Took(..) => String::new(),
-    }
-}
-
-/// What the app says after putting things in: "In the freezer now: chili ×3, hamburger (1 lb) ×6."
-pub fn noted(touched: &[(String, u32)]) -> String { format!("In the freezer now: {}.", join(touched)) }
-
-/// What the app says after taking something out.
-pub fn took_text(name: &str, n: Option<u32>, left: u32) -> String {
-    let plain = name.split(" (").next().unwrap_or(name);
-    if left == 0 { return format!("That was the last of the {} in the freezer. Say so if you want it on the Grocery list.", plain); }
-    let out = match n { Some(1) | None => format!("One {}", plain), Some(k) => format!("{} {}", k, plain) };
-    format!("{} out of the freezer; {} left.", out, left)
 }
 
 #[cfg(test)]
@@ -286,40 +166,4 @@ mod tests {
         assert!(same("frozen peas", "frozen peas ×2"));
     }
 
-    #[test]
-    fn taking_things_out() {
-        assert_eq!(took("I took a chili out of the freezer"), Some(("chili".to_string(), Some(1))));
-        assert_eq!(took("took two chilis out of the freezer for dinner"), Some(("chili".to_string(), Some(2))));
-        assert_eq!(took("I pulled a pound of hamburger from the freezer."), Some(("hamburger (1 lb)".to_string(), Some(1))));
-        assert_eq!(took("I'm thawing a chili"), Some(("chili".to_string(), Some(1))));
-        assert_eq!(took("we used the last chili from the freezer"), Some(("chili".to_string(), None)));
-        assert_eq!(took("no more chili in the freezer"), Some(("chili".to_string(), None)));
-        assert_eq!(took("the freezer is out of hamburger"), Some(("hamburger".to_string(), None)));
-        assert_eq!(took("I took the dog out for a walk"), None);
-        assert_eq!(took("we took a trip to the coast"), None);
-        assert_eq!(took("I took the chili out of the freezer and it was bad"), None);
-        assert_eq!(took("what is in the freezer?"), None);
-        // Found by its words (Matt, 2026-12-18: "ground beef" where the list has "2lb 85/15 ground beef").
-        let has = vec![("2lb 85/15 ground beef".to_string(), 6u32), ("ground hamburger (1 lb)".to_string(), 6), ("chili".to_string(), 3)];
-        assert_eq!(fitting(&has, "ground beef (1 lb)"), vec![0]);
-        assert_eq!(fitting(&has, "hamburger (1 lb)"), vec![1]);
-        assert_eq!(fitting(&has, "chilis"), vec![2], "the very name wins");
-        assert_eq!(fitting(&has, "the leftover chili"), vec![2]);
-        assert_eq!(fitting(&has, "ground"), vec![0, 1], "two fit: asked which");
-        assert!(fitting(&has, "pork chops").is_empty());
-        assert!(fitting(&has, "hamburger helper").is_empty(), "not every word said is in it, and not all of its words were said");
-        assert_eq!(not_taken_text("ground", &Taken::Which(vec!["2lb 85/15 ground beef".into(), "ground hamburger (1 lb)".into()])),
-            "More than one thing in the freezer fits ground: 2lb 85/15 ground beef, ground hamburger (1 lb). Say which one came out.");
-        assert_eq!(not_taken_text("pork chops (1 lb)", &Taken::Missing(vec![("chili".into(), 3)])), "I don't see pork chops in the freezer by that name. It holds: chili ×3. Say which one came out.");
-        assert!(moved_from_fridge("I froze the rest of the chili"));
-        assert!(!moved_from_fridge("put six pounds of hamburger in the freezer"));
-    }
-
-    #[test]
-    fn what_the_app_says() {
-        assert_eq!(noted(&[("chili".into(), 3), ("hamburger (1 lb)".into(), 6)]), "In the freezer now: chili ×3, hamburger (1 lb) ×6.");
-        assert_eq!(took_text("chili", Some(1), 2), "One chili out of the freezer; 2 left.");
-        assert_eq!(took_text("hamburger (1 lb)", Some(2), 4), "2 hamburger out of the freezer; 4 left.");
-        assert_eq!(took_text("chili", None, 0), "That was the last of the chili in the freezer. Say so if you want it on the Grocery list.");
-    }
 }

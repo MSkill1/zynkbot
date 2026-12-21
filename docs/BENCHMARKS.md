@@ -30,6 +30,10 @@ benches write, never from memory.
   have): against the numbers eleven chains publish for 55 dishes, Claude's median error in
   calories is 15%, a 12-billion-parameter desktop model's 28%, and the phone model's 40%,
   nearly always too low. The phone model is not used for this. (2026-12-09)
+- **One model across two machines** (ZynkCluster, which is research and not part of the
+  app): a 122-billion-parameter open model that the desktop could not hold in memory
+  answered across that desktop and a laptop joined by one network cable, at 3.3 tokens a
+  second, about 2 words. Nothing was sent to any company. (2026-12-20)
 
 What these numbers do not claim: the memory and linking cases are synthetic (written to
 cover the kinds of thing people say, not drawn from anyone's life); the recall bench is one
@@ -561,12 +565,12 @@ Some of what a kit does is done by the app with no model call: "remind me to X" 
 | To-do (34 cases) | 34 | 29 |
 | Grocery (47) | 40 | 37 |
 | Kitchen (14) | 14 | 12 |
+| Diet (43) | 38 | 29 |
+| All four (138) | 126 | 107 |
 
 The To-do set has 57 cases since 2026-12-09 (repeating reminders, p01 to p23). Measured that day with the kit's reworded clause, three runs each: 55 of 57 with the app deciding and 48 with the model alone on the phone's model, and 57 and 54 on a cloud model. Later that day the app began to read a reminder asked for with other words in front ("I'd like a weekly reminder to ...", "I want to be reminded ...", KI-161): 57 of 57 with the app deciding on the phone's model, 171 of 171 runs; the model alone is unchanged.
 
 The Kitchen set has 18 cases since 2026-12-08 (the freezer: k16 the model reading the counts, k17 and k18 the app's own paths); 18 of 18 with the app deciding, three runs each.
-| Diet (43) | 38 | 29 |
-| All four (138) | 126 | 107 |
 
 Where the model alone loses: a task asked for as an alarm ("I'll set an alarm", no task), a shopping task kept on the To-do list, a reply that copies the kit's example into the list, a week plan asked for once in three without its lines, and the food log: a food named but not eaten logged, a food taken back not removed. The app's rules answer in no time where the model takes two to ten seconds on a phone. The same 12 cases fail either way; they are the model's own limits (section 5a).
 
@@ -894,6 +898,73 @@ row is from before.
 **Cautions.** One run a case, so a difference of one or two cases between two rows is
 within what a second run would move. Mistral is unchanged: its default is the name
 `mistral-large-latest`, which follows Mistral's newest by itself.
+
+## 5i. One model across two machines (ZynkCluster, 2026-12-20)
+
+ZynkCluster is the project's research into running an open model that is larger than one
+home computer can hold, by spreading it over several. It is not part of the app. Its plan
+and its earlier measurements are in
+[`labs/moe_poc/ZYNKCLUSTER_RAM_FIRST_PLAN.md`](../labs/moe_poc/ZYNKCLUSTER_RAM_FIRST_PLAN.md).
+This section records the run that answers one question: does a model that one machine
+cannot hold in memory answer when it is split across two?
+
+**The machines.** A desktop (i9-10900F, 64,215 MiB of memory, RTX 3090 with 24,576 MiB)
+and a laptop (i7-1255U, 15,551 MiB, no graphics card used), joined by a direct 2.5 GbE
+cable. Sizes here are MiB and GiB of 1024.
+
+**The model.** Qwen3.5-122B-A10B, 122 billion parameters, as the Q5_K_M GGUF from
+`unsloth/Qwen3.5-122B-A10B-GGUF`: 85.22 GiB as the program reports it.
+
+**The program.** Stock llama.cpp, commit `8642541`: `llama-completion` on the desktop and
+`ggml-rpc-server` on the laptop. No code of this project is involved.
+
+| Run | Result | Load | Question read | Answer written | Question to end |
+|---|---|---|---|---|---|
+| Desktop alone, all in memory | stopped for lack of memory after 177 s | – | – | – | – |
+| Desktop alone, from disk, cold | answered | 195 s | 1.20 tokens/s | 1.78 tokens/s | 170 s |
+| Desktop alone, from disk, warm | answered | 132 s | 1.51 tokens/s | 2.81 tokens/s | 124 s |
+| Desktop alone, from disk, warm, the sum | answered | 114 s | 0.79 tokens/s | 1.38 tokens/s | 99 s |
+| Desktop and laptop, run 1 | answered | 248 s | 17.45 tokens/s | 3.25 tokens/s | 46 s |
+| Desktop and laptop, run 2 | answered | 250 s | 16.91 tokens/s | 3.29 tokens/s | 46 s |
+| Desktop and laptop, the sum | answered | 248 s | 11.37 tokens/s | 3.24 tokens/s | 19 s |
+
+Two questions were asked: a day plan for a family (118 tokens read, 127 written, 83 or 84
+words) and a sum (51 read, 48 written). The figures are the program's own lines.
+
+**What it shows.**
+
+- The desktop cannot hold this model in memory. With the graphics card full, the program
+  needed 65,065 MiB of main memory, and the desktop has 64,215 MiB in all. The run was
+  stopped at its memory limit, and the system recorded the out-of-memory stop.
+- Split across the two machines, the whole model sits in memory and answers: three runs,
+  the same speed each time, 3.27 tokens a second, which is about 2.1 words a second.
+- The sum came out the same on both set-ups, byte for byte.
+- The desktop alone can run the file from disk, reading it as needed. The day plan then
+  took 124 s from question to end on a warm start. The pair took 46 s.
+
+**To run it again.** Every run used `-n 128 -t 10 -no-cnv --temp 0 -s 1 -c 4096 -b 512`
+and `GGML_CUDA_NO_PINNED=1`, under a memory limit of what was available minus 1,536 MiB
+with no swap, with the file dropped from the file cache first (not for the two warm runs).
+
+```bash
+# On the laptop:
+ggml-rpc-server -H <laptop> -p 50052 -t 10
+
+# On the desktop, the pair:
+llama-completion -m <first part of the model> -f <question file> \
+  -n 128 -t 10 -no-cnv --temp 0 -s 1 -c 4096 -b 512 \
+  --rpc <laptop>:50052 -dev RPC0,CUDA0 -ngl 19 -ts 6,13 -lm none
+
+# On the desktop alone: all in memory (-lm none) or from disk (-lm mmap):
+llama-completion -m <first part of the model> -f <question file> \
+  -n 128 -t 10 -no-cnv --temp 0 -s 1 -c 4096 -b 512 -ngl 13 -lm none
+```
+
+**Limits.** Two questions, short answers, a 4,096-token context, one model, one pair of
+machines. The pair takes longer to load than the desktop alone, about 249 s against 132 s
+for a second start. The main memory this file needs is 850 MiB more than the desktop has,
+so a more compressed copy of the same model would fit the desktop alone. The laptop was
+at its limit. llama.cpp's RPC mode has no authentication and belongs on a trusted cable.
 
 ## 6. Limits, stated plainly
 

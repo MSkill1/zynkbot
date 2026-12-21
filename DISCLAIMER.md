@@ -156,8 +156,8 @@ If you deploy Zynkbot in a regulated environment, **YOU ARE SOLELY RESPONSIBLE F
 
 ## Licensing for Commercial Use
 
-### Open Source / Personal Use
-Zynkbot is available for personal, educational, and non-commercial use under the GNU Affero General Public License v3 (AGPL v3).
+### Personal and Noncommercial Use
+Zynkbot is available for personal, internal business, nonprofit, educational, research, humanitarian and other noncommercial use under the Zynkbot Community Source License (see [LICENSE](LICENSE)).
 
 ### Commercial Licensing
 For commercial use, enterprise deployment, or healthcare applications:

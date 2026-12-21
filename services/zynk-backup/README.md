@@ -130,7 +130,7 @@ and the app's `SERVICE` address is set. The steps, in order:
    events: `checkout.session.completed`, `customer.subscription.created`,
    `customer.subscription.updated`, `customer.subscription.deleted`,
    `customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid`,
-   `invoice.payment_failed`, `customer.updated`, `customer.deleted`.
+   `invoice.payment_failed`, `customer.deleted`.
 
 **Before it opens: by invitation.** While `INVITE_ONLY` is `"1"` in `wrangler.jsonc`, only
 an invited address, or one that has an account already, may ask for a sign-in code;

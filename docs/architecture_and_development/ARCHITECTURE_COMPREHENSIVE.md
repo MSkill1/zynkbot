@@ -68,7 +68,7 @@ Rust 1.77.2+ (edition 2021)
 ├── tokio-rustls 0.26             # TLS for that server and its clients
 ├── candle-core / candle-nn / candle-transformers   # ML framework for the helper models
 ├── tokenizers 0.20               # BERT tokenization
-├── hf-hub 0.4                    # Hugging Face downloads
+├── hf-hub 0.4                    # Declared; no source file uses it (downloads go through reqwest)
 ├── llama-cpp-2 0.1.160           # Local GGUF inference (Android: "dynamic-backends" feature)
 ├── tokio-tungstenite 0.30        # OpenAI Realtime transcription (live dictation)
 ├── vosk 0.3                      # Offline speech recognition (Linux and Windows desktop)
@@ -81,7 +81,7 @@ There is no mDNS crate in `Cargo.toml`. Devices are paired by code, not discover
 ### Database
 
 - **SQLite**, embedded, through sqlx. No server process.
-- 28 migrations in `zynkbot_rust/src-tauri/migrations/`, applied at startup by `db.rs` (`sqlx::migrate!`).
+- 33 migrations in `zynkbot_rust/src-tauri/migrations/`, applied at startup by `db.rs` (`sqlx::migrate!`).
 - Embeddings are stored as BLOBs. There is no vector index. Similarity is a linear scan with cosine similarity written in plain Rust (`memory.rs`, `cosine_similarity`).
 - The Knowledge Base also has an FTS5 keyword index (migration `0004_kb_fts5.sql`).
 - Every table is described in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
@@ -138,7 +138,7 @@ Sizes are the ones shown in `src/components/SetupWizard.jsx` and in [BENCHMARKS.
 │   lib.rs          module list, command registration, startup,    │
 │                   and the relationship calls of the memory       │
 │                   pipeline                                       │
-│   commands/       Tauri command handlers (20 modules)            │
+│   commands/       Tauri command handlers (22 modules)            │
 │     chat.rs       send_message_with_memory, generate_reply,      │
 │                   extract_facts, run_memory_background,          │
 │                   run_ensemble                                   │
@@ -184,7 +184,7 @@ What `generate_reply` does, in order:
 8. **Knowledge Base**, only when the KB button is on. See [section 8](#8-knowledge-base).
 9. **Built-in guides.** For a question about Zynkbot with the KB button off, passages from the built-in user guides are searched and added (`kb_prompt::build_guides`).
 10. **Prompt.** `ConversationEngine::build_prompt` builds one of three prompt variants: full (cloud), on-device (local GGUF) or slim (custom endpoint). History is 40, 8 or 8 messages and memories are 30, 4 or 7, in that order. Detail in [PROMPT_CONSTRUCTION_PIPELINE.md](PROMPT_CONSTRUCTION_PIPELINE.md).
-11. **Blocks in front of the prompt.** A conversation mode block (`chat_modes.rs`: tool, debate, premise, editing), the KB block, the guide passages, and the text of up to two web pages whose addresses appear in the message (`web_read.rs`).
+11. **Blocks in front of the prompt.** A conversation mode block (`chat_modes.rs`: tool, debate, premise, editing, translate), the KB block, the guide passages, and the text of up to two web pages whose addresses appear in the message (`web_read.rs`).
 12. **Pictures.** For cloud backends, attached pictures are sent with the prompt, together with the newest three pictures sent earlier in the thread. The custom endpoint and local models get no pictures.
 13. **Model call.** In HIPAA mode the finished prompt is first cleaned of identifiers (recalled memories, Knowledge Base text, web pages), and the reply says what was removed. The reply streams token by token to the sink for every backend, local models included. An empty reply is an error.
 14. **Web search marker.** If the reply contains `WEB_SEARCH_NEEDED:`, the suggested query is returned to the frontend, which shows it in an editable box (`ChatMessage.jsx`) and searches when the user confirms. A hands-free turn runs the search itself without asking. `web_search.rs` uses the cloud provider's own search when one is available, otherwise Brave, SearXNG or DuckDuckGo depending on what is configured.
@@ -198,7 +198,7 @@ The memory work in [section 2](#2-memory-pipeline) starts after the reply has be
 One user message can lead to three model calls:
 
 1. **Call 1, the reply.** Cloud and custom prompts ask the model to end with `MEMORY: yes` or `MEMORY: no`. The on-device prompt does not ask for this line.
-2. **Call 2, the facts.** `chat.rs`, `extract_facts`, with the prompt from `memory_prompts.rs`. It returns up to three facts, each with a title.
+2. **Call 2, the facts.** `chat.rs`, `extract_facts`, with the prompt from `memory_prompts.rs`. It returns up to three facts from the on-device model and up to eight from a cloud model (`MAX_FACTS_ON_DEVICE`, `MAX_FACTS_CLOUD`), each with a title.
 3. **Call 3, the relationships.** `lib.rs`, `ask_llm_for_relationships` (or `ask_llm_for_links_only`), run per fact inside `chat.rs`, `run_memory_background`.
 
 Calls 2 and 3 do not run inline. After the reply, `generate_reply` writes a row to the `memory_jobs` table (migration 0023). One worker (`memory_jobs.rs`) takes jobs oldest first, retries a failed job up to four attempts, and picks up unfinished jobs after a restart.
@@ -310,7 +310,7 @@ sender: sync_outbox_cursor[peer] = through  (or start the peer over if known_bef
 - 6-digit pairing codes with a 10-minute expiry; a joining device adopts the host's user id and re-keys its existing rows to it
 - Keys travel as rows (`sync_secrets`); the newest `updated_at` per key wins
 - Outbox rows are kept for at most 7 days (`OUTBOX_RETENTION_DAYS`)
-- An offline peer is skipped for two minutes after a refused connection
+- A peer that cannot be reached is tried again after a minute, then at doubling intervals up to ten minutes (`SYNC_BACKOFF_BASE_SECS`, `SYNC_BACKOFF_MAX_SECS`)
 
 User-facing description: [NETWORKING_FEATURES.md](../NETWORKING_FEATURES.md).
 
@@ -382,7 +382,8 @@ Detail: [CONTAINMENT_ARCHITECTURE.md](CONTAINMENT_ARCHITECTURE.md) and [HIPAA_SE
 ### 11. Other shipped features
 
 - **Thread seal** (`seal.rs`): the user can export one thread as a file with a SHA-256 digest and an Ed25519 signature made by a key that stays on the device. Nothing is written to the database.
-- **Report a problem** (`commands/report.rs`, `build_problem_report`): builds a text report on the device for the user to paste into a GitHub issue. The code sends nothing.
+- **Report a problem** (`commands/report.rs`, `build_problem_report`): builds a text report on the device. The person can copy it, save it as a file, or press "Send to ContainAI": `send_problem_report` (`commands/zynk_backup.rs`) then posts it to ContainAI's service, as described under [What leaves the device](#what-leaves-the-device). Nothing is sent without that press.
+- **Kits and snap-ins** (`kits.rs`, with the kit files in `src-tauri/kits/`): described in [WRITING_A_KIT.md](../WRITING_A_KIT.md).
 - **Memory report** (`commands/memory_report.rs`): a "what do you know about me" report built from the local memory graph.
 - **Voice**: desktop dictation through Vosk (`vosk_desktop.rs`) or OpenAI transcription (`openai_realtime.rs`). The Android wake word, assistant role and hands-free path are in [ANDROID_ARCHITECTURE.md](ANDROID_ARCHITECTURE.md).
 - **Einstein demo** (`einstein_demo.rs`): a sample memory set a new user can load.
@@ -502,7 +503,7 @@ Tests are described in [TESTING.md](../TESTING.md).
 │   ├── src/                       # React frontend
 │   │   ├── index.js               # Entry point
 │   │   ├── App.jsx                # Chat screen
-│   │   ├── components/            # 36 components (modals, panels, pages)
+│   │   ├── components/            # 59 components (modals, panels, pages)
 │   │   ├── hooks/
 │   │   ├── styles/
 │   │   └── utils/
@@ -512,10 +513,10 @@ Tests are described in [TESTING.md](../TESTING.md).
 │       ├── src/
 │       │   ├── lib.rs             # Modules, command registration, startup, relationship calls
 │       │   ├── main.rs
-│       │   ├── commands/          # backup, chat, checkin, conversation, knowledge_base,
+│       │   ├── commands/          # backup, chat, checkin, conversation, kits, knowledge_base,
 │       │   │                      # memory, memory_report, models, nlp, onboarding, report,
-│       │   │                      # safety, setup_wizard, sync_codes, user_identity, utils,
-│       │   │                      # web_search, zchat, zynklink, zynksync
+│       │   │                      # safety, setup_wizard, update_check, user_identity, utils,
+│       │   │                      # web_search, zchat, zynk_backup, zynklink, zynksync
 │       │   ├── llm/               # anthropic, openai, xai, mistral, local_models,
 │       │   │                      # local_embeddings
 │       │   ├── conversation_engine.rs   # Prompt building
@@ -529,15 +530,19 @@ Tests are described in [TESTING.md](../TESTING.md).
 │       │   ├── safety_classifier.rs     # toxic-bert classifier
 │       │   ├── knowledge_base.rs, kb_rag.rs, kb_prompt.rs, word_docs.rs
 │       │   ├── web_search.rs, web_read.rs, weather.rs, chat_modes.rs
+│       │   ├── kits.rs, todo.rs, scanner.rs     # Kits (the kit files are in src-tauri/kits/)
+│       │   ├── freezer.rs, meals.rs, recipes.rs, prep.rs, dinner_ideas.rs   # The Kitchen kit
+│       │   ├── diet.rs, diet_online.rs          # The Diet snap-in
+│       │   ├── clock.rs, stop.rs, thread_names.rs, thread_pictures.rs, usage_log.rs
 │       │   ├── transport.rs, tls.rs     # Identity, mTLS, peers
-│       │   ├── zynksync.rs, sync_outbox.rs, sync_codes.rs
+│       │   ├── zynksync.rs, sync_outbox.rs, pair_exchange.rs
 │       │   ├── zynklink.rs, zchat.rs
 │       │   ├── android_jni.rs, voice_prefs.rs, wake_profile.rs
 │       │   ├── vosk_desktop.rs, openai_realtime.rs
 │       │   ├── seal.rs, app_log.rs, env_file.rs, db.rs, user_identity.rs
 │       │   ├── response_sink.rs         # Where a reply goes (window, JNI, tests)
 │       │   └── memory_bench.rs, recall_bench.rs, reply_bench.rs   # Benches
-│       ├── migrations/            # 28 SQL migrations
+│       ├── migrations/            # 33 SQL migrations
 │       ├── models/
 │       │   ├── system/            # all-MiniLM-L6-v2, bert-base-NER, toxic-bert
 │       │   └── user/              # Local chat models (.gguf)

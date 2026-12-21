@@ -188,7 +188,7 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
               <strong><Icon name="microscope" /> ZynkCluster (in the lab)</strong>
               <p>Open <strong><Icon name="settings" /> System Controls → ZynkCluster</strong> to read about running a model too big
               for one computer across several of your own. Its first step was measured on two home
-              machines in November 2026; a button there opens the plan and the numbers on GitHub.</p>
+              machines in November 2026 and repeated with a larger model in December; a button there opens the plan and the numbers on GitHub.</p>
             </div>
 
             <div className="feature-item">

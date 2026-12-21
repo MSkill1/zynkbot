@@ -1,4 +1,4 @@
-# Zynkbot Networking Features (v0.9.6)
+# Zynkbot Networking Features (v0.9.7)
 
 **Local-first, privacy-preserving networking across your devices**
 
@@ -55,9 +55,9 @@ A device *is* its TLS certificate and device id; its IP address is only where it
 ### Setup
 
 1. Open **System Controls → ZynkSync** on both devices
-2. Note the IP address on Device 1 (port 57963)
-3. On Device 2, in System Controls → ZynkSync, tap **"➕ Enter Code from Another Device"** (or **"➕ Enter IP:Code"**) and enter Device 1's address and code
-4. Enter the 6-digit pairing code shown on Device 1
+2. On Device 1, tap **Generate Code**. It shows the device's address (port 57963) and a 6-digit code. The device whose memories you want to keep should be the one that generates the code
+3. On Device 2, in System Controls → ZynkSync, tap **Enter Code from Another Device** (or **Enter IP:Code**) and enter Device 1's address and the 6-digit code
+4. Tap **Join Network** and confirm
 5. The new device receives everything in 300-row slices sent a second apart (a few thousand rows take under a minute); from then on a change is sent within seconds of being made (the loop wakes when the outbox grows), with a 60-second cycle as the safety net for devices that were unreachable
 
 ### Implementation
@@ -89,8 +89,8 @@ Memory entities (`memory_entities`, the per-memory named things) and the knowled
 
 - ✅ **Show a folder to your linked devices**: each device lets the others look into a folder of its files. The pages name a folder by whose files are in it: **Files from this device**, and **Files from** a linked device's name, for example "Files from Dad's phone" (2026-12-09; "share folder" had been read as one folder that two people both held)
 - ✅ **Browse Files**: See files from paired devices in real-time
-- ✅ **Download to Custom Location**: Pull files from remote devices to any local path
-- ✅ **Download to Knowledge Base**: Instantly integrate shared documents into your AI's context
+- ✅ **Save…**: pull a file from a linked device to a place of your choosing
+- ✅ **→ KB**: send a shared document straight into your knowledge base
 - ✅ **Your own folder is yours to tidy**: in "Open Files from this device" each file has **Move…** (desktop: choose where it goes; Android: the system picker) and **Remove**, which asks first and cannot be undone. On Android the same view has **+ Add Files**.
 - ✅ **Another device's files are read-only**: from another device you can **Save…** a file to a place of your choosing or send a document straight to the knowledge base (**→ KB**); a model file offers "Add to my models". Nothing you do there changes the other device.
 - ✅ **Sort**: Name, Size or Newest, shown when a folder has more than one file; the choice is kept on that device.
@@ -103,14 +103,16 @@ Memory entities (`memory_entities`, the per-memory named things) and the knowled
 
 - Shared documents instantly become part of your AI's context
 - Your Zynkbot can answer questions about shared files immediately
-- No manual import process - click "Download to KB" button
+- No manual import process: tap **→ KB** beside the file
 - Files are indexed and embedded automatically
 - After the transfer the file shows "Indexing n / N chunks" until it can be asked about. Replies may be slow until this finishes
 - Great for team collaboration, family document sharing, or syncing research papers
 
-**UI Location:** ZynkLinkPanel shows two download buttons:
-- 📥 Download to Knowledge Base (automatic indexing)
-- 📂 Download to Custom Location (manual save)
+**UI Location:** beside each file from a linked device are two buttons:
+- **→ KB** (into the knowledge base, indexed automatically)
+- **Save…** (to a place you choose)
+
+A model file also offers **→ Models**, which adds it to your model list.
 
 ---
 
@@ -128,8 +130,8 @@ Zynkbot networking requires only a shared local network — and a mobile hotspot
 **Pairing over a hotspot is identical to pairing over a home network:**
 
 1. Both devices connect to the same hotspot
-2. Device A opens **System Controls → ZynkLink** and notes its IP address (shown in the UI)
-3. Device B taps "➕ Enter Code from Another Device" (or "➕ Enter IP:Code") and enters Device A's address and the 6-digit pairing code; a wrong or expired code is refused with "Invalid or expired pairing code"
+2. Device A opens **System Controls → Advanced → ZynkLink** and taps **Generate Code**, which shows its address and a 6-digit code
+3. Device B taps **Link to Device** on the same page and enters Device A's address and the code; a wrong or expired code is refused with "Invalid or expired pairing code"
 4. Paired — file sharing and ZChat work immediately
 
 The 6-digit code (5-minute expiry for ZynkLink, 10 minutes for ZynkSync) handles security so no additional setup is needed. The code is never sent: each device proves to the other that it knows it, and as they do the two exchange certificates. From then on a device serves its shared files only to a device that shows the certificate it linked with. Both devices need a Zynkbot of December 2026 or later; a link made by an older one has to be made again once.
@@ -147,7 +149,7 @@ The 6-digit code (5-minute expiry for ZynkLink, 10 minutes for ZynkSync) handles
 
 ### Setup
 
-1. **On the device that has the files**: System Controls → ZynkLink → "Show a folder to your linked devices" (a phone has one folder already: "Files from this device")
+1. **On the device that has the files**: System Controls → Advanced → ZynkLink → "Show a folder to your linked devices" (a phone has one folder already: "Files from this device")
 2. Name the folder, pick it and tap Show
 3. **On the other device**: open "Files from" the first device's name under "Files from linked devices"
 4. Download files to custom location OR directly to knowledge base
@@ -176,14 +178,14 @@ The 6-digit code (5-minute expiry for ZynkLink, 10 minutes for ZynkSync) handles
 ### What It Does
 
 - Send text messages directly to any paired device
-- Real-time delivery tracking and read receipts
-- Voice input support via Web Speech API (optional)
+- Each message shows the time it was sent; the ZynkLink page shows how many are unread
+- Dictation with the app's own microphone button (optional)
 - Local storage on device (not cloud)
 
 ### Key Features
 
 - ✅ **Direct Messages**: Text messaging to any paired device
-- ✅ **Delivery Tracking**: See when messages are delivered and read
+- ✅ **Sent time and unread count**: each message shows when it was sent, and the ZynkLink page counts unread messages
 - ✅ **Voice Input**: Optional voice dictation for message composition
 - ✅ **Emoji Support**: Standard emoji picker included
 - ✅ **Real-Time**: Messages appear instantly when devices are online (3-second polling)
@@ -239,7 +241,7 @@ CREATE TABLE zchat_messages (
 
 - **Backend**: Pure Rust async messaging (`zynkbot_rust/src-tauri/src/zchat.rs`)
 - **Frontend**: React component (`zynkbot_rust/src/components/ZChatModal.jsx`)
-- **Protocol**: Direct HTTP delivery via ZynkLink connection (port 57963)
+- **Protocol**: Direct HTTPS delivery under the paired device's certificate (port 57963)
 - **Storage**: Local SQLite (`zchat_messages` table)
 
 ---
@@ -266,7 +268,7 @@ All networking features share common infrastructure:
 
 ### Device Pairing
 
-- **6-digit pairing codes** (10-minute expiration)
+- **6-digit pairing codes** (10 minutes for ZynkSync, 5 for ZynkLink)
 - **Device registry** in local database (`zynk_devices` table)
 - **Pairing relationships** (`zynk_device_pairings` table)
 - **IP discovery** via user input
@@ -289,12 +291,12 @@ All networking features share common infrastructure:
 
 ## Security Considerations
 
-### Current (v0.9.6)
+### Current (v0.9.7)
 
 - ✅ **TLS transport** for ZynkSync, ZynkLink, and ZChat LAN traffic.
 - ✅ **mTLS device authentication for ZynkSync protected routes** — sync-paired devices present a certificate during the TLS handshake, and the server verifies it against the pinned certificate in the device database. This also protects the paired-desktop Ollama proxy and API-key propagation routes.
 - ✅ **ZynkLink and its chat by certificate (since 10 December 2026)**: two devices that link exchange certificates, and every file, chat and unlink request must come under the linked device's certificate. A linked device is kept apart from a synced one: a link never opens the sync routes.
-- ✅ **Pairing codes** with 10-minute expiration for initial device introduction. ZynkSync pins the exchanged device certificate after pairing. The code itself is never sent: each device proves to the other that it knows it (a password-authenticated key exchange), and the certificates travel sealed under the key that gives. Both devices need a Zynkbot from the same side of 10 December 2026: a newer and an older one tell you which to update.
+- ✅ **Pairing codes** that expire (10 minutes for ZynkSync, 5 for ZynkLink) for initial device introduction. ZynkSync pins the exchanged device certificate after pairing. The code itself is never sent: each device proves to the other that it knows it (a password-authenticated key exchange), and the certificates travel sealed under the key that gives. Both devices need a Zynkbot from the same side of 10 December 2026: a newer and an older one tell you which to update.
 - ✅ **Local network only** — not exposed to internet
 - ✅ **Path validation** prevents directory traversal in file transfers
 - ✅ **Pairing required** for all network features
@@ -359,15 +361,15 @@ sudo firewall-cmd --reload
 - Firewall blocking port 57963
 
 **Solution:**
-1. Check device pairing status in System Controls → ZynkLink
+1. Check that the devices are paired: System Controls → Advanced → ZynkLink for another person's device, System Controls → ZynkSync for your own
 2. Verify backend running on both devices
-3. Manually trigger sync from Settings
+3. Between your own devices an undelivered message is tried again every 30 seconds while the ZynkSync page says "Syncing automatically"; if it says "Paused", press **Sync Now**. To another person's device it goes out again with your next message
 
 ### Ensemble Mode Slow
 
 **Possible causes:**
 - Too many models selected (parallelizes, but coordinator waits for all)
-- Slow API models (GPT-4 can take 5-10 seconds)
+- Slow API models (a large cloud model can take 5-10 seconds)
 - Web search timeout (5 seconds)
 
 **Solution:**
@@ -434,7 +436,7 @@ sudo firewall-cmd --reload
 
 ## Platform Support
 
-**Current (v0.9.6):**
+**Current (v0.9.7):**
 - ✅ Windows 10/11
 - ✅ Linux (Ubuntu, Arch, Fedora)
 - ✅ Android (beta — APK via [GitHub Releases](https://github.com/MSkill1/zynkbot/releases/latest))

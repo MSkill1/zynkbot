@@ -139,7 +139,7 @@ match safety_check {
 
 **What it does:**
 1. The typed message is sent to the OpenAI Moderation API (`check_openai_moderation` in `containment.rs`). It needs `OPENAI_API_KEY` and an internet connection.
-2. Every reply comes from OpenAI, whichever model is selected. `generate_reply` forces the backend to `openai` (model from `OPENAI_MODEL`, default `gpt-5.5`).
+2. Every reply comes from OpenAI, whichever model is selected. `generate_reply` forces the backend to `openai` (model from `OPENAI_MODEL`, default `gpt-6.2-sol`).
 3. `CHILD_MODE_SYSTEM_PROMPT` (`containment.rs`) is added to the request. It tells the model to give age-appropriate answers for children under 13 and to refuse unsafe requests. It is added on the text path only; a message with an attached image goes through the vision path, which does not add it.
 
 **What it blocks:** a message that the Moderation API flags. The API's categories are sexual, sexual/minors, hate, hate/threatening, harassment, harassment/threatening, self-harm (plus intent and instructions), violence and violence/graphic.
@@ -529,7 +529,7 @@ The containment limits are in [Known limits](#known-limits). The points below ar
 - Vosk works offline. OpenAI transcription is optional and needs internet.
 
 **4. Platforms**
-- Release builds are made for Linux, Windows and Android (`.github/workflows/release.yml`). There is no iOS target in `src-tauri/gen/`.
+- Builds are made for Linux, Windows and Android (`.github/workflows/release.yml` holds the jobs and runs only when started by hand). There is no iOS target in `src-tauri/gen/`.
 
 **Zynkbot is not the better choice for:**
 - Users who want no setup

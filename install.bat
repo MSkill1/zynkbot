@@ -517,13 +517,6 @@ echo Creating .env file...
     echo OPENAI_API_KEY=
     echo ANTHROPIC_API_KEY=
     echo XAI_API_KEY=
-    echo.
-    echo # Safety
-    echo ZYNK_CONTAINMENT_MODE=sovereign
-    echo.
-    echo # ZynkSync
-    echo ZYNKSYNC_AUTO_SYNC=true
-    echo ZYNKSYNC_SYNC_INTERVAL=60
 ) > "%ENV_FILE%"
 
 echo [OK] Environment configured
@@ -853,6 +846,11 @@ if !errorLevel! equ 0 (
     echo [WARNING] Build failed - see errors above.
     echo           Fix the issue and re-run install.bat, or run START_ZYNKBOT.bat
     echo           manually ^(it will compile on first launch^).
+    echo.
+    echo           The installation did not finish.
+    cd ..\..
+    pause
+    exit /b 1
 )
 cd ..\..
 echo.
@@ -870,16 +868,16 @@ echo 1. Start Zynkbot:
 echo    Double-click START_ZYNKBOT.bat
 echo.
 echo 2. Add API keys (optional, for cloud models^):
-echo    Click Settings (gear icon^) -^> API Keys in the app
-echo    - OpenAI, Anthropic, or xAI keys
+echo    In the app: System Controls (gear icon^) -^> Current Model -^> Keys and servers
+echo    - OpenAI, Anthropic, xAI or Mistral keys
 echo    - Not required - local models work offline
 echo.
 echo 3. Complete onboarding:
-echo    Click "Get to Know You" button to personalize your experience
+echo    System Controls -^> Getting Started -^> Start 5-Minute Onboarding
 echo.
 echo 4. Add documents to Knowledge Base (optional^):
-echo    Settings -^> Knowledge Base -^> Upload Documents
-echo    - Supports: txt, md, json, code files (PDF: coming soon^)
+echo    System Controls -^> Knowledge Base
+echo    - Text, Markdown, JSON, code, PDF, saved HTML pages and Word documents are read
 echo    - Searchable via semantic similarity
 echo.
 echo =========================================

@@ -52,6 +52,28 @@ pub fn find_urls(text: &str) -> Vec<String> {
 
 /// Fetch one page and keep its readable text, at most `cap` characters. PDFs go through
 /// the same extractor the Knowledge Base uses. Ten seconds, then it is reported as slow.
+/// The most of a page or a PDF that is taken in. Until 2026-12-21 the whole answer was held
+/// in memory whatever its size, so a link to a very large file could use up a phone's
+/// memory within the ten seconds (third security review).
+const MAX_PAGE_BYTES: usize = 20 * 1024 * 1024;
+
+/// The answer's bytes, up to `limit`. A size the site declares is refused before a byte is
+/// read; one that only shows while reading stops the reading there.
+async fn take_in(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+    let too_large = || format!("the page is too large to read (more than {} MB)", limit / (1024 * 1024));
+    if response.content_length().map_or(false, |n| n > limit as u64) {
+        return Err(too_large());
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| format!("could not read the page: {}", e))? {
+        if bytes.len() + chunk.len() > limit {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 pub async fn read_page(url: &str, cap: usize) -> Result<ReadPage, String> {
     let client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0")
@@ -66,7 +88,7 @@ pub async fn read_page(url: &str, cap: usize) -> Result<ReadPage, String> {
         return Err(format!("the site answered {}", status));
     }
     let content_type = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
-    let bytes = response.bytes().await.map_err(|e| format!("could not read the page: {}", e))?;
+    let bytes = take_in(response, MAX_PAGE_BYTES).await?;
     let (title, text) = if content_type.contains("pdf") || bytes.starts_with(b"%PDF") {
         let text = pdf_extract::extract_text_from_mem(&bytes).map_err(|e| format!("could not read the PDF: {}", e))?;
         (String::new(), text)
@@ -184,6 +206,29 @@ mod tests {
 
     // The PDF library was moved up five versions on 2026-12-15 for a fault in the old one
     // (a deeply nested file could stop the app). Nothing tested that a PDF is still read.
+    /// A page is taken in up to the limit and no further, whether the site says its size
+    /// first or only sends it.
+    #[tokio::test]
+    async fn a_page_over_the_limit_is_not_taken_in() {
+        let declared = || async { vec![b'a'; 5000] };
+        let streamed = || async {
+            let parts = (0..5).map(|_| Ok::<_, std::io::Error>(axum::body::Bytes::from(vec![b'a'; 1000])));
+            axum::body::Body::from_stream(futures::stream::iter(parts))
+        };
+        let app = axum::Router::new()
+            .route("/declared", axum::routing::get(declared))
+            .route("/streamed", axum::routing::get(streamed));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind the stand-in site");
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.expect("the stand-in site"); });
+        for path in ["declared", "streamed"] {
+            let get = || reqwest::get(format!("http://127.0.0.1:{port}/{path}"));
+            assert_eq!(take_in(get().await.unwrap(), 5000).await.unwrap().len(), 5000, "{path}: at the limit it is read whole");
+            let refused = take_in(get().await.unwrap(), 4999).await.unwrap_err();
+            assert!(refused.starts_with("the page is too large to read"), "{path}: {refused}");
+        }
+    }
+
     #[test]
     fn a_small_pdf_gives_its_words() {
         let text = pdf_extract::extract_text_from_mem(&small_pdf("Rutland has two banks")).expect("the PDF is read");

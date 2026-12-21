@@ -37,7 +37,7 @@ Individual model responses are shown alongside the synthesis so you can evaluate
 
 ## Key Features
 
-- ✅ **Multi-model support**: Mix local (.gguf) and API models — minimum 2 required
+- ✅ **Multi-model support**: Mix local (.gguf) and API models on a computer; on a phone Ensemble uses cloud models only — minimum 2 required
 - ✅ **Parallelized**: All models answer simultaneously; total time = slowest model + coordinator
 - ✅ **Web search integration**: Auto-detects when current information is needed
 - ✅ **Memory context**: All models receive your relevant memories

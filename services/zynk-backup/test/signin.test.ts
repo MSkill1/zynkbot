@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { callerNet } from "../src/accounts";
 import { randomCode, sha256Hex } from "../src/util";
 import { DAY, World, env, freshStart } from "./world";
 
@@ -148,6 +149,26 @@ describe("signing in on a new device", () => {
 		expect((await w.call("POST", "/v1/signin/start", { json: { email: "p10@example.com" } })).status).toBe(429);
 		// Someone else is not held back by it.
 		expect((await w.call("POST", "/v1/signin/start", { json: { email: "p11@example.com" }, headers: { "cf-connecting-ip": "203.0.113.9" } })).status).toBe(200);
+	});
+
+	it("counts a caller on IPv6 by the range its line holds, not by each address in it", async () => {
+		const from = (n: number) => ({ "cf-connecting-ip": `2001:db8:12:3400::${n.toString(16)}` });
+		for (let i = 0; i < 10; i++) expect((await w.call("POST", "/v1/signin/start", { json: { email: `q${i}@example.com` }, headers: from(i + 1) })).status).toBe(200);
+		expect((await w.call("POST", "/v1/signin/start", { json: { email: "q10@example.com" }, headers: from(99) })).status).toBe(429);
+		// The line next door is someone else.
+		expect((await w.call("POST", "/v1/signin/start", { json: { email: "q11@example.com" }, headers: { "cf-connecting-ip": "2001:db8:12:3401::1" } })).status).toBe(200);
+	});
+
+	it("reads the range out of an address however it is written", () => {
+		expect(callerNet("203.0.113.7")).toBe("203.0.113.7");
+		expect(callerNet("unknown")).toBe("unknown");
+		for (const a of ["2001:db8:12:3400:1:2:3:4", "2001:DB8:0012:3400::9", "2001:db8:12:3400:ffff:ffff:ffff:ffff", "2001:db8:12:3400::"]) {
+			expect(callerNet(a)).toBe("2001:db8:12:3400::/64");
+		}
+		expect(callerNet("2001:db8::1")).toBe("2001:db8:0:0::/64");
+		expect(callerNet("::1")).toBe("0:0:0:0::/64");
+		expect(callerNet("fe80::1%eth0")).toBe("fe80:0:0:0::/64");
+		expect(callerNet("::ffff:203.0.113.7")).toBe("203.0.113.7");
 	});
 
 	it("gives a fresh five tries with each new code, and no more than that", async () => {

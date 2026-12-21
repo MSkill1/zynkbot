@@ -232,43 +232,12 @@ pub async fn complete_onboarding(
     Ok(summary)
 }
 
-/// Seed system memories about Zynkbot (called on first run)
-#[tauri::command]
-pub async fn seed_system_memories() -> Result<String, String> {
-    println!("[System] 🌱 Seeding system memories...");
-
-    let db_url = crate::db::get_db_url();
-    let db_pool = sqlx::SqlitePool::connect(&db_url)
-        .await
-        .map_err(|e| format!("Database connection failed: {}", e))?;
-
-    let existing_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM memories WHERE namespace = '_zynkbot'"
-    )
-    .fetch_one(&db_pool)
-    .await
-    .map_err(|e| format!("Failed to check existing system memories: {}", e))?;
-
-    const EXPECTED_COUNT: i64 = 16;   // 12 until 2026-10-25: links, Android, getting started, timer/weather added; stale texts rewritten
-    if existing_count >= EXPECTED_COUNT {
-        println!("[System] ✅ System memories already exist ({}), skipping seed", existing_count);
-        db_pool.close().await;
-        return Ok(format!("System memories already exist ({} memories)", existing_count));
-    }
-
-    if existing_count > 0 {
-        println!("[System] 🔄 System memories outdated ({}/{}), re-seeding...", existing_count, EXPECTED_COUNT);
-        sqlx::query("DELETE FROM memories WHERE namespace = '_zynkbot'")
-            .execute(&db_pool)
-            .await
-            .map_err(|e| format!("Failed to clear stale system memories: {}", e))?;
-    }
-
-    // Zynkbot's knowledge of itself, recalled for any question that names it (lib.rs
-    // is_query_about_zynkbot). Checked against the code on 2026-10-25; "Settings" became
-    // "System Controls" in the ui-redo, voice shipped, memories are facts now, the public
-    // links were missing (Matt asked for the repo link and got "I don't have one").
-    let system_memories = vec![
+/// Zynkbot's knowledge of itself, recalled for any question that names it (lib.rs
+/// is_query_about_zynkbot). Checked against the code on 2026-10-25; "Settings" became
+/// "System Controls" in the ui-redo, voice shipped, memories are facts now, the public
+/// links were missing (Matt asked for the repo link and got "I don't have one").
+pub fn system_memories() -> Vec<(&'static str, &'static str)> {
+    vec![
         (
             "Zynkbot Identity",
             "I am Zynkbot, a local-first AI companion with persistent memory, built by Matthew Skillman at ContainAI. My memory, device sync and file sharing run on your own devices with no company server in the middle. You choose the model that answers: a cloud model through your own API key (the provider sees that conversation), or a model file that runs on the device itself, where nothing leaves. I believe in user privacy, data ownership and transparent memory management."
@@ -291,7 +260,7 @@ pub async fn seed_system_memories() -> Result<String, String> {
         ),
         (
             "Privacy and Control",
-            "Everything I know about you is stored in a SQLite database on your device: no account, no server of mine. A cloud model you choose receives the conversation you have with it; a model on the device receives nothing from outside. You have complete control: view all memories in the Memory Manager, edit any memory to correct a mistake, delete what you do not want kept, and back up to a cloud bucket of your own (Cloudflare R2) encrypted with a key that stays on your devices. I only know what you share with me."
+            "Everything I know about you is stored in a SQLite database on your device: no account is needed, and nothing is kept on a server unless you choose a backup. A cloud model you choose receives the conversation you have with it; a model on the device receives nothing from outside. You have complete control: view all memories in the Memory Manager, edit any memory to correct a mistake, delete what you do not want kept, and keep a backup that is encrypted before it leaves your device, with a key that stays on your own devices. Zynk Backup, where ContainAI keeps that backup for you, opens with version 1.0. I only know what you share with me."
         ),
         (
             "Ensemble Mode",
@@ -315,7 +284,7 @@ pub async fn seed_system_memories() -> Result<String, String> {
         ),
         (
             "Snap-Ins",
-            "Snap-ins are workspaces for one kind of work, built on my memory and knowledge base, planned for after version 1.0. The first three planned are for therapists, legal work and journalists. Today only an early demo of a therapist journal exists, under System Controls → Snap-ins."
+            "Snap-ins are workspaces for one kind of work, built on my memory and knowledge base. The first one, Diet, is under System Controls → Snap-ins. Snap-ins for therapists, legal work and journalists are planned for after version 1.0, and an early demo of a therapist journal can be tried on the same page."
         ),
         (
             "Voice Input",
@@ -333,7 +302,86 @@ pub async fn seed_system_memories() -> Result<String, String> {
             "Timers, alarms, stopwatch and weather",
             "I run my own timers and alarms: say or type 'set a timer for ten minutes' or 'set an alarm for 7:30 AM', and it rings with the phone asleep or the app closed, says what it is, and rings for 30 seconds unless stopped. 'Check timer', 'cancel timer', 'cancel the ten minute timer', 'check alarms' and 'cancel alarm' work by voice; several can run at once, each shown above the message box with Cancel. 'Start stopwatch', 'stop stopwatch', 'reset stopwatch' and 'check stopwatch' run my stopwatch. Ask for the weather anywhere ('weather in Boston tomorrow') and I answer from Open-Meteo without a model; with no place named I use your home town from memory."
         ),
-    ];
+    ]
+}
+
+/// One stamp for the whole set of texts above: a SHA-256 over every title and text. Stored
+/// in app_settings as `system_memories_version` (a key that stays on the device). While it
+/// matches, the texts in the database are the ones this build carries.
+pub fn system_memories_stamp() -> String {
+    use sha2::{Digest, Sha256};
+    let texts = system_memories();
+    let mut h = Sha256::new();
+    for (title, text) in &texts {
+        h.update(title.as_bytes());
+        h.update([0u8]);
+        h.update(text.as_bytes());
+        h.update([0u8]);
+    }
+    format!("{}:{:x}", texts.len(), h.finalize())
+}
+
+/// What the start does about the texts in the database.
+#[derive(Debug, PartialEq)]
+pub enum SeedStep {
+    /// The texts there are this build's: nothing to do.
+    Keep,
+    /// None are there: write them.
+    Write,
+    /// Some are there, too few or from another build: take them out and write this build's.
+    Replace,
+}
+
+/// `existing`: how many built-in texts the database holds. `stored`: the stamp kept when
+/// they were last written, if any. Until 2026-12-21 only the count was looked at, so a
+/// copy that had its texts kept them for ever: a sentence corrected in a later build
+/// reached new installs and no one else (Matt asked what that meant, then said yes).
+pub fn seed_step(existing: i64, expected: i64, stored: Option<&str>, stamp: &str) -> SeedStep {
+    if existing == 0 { return SeedStep::Write; }
+    if existing >= expected && stored == Some(stamp) { return SeedStep::Keep; }
+    SeedStep::Replace
+}
+
+/// Seed system memories about Zynkbot (called on first run)
+#[tauri::command]
+pub async fn seed_system_memories() -> Result<String, String> {
+    println!("[System] 🌱 Seeding system memories...");
+
+    let db_url = crate::db::get_db_url();
+    let db_pool = sqlx::SqlitePool::connect(&db_url)
+        .await
+        .map_err(|e| format!("Database connection failed: {}", e))?;
+
+    let existing_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM memories WHERE namespace = '_zynkbot'"
+    )
+    .fetch_one(&db_pool)
+    .await
+    .map_err(|e| format!("Failed to check existing system memories: {}", e))?;
+
+    let system_memories = system_memories();
+    let expected_count = system_memories.len() as i64;   // 12 until 2026-10-25, 16 since
+    let stamp = system_memories_stamp();
+    // A stamp that cannot be read counts as none: the texts are then written again.
+    let stored: Option<String> = sqlx::query_scalar("SELECT value FROM app_settings WHERE key = 'system_memories_version'")
+        .fetch_optional(&db_pool).await.unwrap_or(None);
+
+    match seed_step(existing_count, expected_count, stored.as_deref(), &stamp) {
+        SeedStep::Keep => {
+            println!("[System] ✅ System memories already exist ({}), skipping seed", existing_count);
+            db_pool.close().await;
+            return Ok(format!("System memories already exist ({} memories)", existing_count));
+        }
+        SeedStep::Replace => {
+            println!("[System] 🔄 System memories outdated ({}/{}, or from another build), re-seeding...", existing_count, expected_count);
+            sqlx::query("DELETE FROM memories WHERE namespace = '_zynkbot'")
+                .execute(&db_pool)
+                .await
+                .map_err(|e| format!("Failed to clear stale system memories: {}", e))?;
+        }
+        SeedStep::Write => {}
+    }
+
 
     println!("[System] Creating {} system memories...", system_memories.len());
 
@@ -359,6 +407,14 @@ pub async fn seed_system_memories() -> Result<String, String> {
             Err(e) => {
                 eprintln!("[System] ⚠️ Failed to create system memory '{}': {}", title, e);
             }
+        }
+    }
+
+    // Kept only when every text was written: with one missing, the next start writes them again.
+    if created_count == system_memories.len() {
+        if let Err(e) = sqlx::query("INSERT INTO app_settings (key, value, updated_at) VALUES ('system_memories_version', ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+            .bind(&stamp).execute(&db_pool).await {
+            eprintln!("[System] ⚠️ Could not keep the stamp of the system memories: {}", e);
         }
     }
 
@@ -492,6 +548,57 @@ mod shipped_guides_tests {
         let a = shipped_guides_stamp();
         assert!(a.starts_with(&format!("{}:", SHIPPED_GUIDES.len())));
         assert_eq!(a, shipped_guides_stamp());
+    }
+}
+
+#[cfg(test)]
+mod system_memories_tests {
+    use super::*;
+
+    #[test]
+    fn the_texts_are_sixteen_with_distinct_titles_and_none_is_empty() {
+        let texts = system_memories();
+        assert_eq!(texts.len(), 16);
+        let mut titles: Vec<&str> = texts.iter().map(|(t, _)| *t).collect();
+        titles.sort();
+        titles.dedup();
+        assert_eq!(titles.len(), 16, "two texts share a title");
+        for (title, text) in &texts {
+            assert!(text.split_whitespace().count() > 20, "{title} is too short to say anything");
+        }
+    }
+
+    #[test]
+    fn the_stamp_names_the_count_and_is_the_same_each_time() {
+        let a = system_memories_stamp();
+        assert!(a.starts_with("16:"));
+        assert_eq!(a, system_memories_stamp());
+    }
+
+    // Matt, 2026-12-21: three sentences he had approved were in the build and reached no
+    // device that already had Zynkbot.
+    #[test]
+    fn a_copy_with_texts_from_another_build_gets_this_builds_once() {
+        let now = system_memories_stamp();
+        // An installed copy from before the stamp existed: sixteen texts, no stamp.
+        assert_eq!(seed_step(16, 16, None, &now), SeedStep::Replace);
+        // That start keeps the stamp, and every later start leaves the texts alone.
+        assert_eq!(seed_step(16, 16, Some(&now), &now), SeedStep::Keep);
+        // A later build with a corrected sentence carries another stamp.
+        assert_eq!(seed_step(16, 16, Some("16:the-stamp-of-an-older-build"), &now), SeedStep::Replace);
+    }
+
+    #[test]
+    fn a_new_copy_writes_them_and_a_short_set_is_written_again() {
+        let now = system_memories_stamp();
+        assert_eq!(seed_step(0, 16, None, &now), SeedStep::Write);
+        // A stamp left behind by texts that are gone does not hold the new ones back.
+        assert_eq!(seed_step(0, 16, Some(&now), &now), SeedStep::Write);
+        // One text could not be written at the last start (a busy database): all again.
+        assert_eq!(seed_step(15, 16, None, &now), SeedStep::Replace);
+        assert_eq!(seed_step(15, 16, Some(&now), &now), SeedStep::Replace);
+        // More than this build carries, under its stamp: left alone, as before.
+        assert_eq!(seed_step(17, 16, Some(&now), &now), SeedStep::Keep);
     }
 }
 

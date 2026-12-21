@@ -43,7 +43,7 @@
 **Problem:** Rust installer appears stuck
 
 **Solution:**
-- Press **Enter** when prompted to proceed with default installation
+- The installer asks nothing at this step; a first install of Rust can take several minutes
 - If stuck >5 minutes, close and run installer again (it will skip already-installed components)
 
 ---
@@ -109,19 +109,8 @@ The database is created automatically on first launch. If it wasn't:
 **Solution:**
 Another instance of Zynkbot is already running. SQLite allows only one writer at a time.
 - Check for a running Zynkbot process and close it before launching another
-- If no other instance is running, a previous session may have crashed and left a lock file:
-
-  Linux:
-  ```bash
-  rm -f ~/.local/share/zynkbot/zynkbot.db-wal
-  rm -f ~/.local/share/zynkbot/zynkbot.db-shm
-  ```
-
-  Windows:
-  ```batch
-  del "%LOCALAPPDATA%\zynkbot\zynkbot.db-wal"
-  del "%LOCALAPPDATA%\zynkbot\zynkbot.db-shm"
-  ```
+- If no other instance is running, start Zynkbot again, or restart the computer first. After a crash the database repairs itself when it is next opened; there is no lock file to remove.
+- Do not delete `zynkbot.db-wal` or `zynkbot.db-shm`. The `-wal` file holds your most recent memories and conversations until they are written into `zynkbot.db`; deleting it loses them.
 
 ---
 
@@ -131,33 +120,35 @@ Another instance of Zynkbot is already running. SQLite allows only one writer at
 
 **Solution:**
 The database schema is applied automatically via SQLx migrations on startup. If migrations failed:
-1. Check terminal output for migration error messages
-2. If the database is corrupted, the safest fix is to delete it and let Zynkbot recreate it:
+1. Look for a line with "DB migration error" in the terminal output, or in the log file `logs/zynkbot.log` in the app data folder
+2. If the database is corrupted, the safest fix is to set it aside and let Zynkbot create a new one. Close Zynkbot first, then move the database together with its two companion files, if they are there:
 
    Linux:
    ```bash
-   mv ~/.local/share/zynkbot/zynkbot.db ~/.local/share/zynkbot/zynkbot.db.bak
+   mkdir -p ~/.local/share/zynkbot/set-aside
+   mv ~/.local/share/zynkbot/zynkbot.db* ~/.local/share/zynkbot/set-aside/
    ```
 
    Windows:
    ```batch
-   rename "%LOCALAPPDATA%\zynkbot\zynkbot.db" zynkbot.db.bak
+   mkdir "%LOCALAPPDATA%\zynkbot\set-aside"
+   move "%LOCALAPPDATA%\zynkbot\zynkbot.db*" "%LOCALAPPDATA%\zynkbot\set-aside"
    ```
 
-   Then relaunch Zynkbot. It will create a fresh database and run onboarding.
+   Then relaunch Zynkbot. It will create a fresh database.
 
-   ⚠️ This deletes all stored memories. Back up the file first if you want to try to recover it.
+   ⚠️ Zynkbot then starts with no memories and no conversations. The files you set aside still hold the old ones. Keep them together: `zynkbot.db-wal` holds the most recent entries.
 
 ---
 
 ## Model Issues
 
-### Local models not appearing in Settings
+### Local models not appearing on the Current Model page
 
 **Problem:** Placed `.gguf` files in models directory but don't show up
 
 **Solution:**
-1. Verify files are in correct directory: `zynkbot_rust/src-tauri/models/user/`
+1. Verify files are in the correct directory: for an installed copy `models/user/` inside the app's data folder (on Linux `~/.local/share/zynkbot/models/user/`), for a copy built from source `zynkbot_rust/src-tauri/models/user/`
 2. Restart Zynkbot completely (models are discovered at startup)
 3. Check file permissions (should be readable)
 
@@ -194,9 +185,9 @@ cd zynkbot_rust\src-tauri
 
 **Linux:**
 ```bash
-cd zynkbot_rust/src-tauri
 # System models auto-download on first run
 # If missing, check internet connection and restart app
+# (START_ZYNKBOT.sh is in the top folder of the project)
 ./START_ZYNKBOT.sh
 ```
 
@@ -214,10 +205,9 @@ cd zynkbot_rust/src-tauri
 **Problem:** Rust toolchain not installed or not in PATH
 
 **Windows Solution:**
-```batch
-# Install Rust
-curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
+Run `install.bat` again (it installs Rust when it is missing), or download `rustup-init.exe` from https://rustup.rs and run it. Then:
+```batch
 # Close all Command Prompts and open a new one
 # Verify installation
 cargo --version
@@ -313,6 +303,8 @@ sudo pacman -S base-devel openssl pkg-config
 sudo dnf install gcc gcc-c++ make openssl-devel pkg-config
 ```
 
+The full list for each system is in the [Linux guide](LINUX_INSTALLATION_GUIDE.md), under "Manual Installation".
+
 ---
 
 ## Startup Issues
@@ -375,13 +367,7 @@ kill -9 <PID>
    dir "%LOCALAPPDATA%\zynkbot\zynkbot.db"
    ```
 
-3. Run with verbose logging:
-   ```batch
-   set RUST_LOG=debug
-   START_ZYNKBOT.bat
-   ```
-
-4. Every line the app prints is also written to `logs/zynkbot.log` in the app data folder (`~/.local/share/zynkbot/logs/zynkbot.log` on Linux, `%LOCALAPPDATA%\zynkbot\logs\zynkbot.log` on Windows). **Report a problem** (in the sidebar, or the ⚑ button on a reply) includes the last 300 lines of that log with credentials masked and whatever they say of your memories left out, and has a box to include the Hey Zynk log (the wakes it heard and why it ignored any). "Save as a file" writes the report to `Documents/Zynkbot/reports` on a computer; a phone hands the file to the share sheet. **Send to ContainAI** (since 2026-12-11) sends the report on the page to ContainAI when you press it, with an address for an answer if you type one; it is passed on by email and kept nowhere else, and nothing is sent unless you press it.
+3. Every line the app prints is also written to `logs/zynkbot.log` in the app data folder (`~/.local/share/zynkbot/logs/zynkbot.log` on Linux, `%LOCALAPPDATA%\zynkbot\logs\zynkbot.log` on Windows). **Report a problem** (in the sidebar, or the ⚑ button on a reply) includes the last 300 lines of that log with credentials masked and whatever they say of your memories left out, and has a box to include the Hey Zynk log (the wakes it heard and why it ignored any). "Save as a file" writes the report to `Documents/Zynkbot/reports` on a computer; a phone hands the file to the share sheet. **Send to ContainAI** (since 2026-12-11) sends the report on the page to ContainAI when you press it, with an address for an answer if you type one; it is passed on by email and kept nowhere else, and nothing is sent unless you press it.
 
 ---
 
@@ -429,9 +415,9 @@ sudo firewall-cmd --reload
 - Firewall blocking port 57963
 
 **Solution:**
-1. Check device pairing status in System Controls → ZynkSync
-2. Verify backend running on both devices
-3. Manually trigger sync from Settings
+1. Check that the devices are paired: System Controls → Advanced → ZynkLink for another person's device, System Controls → ZynkSync for your own
+2. Verify Zynkbot is running on both devices
+3. Between your own devices an undelivered message is tried again every 30 seconds while the ZynkSync page says "Syncing automatically"; if it says "Paused", press **Sync Now**. To another person's device it goes out again with your next message
 4. Check firewall rules (see above)
 
 ---
@@ -450,7 +436,7 @@ sudo firewall-cmd --reload
 - Use fewer models (2-3 recommended)
 - Mix fast local models with API models
 - Check internet connection for web search
-- Verify API keys in System Controls → Current Model
+- Verify API keys in System Controls → Current Model → Keys and servers
 
 ---
 
@@ -460,7 +446,7 @@ sudo firewall-cmd --reload
 
 **Cause:** Until 2026-09-19 that folder was `Downloads/ZynkbotShare/`, and Android's scoped storage hid every file another app put there from Zynkbot. Since then Zynkbot is a location in the phone's Files app, beside Downloads and Drive, and a target in every app's Share menu. The old Downloads folder is no longer used; files Zynkbot owned there are moved over once.
 
-**Solution:** put the file in the Zynkbot location. Use the Share button in any app and pick Zynkbot, or move the file into the Zynkbot location in the Files app, or open ZynkLink → **Browse shared files on this device** → **Add Files**. Files you save from a linked device land there too. The Knowledge Base still uses **Add files** in the KB Manager rather than copying into a folder.
+**Solution:** put the file in the Zynkbot location. Use the Share button in any app and pick Zynkbot, or move the file into the Zynkbot location in the Files app, or open ZynkLink → **Open Files from this device** → **Add Files**. Files you save from a linked device land there too. The Knowledge Base still uses **Add files** in the KB Manager rather than copying into a folder.
 
 **Notes:**
 - The Zynkbot location lives in app storage, not in a media folder, so photos in it do not appear in the gallery. They are one tap away in the Files app.
@@ -481,16 +467,16 @@ sudo firewall-cmd --reload
 
 **Solutions:**
 1. **Use GPU if available:**
+   - Only a copy built from source uses an NVIDIA GPU; the ready-made installers run local models on the processor
    - Ensure CUDA installed for NVIDIA GPUs
    - Check GPU is detected: `nvidia-smi`
 
 2. **Use smaller/faster models:**
-   - Llama 3.2 3B instead of 7B models
+   - A 4B model such as Sophro instead of a 9B or 12B model
    - Q4_K_M quantization instead of Q8
 
 3. **Use API models for speed:**
-   - GPT-4o-mini: 1-3 second responses
-   - Claude Haiku: 1-2 second responses
+   - With a key, a cloud model (Claude, GPT, Grok, Mistral) usually answers within a few seconds
 
 ---
 
@@ -504,7 +490,7 @@ sudo firewall-cmd --reload
 - Multiple models loaded simultaneously
 
 **Solutions:**
-- Use smaller models (3B instead of 7B)
+- Use smaller models (4B instead of 12B)
 - Close unused applications
 - Restart Zynkbot periodically
 - Use API models instead of local (no model loading)
@@ -518,7 +504,7 @@ sudo firewall-cmd --reload
 **Solutions:**
 1. **Rebuild database indexes:**
    ```bash
-   # Open the database with sqlite3 and run:
+   # Close Zynkbot first, then open the database with sqlite3 and run:
    sqlite3 ~/.local/share/zynkbot/zynkbot.db "VACUUM; PRAGMA integrity_check;"
    ```
 
@@ -537,7 +523,7 @@ sudo firewall-cmd --reload
 3. **Clear old data:**
    - Delete old ZChat messages via the ZChat interface
    - Remove unused knowledge base documents
-   - Archive old memories via Memory Manager
+   - Remove memories you no longer need in the Memory Manager
 
 ---
 
@@ -550,17 +536,17 @@ sudo firewall-cmd --reload
 **Solution:**
 ```batch
 # Run diagnostics
-DIAGNOSE_ANTIVIRUS.bat
+docs\troubleshooting\DIAGNOSE_ANTIVIRUS.bat
 
 # Add Windows Defender exclusions (Administrator required)
-FIX_WINDOWS_DEFENDER.bat
+docs\troubleshooting\FIX_WINDOWS_DEFENDER.bat
 ```
 
 **Manual exclusions:**
 1. Open Windows Security → Virus & threat protection → Manage settings
 2. Scroll to "Exclusions" → Add or remove exclusions
 3. Add folder: `C:\Zynkbot` (or wherever you extracted the project)
-4. Add folder: `%USERPROFILE%\.cache\huggingface` (model cache)
+4. Add folders: `%USERPROFILE%\.cargo` and `%USERPROFILE%\.rustup` (the Rust tools)
 
 ---
 
@@ -584,11 +570,7 @@ setx CUDA_PATH "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.x"
 ```
 (Replace `v12.x` with your installed CUDA version)
 
-**Rebuild Zynkbot:**
-```batch
-cd zynkbot\zynkbot_rust
-npm run tauri:build --release
-```
+**Rebuild Zynkbot:** follow "GPU Performance Note" near the top of the [Windows guide](WINDOWS_INSTALLATION_GUIDE.md). `START_ZYNKBOT.bat` looks for the CUDA toolkit each time it starts and builds with it when it is there.
 
 ---
 
@@ -609,8 +591,9 @@ npm run tauri:build --release
 If you've tried these solutions and still have issues:
 
 1. **Check logs:**
-   - Terminal output when running Zynkbot
-   - Tauri logs: Check console in developer tools (`F12` in app)
+   - The log file: `logs/zynkbot.log` in the app data folder (see "Application crashes on startup" above), or **Report a problem** in the app, which gathers it for you
+   - Terminal output when running Zynkbot from source
+   - In a copy started from source, the window's developer tools (right-click in the window, then **Inspect** or **Inspect Element**)
 
 2. **Gather information:**
    - Operating system and version

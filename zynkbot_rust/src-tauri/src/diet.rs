@@ -1591,10 +1591,7 @@ pub fn status_lines(all: &[Entry], goals: &Goals, today: chrono::NaiveDate) -> S
         s.push_str(&format!("\nThe user's food log today ({}): {}. Total so far: {}.", day,
             todays.iter().map(|e| if e.amount.is_empty() { e.food.clone() } else { format!("{} {}", e.amount, e.food) }).collect::<Vec<_>>().join(", "), against_goals(&t, goals)));
     }
-    let mut left = Vec::new();
-    if let Some(v) = goals.kcal { left.push(format!("{} kcal", whole(v - t.kcal))); }
-    if let Some(v) = goals.carbs { left.push(if goals.net { format!("{} g net carbs", round1(v - t.net_carbs())) } else { format!("{} g carbs", round1(v - t.carbs)) }); }
-    if !left.is_empty() { s.push_str(&format!(" Left for today: {}.", left.join(", "))); }
+    if let Some(l) = left_text(&t, goals) { s.push(' '); s.push_str(&l); }
     let mut week = Vec::new();
     for back in (1..7).rev() {
         let d = (today - chrono::Duration::days(back)).format("%Y-%m-%d").to_string();
@@ -1605,6 +1602,23 @@ pub fn status_lines(all: &[Entry], goals: &Goals, today: chrono::NaiveDate) -> S
     }
     if !week.is_empty() { s.push_str(&format!("\nEarlier days: {}.", week.join("; "))); }
     s
+}
+
+/// What is left of the day against the goals of calories and carbs: "Left for today: 600
+/// kcal, 12 g net carbs." None when neither goal is set. `t`: the day's total so far.
+pub fn left_text(t: &Numbers, goals: &Goals) -> Option<String> {
+    let mut left = Vec::new();
+    if let Some(v) = goals.kcal { left.push(format!("{} kcal", whole(v - t.kcal))); }
+    if let Some(v) = goals.carbs { left.push(if goals.net { format!("{} g net carbs", round1(v - t.net_carbs())) } else { format!("{} g carbs", round1(v - t.carbs)) }); }
+    if left.is_empty() { None } else { Some(format!("Left for today: {}.", left.join(", "))) }
+}
+
+/// The same for today from the database: the one line of the food log that goes with the
+/// Kitchen's "What can I make?" request (dinner_ideas.rs, 2026-12-20).
+pub async fn left_today(pool: &SqlitePool, user_id: &str) -> Option<String> {
+    let day = today().format("%Y-%m-%d").to_string();
+    let todays = entries(pool, user_id, &day, &day).await;
+    left_text(&total(&todays), &goals_from(&crate::kits::answers(pool, "diet").await))
 }
 
 /// The Diet block's status lines from the database.

@@ -19,23 +19,21 @@
 pub const ASK: &str = "Help me meal prep from what I have.";
 
 /// With the message that asks: suggestions, no recipe, no list changed.
-pub const SUGGEST_NOTE: &str = "The user wants to cook one dish in a large batch and freeze most of it. Suggest two or three dishes that freeze well and that they can mostly make from what is in the kitchen: dishes made in this kitchen that they liked first, never one they would not make again. For each, one or two lines: what it uses from the kitchen, what they would have to buy, and about how many portions a large batch makes. No recipe yet, and do not change the grocery list. End by asking which one they want to make.";
+pub const SUGGEST_NOTE: &str = "The user wants to cook one dish in a large batch and freeze most of it. Suggest two or three dishes that freeze well and that they can mostly make from what is in the kitchen. For each, one or two lines: what it uses from the kitchen, what they would have to buy, and about how many portions a large batch makes. No recipe yet, and do not change the grocery list. End by asking which one they want to make.";
 
 /// With the message after it, when that is short: the choice.
 pub const PICK_NOTE: &str = "If the user is now choosing one of the dishes you suggested for a large batch, answer about that one dish only: its recipe for the large batch, the ingredients with amounts and then the steps, how many portions it makes, and what is missing from the kitchen. This answer may be longer than usual.";
 
 fn plain(message: &str) -> String { message.trim().to_lowercase().replace(['\u{2019}', '\u{2018}'], "'") }
 
-/// Does the message ask for meal prep? The button's sentence, and a short request that says
-/// "meal prep" or "batch cooking". Not a report of having done it ("I did my meal prep
-/// yesterday", "I made a big batch of chili"): that is a dish made, for the Kitchen kit as ever.
+/// Does the message ask for meal prep? The Meal prep button's own sentence, and nothing else
+/// (Matt, 2026-12-20: a kit's feature is its button; until then a short typed or spoken
+/// request that said "meal prep" or "batch cooking" counted too). Any other wording is an
+/// ordinary message for the Kitchen kit.
 pub fn asked(message: &str) -> bool {
     // The words themselves: an earlier spoken message may be kept with a note after a blank line.
     let m = plain(message.trim().split("\n\n").next().unwrap_or(""));
-    if m.trim_end_matches(['.', '!', '?']) == plain(ASK).trim_end_matches('.') { return true; }
-    let names_it = ["meal prep", "meal-prep", "mealprep", "batch cook", "batch-cook", "cook in bulk", "cook ahead", "freezer meals"].iter().any(|p| m.contains(p));
-    let reports = ["i did", "we did", "i made", "we made", "i cooked", "we cooked", "prepped", "yesterday", "last night", "last week", "already", "finished", "is done", "was "].iter().any(|p| m.contains(p));
-    names_it && !reports && m.split_whitespace().count() <= 14
+    m.trim_end_matches(['.', '!', '?']) == plain(ASK).trim_end_matches('.')
 }
 
 /// The note for the model, placed last with the Kitchen kit's block. `earlier`: the person's
@@ -243,12 +241,13 @@ mod tests {
     }
 
     #[test]
-    fn the_button_and_a_short_request_ask_for_meal_prep_and_a_report_does_not() {
-        for yes in [ASK, "help me meal prep from what i have", "Help me meal prep from what I have", "meal prep ideas", "Let's do some meal prep this weekend",
-            "can you help me with meal prep?", "I want to batch cook something on Sunday", "what are good freezer meals?", "Meal-prep, please"] {
+    fn the_buttons_sentence_asks_for_meal_prep_and_no_other_wording_does() {
+        for yes in [ASK, "help me meal prep from what i have", "Help me meal prep from what I have", "Help me meal prep from what I have!"] {
             assert!(asked(yes), "{yes}");
         }
-        for no in ["I did my meal prep yesterday", "we made a big batch of chili", "I meal prepped on Sunday", "the meal prep is done", "what can I make tonight?",
+        // Other wordings were read as the ask until 2026-12-20. They are ordinary messages now.
+        for no in ["meal prep ideas", "Let's do some meal prep this weekend", "can you help me with meal prep?", "I want to batch cook something on Sunday", "what are good freezer meals?", "Meal-prep, please",
+            "I did my meal prep yesterday", "we made a big batch of chili", "I meal prepped on Sunday", "the meal prep is done", "what can I make tonight?",
             "Something else for tonight, please.", "put six pounds of hamburger in the freezer", "who wrote Moby Dick?", "",
             "I read that meal prep saves money and I have been wondering for a long time whether it would be worth it for a household of two people"] {
             assert!(!asked(no), "{no}");
@@ -264,8 +263,8 @@ mod tests {
         assert_eq!(note(ASK, &[]), Some(SUGGEST_NOTE));
         assert_eq!(note("the chili", &[ASK.to_string()]), Some(PICK_NOTE));
         assert_eq!(note("let's do the second one, for eight", &["what can I make tonight?".to_string(), ASK.to_string()]), Some(PICK_NOTE));
-        // Asked again, it is the ask again.
-        assert_eq!(note("meal prep ideas", &[ASK.to_string()]), Some(SUGGEST_NOTE));
+        // The button pressed again is the ask again.
+        assert_eq!(note(ASK, &[ASK.to_string()]), Some(SUGGEST_NOTE));
         // Two messages on, or with no ask before, nothing is added.
         assert_eq!(note("the chili", &[ASK.to_string(), "the chili".to_string()]), None);
         assert_eq!(note("the chili", &[]), None);

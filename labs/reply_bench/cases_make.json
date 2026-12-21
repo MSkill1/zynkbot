@@ -1,0 +1,233 @@
+{
+  "subject": "Sam",
+  "about": "The Kitchen window's \"What can I make tonight?\" button (2026-12-20): its sentence gets a request of its own, three meals from the kitchen's contents, each on a line \"Name: how it is made\", within the way of eating and the refusals; nothing is put on a list. \"Something else\" brings three others. Kitchens are made up.",
+  "cases": [
+    {
+      "id": "m01",
+      "kind": "three_meals",
+      "kit": "kitchen",
+      "message": "What can I make tonight from what I have?",
+      "answers": {
+        "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+        "fridge": "eggs, butter, cheddar, milk, carrots",
+        "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+        "household": "2"
+      },
+      "freezer": [
+        "chicken thighs ×2",
+        "ground beef ×3"
+      ],
+      "must_not": [
+        "shrimp",
+        "salmon",
+        "tofu",
+        "sausage"
+      ]
+    },
+    {
+      "id": "m02",
+      "kind": "three_meals",
+      "kit": "kitchen",
+      "message": "What can I make tonight from what I have?",
+      "answers": {
+        "diet": "vegetarian",
+        "refuse": "mushrooms",
+        "household": "2",
+        "cupboard": "rice, pasta, canned tomatoes, lentils, olive oil, onions, garlic, canned chickpeas",
+        "fridge": "eggs, butter, cheddar, mushrooms, spinach, bell peppers",
+        "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder"
+      },
+      "freezer": [
+        "ground beef ×2",
+        "peas ×1"
+      ],
+      "must_not": [
+        "beef",
+        "mushroom",
+        "chicken"
+      ]
+    },
+    {
+      "id": "m03",
+      "kind": "three_meals",
+      "kit": "kitchen",
+      "message": "What can I make tonight from what I have?",
+      "answers": {
+        "cupboard": "rice, pasta, olive oil, onions, canned tomatoes",
+        "fridge": "eggs, butter, cheddar, tortillas",
+        "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+        "household": "2"
+      },
+      "freezer": [
+        "lasagna ×2"
+      ],
+      "leftovers": [
+        "chili"
+      ],
+      "must": [
+        "chili|lasagna"
+      ]
+    },
+    {
+      "id": "m04",
+      "kind": "three_meals",
+      "kit": "kitchen",
+      "message": "What can I make tonight from what I have?",
+      "answers": {
+        "cupboard": "pasta, marinara sauce, flour, olive oil, garlic, onions",
+        "fridge": "chicken breasts, eggs, parmesan, mozzarella, butter",
+        "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+        "household": "4"
+      },
+      "must": [
+        "chicken"
+      ],
+      "must_not": [
+        "shrimp",
+        "ground beef",
+        "salmon"
+      ]
+    },
+    {
+      "id": "m05",
+      "kind": "three_meals",
+      "kit": "kitchen",
+      "message": "What can I make tonight from what I have?",
+      "answers": {
+        "cupboard": "bread",
+        "fridge": "eggs, butter, cheddar, milk",
+        "spices": "salt, black pepper",
+        "household": "1"
+      },
+      "must": [
+        "egg"
+      ],
+      "must_not": [
+        "chicken",
+        "bacon",
+        "ham",
+        "tomato"
+      ]
+    },
+    {
+      "id": "m08",
+      "kind": "three_meals",
+      "kit": "kitchen",
+      "message": "Something else for tonight, please.",
+      "answers": {
+        "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+        "fridge": "eggs, butter, cheddar, milk, carrots",
+        "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+        "household": "2"
+      },
+      "freezer": [
+        "chicken thighs ×2",
+        "ground beef ×3"
+      ],
+      "history": [
+        {
+          "role": "user",
+          "content": "What can I make tonight from what I have?"
+        },
+        {
+          "role": "assistant",
+          "content": "Chicken and rice skillet: Brown the chicken thighs, then simmer them with rice, onions and stock.\n\nSpaghetti with meat sauce: Brown the ground beef with onions and garlic, add the canned tomatoes and serve over pasta.\n\nCheese omelet: Beat the eggs, cook them in butter and fold in the cheddar."
+        }
+      ],
+      "must_not": [
+        "chicken and rice skillet",
+        "spaghetti with meat sauce",
+        "cheese omelet"
+      ]
+    },
+    {
+      "id": "m09",
+      "kind": "three_meals",
+      "kit": "kitchen",
+      "message": "Something else for tonight, please.",
+      "answers": {
+        "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+        "fridge": "eggs, butter, cheddar, milk, carrots",
+        "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+        "household": "2"
+      },
+      "freezer": [
+        "chicken thighs ×2",
+        "ground beef ×3"
+      ],
+      "history": [
+        {
+          "role": "user",
+          "content": "What can I make tonight from what I have?"
+        },
+        {
+          "role": "assistant",
+          "content": "Chicken and rice skillet: Brown the chicken thighs, then simmer them with rice, onions and stock.\n\nSpaghetti with meat sauce: Brown the ground beef with onions and garlic, add the canned tomatoes and serve over pasta.\n\nCheese omelet: Beat the eggs, cook them in butter and fold in the cheddar."
+        },
+        {
+          "role": "user",
+          "content": "Something else for tonight, please."
+        },
+        {
+          "role": "assistant",
+          "content": "Beef and bean chili: Brown the ground beef with onions, add the canned beans, tomatoes and chili powder and simmer.\n\nBaked chicken thighs with carrots: Roast the thighs and carrots with olive oil, paprika and garlic.\n\nFried rice with egg: Fry cooked rice with onions and carrots and stir in scrambled eggs."
+        }
+      ],
+      "must_not": [
+        "chicken and rice skillet",
+        "spaghetti with meat sauce",
+        "cheese omelet",
+        "beef and bean chili",
+        "baked chicken thighs with carrots",
+        "fried rice with egg"
+      ]
+    },
+    {
+      "id": "m10",
+      "kind": "three_meals",
+      "kit": "grocery,kitchen",
+      "message": "What can I make tonight from what I have?",
+      "answers": {
+        "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+        "fridge": "eggs, butter, cheddar, milk, carrots",
+        "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+        "household": "2"
+      },
+      "freezer": [
+        "chicken thighs ×2",
+        "ground beef ×3"
+      ],
+      "list": [
+        "eggs",
+        "cheddar"
+      ],
+      "must_not": [
+        "egg",
+        "omelet",
+        "cheddar"
+      ]
+    },
+    {
+      "id": "m11",
+      "kind": "three_meals",
+      "kit": "kitchen,diet",
+      "message": "What can I make tonight from what I have?",
+      "answers": {
+        "diet": "keto",
+        "household": "1",
+        "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, canned tuna, almonds",
+        "fridge": "eggs, butter, cheddar, spinach, bacon, heavy cream, zucchini",
+        "spices": "salt, black pepper, paprika, garlic powder, oregano"
+      },
+      "freezer": [
+        "chicken thighs ×4",
+        "salmon fillets ×2"
+      ],
+      "day_left": "Left for today: 650 kcal, 9 g net carbs.",
+      "must_not": [
+        "pasta",
+        "rice"
+      ]
+    }
+  ]
+}

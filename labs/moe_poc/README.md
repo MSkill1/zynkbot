@@ -1,6 +1,6 @@
 # ZynkCluster: Distributed MoE Proof of Concept
 
-**Status:** Design Phase (Illustrative Code Examples). The layer-split milestone of the RAM-first plan was measured 29 Oct–2 Nov 2026 with stock llama.cpp; the expert-split architecture below is still unbuilt.
+**Status:** Design Phase (Illustrative Code Examples). The layer-split milestone of the RAM-first plan was measured 29 Oct–2 Nov 2026 with stock llama.cpp and repeated on 20 Dec 2026 with a model one of the two machines cannot hold in memory; the expert-split architecture below is still unbuilt.
 **Purpose:** Demonstrate architectural approach to distributed Mixture of Experts inference
 **Requirements:** for the expert split below, 2+ devices with GPU support (NVIDIA CUDA or AMD ROCm); for the layer split already measured, any two wired machines with enough RAM between them
 
@@ -12,7 +12,9 @@
 > running. Read that document first for which model to run, what to buy, and why the first
 > milestone needs no custom code at all.
 > Step 1 of that plan (llama.cpp RPC across two machines, no custom code) was run on
-> 29 Oct 2026; its results section records what the measurement changed.
+> 29 Oct 2026; its results section records what the measurement changed. It was repeated
+> on 20 Dec 2026 with a 122-billion-parameter model whose file the desktop cannot hold in
+> memory.
 
 ---
 

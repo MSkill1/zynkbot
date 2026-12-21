@@ -2,7 +2,7 @@
 
 *Checked against the code on 2026-11-10 (`v1`, a7599eb).*
 
-This is a description of the Android build as it exists in the source, written for a developer who has to change it. It is not a user guide. Paths under `zynkbot_rust/src-tauri/gen/android/app/src/main/java/ai/containai/zynkbot/` are written below as just the Kotlin file name. Rust paths are relative to `zynkbot_rust/src-tauri/src/`. App version at this commit: 0.9.6.
+This is a description of the Android build as it exists in the source, written for a developer who has to change it. It is not a user guide. Paths under `zynkbot_rust/src-tauri/gen/android/app/src/main/java/ai/containai/zynkbot/` are written below as just the Kotlin file name. Rust paths are relative to `zynkbot_rust/src-tauri/src/`. App version at this commit: 0.9.7-beta3.
 
 The short version: the app is a Tauri 2 WebView app (`ai.containai.zynkbot`) whose Rust core is compiled into `libapp_lib.so`. The Kotlin layer around it is large for a Tauri app because the hands-free voice pipeline (wake word, dictation, spoken reply) runs in native code without the WebView, and reaches the Rust core through JNI functions rather than through Tauri.
 
@@ -328,12 +328,12 @@ There are two engines, Vosk (on the phone) and OpenAI (over the network), one cl
 
 **Selector.** The Voice settings choice is stored in `localStorage` as `zynkbot_voice_input_source` (`'vosk'` default or `'openai'`). `useVoiceSession.setVoiceInputSource` also calls `AndroidPaths.setVoiceInputSource(val)`, and the same value is pushed again just before arming the wake word, so a stale native copy is corrected. Kotlin stores it in SharedPreferences `zynkbot_voice`, key `input_source`, and `MainActivity.voiceInputSource(context)` reads it. `EnvFile.read(context, "OPENAI_API_KEY")` decides whether the OpenAI choice is usable.
 
-**`Dictation` (`Dictation.kt`).** `Dictation(engine, voskModel, apiKey, timers, listener, stream)` is a `MicStream.Sink`. It never opens the microphone; a `MicStream` feeds it. `Engine` is `VOSK` or `WHISPER`. With `timers = true` (hands-free) it stops after `SILENCE_MS = 1500` of quiet, after `NO_SPEECH_MS = 6000` with no speech at all, and at `CAP_MS = 30_000`. With `timers = false` (the mic button) the user stops it. `onFinal(null)` means canceled or failed, `""` means nothing was heard.
+**`Dictation` (`Dictation.kt`).** `Dictation(engine, voskModel, apiKey, timers, listener, stream)` is a `MicStream.Sink`. It never opens the microphone; a `MicStream` feeds it. `Engine` is `VOSK` or `WHISPER`. With `timers = true` (hands-free) it stops after `SILENCE_MS = 2300` of quiet (1500 until 2026-12-19), after `NO_SPEECH_MS = 6000` with no speech at all, and at `CAP_MS = 30_000`. With `timers = false` (the mic button) the user stops it. `onFinal(null)` means canceled or failed, `""` means nothing was heard.
 
 - Vosk: `org.vosk.Recognizer` on the shared model (`Dictation.voskModel(context)`, which loads `WakeWordService.sharedVoskModel` once). The model is the bundled `assets/vosk-model` (68 MB on disk), extracted to `files/vosk-model` at first launch.
 - OpenAI (`Engine.WHISPER`): the chunks go to `OpenAiDictation.Endpointer` and, when streaming is on, to an `OpenAiRealtime` live session. The result is the live text passed through `OpenAiDictation.guardSilence`, or, without a live result, `OpenAiDictation.transcribe(key, toWav(pcm))`.
 
-**`OpenAiDictation.kt`.** It no longer records. `Endpointer(timers).feed` decides when speech starts and ends: onset is `SPEECH_ONSET_CHUNKS = 2` chunks in a row above `max(noise floor * ONSET_FLOOR_MULT (2.5), MIN_SPEECH_RMS (120))`; `PRE_ROLL_MS = 500` before the onset is kept; no onset within `SPEECH_WAIT_MS = 8_000` gives `""`; `TRAILING_SILENCE_MS = 1_200` of quiet ends it, where quiet also means under `PEAK_QUIET_RATIO = 0.12` of the loudest speech; `MAX_TOTAL_MS = 30_000` caps a hands-free recording and `PAGE_CAP_MS = 180_000` caps the mic button. `transcribe` posts the WAV as multipart to `https://api.openai.com/v1/audio/transcriptions` with `model` = `MODEL = "gpt-4o-mini-transcribe"` (2026-10-28; it was `whisper-1`), `language=en`, `response_format=json`, `HTTP_TIMEOUT_MS = 20_000`. `guardSilence` drops the stock phrases the model returns for silence, for clips under 2.5 s. `streamingEnabled(context)` is true unless `.env` sets `DICTATION_STREAM` to `0`, `false`, `off` or `no`.
+**`OpenAiDictation.kt`.** It no longer records. `Endpointer(timers).feed` decides when speech starts and ends: onset is `SPEECH_ONSET_CHUNKS = 2` chunks in a row above `max(noise floor * ONSET_FLOOR_MULT (2.5), MIN_SPEECH_RMS (120))`; `PRE_ROLL_MS = 500` before the onset is kept; no onset within `SPEECH_WAIT_MS = 8_000` gives `""`; `TRAILING_SILENCE_MS = 2_000` of quiet ends it (1_200 until 2026-12-19), where quiet also means under `PEAK_QUIET_RATIO = 0.12` of the loudest speech; `MAX_TOTAL_MS = 30_000` caps a hands-free recording and `PAGE_CAP_MS = 180_000` caps the mic button. `transcribe` posts the WAV as multipart to `https://api.openai.com/v1/audio/transcriptions` with `model` = `MODEL = "gpt-4o-mini-transcribe"` (2026-10-28; it was `whisper-1`), `language=en`, `response_format=json`, `HTTP_TIMEOUT_MS = 20_000`. `guardSilence` drops the stock phrases the model returns for silence, for clips under 2.5 s. `streamingEnabled(context)` is true unless `.env` sets `DICTATION_STREAM` to `0`, `false`, `off` or `no`.
 
 **`OpenAiRealtime.kt`.** A WebSocket (okhttp) to `wss://api.openai.com/v1/realtime?intent=transcription`. Audio is resampled to `TARGET_RATE = 24_000`. The session uses `OpenAiDictation.MODEL` and server-side voice detection with 700 ms of silence. `CONNECT_TIMEOUT_MS = 5_000`, `FINAL_WAIT_MS = 3_000`. If the live session gives nothing, `Dictation` falls back to the upload.
 
@@ -427,7 +427,7 @@ llvm-readelf -l /tmp/apk/lib/arm64-v8a/*.so | grep -E 'LOAD|Align'   # every LOA
 ~/Android/Sdk/build-tools/36.0.0/zipalign -c -P 16 -v 4 app.apk          # checks the APK's own .so alignment
 ```
 
-**Versions.** `src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json` say `0.9.6`. The generated `tauri.properties` says `versionName 0.9.6`, `versionCode 9006`.
+**Versions.** `src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json` say `0.9.7-beta3`. The generated `tauri.properties` says `versionName 0.9.7-beta3`, `versionCode 9007`.
 
 ## 11. Things that differ from desktop
 

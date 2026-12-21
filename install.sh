@@ -1,6 +1,7 @@
 #!/bin/bash
 # Zynkbot One-Click Installation Script for Linux
-# Tested on: Ubuntu 22.04+. Experimental support for Debian, Fedora, Arch.
+# Needs: Ubuntu 24.04 or newer, or Linux Mint 22 or newer. Run through in a fresh Ubuntu 24.04
+# on 2026-12-21. The parts for Debian, Fedora and Arch are experimental and have not been run.
 # Usage: ./install.sh
 
 set -e  # Exit on error
@@ -50,6 +51,20 @@ fi
 echo "📋 Detected: $PRETTY_NAME"
 echo ""
 
+# Zynkbot needs Ubuntu 24.04 or newer, or Linux Mint 22 or newer. An older one brings a
+# Node.js too old for the app's tools: on Ubuntu 22.04 this script used to run to its end,
+# print "Installation Complete", and the app then would not start (tried 2026-12-21).
+older_than() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" != "$2" ]; }
+TOO_OLD=""
+if [[ "$OS" == "ubuntu" ]] && older_than "$OS_VERSION" "24.04"; then TOO_OLD="Ubuntu $OS_VERSION"; fi
+if [[ "$OS" == "linuxmint" ]] && [[ "$ID_LIKE" == *"ubuntu"* ]] && older_than "$OS_VERSION" "22"; then TOO_OLD="Linux Mint $OS_VERSION"; fi
+if [ -n "$TOO_OLD" ]; then
+    echo "❌ This is $TOO_OLD."
+    echo "   Zynkbot needs Ubuntu 24.04 or newer, or Linux Mint 22 or newer."
+    echo "   Nothing was installed or changed."
+    exit 1
+fi
+
 # ============================================
 # Step 1: Install System Dependencies
 # ============================================
@@ -69,8 +84,11 @@ if [[ "$OS" == "ubuntu" ]] || [[ "$OS" == "debian" ]] || [[ "$ID_LIKE" == *"ubun
         nodejs npm \
         mesa-vulkan-drivers vulkan-tools libvulkan1 \
         || {
-            echo "⚠️  Trying alternative webkit package..."
-            sudo apt install -y libwebkit2gtk-4.0-dev
+            # The older libwebkit2gtk-4.0-dev, tried here until 2026-12-21, cannot stand
+            # in: the app needs version 4.1, and the other packages were then missing too.
+            echo "❌ The system's packages could not be installed."
+            echo "   The lines above name the one that failed."
+            exit 1
         }
 elif [[ "$OS" == "fedora" ]]; then
     echo "📦 Installing packages for Fedora..."
@@ -85,12 +103,22 @@ elif [[ "$OS" == "arch" ]]; then
     echo "📦 Installing packages for Arch Linux..."
     sudo pacman -Syu --needed --noconfirm \
         curl wget git base-devel cmake clang openssl \
-        webkit2gtk gtk3 libappindicator-gtk3 librsvg alsa-lib \
+        webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg alsa-lib \
         nodejs npm \
         vulkan-icd-loader vulkan-tools
 else
     echo "⚠️  Unsupported distribution: $OS"
     echo "Please install dependencies manually and re-run this script"
+    exit 1
+fi
+
+# The app's tools need Node.js 18 or newer (zynkbot_rust/package.json). Looked at here, so
+# that an older one stops this script and not the app at its first start.
+NODE_MAJOR=$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/')
+if ! [[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] || [ "$NODE_MAJOR" -lt 18 ]; then
+    echo "❌ Zynkbot needs Node.js 18 or newer. This system has: $(node --version 2>/dev/null || echo none)."
+    echo "   Zynkbot is tested on Ubuntu 24.04 or newer and Linux Mint 22 or newer."
+    echo "   On another system, install a newer Node.js first, then run this script again."
     exit 1
 fi
 
@@ -216,17 +244,10 @@ cat > "$ENV_FILE" << 'EOF'
 ZYNK_MODEL_BACKEND=local
 # LOCAL_MODEL_PATH is not needed — models are auto-discovered from models/user/
 
-# API Keys (optional — add via the Settings UI after launching)
+# API Keys (optional — add them in the app: System Controls, Current Model, Keys and servers)
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 XAI_API_KEY=
-
-# Safety
-ZYNK_CONTAINMENT_MODE=sovereign
-
-# ZynkSync
-ZYNKSYNC_AUTO_SYNC=true
-ZYNKSYNC_SYNC_INTERVAL=60
 EOF
 
 echo "✅ Environment configured"
@@ -517,6 +538,9 @@ else
     echo "❌ Build failed — see errors above."
     echo "   Fix the issue and re-run install.sh, or run START_ZYNKBOT.sh"
     echo "   manually (it will compile on first launch)."
+    echo ""
+    echo "   The installation did not finish."
+    exit 1
 fi
 cd "$SCRIPT_DIR"
 echo ""
@@ -535,16 +559,16 @@ echo "   cd $SCRIPT_DIR"
 echo "   ./START_ZYNKBOT.sh"
 echo ""
 echo "2. Add API keys (optional, for cloud models):"
-echo "   Click ⚙️ Settings → API Keys in the app"
-echo "   - OpenAI, Anthropic, or xAI keys"
+echo "   In the app: ⚙️ System Controls → Current Model → Keys and servers"
+echo "   - OpenAI, Anthropic, xAI or Mistral keys"
 echo "   - Not required — local models work fully offline"
 echo ""
 echo "3. Complete onboarding:"
-echo "   Click 🎯 Get to Know You to personalize your experience"
+echo "   ⚙️ System Controls → Getting Started → Start 5-Minute Onboarding"
 echo ""
 echo "4. Add documents to Knowledge Base (optional):"
-echo "   Settings → Knowledge Base → Upload Documents"
-echo "   Supports: txt, md, json, code files"
+echo "   ⚙️ System Controls → Knowledge Base"
+echo "   Text, Markdown, JSON, code, PDF, saved HTML pages and Word documents are read"
 echo ""
 echo "For help, see: docs/LINUX_INSTALLATION_GUIDE.md"
 echo ""

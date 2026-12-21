@@ -59,16 +59,11 @@ export const COMMAND_SECTIONS = [
   },
   {
     title: 'Kitchen kit',
-    intro: 'When the Kitchen kit is on. It knows what is in your kitchen from the checklists you gave it and from what you bought lately.',
+    intro: 'When the Kitchen kit is on. It knows what is in your kitchen from the checklists you gave it and from what you bought lately. Most of the Kitchen is done in its window: the lists, the freezer counts, your meals and your recipes. For three meals you can make, tap the green button called What can I make tonight? at the foot of the Kitchen window.',
     items: [
-      { cmd: '"What can I make tonight?"', desc: 'One or two dishes from what you have, within how you eat, with what is missing named. With the Grocery kit on, the missing things go straight onto the list.' },
       { cmd: '"We\'re out of eggs"', desc: 'Takes eggs out of the kitchen and puts them on the Grocery list. If the freezer held them, they come off the freezer too.' },
-      { cmd: '"Add marinara to my kitchen"', desc: 'Goes on the kitchen\'s own lists, not the Grocery list. "I have brisket in the fridge" and "put cumin in the spice rack" the same.' },
-      { cmd: '"Put six pounds of hamburger in the freezer"', desc: 'The freezer list counts: hamburger (1 lb) ×6. "I took a chili out of the freezer" counts one down, "I froze the rest of the chili" moves the leftovers in with their count, and "no more chili in the freezer" clears it.' },
-      { cmd: '"Help me meal prep"', desc: 'Two or three dishes worth cooking in a large batch from what you have: what each uses, what you would have to buy, and about how many portions it makes. Say which one you want and you get its recipe for the batch. After you cook it and add it under Meals you made, the Kitchen asks how many portions went in the freezer.' },
-      { cmd: '"I\'m making chili again"', desc: 'Zynkbot tells you the note you left the last time: "less paprika". After you cook, add the dish under Meals you made in the Kitchen window, and it asks how it went.' },
+      { cmd: '"I\'m making chili again"', desc: 'Zynkbot tells you the note you saved with the chili recipe: "less paprika". After you cook, add the dish under Meals you made in the Kitchen window.' },
       { cmd: '"Make that keto" / "for two"', desc: 'Give it a recipe and ask for it changed: keto, vegetarian, fewer people.' },
-      { cmd: '"Save that as a recipe"', desc: 'Keeps the recipe Zynkbot just gave you, word for word, under Recipes in the Kitchen window. Add a name if you like: "save that as a recipe called Sunday soup". "Show me the Sunday soup recipe" reads it back exactly as saved, and "what recipes do I have?" lists them.' },
     ],
   },
   {

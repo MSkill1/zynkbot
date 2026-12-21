@@ -7,6 +7,14 @@ import { intVar } from "./util";
 
 const DAY = 86_400;
 
+/**
+ * A pass that no device has used for this long stops working, and that device signs in
+ * again with a code. The pass of a device in use never runs out this way. Before
+ * 2026-12-21 a pass was good for ever, so one left on a device that was given away or
+ * lost stayed good too (third security review).
+ */
+export const PASS_IDLE_DAYS = 365;
+
 export interface CleanupReport {
 	uploads_given_up: number;
 	accounts_removed: number;
@@ -23,6 +31,7 @@ export async function cleanup(env: Env, now: number): Promise<CleanupReport> {
 			   AND NOT EXISTS (SELECT 1 FROM backups WHERE backups.account_id = accounts.id)`,
 		).bind(now - 30 * DAY),
 		env.DB.prepare("DELETE FROM stripe_events WHERE received_at < ?").bind(now - 30 * DAY),
+		env.DB.prepare("DELETE FROM tokens WHERE COALESCE(last_used_at, created_at) < ?").bind(now - PASS_IDLE_DAYS * DAY),
 	]);
 	const uploads_given_up = await abandonPending(env, null, now - DAY);
 	const accounts_removed = await removeEndedAccounts(env, now);

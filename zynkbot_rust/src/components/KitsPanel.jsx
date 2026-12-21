@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Icon, { KitIcon } from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import ControlsPage from './ControlsPage';
@@ -13,7 +13,10 @@ import ControlsPage from './ControlsPage';
  * Props: userId; onChanged() after any switch or forget, so the buttons above the message
  * box follow; notify(text) for errors; kind "snapin" lists the snap-ins (Diet) for the
  * Snap-ins page instead of the kits (Matt, 2026-12-06), with the same switches and links;
- * `family` ("personal" or "professional") keeps to one of that page's two headings.
+ * `family` ("personal" or "professional") keeps to one of that page's two headings;
+ * `openAnswers`, a kit's id, opens that kit's questions as soon as the page has loaded and
+ * brings its card into view: the way in from "Change your answers" in the Kits & snap-ins
+ * list beside the message box (2026-12-19).
  *
  * A paid kit or snap-in is free for 7 days from its first switch-on (2026-12-06). The row
  * says where it stands: free in the beta, days left, or over.
@@ -25,10 +28,13 @@ import ControlsPage from './ControlsPage';
  * description and a link to where you can buy it until it's purchased, at which point it
  * turns into the snap-in itself").
  */
+/** Whether a page lists this kit: the Kits page the kits, the Snap-ins page the snap-ins of one family. */
+const onPage = (k, snap, family) => (k.kind === 'snapin') === snap && (!family || (k.family || 'personal') === family);
+
 /** "rice, pasta" -> ["rice", "pasta"]; a tick-list answer is kept as one line. */
 const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 
-export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', family = null }) {
+export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', family = null, openAnswers = null }) {
   const snap = kind === 'snapin';
   const word = snap ? 'snap-in' : 'kit';
   const [view, setView] = useState(null);
@@ -45,6 +51,29 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
   };
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Sent here to change one kit's answers: its questions open once, when the list arrives.
+  const root = useRef(null);
+  const [opened, setOpened] = useState(false);
+  const toShow = useRef(null);
+  useEffect(() => {
+    if (!openAnswers || opened || !view) return;
+    const kit = view.kits.find((k) => k.id === openAnswers && onPage(k, snap, family));
+    setOpened(true);
+    if (!kit || !kit.enabled || (kit.questions || []).length === 0) return;
+    setAnswers(kit.answers || {});
+    setAsking(kit.id);
+    toShow.current = kit.id;
+  }, [openAnswers, opened, view, snap, family]);
+  // Once the questions are drawn, the kit's card is brought to the top of the page: on a
+  // phone it would otherwise open below the edge, under the page's own introduction. Once
+  // only, so that typing an answer never moves the page.
+  useEffect(() => {
+    if (!toShow.current || asking !== toShow.current) return;
+    const el = root.current && root.current.querySelector(`[data-kit="${toShow.current}"]`);
+    toShow.current = null;
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
+  }, [asking]);
+
   // The first time a kit goes on, a card says what you can say to it (Matt, 2026-11-29: "it's
   // not at all obvious that you could just say 'Hey Zynk, we're out of coffee'"); after that
   // the same card is behind "What you can say" under the kit.
@@ -53,11 +82,16 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
     // The tick moves at once; the write and the reload follow (on the Pixel the tick lagged
     // the tap by seconds and looked broken, 2026-11-29).
     setView((v) => v && { ...v, kits: v.kits.map((k) => (k.id === kit.id ? { ...k, enabled, answers: a ?? k.answers } : k)) });
-    if (enabled && (kit.intro || []).length) setShowIntro(kit.id);
+    // The card that says what you can say opens when a kit goes on, not each time its answers
+    // are changed (2026-12-19: after Save it covered the kit, where the person looks to see
+    // that the change was kept). A changed answer gets a line that says so instead.
+    const wasOn = !!kit.enabled;
+    if (enabled && !wasOn && (kit.intro || []).length) setShowIntro(kit.id);
     try {
       await invoke('set_kit_enabled', { kitId: kit.id, enabled, answers: a ?? null });
       await load();
       onChanged?.();
+      if (enabled && wasOn && a) notify?.(`Saved your answers for the ${kit.name} ${word}.`);
     } catch (e) { notify?.(`Could not save: ${e}`); await load(); }
   };
 
@@ -104,8 +138,8 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
   const btn = { background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '7px 12px', cursor: 'pointer', fontSize: '0.85rem' };
 
   return (
-    <div>
-      {view.kits.filter((k) => (k.kind === 'snapin') === snap && (!family || (k.family || 'personal') === family)).map((kit) => {
+    <div ref={root}>
+      {view.kits.filter((k) => onPage(k, snap, family)).map((kit) => {
         const access = kit.access || (kit.paid ? 'beta' : 'free');
         const days = kit.trial_days_left || 0;
         // Paid, not bought, and off: the card describes it; the switch is on that page.
@@ -113,7 +147,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
         return (
         // A snap-in is drawn as the same rounded card as the planned ones under it (Matt,
         // 2026-12-06), in green because it exists; a kit keeps its plain row.
-        <div key={kit.id} className={snap ? 'controls-menu-btn controls-menu-row' : undefined}
+        <div key={kit.id} data-kit={kit.id} className={snap ? 'controls-menu-btn controls-menu-row' : undefined}
           style={snap ? { borderColor: '#50fa7b', flexDirection: 'column', alignItems: 'stretch', display: 'flex' } : row}>
           {locked ? (
             <button type="button" onClick={() => setAbout(kit.id)} aria-label={`${kit.name}: what it does and what it costs`}
@@ -170,7 +204,9 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
 
           {asking === kit.id && (
             <div style={{ marginTop: '10px', paddingLeft: '26px' }}>
-              <div style={{ ...small, marginBottom: '6px' }}>A couple of questions first. Zynkbot keeps the answers in mind while the {word} is on. Leave one blank if you like.</div>
+              <div style={{ ...small, marginBottom: '6px' }}>{kit.enabled
+                ? `What you told this ${word}. Zynkbot keeps the answers in mind while it is on. Change any of them, or empty a box, and press Save.`
+                : `A couple of questions first. Zynkbot keeps the answers in mind while the ${word} is on. Leave one blank if you like.`}</div>
               {kit.questions.map((q) => (
                 <div key={q.id} style={{ marginBottom: '8px' }}>
                   <div style={{ fontSize: '0.85rem', marginBottom: '3px' }}>{q.text}</div>
@@ -201,7 +237,10 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
                   )}
                 </div>
               ))}
-              <div style={{ display: 'flex', gap: '8px' }}>
+              {/* The buttons stay at the foot of the page while the questions scroll (2026-12-19):
+                  the Kitchen kit's four check lists put Save two screens below its first
+                  question on a phone, and an answer changed and not saved is lost with the page. */}
+              <div style={{ display: 'flex', gap: '8px', position: 'sticky', bottom: 0, zIndex: 1, background: snap ? '#2d2f3f' : '#1e1f29', padding: '8px 0 10px', borderTop: '1px solid #44475a' }}>
                 <button type="button" style={{ ...btn, background: '#50fa7b', color: '#282a36' }} onClick={() => { setAsking(null); save(kit, true, answers); }}>
                   {kit.enabled ? 'Save' : 'Turn on'}
                 </button>

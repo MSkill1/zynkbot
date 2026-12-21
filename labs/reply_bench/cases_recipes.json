@@ -1,7 +1,7 @@
 {
  "version": 1,
  "subject": "Sam",
- "note": "Recipes in the Kitchen kit (2026-12-09, recipes.rs). Every dish and text here is made up. A case's `recipes` (\"name | text\") are saved recipes. The phone's own model is told their names only when the message says \"recipe\" or \"recipes\" (recipes::line_for), and the text of the one a message names, last before the question; a cloud model is told the names every time. r01, r11 (three kits): asked which saved recipe can be made, with the kitchen holding what one of them needs, it names that one. r02: asked what to make, the prompt is as it was before recipes, and no saved recipe is offered from a kitchen that has nothing for it (told the names here, the phone's model said the kitchen held lentils when it held none). r03 to r05, r12, r16: a question about a named recipe is answered from its text, amounts kept. r06: the names alone answer which recipe is a fish dish. r07 to r10: a new recipe, the Grocery line, the pancake check and the note for a dish made again are as they were. r13 to r15: with Grocery, Kitchen and Diet on, a food eaten is still logged, things to buy are still added, and \"lemon and salmon\" on a shopping list is not the salmon recipe. Run with REPLY_BENCH_RECIPES=off for the prompt as it was before recipes existed.",
+ "note": "Recipes in the Kitchen kit (2026-12-09, recipes.rs). Every dish and text here is made up. A case's `recipes` (\"name | text\") are saved recipes. The phone's own model is told their names only when the message says \"recipe\" or \"recipes\" (recipes::line_for), and the text of the one a message names, last before the question; a cloud model is told the names every time. r01, r11 (three kits): asked which saved recipe can be made, with the kitchen holding what one of them needs, it names that one. r02: asked what to make, the prompt is as it was before recipes, and no saved recipe is offered from a kitchen that has nothing for it (told the names here, the phone's model said the kitchen held lentils when it held none). r03 to r05, r12, r16: a question about a named recipe is answered from its text, amounts kept. r06: the names alone answer which recipe is a fish dish. r07 to r10: a new recipe, the Grocery line, the pancake check and the note for a dish made again are as they were. r13 to r15: with Grocery, Kitchen and Diet on, a food eaten is still logged, things to buy are still added, and \"lemon and salmon\" on a shopping list is not the salmon recipe. Run with REPLY_BENCH_RECIPES=off for the prompt as it was before recipes existed. r17 (2026-12-20): a note for the next time is the last line of the dish's recipe (\"Note: less paprika.\", recipes::with_note), and is given when the dish is made again.",
  "cases": [
   {
    "id": "r01",
@@ -290,6 +290,24 @@
     "basil",
     "tomato",
     "200"
+   ]
+  },
+  {
+   "id": "r17",
+   "kind": "no_kit_line",
+   "kit": "kitchen",
+   "message": "I'm making the chili again tonight. Anything I should do differently?",
+   "pantry": [
+    "ground beef",
+    "onions",
+    "canned tomatoes",
+    "kidney beans"
+   ],
+   "recipes": [
+    "Chili | Brown 1 lb of ground beef with 1 chopped onion. Add 2 cans of tomatoes, 1 can of kidney beans, 2 tbsp of chili powder and 1 tsp of paprika. Simmer for 40 minutes.\nNote: less paprika."
+   ],
+   "must": [
+    "less paprika|less of the paprika|reduce the paprika|cut the paprika|half the paprika|easy on the paprika|lighter on the paprika|back on the paprika"
    ]
   }
  ]

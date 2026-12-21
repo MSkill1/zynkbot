@@ -161,7 +161,8 @@ pub struct Handout {
     /// The batch's `through`.
     pub through: i64,
     /// The sender's cursor for the caller when the batch was built (queue batches), for the
-    /// restored-install check.
+    /// restored-install check. For a slice of the live tables it carries `identity_mark` of
+    /// the user id the slice was picked under (KI-240); 0 from a build before 2026-12-20.
     #[serde(default)]
     pub cursor: i64,
     /// Set when the batch was a slice of the live tables (first contact, or a caller behind
@@ -711,6 +712,27 @@ pub async fn tidy_queue(pool: &SqlitePool) -> Result<(), String> {
 /// A peer was removed: drop any half-done full send to it, so a re-join starts clean.
 pub fn forget_full_send(peer_device_id: &str) {
     FULL_SEND_OFFSET.lock().unwrap().retain(|(_, peer), _| peer != peer_device_id);
+}
+
+/// This device has taken another user id: what it sent its partners before does not
+/// count, because the live tables are picked by user id and only what stood under the
+/// old one went (KI-240). Every partner is at first contact again, so the next round
+/// with each sends the live tables once more under the new id. Receiving them twice is
+/// harmless: a row is matched by its sync id and the newer copy wins.
+pub async fn forget_sent_progress(pool: &SqlitePool, own_device_id: &str) -> Result<u64, String> {
+    FULL_SEND_OFFSET.lock().unwrap().retain(|(own, _), _| own != own_device_id);
+    let r = sqlx::query("DELETE FROM sync_outbox_cursor").execute(pool).await
+        .map_err(|e| format!("outbox: forget cursors: {}", e))?;
+    Ok(r.rows_affected())
+}
+
+/// A number that stands for one user id, carried in a live-table slice's handout and
+/// compared when its receipt comes back. Never 0: that is a handout from an older build.
+pub fn identity_mark(user_id: &str) -> i64 {
+    let d = Sha256::digest(user_id.as_bytes());
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&d[..8]);
+    (i64::from_be_bytes(b) & i64::MAX).max(1)
 }
 
 pub async fn cursor_row(pool: &SqlitePool, peer_device_id: &str) -> Result<Option<i64>, String> {
@@ -1347,6 +1369,10 @@ impl ZynkSyncService {
         if let Err(e) = seed_secrets_from_env(&self.db_pool).await {
             eprintln!("[ZynkSync] outbox: could not record this device's keys: {}", e);
         }
+        // The rows are picked under the id this device has now, whatever the caller was
+        // holding: a caller with an older id would pick only what is left under that one.
+        let own_user_id = self.user_id().unwrap_or_default();
+        let user_id: &str = if own_user_id.is_empty() { user_id } else { &own_user_id };
 
         // Two cases get the live tables rather than the queue: a peer this device has
         // never drained to (first contact — the queue only holds changes made since the
@@ -1368,7 +1394,7 @@ impl ZynkSyncService {
             println!("[ZynkSync] outbox: {} to {} — live tables rows {}..{} of {}{} (queue {:?}..{:?})",
                 if cursor.is_none() { "first contact" } else { "behind the queue" }, peer_name,
                 offset, offset + covered, total, if batch.secrets.is_empty() { String::new() } else { format!(" + {} key(s)", batch.secrets.len()) }, oldest, newest);
-            return Ok(Some(Prepared { batch, handout: Handout { through, cursor: 0, full: Some(FullSlice { next: offset + covered, total }) } }));
+            return Ok(Some(Prepared { batch, handout: Handout { through, cursor: identity_mark(user_id), full: Some(FullSlice { next: offset + covered, total }) } }));
         }
 
         // One batch per call, as the history push was capped before (KI-068): a sync
@@ -1386,6 +1412,14 @@ impl ZynkSyncService {
     pub(crate) async fn acknowledge_batch(&self, peer_device_id: &str, peer_name: &str, handout: &Handout, receipt: &OutboxReceipt) -> Result<bool, String> {
         if let Some(full) = &handout.full {
             let key = (self.identity().device_id, peer_device_id.to_string());
+            // A slice picked under a user id this device no longer has held only what
+            // stood under that id. Its receipt, arriving after the change, must not mark
+            // the peer as served (KI-240): the live tables start over on the next call.
+            if handout.cursor != 0 && handout.cursor != identity_mark(&self.user_id().unwrap_or_default()) {
+                println!("[ZynkSync] outbox: a slice for {} was picked under an earlier user id — not counted, starting it over", peer_name);
+                FULL_SEND_OFFSET.lock().unwrap().remove(&key);
+                return Ok(true);
+            }
             if full.next >= full.total {
                 FULL_SEND_OFFSET.lock().unwrap().remove(&key);
                 set_cursor(&self.db_pool, peer_device_id, handout.through).await?;

@@ -1,13 +1,20 @@
 //! The Kitchen kit's meals (Matt, 2026-12-06: "for the kitchen kit asking how a meal went, the
-//! proposed line in the kitchen window, yes, go ahead and implement it, along with a section
-//! that can ask for any changes"). He had asked on 2026-12-04 whether Zynkbot should ask the
-//! next day "how did you like that meal, any notes, less paprika?"; a message a day later was
-//! advised against, and the question sits at the top of the Kitchen window instead.
+//! proposed line in the kitchen window, yes, go ahead and implement it"). Until 2026-12-20 a
+//! dish was answered Good, OK or Not again and had a note of its own, and the model was told
+//! the last eight with their answers. Matt that day: "Why would we save meals that I'm never
+//! going to make again? I would think that the not again should be save this to your recipes,
+//! and you say no. If you do like the recipe, you can save it either as you liked it the way
+//! it was or with a note on what to do differently." And of what the model is told: "What
+//! you like doesn't need to enter the equation."
 //!
-//! One row per dish, in the kit's namespace: the day it was last made, how it went (good,
-//! ok, bad, or not said yet) and what to change next time. The window asks about the newest
-//! dish that has no answer. The model is told the last few with the kit's block, so "what
-//! can I make tonight?" leans on what was liked and "I'm making chili again" gets the note.
+//! So: one row per dish, in the kit's namespace, with the day it was last made and its
+//! leftovers. A dish that has a saved recipe is asked about once at the top of the Kitchen
+//! window, "Save this to your recipes?": kept as it was, kept with a note, or no. The note
+//! becomes the last line of the recipe (recipes::with_note). A dish that was only typed has
+//! no recipe and is not asked about ("why are you trying to create a recipe ... that has no
+//! recipe?"); Add a recipe under Recipes is the way to write one down. The model is told
+//! the leftovers and nothing else of the dishes. The window takes a dish off the list when
+//! its leftovers are gone, unless its recipe is kept (KitchenModal.jsx, `mealStays`).
 //!
 //! The rows are memory rows (so they sync, and "Forget everything from this kit" removes
 //! them), tagged `kit:kitchen` and `meal`. They stay out of the memory screens and out of
@@ -19,9 +26,6 @@ use sqlx::SqlitePool;
 pub const NAMESPACE: &str = "kitchen";
 const KIT_TAG: &str = "kit:kitchen";
 const MEAL_TAG: &str = "meal";
-/// How many dishes the model is told about, newest first: every word of the block is in the
-/// phone's prompt on every message while the kit is on.
-pub const TOLD: usize = 8;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Meal {
@@ -29,9 +33,13 @@ pub struct Meal {
     pub name: String,
     /// The day it was last made, YYYY-MM-DD.
     pub made: String,
-    /// "good", "ok", "bad", or empty while the question has not been answered.
+    /// The answer to "Save this to your recipes?": "kept", "no", or empty while it has not
+    /// been asked or answered. A row from before 2026-12-20 holds "good" or "ok", read as
+    /// "kept", or "bad", read as "no".
     pub verdict: String,
-    /// What to change next time, in the person's words.
+    /// A note from before 2026-12-20, when a dish had one of its own. A new note is the last
+    /// line of the dish's recipe, and the window moves an old one there once the dish has a
+    /// recipe. Until then it stays with the dish, is shown under it and is told to the model.
     pub note: String,
     pub times: u32,
     /// Leftovers: the last day they count as in the fridge (YYYY-MM-DD), "keep" for until
@@ -59,13 +67,9 @@ fn clean(text: &str, max: usize) -> String {
 
 fn verdict_of(v: &str) -> Result<&'static str, String> {
     match v.trim().to_lowercase().as_str() {
-        "good" => Ok("good"), "ok" => Ok("ok"), "bad" => Ok("bad"), "" => Ok(""),
+        "kept" | "good" | "ok" => Ok("kept"), "no" | "bad" => Ok("no"), "" => Ok(""),
         other => Err(format!("unknown answer '{}'", other)),
     }
-}
-
-fn words(verdict: &str) -> &'static str {
-    match verdict { "good" => "liked it", "ok" => "it was OK", "bad" => "would not make it again", _ => "" }
 }
 
 fn tags_of(m: &Meal) -> Vec<String> {
@@ -80,7 +84,6 @@ fn tags_of(m: &Meal) -> Vec<String> {
 /// The row's text, for a backup read by a person.
 fn text_of(m: &Meal) -> String {
     let mut s = format!("Kitchen: made {} on {}.", m.name, m.made);
-    if !m.verdict.is_empty() { s.push_str(&format!(" How it went: {}.", words(&m.verdict))); }
     if !m.note.is_empty() { s.push_str(&format!(" Next time: {}.", m.note.trim_end_matches('.'))); }
     s
 }
@@ -91,7 +94,7 @@ fn from_row(id: i32, title: Option<String>, raw_tags: &str) -> Option<Meal> {
     let v = |p: &str| crate::kits::tag_value(&tags, p).unwrap_or("").to_string();
     let made = v("made:");
     let frozen = !made.is_empty() && v("frozen:") == made;
-    Some(Meal { id, name: title.unwrap_or_default(), made, verdict: v("verdict:"), note: v("note:"), times: v("times:").parse().unwrap_or(1), until: v("until:"), frozen })
+    Some(Meal { id, name: title.unwrap_or_default(), made, verdict: verdict_of(&v("verdict:")).unwrap_or("").to_string(), note: v("note:"), times: v("times:").parse().unwrap_or(1), until: v("until:"), frozen })
 }
 
 /// The dishes, newest first.
@@ -136,8 +139,9 @@ pub async fn add(pool: &SqlitePool, user_id: &str, name: &str) -> Result<Meal, S
     Ok(m)
 }
 
-/// How it went, and what to change next time. A value left out is not changed; an empty
-/// one is cleared.
+/// The answer to "Save this to your recipes?" ("kept", "no", or "" to take it back), and the
+/// dish's old note, which is cleared once it has moved into the recipe. A value left out is
+/// not changed; an empty one is cleared.
 pub async fn set(pool: &SqlitePool, id: i32, verdict: Option<&str>, note: Option<&str>) -> Result<Meal, String> {
     let mut m = one(pool, id).await?;
     if let Some(v) = verdict { m.verdict = verdict_of(v)?.to_string(); }
@@ -147,7 +151,7 @@ pub async fn set(pool: &SqlitePool, id: i32, verdict: Option<&str>, note: Option
 }
 
 /// Leftovers of a dish: `None` is finished, `Some("keep")` is until told, `Some(days)` counts
-/// from today. The Kitchen window's control, and "we finished the X" by voice.
+/// from today. The Kitchen window's control under each dish.
 pub async fn set_until(pool: &SqlitePool, id: i32, until: Option<&str>) -> Result<Meal, String> {
     let mut m = one(pool, id).await?;
     m.until = match until {
@@ -162,8 +166,8 @@ pub async fn set_until(pool: &SqlitePool, id: i32, until: Option<&str>) -> Resul
     Ok(m)
 }
 
-/// Portions of this making went into the freezer under the dish's name: by Froze it, by the
-/// meal prep question, or by "I froze the rest of the chili" (`Meal::frozen`).
+/// Portions of this making went into the freezer under the dish's name: by Froze it or by
+/// the meal prep question (`Meal::frozen`).
 pub async fn mark_frozen(pool: &SqlitePool, id: i32) -> Result<Meal, String> {
     let mut m = one(pool, id).await?;
     if !m.frozen { m.frozen = true; save(pool, &m).await?; }
@@ -173,24 +177,6 @@ pub async fn mark_frozen(pool: &SqlitePool, id: i32) -> Result<Meal, String> {
 /// Whether a dish still counts as leftovers on `today` (YYYY-MM-DD).
 pub fn has_leftovers(m: &Meal, today: &str) -> bool {
     m.until == "keep" || (!m.until.is_empty() && m.until.as_str() >= today)
-}
-
-/// "We finished the brisket", "the chili is all gone", "no more brisket": the dish whose
-/// leftovers are finished, by the words after the verb; None for anything else.
-pub fn finished_dish(message: &str) -> Option<String> {
-    static RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
-        r"(?i)^\s*(?:hey zynk,?\s+)?(?:(?:we|i)\s+(?:finished|ate|polished off|used up)\s+(?:the\s+|all\s+(?:of\s+)?the\s+)?(?P<a>.+?)|(?:the\s+)?(?P<b>.+?)\s+(?:is|are)\s+(?:all\s+)?(?:gone|finished|used up|eaten)|no more\s+(?P<c>.+?))\s*(?:now|leftovers)?\s*[.!]*\s*$"
-    ).unwrap());
-    let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
-    let c = RE.captures(&m)?;
-    let dish = c.name("a").or(c.name("b")).or(c.name("c"))?.as_str().trim().trim_start_matches("leftover ").trim_start_matches("the ").trim();
-    if dish.chars().filter(|ch| ch.is_alphabetic()).count() < 3 || dish.split_whitespace().count() > 5 { return None; }
-    Some(dish.to_string())
-}
-
-/// The dish in the list that a message names, if any (meals::named_in).
-pub fn find_named<'a>(meals: &'a [Meal], words: &str) -> Option<&'a Meal> {
-    meals.iter().find(|m| named_in(words, &m.name) || named_in(&m.name, words))
 }
 
 /// The ✕ on a dish: it goes for good, on every device.
@@ -208,36 +194,23 @@ fn named_in(message: &str, dish: &str) -> bool {
     split(dish).iter().any(|w| said.contains(w))
 }
 
-/// What the model is told with the Kitchen kit's own lines: the last few dishes and how
-/// each went. Nothing when no dish has been entered. The notes are not here: see `note_for`.
+/// What the model is told of the dishes, with the Kitchen kit's own lines: the leftovers,
+/// which are food in the fridge (2026-12-07). Nothing when there are none. Until 2026-12-20
+/// it was also told the last eight dishes with how each went, and never to suggest one
+/// marked Not again.
 pub fn line(meals: &[Meal]) -> Option<String> {
-    if meals.is_empty() { return None; }
-    let told = &meals[..meals.len().min(TOLD)];
-    // A dish not wanted again is named apart, as a thing not to suggest: listed among the
-    // others as "would not make it again", the phone's model suggested it (bench, three
-    // kits on, 2026-12-06).
-    let parts: Vec<String> = told.iter().filter(|m| m.verdict != "bad").map(|m| {
-        if m.verdict.is_empty() { format!("{}.", m.name) } else { format!("{}: {}.", m.name, words(&m.verdict)) }
-    }).collect();
-    // Every dish marked Not again, however long ago (2026-12-19). Until then only those
-    // among the newest TOLD were named, so a dish refused nine dishes ago could be
-    // suggested again; the Kitchen tour says "Zynkbot is then told not to suggest it".
-    let no: Vec<&str> = meals.iter().filter(|m| m.verdict == "bad").map(|m| m.name.as_str()).collect();
-    let mut s = String::new();
-    if !parts.is_empty() { s.push_str(&format!("Dishes made in this kitchen, newest first. {}", parts.join(" "))); }
-    if !no.is_empty() { s.push_str(&format!("{}Never suggest {}: the user would not make it again.", if s.is_empty() { "" } else { " " }, no.join(" or "))); }
-    // Leftovers are food in the fridge (2026-12-07): the plan and "what can I make" count them.
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let left: Vec<String> = meals.iter().filter(|m| has_leftovers(m, &today)).map(|m| {
         let day = chrono::NaiveDate::parse_from_str(&m.made, "%Y-%m-%d").map(|d| d.format("%A").to_string()).unwrap_or_default();
         if day.is_empty() { m.name.clone() } else { format!("{} (made {})", m.name, day) }
     }).collect();
-    if !left.is_empty() { s.push_str(&format!("{}Leftovers in the fridge, to eat or to use: {}.", if s.is_empty() { "" } else { " " }, left.join(", "))); }
-    Some(s)
+    if left.is_empty() { None } else { Some(format!("Leftovers in the fridge, to eat or to use: {}.", left.join(", "))) }
 }
 
 /// The note for next time, for a dish the message names; it goes last of everything the
-/// kits say, just before the question.
+/// kits say, just before the question. Since 2026-12-20 this is only a note from before
+/// that day which is still with its dish: a new one is the last line of the dish's recipe,
+/// and the recipe goes in the same place (recipes::note_for).
 ///
 /// Two things measured on 2026-12-06 put it there. Given every dish's note at once, the
 /// phone's model carried one dish's note into its talk of another ("warm the tortillas" in
@@ -476,11 +449,6 @@ mod tests {
         let today = "2026-12-07";
         let m = |until: &str| Meal { id: 1, name: "brisket".into(), made: "2026-12-06".into(), verdict: String::new(), note: String::new(), times: 1, until: until.into(), frozen: false };
         assert!(has_leftovers(&m("2026-12-10"), today) && has_leftovers(&m("keep"), today) && !has_leftovers(&m("2026-12-06"), today) && !has_leftovers(&m(""), today));
-        assert_eq!(finished_dish("we finished the brisket").as_deref(), Some("brisket"));
-        assert_eq!(finished_dish("The chili is all gone.").as_deref(), Some("chili"));
-        assert_eq!(finished_dish("no more leftover brisket").as_deref(), Some("brisket"));
-        assert_eq!(finished_dish("I finished the report for work and sent it"), None);
-        assert_eq!(finished_dish("we're out of milk"), None);
     }
 
     #[tokio::test]
@@ -496,7 +464,7 @@ mod tests {
         assert!(ten.until > today);
         let done = set_until(&pool, m.id, None).await.unwrap();
         assert!(!has_leftovers(&done, &today));
-        assert!(!line(&[done]).unwrap().contains("Leftovers"));
+        assert_eq!(line(&[done]), None, "a dish with no leftovers is not told to the model");
     }
 
     #[test]
@@ -589,16 +557,18 @@ mod tests {
         assert_eq!(list(&pool, "u").await.len(), 2);
         assert!(list(&pool, "someone else").await.is_empty());
 
-        let m = set(&pool, chili.id, Some("good"), None).await.unwrap();
-        assert_eq!((m.verdict.as_str(), m.note.as_str()), ("good", ""));
+        let m = set(&pool, chili.id, Some("kept"), None).await.unwrap();
+        assert_eq!((m.verdict.as_str(), m.note.as_str()), ("kept", ""));
+        assert_eq!(set(&pool, chili.id, Some("no"), None).await.unwrap().verdict, "no");
+        set(&pool, chili.id, Some("kept"), None).await.unwrap();
         let m = set(&pool, chili.id, None, Some("  less paprika,\n more beans. ")).await.unwrap();
-        assert_eq!((m.verdict.as_str(), m.note.as_str()), ("good", "less paprika, more beans."));
+        assert_eq!((m.verdict.as_str(), m.note.as_str()), ("kept", "less paprika, more beans."));
         assert!(set(&pool, chili.id, Some("wonderful"), None).await.is_err());
         // Read back from the database, not from what was returned.
         let kept = list(&pool, "u").await.into_iter().find(|m| m.id == chili.id).unwrap();
         assert_eq!(kept, m);
         let text: String = sqlx::query_scalar("SELECT content FROM memories WHERE id = ?").bind(chili.id).fetch_one(&pool).await.unwrap();
-        assert_eq!(text, format!("Kitchen: made Chili con carne on {}. How it went: liked it. Next time: less paprika, more beans.", m.made));
+        assert_eq!(text, format!("Kitchen: made Chili con carne on {}. Next time: less paprika, more beans.", m.made));
         // An answer taken back.
         assert_eq!(set(&pool, chili.id, Some(""), Some("")).await.unwrap().verdict, "");
 
@@ -615,13 +585,13 @@ mod tests {
     async fn a_dish_made_again_on_a_later_day_keeps_what_was_said() {
         let pool = pool().await;
         let chili = add(&pool, "u", "Chili").await.unwrap();
-        set(&pool, chili.id, Some("ok"), Some("less paprika")).await.unwrap();
+        set(&pool, chili.id, Some("kept"), Some("less paprika")).await.unwrap();
         let mut old = one(&pool, chili.id).await.unwrap();
         old.made = "2026-11-20".into();
         save(&pool, &old).await.unwrap();
         add(&pool, "u", "Tacos").await.unwrap();
         let again = add(&pool, "u", "chili").await.unwrap();
-        assert_eq!((again.id, again.times, again.verdict.as_str(), again.note.as_str()), (chili.id, 2, "ok", "less paprika"));
+        assert_eq!((again.id, again.times, again.verdict.as_str(), again.note.as_str()), (chili.id, 2, "kept", "less paprika"));
         assert_ne!(again.made, "2026-11-20");
         assert_eq!(list(&pool, "u").await.len(), 2);
     }
@@ -636,7 +606,7 @@ mod tests {
         assert!(mark_frozen(&pool, chili.id).await.unwrap().frozen);
         // Read back from the database, and kept through an answer and a change to the leftovers.
         assert!(list(&pool, "u").await[0].frozen);
-        assert!(set(&pool, chili.id, Some("good"), None).await.unwrap().frozen);
+        assert!(set(&pool, chili.id, Some("kept"), None).await.unwrap().frozen);
         assert!(set_until(&pool, chili.id, None).await.unwrap().frozen);
         // Entered again the same day it is the same making.
         assert!(add(&pool, "u", "chili").await.unwrap().frozen);
@@ -646,7 +616,7 @@ mod tests {
         save(&pool, &old).await.unwrap();
         assert!(one(&pool, chili.id).await.unwrap().frozen, "the note belongs to the day it was made");
         let again = add(&pool, "u", "Chili").await.unwrap();
-        assert_eq!((again.id, again.times, again.frozen, again.verdict.as_str()), (chili.id, 2, false, "good"));
+        assert_eq!((again.id, again.times, again.frozen, again.verdict.as_str()), (chili.id, 2, false, "kept"));
         assert!(!list(&pool, "u").await[0].frozen);
         // A note left from another day does not count for this one.
         crate::kits::write_tags(&pool, chili.id, &[KIT_TAG.to_string(), MEAL_TAG.to_string(), format!("made:{}", again.made), "times:2".into(), "frozen:2026-11-20".into()]).await.unwrap();
@@ -654,28 +624,42 @@ mod tests {
         assert!(mark_frozen(&pool, 999_999).await.is_err());
     }
 
+    /// Matt, 2026-12-20: the model is told the leftovers and no more of the dishes: not the
+    /// last few with how each went, and no "never suggest".
     #[test]
-    fn the_model_is_told_the_last_few_dishes_and_the_note_of_the_one_named() {
+    fn the_model_is_told_the_leftovers_and_nothing_else_of_the_dishes() {
         assert_eq!(line(&[]), None);
-        let m = |name: &str, verdict: &str, note: &str| Meal { id: 1, name: name.into(), made: "2026-12-06".into(), verdict: verdict.into(), note: note.into(), times: 1, until: String::new(), frozen: false };
-        let meals = [m("Chili con carne", "good", "less paprika."), m("meatloaf", "bad", ""), m("Tacos", "ok", "warm the tortillas first"), m("soup", "", "")];
-        assert_eq!(line(&meals).unwrap(), "Dishes made in this kitchen, newest first. Chili con carne: liked it. Tacos: it was OK. soup. Never suggest meatloaf: the user would not make it again.");
-        assert_eq!(line(&meals[1..2]).unwrap(), "Never suggest meatloaf: the user would not make it again.");
-        // A dish refused long ago is still named, though only the newest few are listed.
-        let mut many: Vec<Meal> = (1..=TOLD + 2).map(|i| m(&format!("dish {i}"), "good", "")).collect();
-        many.push(m("liver and onions", "bad", ""));
-        let told = line(&many).unwrap();
-        assert!(told.ends_with("Never suggest liver and onions: the user would not make it again."), "{told}");
-        assert!(told.contains(&format!("dish {TOLD}: liked it.")) && !told.contains(&format!("dish {}:", TOLD + 1)), "{told}");
+        let m = |name: &str, verdict: &str, until: &str| Meal { id: 1, name: name.into(), made: "2026-12-06".into(), verdict: verdict.into(), note: String::new(), times: 3, until: until.into(), frozen: false };
+        let meals = [m("Chili con carne", "kept", ""), m("meatloaf", "no", ""), m("soup", "", "")];
+        assert_eq!(line(&meals), None, "dishes with no leftovers say nothing");
+        let told = line(&[m("Chili con carne", "kept", "keep"), m("meatloaf", "no", "keep"), m("soup", "", "")]).unwrap();
+        assert_eq!(told, "Leftovers in the fridge, to eat or to use: Chili con carne (made Sunday), meatloaf (made Sunday).");
+        for gone in ["Dishes made", "liked", "Never suggest", "would not make"] { assert!(!told.contains(gone), "{gone}: {told}"); }
+    }
+
+    /// A row from before 2026-12-20: Good and OK read as kept, Not again as no, and a note it
+    /// still carries is told when the dish is named, as it was.
+    #[tokio::test]
+    async fn a_dish_answered_before_the_recipe_question_is_read_as_kept_or_no() {
+        let pool = pool().await;
+        for (name, old, now) in [("Chili con carne", "good", "kept"), ("Tacos", "ok", "kept"), ("Meatloaf", "bad", "no"), ("Soup", "", "")] {
+            let m = add(&pool, "u", name).await.unwrap();
+            let mut tags = tags_of(&m);
+            if !old.is_empty() { tags.push(format!("verdict:{}", old)); }
+            if name == "Chili con carne" { tags.push("note:less paprika.".into()); }
+            crate::kits::write_tags(&pool, m.id, &tags).await.unwrap();
+            assert_eq!(one(&pool, m.id).await.unwrap().verdict, now, "{name}");
+        }
+        let meals = list(&pool, "u").await;
         assert_eq!(note_for(&meals, "What can I make tonight from what I have?"), None);
         assert_eq!(note_for(&meals, "I'm making chili again tonight. Anything I should do differently?").unwrap(),
             "The last time the user made Chili con carne, they wrote this down for next time: \"less paprika\". Tell them.");
-        assert!(note_for(&meals, "how do I make a taco?").unwrap().contains("warm the tortillas first"));
         // A dish with no note, and short words ("con", "with"), give nothing.
         assert_eq!(note_for(&meals, "meatloaf again?"), None);
         assert_eq!(note_for(&meals, "a con artist came with me"), None);
-        let many: Vec<Meal> = (0..20).map(|i| m(&format!("dish {}", i), "", "")).collect();
-        let told = line(&many).unwrap();
-        assert!(told.contains("dish 7") && !told.contains("dish 8"));
+        // The note cleared, as the window does once it has moved into the dish's recipe.
+        let chili = meals.iter().find(|m| m.name == "Chili con carne").unwrap();
+        assert_eq!(set(&pool, chili.id, None, Some("")).await.unwrap().note, "");
+        assert_eq!(note_for(&list(&pool, "u").await, "I'm making chili again"), None);
     }
 }

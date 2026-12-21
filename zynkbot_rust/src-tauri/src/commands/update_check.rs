@@ -17,6 +17,25 @@ use std::time::Duration;
 const LATEST_URL: &str = "https://containai.ai/zynkbot/latest.json";
 const RELEASES_PAGE: &str = "https://containai.ai/zynkbot/";
 
+/// The two places the update notice may lead to: the project's website, and the project's
+/// own pages on GitHub, where a beta's release page is.
+const OWN_PAGES: [&str; 2] = ["https://containai.ai/", "https://github.com/MSkill1/zynkbot/"];
+
+/// The address the notice's button opens: the one the site's file names when it is on the
+/// website or among the project's GitHub pages, and the website's Zynkbot page for anything
+/// else (third security review, 2026-12-21). The address comes from a file on the website,
+/// so whoever could change that one file could otherwise point every copy's button at a
+/// page of their own. Only plain address characters count, and no "..": a browser reads
+/// "zynkbot/../../someone/else" as another project's page.
+fn own_page(url: &str) -> String {
+    let u = url.trim();
+    let plain = |rest: &str| !rest.contains("..") && rest.chars().all(|c| c.is_ascii_alphanumeric() || "._/#?=&-".contains(c));
+    match OWN_PAGES.iter().find_map(|own| u.strip_prefix(own)) {
+        Some(rest) if plain(rest) => u.to_string(),
+        _ => RELEASES_PAGE.to_string(),
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct UpdateCheck {
     /// The version this build runs.
@@ -72,12 +91,12 @@ fn is_newer(latest: &str, current: &str) -> bool {
 fn offered(body: &serde_json::Value, current: &str) -> (Option<String>, String) {
     let text = |k: &str| body.get(k).and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let release = text("version");
-    let page = text("url").unwrap_or_else(|| RELEASES_PAGE.to_string());
+    let page = own_page(&text("url").unwrap_or_else(|| RELEASES_PAGE.to_string()));
     if current.contains('-') {
         if let Some(beta) = text("beta") {
             let over_release = release.as_deref().map(|r| is_newer(&beta, r)).unwrap_or(true);
             if over_release {
-                return (Some(beta), text("beta_url").unwrap_or(page));
+                return (Some(beta), text("beta_url").map(|u| own_page(&u)).unwrap_or(page));
             }
         }
     }
@@ -129,7 +148,8 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateCheck, Stri
     let platform = std::env::consts::OS;
     if let Some(c) = read_cache(&current) {
         let newer = c.latest.as_deref().map(|l| is_newer(l, &current)).unwrap_or(false);
-        return Ok(UpdateCheck { current, latest: c.latest, newer, url: c.url });
+        // An answer kept by an older build is held to the same two places.
+        return Ok(UpdateCheck { current, latest: c.latest, newer, url: own_page(&c.url) });
     }
     let url = format!("{LATEST_URL}?v={current}&p={platform}");
     let client = reqwest::Client::builder()
@@ -156,7 +176,7 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateCheck, Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{is_newer, offered};
+    use super::{is_newer, offered, own_page};
 
     #[test]
     fn one_beta_outranks_another() {
@@ -173,11 +193,11 @@ mod tests {
     fn a_beta_is_offered_a_beta_and_a_release_never_is() {
         let file = serde_json::json!({
             "version": "0.9.6", "url": "https://containai.ai/zynkbot/",
-            "beta": "0.9.7-beta3", "beta_url": "https://example.org/beta3",
+            "beta": "0.9.7-beta3", "beta_url": "https://github.com/MSkill1/zynkbot/releases/tag/v0.9.7-beta3",
         });
         // A beta copy: the newer beta, with the beta's own page.
         let (latest, page) = offered(&file, "0.9.7-beta2");
-        assert_eq!((latest.as_deref(), page.as_str()), (Some("0.9.7-beta3"), "https://example.org/beta3"));
+        assert_eq!((latest.as_deref(), page.as_str()), (Some("0.9.7-beta3"), "https://github.com/MSkill1/zynkbot/releases/tag/v0.9.7-beta3"));
         assert!(is_newer(latest.as_deref().unwrap(), "0.9.7-beta2"));
         // The newest beta itself is offered nothing newer.
         let (latest, _) = offered(&file, "0.9.7-beta3");
@@ -186,7 +206,7 @@ mod tests {
         let (latest, page) = offered(&file, "0.9.6");
         assert_eq!((latest.as_deref(), page.as_str()), (Some("0.9.6"), "https://containai.ai/zynkbot/"));
         // Once the release is out it wins over its own betas, for a beta copy too.
-        let out = serde_json::json!({ "version": "0.9.7", "url": "https://containai.ai/zynkbot/", "beta": "0.9.7-beta3", "beta_url": "https://example.org/beta3" });
+        let out = serde_json::json!({ "version": "0.9.7", "url": "https://containai.ai/zynkbot/", "beta": "0.9.7-beta3", "beta_url": "https://github.com/MSkill1/zynkbot/releases/tag/v0.9.7-beta3" });
         let (latest, page) = offered(&out, "0.9.7-beta3");
         assert_eq!((latest.as_deref(), page.as_str()), (Some("0.9.7"), "https://containai.ai/zynkbot/"));
         // The file as it was before the beta line: unchanged behaviour.
@@ -196,6 +216,38 @@ mod tests {
         // A beta with no page of its own uses the release page.
         let bare = serde_json::json!({ "version": "0.9.6", "beta": "0.9.7-beta3" });
         assert_eq!(offered(&bare, "0.9.7-beta2").1, super::RELEASES_PAGE);
+    }
+
+    /// The button under the update notice opens the website or one of the project's own
+    /// GitHub pages. Any other address in the site's file gives the website's Zynkbot page.
+    #[test]
+    fn the_update_button_goes_only_to_the_website_or_the_projects_github_pages() {
+        for ours in [
+            "https://containai.ai/zynkbot/",
+            "https://containai.ai/zynkbot/download/?from=app",
+            "https://github.com/MSkill1/zynkbot/releases/tag/v0.9.7-beta3",
+            "https://github.com/MSkill1/zynkbot/releases/latest",
+        ] {
+            assert_eq!(own_page(ours), ours);
+        }
+        for other in [
+            "https://example.org/zynkbot-setup.exe",
+            "http://containai.ai/zynkbot/",
+            "https://containai.ai.example.org/zynkbot/",
+            "https://containai.ai@example.org/",
+            "https://github.com/someone/zynkbot/releases",
+            "https://github.com/MSkill1/zynkbot/../../someone/else/releases",
+            "https://github.com/MSkill1/zynkbot/%2e%2e/%2e%2e/someone/else",
+            "https://github.com/MSkill1/zynkbot",
+            "file:///home/someone/setup.sh",
+            "",
+        ] {
+            assert_eq!(own_page(other), super::RELEASES_PAGE, "{other}");
+        }
+        // The file's own address is held to the same rule, for a release and for a beta.
+        let file = serde_json::json!({ "version": "0.9.8", "url": "https://example.org/get", "beta": "0.9.9-beta1", "beta_url": "https://example.org/beta" });
+        assert_eq!(offered(&file, "0.9.7").1, super::RELEASES_PAGE);
+        assert_eq!(offered(&file, "0.9.7-beta3").1, super::RELEASES_PAGE);
     }
 
     #[test]

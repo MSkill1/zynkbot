@@ -9,7 +9,8 @@ import ControlsPage from "./ControlsPage";
  * rather than what was proposed: the text until then described a graphics-card cluster
  * in its design phase, while labs/moe_poc had moved to the RAM-first plan on
  * 2026-10-17 and measured its first step on two home machines on 29 Oct – 2 Nov 2026.
- * Numbers here come from labs/moe_poc/ZYNKCLUSTER_RAM_FIRST_PLAN.md, "Step 1 results".
+ * Numbers here come from labs/moe_poc/ZYNKCLUSTER_RAM_FIRST_PLAN.md, "Step 1 results" and
+ * "Step 1 repeated with a model the desktop cannot hold (20 December 2026)".
  */
 export default function ZynkClusterModal({ isOpen, onClose }) {
   if (!isOpen) return null;
@@ -46,12 +47,13 @@ export default function ZynkClusterModal({ isOpen, onClose }) {
         </div>
 
         <div className="about-section" style={box('#50fa7b', 'rgba(80, 250, 123, 0.1)')}>
-          <h3 style={{ color: '#50fa7b', marginTop: 0 }}>Where it stands: measured, November 2026</h3>
+          <h3 style={{ color: '#50fa7b', marginTop: 0 }}>Where it stands: measured, November and December 2026</h3>
           <ul style={ul}>
-            <li>A 120-billion-parameter open model (63 GB) answered across a desktop with 62 GB of
-              memory and a laptop with 16 GB, joined by one network cable, at about 5 words a second.
-              Neither machine could hold it alone.</li>
-            <li>A 20-billion-parameter model split the same way ran at 17 words a second.</li>
+            <li>In December 2026 a 122-billion-parameter open model answered across a desktop with
+              64 GB of memory and a 24 GB graphics card and a laptop with 16 GB, joined by one
+              network cable, at about 2 words a second. Neither machine could hold the model in
+              memory by itself.</li>
+            <li>A 20-billion-parameter model split the same way ran at about 13 words a second.</li>
             <li>A long prompt asked a second time reused its cache and skipped the slow part entirely.</li>
             <li>On a cable the hop between machines costs under a hundredth of a second per word.
               On Wi-Fi it costs ten times that, so the cluster is a wired thing.</li>

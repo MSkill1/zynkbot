@@ -302,7 +302,7 @@ pub async fn log_exchange_with_sources(
 }
 
 /// What happened to memory extraction for the latest exchange in a thread.
-/// One of: gate_skipped, model_declined, duplicate, contradiction, stored, error.
+/// One of: gate_skipped, model_declined, duplicate, points_elsewhere, contradiction, stored, error.
 /// Answers "did nothing memorable happen, or did extraction never run?" per session.
 pub async fn set_extraction_outcome(pool: &SqlitePool, session_id: &str, outcome: &str) {
     let _ = sqlx::query(

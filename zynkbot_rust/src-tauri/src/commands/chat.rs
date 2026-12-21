@@ -487,151 +487,14 @@ pub async fn generate_reply(
         }
     }
 
-    // "Save that as a recipe", "show me the lentil soup recipe", "what recipes do I have"
-    // (recipes.rs, 2026-12-09): the Kitchen kit's recipes are kept and read back by the app,
-    // with no model call. Matt had asked for two recipes to be saved far down a thread; the
-    // model said they were, and nothing was (KI-170). Here the sentence is written after the
-    // row is, and when no reply reads like a recipe the app says so and saves nothing.
-    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && crate::recipes::may_answer(&query) {
-        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-            if crate::kits::is_enabled(&pool, "kitchen").await {
-                let turns: Vec<(String, String)> = conversation_history.as_ref().map(|h| h.iter().map(|t| (t.role.clone(), t.content.clone())).collect()).unwrap_or_default();
-                // HIPAA mode keeps no history: the turns the page holds are the thread then.
-                let kept = if containment_mode.to_lowercase() == "hipaa" { None } else { Some(session_id.as_str()) };
-                if let Some(text) = crate::recipes::answer(&pool, &user_id, kept, &turns, &query).await {
-                    sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] }));
-                    sink.token(&text);
-                    if containment_mode.to_lowercase() != "hipaa" {
-                        if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
-                            eprintln!("[ConvHistory] ⚠️ Failed to log the kitchen exchange: {}", e);
-                        }
-                    }
-                    pool.close().await;
-                    return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("kitchen".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
-                }
-            }
-            pool.close().await;
-        }
-    }
-
-    // "Remind me to call the plumber", "add call the plumber to my to-do list", "don't let
-    // me forget to ..." (kits::todo_asked): the plainest ways of asking for a task are done
-    // by the app, with no model call, so they are instant and the same every time (Matt,
-    // 2026-12-07: "I don't have any problem with having the user begin with a command phrase
-    // like add to the to-do list, if that makes it easier"). Anything said more loosely
-    // still goes to the model with the kit's instructions.
-    // "We finished the brisket": its leftovers are done (meals.rs, 2026-12-07), by the app.
+    // The Kitchen's lists, its freezer counts, its leftovers and its recipes are changed in the
+    // Kitchen window (Matt, 2026-12-20: "not everything in a snap-in or kit needs to have a
+    // voice command ... It's not wrong to expect users, if they want to use the kitchen app
+    // or the snap-in, to open the snap-in"). Until that day the app read "save that as a
+    // recipe", "add marinara to my kitchen", "put six pounds of hamburger in the freezer", "I
+    // took a chili out of the freezer" and "we finished the brisket" itself, here, before any
+    // model was asked. What is left is the sentence the Grocery list uses too.
     if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
-        if let Some(dish) = crate::meals::finished_dish(&query) {
-            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-                if crate::kits::is_enabled(&pool, "kitchen").await {
-                    let meals = crate::meals::list(&pool, &user_id).await;
-                    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-                    if let Some(m) = crate::meals::find_named(&meals, &dish).filter(|m| crate::meals::has_leftovers(m, &today)) {
-                        let text = match crate::meals::set_until(&pool, m.id, None).await {
-                            Ok(_) => { println!("[Kits] kitchen: leftovers finished by the app"); format!("Noted: the {} is finished.", m.name) }
-                            Err(e) => { eprintln!("[Kits] kitchen: could not clear leftovers ({})", e); String::new() }
-                        };
-                        if !text.is_empty() {
-                            sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] }));
-                            sink.token(&text);
-                            if containment_mode.to_lowercase() != "hipaa" {
-                                if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
-                                    eprintln!("[ConvHistory] ⚠️ Failed to log the kitchen exchange: {}", e);
-                                }
-                            }
-                            pool.close().await;
-                            return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("kitchen".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
-                        }
-                    }
-                }
-                pool.close().await;
-            }
-        }
-    }
-    // "Add marinara to my kitchen", "I have brisket in the fridge": the kitchen's own lists, by
-    // the app (KI-131, 2026-12-07; the model had put the marinara on the Grocery list).
-    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
-        if let Some((list, things)) = crate::kits::kitchen_have(&query) {
-            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-                if crate::kits::is_enabled(&pool, "kitchen").await {
-                    // What is already in its place is said too, after what was added (KI-154).
-                    let already = crate::kits::kitchen_already(&pool, list, &things).await;
-                    let there = if already.is_empty() { String::new() } else { format!(" Already there: {}.", already.join(", ")) };
-                    let text = match crate::kits::kitchen_add(&pool, list, &things).await {
-                        Ok(added) if added.is_empty() && list == crate::kits::KITCHEN && !already.is_empty() => there.trim().to_string(),
-                        Ok(added) if added.is_empty() => format!("{} already in your kitchen.", if things.len() == 1 { format!("{} is", things[0]) } else { "Those are".to_string() }),
-                        // The freezer counts (freezer.rs, 2026-12-08): "In the freezer now: chili ×3, hamburger (1 lb) ×6."
-                        // "I froze the rest of the chili": its leftovers in the fridge are finished too.
-                        Ok(added) if list == crate::freezer::LIST => {
-                            println!("[Kits] kitchen: {} put in the freezer by the app", added.len());
-                            if crate::freezer::moved_from_fridge(&query) {
-                                let meals = crate::meals::list(&pool, &user_id).await;
-                                let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-                                for t in &things {
-                                    if let Some(m) = crate::meals::find_named(&meals, t) {
-                                        if crate::meals::has_leftovers(m, &today) {
-                                            if let Err(e) = crate::meals::set_until(&pool, m.id, None).await { eprintln!("[Kits] kitchen: could not clear leftovers ({})", e); }
-                                        }
-                                        // What went in is the dish itself: the Kitchen does not ask whether making it used that up (KI-216).
-                                        if let Err(e) = crate::meals::mark_frozen(&pool, m.id).await { eprintln!("[Kits] kitchen: could not note the dish as frozen ({})", e); }
-                                    }
-                                }
-                            }
-                            sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] }));
-                            format!("In the freezer now: {}.", added.join(", "))
-                        }
-                        // "To the kitchen": each thing where it is kept, "Noted: chicken thighs in your fridge." (KI-153).
-                        Ok(added) if list == crate::kits::KITCHEN => { println!("[Kits] kitchen: {} thing(s) put where they are kept by the app", things.len()); format!("Noted: {}.{}", added.join(", "), there) }
-                        Ok(added) => { println!("[Kits] kitchen: {} put in the {} by the app", added.len(), list); format!("Noted: {} in your {}.{}", added.join(", "), match list { "fridge" => "fridge", "spices" => "spice rack", _ => "cupboard" }, there) }
-                        Err(e) => { eprintln!("[Kits] kitchen: could not add ({})", e); String::new() }
-                    };
-                    if !text.is_empty() {
-                        // The Kitchen window shows the kit's answers as the page last loaded them: tell it
-                        // they changed (KI-134, 2026-12-08: chicken went into the freezer and did not appear).
-                        sink.event("kits-updated", serde_json::json!({}));
-                        sink.token(&text);
-                        if containment_mode.to_lowercase() != "hipaa" {
-                            if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
-                                eprintln!("[ConvHistory] ⚠️ Failed to log the kitchen exchange: {}", e);
-                            }
-                        }
-                        pool.close().await;
-                        return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("kitchen".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
-                    }
-                }
-                pool.close().await;
-            }
-        }
-    }
-    // "I took a chili out of the freezer", "thawed a pound of hamburger": the freezer's count goes
-    // down by the app (freezer.rs, 2026-12-08). A thing the freezer does not hold goes to the model.
-    // The thing is found by its words, and when none or several fit the app says what the
-    // freezer holds and asks which (2026-12-18): a model cannot change the count.
-    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
-        if let Some((name, n)) = crate::freezer::took(&query) {
-            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-                if crate::kits::is_enabled(&pool, "kitchen").await {
-                    let text = match crate::freezer::take_said(&pool, &name, n).await {
-                        Ok(crate::freezer::Taken::Took(had, left)) => { println!("[Kits] kitchen: freezer count changed by the app ({} left)", left); crate::freezer::took_text(&had, n, left) }
-                        Ok(other) => { println!("[Kits] kitchen: nothing taken from the freezer, the app asks which"); crate::freezer::not_taken_text(&name, &other) }
-                        Err(e) => { eprintln!("[Kits] kitchen: could not change the freezer ({})", e); String::new() }
-                    };
-                    if !text.is_empty() {
-                        sink.event("kits-updated", serde_json::json!({}));
-                        sink.token(&text);
-                        if containment_mode.to_lowercase() != "hipaa" {
-                            if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
-                                eprintln!("[ConvHistory] ⚠️ Failed to log the kitchen exchange: {}", e);
-                            }
-                        }
-                        pool.close().await;
-                        return Ok(ReplyResponse { reply_text: text, picture_note: None, recalled_memories: None, model_backend: Some("kitchen".to_string()), containment_mode: Some(containment_mode), schema: None, blocked: None, web_search_needed: None, web_search_query: None, original_query: None, pre_search_reply: None, kb_note: None, web_search_results: None });
-                    }
-                }
-                pool.close().await;
-            }
-        }
         // "We're out of chili": whatever else happens to the message (the Grocery kit puts it on
         // the list), the freezer no longer holds it.
         // Not what is only running low ("we're running out of chili": some is left).
@@ -689,6 +552,12 @@ pub async fn generate_reply(
             }
         }
     }
+    // "Remind me to call the plumber", "add call the plumber to my to-do list", "don't let
+    // me forget to ..." (kits::todo_asked): the plainest ways of asking for a task are done
+    // by the app, with no model call, so they are instant and the same every time (Matt,
+    // 2026-12-07: "I don't have any problem with having the user begin with a command phrase
+    // like add to the to-do list, if that makes it easier"). Anything said more loosely
+    // still goes to the model with the kit's instructions.
     let plain_task = if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) { crate::kits::todo_asked(&query) } else { None };
     if let Some(task) = plain_task {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
@@ -828,50 +697,37 @@ pub async fn generate_reply(
         }
     }
 
-    // "Something else" after a dinner suggestion, with a model on the device (dinner_ideas.rs,
-    // 2026-12-17; tester Mike got the same dinner each time, and Matt: "ask it to generate 3
-    // recipes as possibilities, and if the same one pops up, block that one and select
-    // another"). The model was asked for three dinners at the first request (further down) and
-    // the app kept those it did not show. The next request is answered from them here, with no
-    // model call, and never with a dinner this conversation already suggested. When none is
-    // kept the message goes on to the model, which is asked for a new list. A new question
-    // what to make starts over.
-    if crate::dinner_ideas::asks_what_to_make(&query) { crate::dinner_ideas::forget(&session_id); }
-    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && is_local_backend(&forced_backend)
-        && crate::dinner_ideas::bare_request(&query) && crate::dinner_ideas::kept_count(&session_id) > 0 {
+    // "What can I make?" with the Kitchen kit on is a request of its own (dinner_ideas.rs;
+    // Matt, 2026-12-20: "you just send a special prompt that contains these things, not the
+    // standard prompt altered"). When this message is that question, or asks for something
+    // else after it, its prompt is built here from what the kitchen holds, and nothing else
+    // is gathered for it further down: no memories, no Knowledge Base or guide passages, no
+    // earlier turns, no kit's lines. Not with a picture or a file, not when the message asks
+    // for more than its words (a document to save, "Remember:", the Knowledge Base button),
+    // and not in Fix the text or Translate, where the message is text to work on.
+    let make_request: Option<crate::dinner_ideas::Request> = {
+        let said_alone = message == query || crate::voice_prefs::for_device(&message) == query;
         let turns: Vec<(String, String)> = conversation_history.as_ref().map(|h| h.iter().map(|t| (t.role.clone(), t.content.clone())).collect()).unwrap_or_default();
-        if let Some(suggested) = crate::dinner_ideas::suggested_so_far(&query, &turns) {
-            if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-                let kitchen_on = crate::kits::is_enabled(&pool, "kitchen").await;
-                if let Some(text) = if kitchen_on { crate::dinner_ideas::next_kept(&session_id, &suggested) } else { None } {
-                    println!("[Kits] kitchen: another dinner from the ones kept, no model call ({} more kept)", crate::dinner_ideas::kept_count(&session_id));
-                    sink.token(&text);
-                    if containment_mode.to_lowercase() != "hipaa" {
-                        if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "kitchen", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
-                            eprintln!("[ConvHistory] ⚠️ Failed to log the kitchen exchange: {}", e);
-                        }
-                    }
+        let earlier: Vec<String> = turns.iter().filter(|(role, _)| role == "user").map(|(_, text)| text.clone()).collect();
+        if image_data.is_some() || lean_editing || skip_containment.unwrap_or(false) || kb_enabled.unwrap_or(false) || save_request.is_some()
+            || !said_alone || explicit_remember(&query).is_some() || crate::dinner_ideas::question_of(&query, &earlier).is_none() { None }
+        else {
+            match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                Ok(pool) => {
+                    let r = crate::dinner_ideas::request(&pool, &user_id, &query, &turns, is_local_backend(&forced_backend)).await;
                     pool.close().await;
-                    return Ok(ReplyResponse {
-                        reply_text: text,
-                        picture_note: None,
-                        recalled_memories: None,
-                        model_backend: Some("kitchen".to_string()),
-                        containment_mode: Some(containment_mode),
-                        schema: None,
-                        blocked: None,
-                        web_search_needed: None,
-                        web_search_query: None,
-                        original_query: None,
-                        pre_search_reply: None,
-                        kb_note: None,
-                        web_search_results: None,
-                    });
+                    r
                 }
-                pool.close().await;
+                Err(_) => None,
             }
         }
+    };
+    if let Some(r) = &make_request {
+        println!("[Kits] kitchen: what to make, as a request of its own ({} characters; {} meal(s) proposed before{})",
+            r.prompt.chars().count(), r.proposed.len(), if r.with_day { "; with what is left of the day" } else { "" });
     }
+    // Nothing about the person is recalled for it.
+    let no_recall = no_recall || make_request.is_some();
 
     // "What time is it?", "What's the date?" (clock.rs, 2026-12-09, after KI-160): the app
     // reads the device's clock itself. No model call, so the answer is instant and cannot be
@@ -1185,7 +1041,7 @@ pub async fn generate_reply(
     let query_hints = crate::memory::query_hints(&query);
     println!("[RUST] Query hints: namespaces {:?}, words {:?}", query_hints.namespaces, query_hints.words);
     let recalled_memories = if no_recall {
-        println!("[Mode] {}: no memory recall", if crate::chat_modes::is_translate(mode.as_deref()) { "translate" } else if lean_editing { "editing" } else { "quick question" });
+        println!("[Mode] {}: no memory recall", if crate::chat_modes::is_translate(mode.as_deref()) { "translate" } else if lean_editing { "editing" } else if make_request.is_some() { "the Kitchen's own request" } else { "quick question" });
         Vec::new()
     } else {
         crate::memory::hybrid_search_multi(
@@ -1352,7 +1208,7 @@ pub async fn generate_reply(
     // through Fix the text, and five passages of the Models guide went to the editor with it
     // (1,800 tokens in, where the next one took 195).
     let mut guide_block: Option<String> = None;
-    if is_zynkbot_query && !kb_enabled && !lean_editing {
+    if is_zynkbot_query && !kb_enabled && !lean_editing && make_request.is_none() {
         let guide_limit = if is_api_model { 5 } else { 3 };
         match crate::kb_rag::search_kb_chunks(&db_pool, "_system", &query, guide_limit, false).await {
             Ok(hits) => match crate::kb_prompt::build_guides(&hits, 0.30, guide_limit) {
@@ -1386,6 +1242,9 @@ pub async fn generate_reply(
     let kit_block = if lean_editing { None } else {
         match crate::kits::route_for(&db_pool, &user_id, &query, &earlier_said).await {
             None => None,
+            // The Kitchen's own request (dinner_ideas.rs): which kits fitted is kept for the
+            // app's checks after the reply, and no kit's lines go with it.
+            Some(routed) if make_request.is_some() => { kit_routed = routed.ids(); None }
             Some(mut routed) => {
                 kit_routed = routed.ids();
                 if is_local_backend(&forced_backend) {
@@ -1409,22 +1268,6 @@ pub async fn generate_reply(
         }
     };
     let kit_fitted = |id: &str| kit_routed.iter().any(|k| k == id);
-    // A model on another server of the user's (Ollama) is not a cloud model to the kits, and its
-    // reply is shown as it is written: it is asked for one other dinner, not for the list.
-    let kit_block = if is_local_backend(&forced_backend) { kit_block } else { kit_block.map(|b| b.replace(crate::dinner_ideas::LIST_NOTE, crate::dinner_ideas::ELSE_NOTE)) };
-    // "Something else" with a model on the device: the kit's block asks for a list of three
-    // dinners, which the app reads when the reply is done (dinner_ideas.rs). The dinners this
-    // conversation already suggested are what it drops from the list.
-    let dinner_list_asked = is_local_backend(&forced_backend) && kit_block.as_deref().map_or(false, |b| b.contains(crate::dinner_ideas::LIST_NOTE));
-    let dinners_suggested: Vec<String> = if dinner_list_asked {
-        let turns: Vec<(String, String)> = conversation_history.as_ref().map(|h| h.iter().map(|t| (t.role.clone(), t.content.clone())).collect()).unwrap_or_default();
-        crate::dinner_ideas::suggested_so_far(&query, &turns).unwrap_or_default()
-    } else { Vec::new() };
-    // And what the kitchen holds: a listed dinner that names a food it does not hold is dropped too.
-    let kitchen_holds: Vec<String> = if dinner_list_asked {
-        crate::dinner_ideas::held_from(&crate::kits::answers(&db_pool, "kitchen").await, &crate::kits::list_items(&db_pool, &user_id, "grocery").await)
-    } else { Vec::new() };
-
     // Close database connection
     db_pool.close().await;
 
@@ -1460,7 +1303,7 @@ pub async fn generate_reply(
         }).unwrap_or_default();
         let _ = v.len();
         v = carry_pictures(groups);
-        if lean_editing { v.clear(); }
+        if lean_editing || make_request.is_some() { v.clear(); }
         v
     };
     let vision_images: Option<Vec<crate::llm::ImageAttachment>> = {
@@ -1501,7 +1344,10 @@ pub async fn generate_reply(
         .collect();
 
     // Build full prompt (user_display_name was fetched before the pool was closed)
-    let mut full_prompt = if lean_editing {
+    let mut full_prompt = if let Some(r) = &make_request {
+        // The Kitchen's own request: its prompt is the whole of what is sent.
+        r.prompt.clone()
+    } else if lean_editing {
         let translate = crate::chat_modes::is_translate(mode.as_deref());
         println!("[Mode] {}: lean prompt, no memories or earlier turns", if translate { "translate" } else { "editing" });
         let last_reply = conversation_history.as_ref()
@@ -1544,7 +1390,7 @@ pub async fn generate_reply(
     };
 
     // The conversation mode's block goes in front of everything (2026-10-28).
-    if let Some(b) = crate::chat_modes::block(mode.as_deref()).filter(|_| !lean_editing) {
+    if let Some(b) = crate::chat_modes::block(mode.as_deref()).filter(|_| !lean_editing && make_request.is_none()) {
         println!("[Mode] {}", mode.as_deref().unwrap_or(""));
         full_prompt = format!("{}\n\n{}", b, full_prompt);
     }
@@ -1575,7 +1421,7 @@ pub async fn generate_reply(
     let mut read_sources: Option<serde_json::Value> = None;
     // Not for Fix the text or Translate: a link in a text to be corrected or translated is
     // part of the text, not a page the person asked to have read.
-    let page_urls = if lean_editing { Vec::new() } else { crate::web_read::find_urls(&query) };
+    let page_urls = if lean_editing || make_request.is_some() { Vec::new() } else { crate::web_read::find_urls(&query) };
     if !page_urls.is_empty() {
         sink.event("chat-status", serde_json::json!("Reading the page…"));
         let cap = if is_api_model { 8000 } else { 3000 };
@@ -1918,6 +1764,7 @@ pub async fn generate_reply(
         }];
 
         let model_path_clone = model_path.clone();
+        let meals_listed = make_request.is_some();
         let inference_start = std::time::Instant::now();
         // The user's turn comes first: background memory calls step aside while this
         // guard is held (local_models "foreground first", 2026-10-22).
@@ -1927,8 +1774,8 @@ pub async fn generate_reply(
             let _hold = foreground;
             crate::llm::local_models::for_turn(turn, || crate::llm::local_models::with_cached_session(&model_path_clone, |session| {
                 // Streams like the cloud paths do (2026-10-22): each piece of text goes to the
-                // page as it is written. Not the list of dinners the app reads first (2026-12-17).
-                let mut emit = |t: &str| { if !dinner_list_asked { sink_local.token(t) } };
+                // page as it is written. Not the list of meals the app reads first (2026-12-17).
+                let mut emit = |t: &str| { if !meals_listed { sink_local.token(t) } };
                 session.generate_streaming(messages, Some(4096), None, None, Some(&mut emit))
             }))
         })
@@ -1937,17 +1784,16 @@ pub async fn generate_reply(
         .map_err(|e| e.to_string())?;
         println!("[⏱️ PERF] Local model inference: {:.2}s", inference_start.elapsed().as_secs_f32());
 
-        // A list of dinners is read by the app before any of it is shown: stopped part-way,
+        // A list of meals is read by the app before any of it is shown: stopped part-way,
         // there is nothing the person has seen, so nothing is kept of it.
-        if dinner_list_asked && crate::stop::TURNS.stopped(turn) { return Err(crate::stop::STOPPED.to_string()); }
+        if meals_listed && crate::stop::TURNS.stopped(turn) { return Err(crate::stop::STOPPED.to_string()); }
 
-        if dinner_list_asked {
-            // The first dinner on the list that this conversation has not suggested is the
-            // reply; the others are kept for the next "something else" (dinner_ideas.rs).
-            let (shown, kept) = crate::dinner_ideas::shown_and_kept(&response.content, &dinners_suggested, &crate::dinner_ideas::known_foods(), &kitchen_holds);
-            println!("[Kits] kitchen: the model listed {} dinner(s); {} suggested before; one shown, {} kept for this conversation",
-                crate::dinner_ideas::read_ideas(&response.content).len(), dinners_suggested.len(), kept.len());
-            crate::dinner_ideas::keep(&session_id, kept);
+        if let Some(r) = &make_request {
+            // Up to three meals the kitchen can make and that were not proposed before, each
+            // with what it would need (dinner_ideas::shown).
+            let shown = crate::dinner_ideas::shown(&response.content, &r.proposed, &crate::dinner_ideas::known_foods(), &r.held);
+            println!("[Kits] kitchen: the model listed {} meal(s); {} proposed before; {} shown",
+                crate::dinner_ideas::read_ideas(&response.content).len(), r.proposed.len(), crate::dinner_ideas::count_shown(&shown));
             sink.token(&shown);
             shown
         } else {
@@ -2354,10 +2200,14 @@ pub async fn generate_reply(
 
     // A kit's action lines (kits.rs): off the reply, onto the list. A turn that changed a
     // list is not also sent through the memory extractor: the item is the memory.
-    // Recipes written out between the Kitchen kit's two marker lines come off first: the
-    // markers go, the recipes stay to be read, and the app keeps them below (recipes.rs).
-    let recipe_blocks = if kit_block.as_deref().map_or(false, |b| b.contains("Kitchen kit is on.")) { crate::recipes::take_blocks(&mut final_reply_text) } else { Vec::new() };
     let mut kit_actions = if kit_block.is_some() { crate::kits::take_actions(&mut final_reply_text) } else { Vec::new() };
+    // The Kitchen's own request asks for proposals only (Matt, 2026-12-20: "nothing that is
+    // proposed should ever go on the grocery list from the model"). The model is told of no
+    // list; a list line it writes all the same comes off the reply and changes nothing.
+    if make_request.is_some() {
+        let dropped = crate::kits::take_actions(&mut final_reply_text).len();
+        if dropped > 0 { println!("[Kits] kitchen: proposals only; {} list line(s) in the reply were dropped", dropped); }
+    }
     // Meal prep's suggestions change no list: things go on the Grocery list when a dish is
     // picked (prep.rs). And with the week of dinners set aside, a plan line is not applied.
     let dropped = crate::prep::suggestions_only(&query, &mut kit_actions);
@@ -2398,20 +2248,6 @@ pub async fn generate_reply(
         for line in crate::kits::mend_copied_reply(&query, todo_sent, &mut final_reply_text, &mut kit_actions) { println!("[Kits] {}", line); }
         if final_reply_text == crate::kits::LOST_THREAD { say(&final_reply_text); sink.token(&final_reply_text); }
     }
-    // The recipes a cloud model wrote out to be kept: the app keeps them and says which, after
-    // whatever the model wrote. A recipe the reply did not finish is not kept, and that is said too.
-    if !recipe_blocks.is_empty() {
-        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
-            if let Some(note) = crate::recipes::keep_blocks(&pool, &user_id, &recipe_blocks).await {
-                let add = if final_reply_text.trim().is_empty() { note } else { format!("\n\n{}", note) };
-                final_reply_text.push_str(&add);
-                say(add.trim());
-                sink.token(&add);
-                sink.event("kit-items-changed", serde_json::json!({ "kits": ["kitchen"] }));
-            }
-            pool.close().await;
-        }
-    }
     // A dish picked for a large batch, and its recipe given (prep.rs, 2026-12-18): the app
     // keeps which, so the Kitchen window can ask how many portions went in the freezer when
     // the dish is made. The model is told nothing of it.
@@ -2425,13 +2261,14 @@ pub async fn generate_reply(
             pool.close().await;
         }
     }
-    // Told to save recipes in words the app does not carry out itself ("save both recipes"),
-    // and this reply kept none: the phone's own model has no way to, and a cloud model may
-    // not have used its form. The app says so, whatever the model wrote (Matt, 2026-12-09:
-    // it said two recipes were saved, and nothing was).
-    if recipe_blocks.is_empty() && kit_fitted("kitchen")
-        && !final_reply_text.trim().starts_with("NO_QUERY") && crate::recipes::save_meant(&query) {
-        println!("[Kits] kitchen: asked to save recipes and the reply kept none; the app says so");
+    // Told in a sentence to save a recipe ("save that as a recipe", "save both recipes"): no
+    // model can, and since 2026-12-20 the app does not read the sentence either. A recipe is
+    // kept with the Save recipe button under it. The app says so, whatever the model wrote
+    // (Matt, 2026-12-09: it said two recipes were saved, and nothing was), unless the reply
+    // names the button itself.
+    if kit_fitted("kitchen") && !final_reply_text.trim().starts_with("NO_QUERY")
+        && crate::recipes::save_meant(&query) && !crate::recipes::already_said(&final_reply_text) {
+        println!("[Kits] kitchen: asked in a sentence to save a recipe; the app names the button");
         let add = if final_reply_text.trim().is_empty() { crate::recipes::NOT_KEPT.to_string() } else { format!("\n\n{}", crate::recipes::NOT_KEPT) };
         final_reply_text.push_str(&add);
         say(crate::recipes::NOT_KEPT);
@@ -2717,7 +2554,7 @@ pub async fn generate_reply(
         || kb_ungrounded_reply
         || mode_keeps_nothing
         || kit_acted
-        || !recipe_blocks.is_empty();   // the recipes kept are the record of this turn
+        || make_request.is_some();      // "What can I make?" says nothing about the person to keep
 
     if mode_keeps_nothing {
         println!("[Mode] {}: nothing is learned about the user from this message", mode.as_deref().unwrap_or("").trim().to_lowercase());
@@ -4026,6 +3863,23 @@ pub(crate) async fn run_memory_background(bg: MemoryBg, fact: crate::memory_prom
                 }
             };
 
+            // A short fact that only points at something ("The user liked this", "The user
+            // wants to try it") says nothing once it is cut loose from its conversation, and
+            // it still takes one of recall's places (Matt, 2026-12-20). It is not written.
+            // Fifteen words or fewer only: a longer one mostly says enough besides.
+            // Never for "Remember:": what the user asks to have kept is kept as said.
+            if !bg_is_explicit_remember {
+                if let Some(pattern) = crate::memory_checks::points_at_something(&factual_content) {
+                    println!("[RUST BACKGROUND] Not stored: the fact points at something it does not name (pattern {}, {} characters)", pattern, factual_content.chars().count());
+                    if has_memory_candidate {
+                        bg_sink.event("memory-processing-complete", serde_json::json!({ "pending_id": pending_id, "status": "skipped" }));
+                    }
+                    crate::conversation_history::set_extraction_outcome(&db_pool, &bg_session_id, "points_elsewhere").await;
+                    db_pool.close().await;
+                    return None;
+                }
+            }
+
             // Do a BROADER search for relationship detection (more memories, lower threshold)
             // This ensures we catch relationships even if the memory wasn't in the top 5 for conversation
 
@@ -4120,6 +3974,19 @@ pub(crate) async fn run_memory_background(bg: MemoryBg, fact: crate::memory_prom
                             break;
                         }
                     }
+                }
+            }
+
+            // A near copy (Matt, 2026-12-20): an earlier memory says the same in nearly the
+            // same words (0.87 of 1.00 or more, the same numbers, the same names) and the new
+            // fact adds no word of its own. Looked for among all the user's live memories
+            // from conversation, not only the few candidates above, which are cut to what a
+            // model can read. Never for "Remember:".
+            if !is_duplicate && !bg_is_explicit_remember {
+                if let Some((earlier_id, alike)) = crate::memory_checks::find_near_copy(&db_pool, &bg_user_id, &factual_content, &message_embedding).await {
+                    println!("[RUST BACKGROUND] 🔄 NEAR COPY: memory {} says the same ({:.0}% alike) and the new fact adds no word of its own", earlier_id, alike * 100.0);
+                    println!("[RUST BACKGROUND] Skipping memory storage for near copy");
+                    is_duplicate = true;
                 }
             }
 

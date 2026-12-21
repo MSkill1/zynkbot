@@ -1,6 +1,6 @@
 # Ollama Setup Guide
 
-Ollama lets you run open-source LLMs locally — no API key, no subscription, no data leaving your machine. Zynkbot treats it as a first-class backend alongside Claude, GPT-4, and Grok.
+Ollama lets you run open models locally — no API key, no subscription, no data leaving your machine. Zynkbot treats it as a first-class backend alongside Claude, GPT, and Grok.
 
 ---
 
@@ -84,4 +84,4 @@ Enter the URL in System Controls → Current Model → Custom / Ollama. Leave th
 
 **Android can't connect to desktop Ollama** — Verify both devices are on the same network and that ZynkSync is paired and running on the desktop.
 
-**Slow responses** — Ollama defaults to CPU inference if no GPU is detected. Response speed depends heavily on hardware. API models (Claude, GPT-4) are faster for most consumer hardware.
+**Slow responses** — Ollama defaults to CPU inference if no GPU is detected. Response speed depends heavily on hardware. API models (Claude, GPT) are faster for most consumer hardware.

@@ -7,7 +7,7 @@
 A test earns its place only if it is one of three things:
 
 1. **A daily path** — something a user does every day, exercised end to end (a chat request through a fake model; two sync peers exchanging memories). One test per behavior, not one per branch.
-2. **A regression** — a bug that actually happened. Named after its known-issue or GitHub number (`ki_065_new_starts_a_new_thread`); it must fail before the fix and pass after. Every fix from 0.9.6-beta2 onward ships with one.
+2. **A regression** — a bug that actually happened. Named after the behavior that broke (`a_cloud_model_gets_the_whole_thread_up_to_a_size`), with the known-issue or GitHub number in the comment above it (KI-170); it must fail before the fix and pass after. Every fix from 0.9.6-beta2 onward ships with one.
 3. **A contract** — the shape of what crosses a boundary: sync payloads, the Tauri command wire contract, the database after migrations.
 
 Not in scope: imagined inputs nobody has produced, exhaustive branch coverage, UI layout, model judgment. The suite should stay a few thousand lines, not grow toward the size of the product.
@@ -20,7 +20,7 @@ All commands from `zynkbot_rust/`.
 |---|---|---|
 | Rust unit tests | `cd src-tauri && LD_LIBRARY_PATH=$PWD/lib/vosk cargo test --lib` | `LD_LIBRARY_PATH` is required on Linux: the test binary links `libvosk.so` and exits 127 before any test runs without it. Several tests load the bundled system models (`models/system/`, fetched by `install.sh`). |
 | Command contract guards | `cd src-tauri && cargo test --test command_contract` | Every `invoke()` in the frontend resolves to a registered command; no underscore-prefixed command parameters (see `tests/command_contract.rs`). |
-| Frontend unit tests | `CI=true npx react-scripts test --watchAll=false` | Jest; today `src/hooks/useVoiceSession.test.js`. |
+| Frontend unit tests | `CI=true npx react-scripts test --watchAll=false` | Jest; about sixty test files beside the code under `src/`. |
 | Android (Rust) compile check | `cd src-tauri && cargo ndk -t arm64-v8a check --lib` | Catches `#[cfg(target_os = "android")]` breakage without an APK build. Note: running this invalidates the cached OpenSSL build for the next `tauri android build`; put the NDK `bin` directory on `PATH` for that build (see CLAUDE.md). |
 | Android (Kotlin) compile | `JAVA_HOME=~/android-studio/jbr npm run tauri android build -- --debug --apk --target aarch64` | The only thing that compiles the Kotlin. Every phone build made locally does it. |
 

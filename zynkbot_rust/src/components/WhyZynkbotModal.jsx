@@ -210,9 +210,9 @@ export default function WhyZynkbotModal({ isOpen, onClose }) {
               <h3>ZynkCluster — Distributed Inference</h3>
               <p>
                 <strong><Icon name="microscope" /> In the lab:</strong> a model too large for any one computer, run across
-                several ordinary PCs on your own network. First step measured in November 2026: a
-                120-billion-parameter open model answered across a desktop and a laptop that could
-                not hold it alone. See ZynkCluster under System Controls.
+                several ordinary PCs on your own network. Measured in December 2026: a
+                122-billion-parameter open model answered across a desktop and a laptop, and
+                neither could hold it in memory by itself. See ZynkCluster under System Controls.
               </p>
             </div>
 

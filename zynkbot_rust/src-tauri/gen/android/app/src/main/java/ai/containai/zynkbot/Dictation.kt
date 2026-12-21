@@ -256,7 +256,7 @@ class Dictation(
                 main.post { listener.onFinal(full) }
             }
             Engine.WHISPER -> {
-                val ended = "Whisper dictation ended ($reason) after ${elapsed()} ms: ${pcm.size / 1024} KB${if (live != null) ", live stream" else ""}${if (startedByStream) ", speech heard by the service first" else ""}"
+                val ended = "Whisper dictation ended ($reason) after ${elapsed()} ms: ${pcm.size / 1024} KB${if (live != null) ", live stream" else ""}${if (startedByStream) ", speech heard by the service first" else ""}${if (timers) ", longest pause inside ${endpointer?.longestPauseMs ?: 0} ms" else ""}"
                 if (timers) WakeLog.i(TAG, ended) else Log.i(TAG, ended)
                 if (pcm.isEmpty()) { live?.abort(); main.post { listener.onFinal("") }; return }
                 val key = apiKey

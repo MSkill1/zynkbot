@@ -34,6 +34,29 @@ describe("the daily tidy-up", () => {
 		expect((await w.call("GET", "/v1/account", { token })).status).toBe(200);
 	});
 
+	it("lets a pass run out when no device has used it for a year, and never one in use", async () => {
+		const idle = await w.subscribe("idle@example.com", 1);
+		const used = await w.subscribe("used@example.com", 2);
+		for (let month = 0; month < 12; month++) {
+			w.now += 30 * DAY;
+			expect((await w.call("GET", "/v1/account", { token: used })).status).toBe(200);
+			await cleanup(w.env, w.now);
+		}
+		// 360 days: both still work.
+		expect((await w.call("GET", "/v1/account", { token: idle })).status).toBe(200);
+		// That look counted as use, so the year starts again for it.
+		w.now += 364 * DAY;
+		await cleanup(w.env, w.now);
+		expect((await w.call("GET", "/v1/account", { token: used })).status).toBe(200);
+		w.now += 2 * DAY;
+		await cleanup(w.env, w.now);
+		expect((await w.call("GET", "/v1/account", { token: idle })).status).toBe(401);
+		expect((await w.call("GET", "/v1/account", { token: used })).status).toBe(200);
+		// The account itself and what it holds are untouched: signing in again gives a new pass.
+		expect(await count("accounts")).toBe(2);
+		expect((await w.call("GET", "/v1/account", { token: await w.signIn("idle@example.com") })).status).toBe(200);
+	});
+
 	it("forgets an address that was proved but never paid, after thirty days, and no other", async () => {
 		const looked = await w.signIn("looked@example.com", "203.0.113.20");
 		const paying = await w.subscribe("paying@example.com", 1);

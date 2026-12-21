@@ -259,8 +259,8 @@ export default function VoiceModal({
               />
             </div>
             <p style={{ color: '#9aa5c4', fontSize: '0.8rem', lineHeight: 1.45, margin: '4px 0 0 0' }}>
-              If the media volume is below halfway when "Hey Zynk" answers, it goes up to
-              halfway while the answer is spoken and back down afterwards. A volume you
+              If the media volume is below 70 percent when "Hey Zynk" answers, it goes up to
+              70 percent while the answer is spoken and back down afterwards. A volume you
               change during the answer is kept. The chimes are not raised.
             </p>
 

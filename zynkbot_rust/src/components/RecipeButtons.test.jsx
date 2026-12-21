@@ -60,7 +60,7 @@ test('I made it keeps the recipe too, and then enters the dish', async () => {
 test('a recipe that could not be kept does not stop the dish from being entered', async () => {
   const onMadeIt = jest.fn();
   const before = mockInvoke.getMockImplementation();
-  mockInvoke.mockImplementation(async (cmd, args) => { if (cmd === 'kitchen_reply_save') throw 'the database is busy'; return before(cmd, args); });
+  mockInvoke.mockImplementation(async (cmd, args) => { if (cmd === 'kitchen_reply_save') return Promise.reject('the database is busy'); return before(cmd, args); });
   render(<ChatMessage message={recipe} userId="u" kitchenOn onMadeIt={onMadeIt} />);
   fireEvent.click(await screen.findByRole('button', { name: 'I made it' }));
   await waitFor(() => expect(onMadeIt).toHaveBeenCalledWith('Ground beef chili'));
@@ -80,7 +80,7 @@ test('a recipe with no dish the app could name hands the page nothing to enter',
 test('a failure to save is said, and the button can be pressed again', async () => {
   render(<ChatMessage message={recipe} userId="u" kitchenOn />);
   const save = await screen.findByRole('button', { name: 'Save recipe' });
-  mockInvoke.mockImplementationOnce(async () => { throw 'the database is busy'; });
+  mockInvoke.mockRejectedValueOnce('the database is busy');
   fireEvent.click(save);
   expect(await screen.findByText('Not saved: the database is busy')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Save recipe' })).toBeEnabled();

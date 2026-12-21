@@ -2307,3 +2307,480 @@ fn r6_a_pairing_without_a_certificate_or_in_this_device_s_name_pairs_nobody() {
         }
     });
 }
+
+// ---------------------------------------------------------------------------
+// K. Which of the two devices shows the code, and a device that is off at a pairing
+//    (KI-237, 2026-12-20).
+// ---------------------------------------------------------------------------
+
+/// Waits, ten seconds at most, until the devices list these numbers of sync partners. A
+/// removal reaches the other devices in the background, and a fixed wait was too short
+/// once on a busy machine (2026-12-20: the removed phone still listed two after 1.2 s).
+/// The test's own check follows and says what was wrong if the numbers never came.
+async fn partners_become(devices: &[&Peer], want: &[usize]) {
+    for _ in 0..100 {
+        let mut now = Vec::with_capacity(devices.len());
+        for d in devices { now.push(partners(d).await); }
+        if now == want { return; }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+async fn waiting_introductions(p: &Peer, told: &Peer, new: &Peer) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM zynk_pending_introductions WHERE target_peer_id = ? AND new_device_id = ?")
+        .bind(told.device_id()).bind(new.device_id()).fetch_one(&p.pool).await.unwrap()
+}
+/// `of` is off as far as `p` can tell: `p` holds an address for it where nothing answers.
+async fn seems_off(p: &Peer, of: &Peer) {
+    sqlx::query("UPDATE zynk_devices SET port = 1 WHERE device_id = ?").bind(of.device_id()).execute(&p.pool).await.unwrap();
+    p.svc.load_devices().await.expect("reload");
+}
+async fn is_back(p: &Peer, of: &Peer) {
+    sqlx::query("UPDATE zynk_devices SET port = ? WHERE device_id = ?").bind(of.port as i64).bind(of.device_id()).execute(&p.pool).await.unwrap();
+    p.svc.load_devices().await.expect("reload");
+}
+async fn listed(p: &Peer, of: &Peer) -> crate::transport::PeerDevice {
+    p.svc.get_peers().await.into_iter().find(|d| d.device_id == of.device_id())
+        .unwrap_or_else(|| panic!("{} does not list {}", p.name, of.name))
+}
+
+/// K1: the code is shown on the device outside the network and typed on a device inside.
+/// Matt, 19 December 2026: the OnePlus showed the code and the Pixel typed it. The two
+/// synced; the desktop refused the OnePlus every half minute, and the OnePlus listed the
+/// desktop as connected.
+#[test]
+fn k1_a_code_shown_outside_the_network_and_typed_inside_joins_the_whole_network() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("pixel").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        let n = Peer::spawn("oneplus").await;
+        b.pair_with(&n).await;
+
+        for member in [&a, &d] {
+            let row = member.row_of(&n.device_id()).await;
+            assert_eq!(row.as_ref().map(|r| r.0), Some(1), "the {} was not told of the new device", member.name);
+            assert!(row.and_then(|r| r.1).map_or(false, |c| !c.is_empty()), "the {} holds no certificate for it", member.name);
+            assert_eq!(waiting_introductions(&b, member, &n).await, 0, "a notice that arrived is still waiting");
+        }
+        assert_eq!(partners(&n).await, 3, "the new device lists the three it joined");
+        assert_eq!((partners(&a).await, partners(&b).await, partners(&d).await), (3, 3, 3));
+
+        // The devices that took no part in the pairing sync with the new one, both ways.
+        n.add_memory("The spare key hangs behind the fuse box").await;
+        a.sync_with(&n).await;
+        assert!(a.memory_contents().await.iter().any(|m| m.contains("fuse box")), "the desktop pulled from the new device");
+        d.add_memory("The ladder is lent to the neighbors").await;
+        n.sync_with(&d).await;
+        assert!(n.memory_contents().await.iter().any(|m| m.contains("ladder")), "the new device pulled from the laptop");
+        // And each accepts the other's heartbeat, which is what the panel's "Online" is.
+        assert!(n.svc.heartbeat_once(&listed(&n, &a).await).await, "the desktop refuses the new device");
+        assert!(a.svc.heartbeat_once(&listed(&a, &n).await).await, "the new device refuses the desktop");
+    });
+}
+
+/// K2: a device that is off while another joins is told when it is next heard from,
+/// whichever side of the pairing its partner was on.
+#[test]
+fn k2_a_device_that_was_off_at_a_pairing_is_told_when_it_is_back() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("pixel").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        seems_off(&b, &d).await;
+
+        let n = Peer::spawn("oneplus").await;
+        b.pair_with(&n).await;
+        assert_eq!(a.row_of(&n.device_id()).await.map(|r| r.0), Some(1), "the desktop, which was on, was told at once");
+        assert_eq!(d.row_of(&n.device_id()).await.map(|r| r.0), None, "the laptop cannot have heard yet");
+        assert_eq!(waiting_introductions(&b, &d, &n).await, 1, "nothing waits for the laptop");
+
+        // The laptop is back: the pixel's heartbeat reaches it, and the notice with it.
+        is_back(&b, &d).await;
+        assert!(b.svc.heartbeat_once(&listed(&b, &d).await).await, "the laptop did not accept the heartbeat");
+        assert_eq!(d.row_of(&n.device_id()).await.map(|r| r.0), Some(1), "the laptop was not told of the new device");
+        assert_eq!(waiting_introductions(&b, &d, &n).await, 0, "a delivered notice is not kept");
+        n.add_memory("The bike pump is in the shed").await;
+        d.sync_with(&n).await;
+        assert!(d.memory_contents().await.iter().any(|m| m.contains("bike pump")), "the laptop pulled from the new device");
+
+        // The same when the code is shown inside the network: the desktop shows it, a
+        // tablet types it, and the laptop is off as far as the desktop can tell.
+        seems_off(&a, &d).await;
+        let t = Peer::spawn("tablet").await;
+        t.pair_with(&a).await;
+        assert_eq!(waiting_introductions(&a, &d, &t).await, 1, "the showing side kept nothing for the laptop");
+        is_back(&a, &d).await;
+        a.svc.flush_pending_introductions_for_peer(&d.device_id()).await;
+        assert_eq!(d.row_of(&t.device_id()).await.map(|r| r.0), Some(1), "the laptop was not told of the tablet");
+        assert_eq!(waiting_introductions(&a, &d, &t).await, 0);
+    });
+}
+
+/// K3: a notice that waits is crossed off when its device is removed here, and is never sent.
+#[test]
+fn k3_a_device_removed_before_its_introduction_arrived_is_not_introduced() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("pixel").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        seems_off(&b, &d).await;
+        let n = Peer::spawn("oneplus").await;
+        b.pair_with(&n).await;
+        assert_eq!(waiting_introductions(&b, &d, &n).await, 1);
+
+        b.svc.expel_device(&n.device_id()).await.expect("removed");
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert_eq!(waiting_introductions(&b, &d, &n).await, 0, "a notice about a removed device still waits");
+        is_back(&b, &d).await;
+        b.svc.flush_pending_introductions_for_peer(&d.device_id()).await;
+        assert_eq!(d.row_of(&n.device_id()).await.map(|r| r.0), None, "a removed device was introduced");
+    });
+}
+
+/// K4: a notice that waited on a device which has not heard of a removal is refused by a
+/// device which has. Once the removed device is paired again by hand, the notice of that
+/// pairing is taken.
+#[test]
+fn k4_a_notice_from_before_a_removal_is_refused_and_one_from_after_is_taken() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("pixel").await;
+        let d = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        // The laptop is off as far as the pixel can tell; the pixel pairs the new phone.
+        seems_off(&b, &d).await;
+        let n = Peer::spawn("oneplus").await;
+        b.pair_with(&n).await;
+        assert_eq!(waiting_introductions(&b, &d, &n).await, 1);
+
+        // The desktop removes the new phone. The laptop hears of it; the pixel is out of
+        // the desktop's reach and does not.
+        seems_off(&a, &b).await;
+        a.svc.expel_device(&n.device_id()).await.expect("removed");
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert_eq!(b.row_of(&n.device_id()).await.map(|r| r.0), Some(1), "the pixel cannot have heard of the removal");
+        let noted: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM zynk_removed_devices WHERE device_id = ?")
+            .bind(n.device_id()).fetch_one(&d.pool).await.unwrap();
+        assert_eq!(noted, 1, "the laptop did not note the removal of a device it never synced with");
+
+        // The pixel reaches the laptop and delivers what it kept: refused, and not kept on.
+        is_back(&b, &d).await;
+        b.svc.flush_pending_introductions_for_peer(&d.device_id()).await;
+        assert_ne!(d.row_of(&n.device_id()).await.map(|r| r.0), Some(1), "a removed device came back by a notice from before its removal");
+        assert_eq!(waiting_introductions(&b, &d, &n).await, 0, "a refused notice is still waiting");
+
+        // The phone is paired again by hand, the laptop again out of the pixel's reach.
+        seems_off(&b, &d).await;
+        b.pair_with(&n).await;
+        assert_eq!(waiting_introductions(&b, &d, &n).await, 1);
+        is_back(&b, &d).await;
+        b.svc.flush_pending_introductions_for_peer(&d.device_id()).await;
+        assert_eq!(d.row_of(&n.device_id()).await.map(|r| r.0), Some(1), "a device paired again after its removal was refused");
+    });
+}
+
+/// K5: a device that refuses this one is not listed as online. Until 2026-12-20 any
+/// answer to a heartbeat counted, a refusal too: Matt's OnePlus showed the desktop as
+/// connected while the desktop refused its every sync.
+#[test]
+fn k5_a_device_that_refuses_this_one_is_not_listed_as_online() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("phone").await;
+        b.pair_with(&a).await;
+        let desktop = listed(&b, &a).await;
+        // The desktop does not count the phone as a partner, and the phone has not heard.
+        sqlx::query("UPDATE zynk_devices SET sync_paired = 0 WHERE device_id = ?").bind(b.device_id()).execute(&a.pool).await.unwrap();
+        assert!(!b.svc.heartbeat_once(&desktop).await, "a refused heartbeat counted as accepted");
+        assert!(b.svc.get_peers().await.iter().all(|p| !p.is_online), "a device that refuses this one is listed as online");
+
+        sqlx::query("UPDATE zynk_devices SET sync_paired = 1 WHERE device_id = ?").bind(b.device_id()).execute(&a.pool).await.unwrap();
+        assert!(b.svc.heartbeat_once(&desktop).await, "an accepted heartbeat did not count");
+        assert!(listed(&b, &a).await.is_online, "a device that accepts this one is not listed as online");
+    });
+}
+
+/// K6: Matt's case of 19 December in full. A phone is removed from a network of four on
+/// the desktop; later it shows a code and another phone of the network types it.
+#[test]
+fn k6_a_removed_device_joins_again_by_a_code_it_shows_itself() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("pixel").await;
+        let d = Peer::spawn("laptop").await;
+        let n = Peer::spawn("oneplus").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        n.pair_with(&a).await;
+        assert_eq!((partners(&a).await, partners(&b).await, partners(&d).await, partners(&n).await), (3, 3, 3, 3));
+
+        a.svc.expel_device(&n.device_id()).await.expect("removed");
+        partners_become(&[&a, &b, &d, &n], &[2, 2, 2, 0]).await;
+        assert_eq!((partners(&a).await, partners(&b).await, partners(&d).await, partners(&n).await), (2, 2, 2, 0));
+
+        // The three that stayed noted the phone as removed; the phone, which was the one
+        // removed, noted nobody.
+        let noted = |p: &Peer| { let pool = p.pool.clone(); async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zynk_removed_devices").fetch_one(&pool).await.unwrap() } };
+        assert_eq!((noted(&a).await, noted(&b).await, noted(&d).await, noted(&n).await), (1, 1, 1, 0));
+
+        b.pair_with(&n).await;
+        assert_eq!((partners(&a).await, partners(&b).await, partners(&d).await, partners(&n).await), (3, 3, 3, 3),
+            "after a code shown on the removed phone and typed on the pixel");
+        assert_eq!((noted(&a).await, noted(&b).await, noted(&d).await), (0, 0, 0), "a device paired again is still noted as removed");
+        n.add_memory("The spare light bulbs are on the top shelf").await;
+        a.sync_with(&n).await;
+        assert!(a.memory_contents().await.iter().any(|m| m.contains("top shelf")), "the desktop pulled from the phone");
+        assert!(n.svc.heartbeat_once(&listed(&n, &d).await).await, "the laptop refuses the phone");
+    });
+}
+
+/// The time rule behind K4, by itself.
+#[test]
+fn k7_a_notice_is_older_than_a_removal_when_its_time_is_not_later() {
+    use crate::zynksync::notice_predates_removal as older;
+    assert!(older("2026-12-20T10:00:00.000Z", "2026-12-20T10:00:00.001Z"));
+    assert!(older("2026-12-20T10:00:00.000Z", "2026-12-20T10:00:00.000Z"), "the same moment counts as before");
+    assert!(!older("2026-12-20T10:00:00.002Z", "2026-12-20T10:00:00.001Z"));
+    assert!(!older("2026-12-21T00:00:00.000Z", "2026-12-20T23:59:59.999Z"));
+    assert!(older("yesterday", "2026-12-20T10:00:00.000Z"), "a time that cannot be read lets the removal stand");
+    assert!(older("2026-12-20T10:00:00.000Z", ""));
+}
+
+/// K9: a device that was off when it was removed never heard of it and still lists
+/// everyone. Back on, it types a code that a device of the network shows. The device
+/// that shows the code tells all its own partners of it. Until 2026-12-20 it left out
+/// every partner the joining device named as already its own, so the others were never
+/// told and went on refusing it.
+#[test]
+fn k9_a_device_removed_while_it_was_off_joins_again_by_typing_a_code() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("pixel").await;
+        let d = Peer::spawn("laptop").await;
+        let n = Peer::spawn("oneplus").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        n.pair_with(&a).await;
+        assert_eq!((partners(&a).await, partners(&b).await, partners(&d).await, partners(&n).await), (3, 3, 3, 3));
+
+        seems_off(&a, &n).await;
+        a.svc.expel_device(&n.device_id()).await.expect("removed");
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        partners_become(&[&a, &b, &d, &n], &[2, 2, 2, 3]).await;
+        assert_eq!((partners(&a).await, partners(&b).await, partners(&d).await, partners(&n).await), (2, 2, 2, 3),
+            "the phone that was off still lists all three");
+        assert!(!n.svc.heartbeat_once(&listed(&n, &a).await).await, "the desktop still accepts the removed phone");
+
+        n.pair_with(&b).await;
+        assert_eq!((partners(&a).await, partners(&b).await, partners(&d).await, partners(&n).await), (3, 3, 3, 3),
+            "after a code shown on the pixel and typed on the phone");
+        for member in [&a, &d] {
+            assert_eq!(waiting_introductions(&b, member, &n).await, 0, "a notice that arrived is still waiting");
+            assert!(n.svc.heartbeat_once(&listed(&n, member).await).await, "the {} refuses the phone", member.name);
+            assert!(member.svc.heartbeat_once(&listed(member, &n).await).await, "the phone refuses the {}", member.name);
+        }
+        let noted = |p: &Peer| { let pool = p.pool.clone(); async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zynk_removed_devices").fetch_one(&pool).await.unwrap() } };
+        assert_eq!((noted(&a).await, noted(&b).await, noted(&d).await), (0, 0, 0), "a device paired again is still noted as removed");
+        n.add_memory("The stapler is in the left drawer").await;
+        d.sync_with(&n).await;
+        assert!(d.memory_contents().await.iter().any(|m| m.contains("left drawer")), "the laptop pulled from the phone");
+    });
+}
+
+/// K10: one device of the network has dropped a phone and the others have not; the phone
+/// lists them all. Matt's devices on the morning of 20 December 2026, left so by the
+/// fault of K1: the desktop refused the OnePlus, which listed the desktop. The phone
+/// types a code that a device other than the desktop shows, and the desktop is told.
+#[test]
+fn k10_a_phone_that_one_device_dropped_is_taken_back_when_it_types_another_devices_code() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("pixel").await;
+        let d = Peer::spawn("laptop").await;
+        let n = Peer::spawn("oneplus").await;
+        b.pair_with(&a).await;
+        d.pair_with(&a).await;
+        n.pair_with(&a).await;
+        a.svc.clear_sync_data_db_only(&n.device_id()).await.expect("dropped on the desktop alone");
+        a.svc.load_devices().await.expect("reload");
+        assert_eq!((partners(&a).await, partners(&b).await, partners(&d).await, partners(&n).await), (2, 3, 3, 3));
+
+        n.pair_with(&b).await;
+        assert_eq!((partners(&a).await, partners(&b).await, partners(&d).await, partners(&n).await), (3, 3, 3, 3),
+            "after a code shown on the pixel and typed on the phone");
+        assert_eq!((waiting_introductions(&b, &a, &n).await, waiting_introductions(&b, &d, &n).await), (0, 0));
+        assert!(n.svc.heartbeat_once(&listed(&n, &a).await).await, "the desktop refuses the phone");
+        assert!(a.svc.heartbeat_once(&listed(&a, &n).await).await, "the phone refuses the desktop");
+    });
+}
+
+/// K8, not yet so (KI-237, what is left): two networks of two devices each are joined
+/// by one pairing. Each of the two devices that paired lists all three others; the two
+/// that took no part do not hear of each other, because a device is told only of the
+/// device that was paired by hand, not of that device's own partners.
+#[test]
+#[ignore = "KI-237: joining two networks does not introduce the far devices to each other"]
+fn k8_joining_two_networks_introduces_every_device_to_every_other() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let b = Peer::spawn("laptop").await;
+        b.pair_with(&a).await;
+        let c = Peer::spawn("pixel").await;
+        let e = Peer::spawn("oneplus").await;
+        e.pair_with(&c).await;
+
+        c.pair_with(&a).await;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert_eq!((partners(&a).await, partners(&c).await), (3, 3), "the two that paired list everyone");
+        assert_eq!(b.row_of(&c.device_id()).await.map(|r| r.0), Some(1), "the laptop was told of the pixel");
+        assert_eq!(e.row_of(&a.device_id()).await.map(|r| r.0), Some(1), "the oneplus was told of the desktop");
+        assert_eq!(b.row_of(&e.device_id()).await.map(|r| r.0), Some(1), "the laptop was not told of the oneplus");
+        assert_eq!(e.row_of(&b.device_id()).await.map(|r| r.0), Some(1), "the oneplus was not told of the laptop");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// K11 to K13. Leaving and joining again (KI-240, found on a real phone 2026-12-20).
+// The screen does a pairing in two steps: the pairing itself, and then, once the
+// person has answered the question about the shared identity, the move to the
+// host's user id. Sync runs in between. `pair_with` above does both at once, which
+// is why no test saw what happens in the gap.
+// ---------------------------------------------------------------------------
+impl Peer {
+    /// The first step: the code is typed and the two devices are paired. Returns the
+    /// host's user id, which the screen then asks about.
+    async fn pair_only(&self, host: &Peer) -> String {
+        let code = host.svc.generate_pairing_code().await.expect("pairing code");
+        let peer = self.svc.add_device(&host.addr(), &code).await.expect("add_device");
+        self.svc.rebuild_http_client().await.expect("rebuild client");
+        host.svc.load_devices().await.expect("host reloads devices");
+        peer.user_id.expect("the host says who it is")
+    }
+
+    /// The second step, after Continue: the screen's `migrate_user_memories`, then
+    /// `set_user_identity`, which has the service move the rest.
+    async fn adopt_like_the_screen(&self, host_user_id: &str) {
+        sqlx::query("UPDATE memories SET user_id = ? WHERE user_id = ?")
+            .bind(host_user_id).bind(self.user_id()).execute(&self.pool).await.unwrap();
+        self.svc.adopt_user_id(host_user_id).await.expect("adopt user id");
+    }
+
+    /// Leaves the network and waits until `other` has dropped this device.
+    async fn leave_and_be_forgotten_by(&self, other: &Peer) {
+        self.svc.leave_sync_network().await.expect("leaves");
+        for _ in 0..60 {
+            if !other.svc.get_peers().await.iter().any(|p| p.device_id == self.device_id()) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+}
+
+/// The sequence of 2026-12-20. A phone left the network under a build that moved only
+/// its memories to its new private id, so its conversations stayed under the network's
+/// id. It typed the desktop's code again, and the desktop asked it for everything while
+/// the question about the shared identity was still on the phone's screen. The phone
+/// handed over what stood under its private id, memories and no conversation, and
+/// counted the desktop as served. What it had written while cut off never arrived.
+#[test]
+fn k11_a_device_that_left_and_joins_again_sends_its_conversations_too() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let n = Peer::spawn("oneplus").await;
+        n.pair_with(&a).await;
+        n.add_memory("The spare light bulbs are on the top shelf").await;
+        n.sync_with(&a).await;
+        a.sync_with(&n).await;
+        let network_id = a.user_id();
+        assert_eq!(n.user_id(), network_id);
+
+        // Written on the phone and not sent before it leaves.
+        for i in 0..2 {
+            crate::conversation_history::log_exchange(&n.pool, "thread-cut-off", &network_id, &format!("question {}", i), &format!("answer {}", i), "anthropic", "guardian", true, "typed").await.unwrap();
+        }
+        // Leaving as the build before the fix did it: a new private id, memories only.
+        n.leave_and_be_forgotten_by(&a).await;
+        let private_id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("UPDATE memories SET user_id = ? WHERE user_id = ?").bind(&private_id).bind(&network_id).execute(&n.pool).await.unwrap();
+        n.svc.set_user_id(&private_id);
+
+        // The code is typed again, and the desktop syncs before the question is answered.
+        let host_id = n.pair_only(&a).await;
+        assert_eq!(host_id, network_id);
+        a.sync_with(&n).await;
+        n.adopt_like_the_screen(&host_id).await;
+        for _ in 0..3 { n.sync_with(&a).await; a.sync_with(&n).await; }
+
+        assert_eq!(thread_counts(&a, "thread-cut-off").await, (1, 4), "the desktop never got the conversation the phone wrote while it was cut off");
+        assert_eq!(a.memory_contents().await, vec!["The spare light bulbs are on the top shelf".to_string()]);
+        assert_eq!(n.memory_contents().await, vec!["The spare light bulbs are on the top shelf".to_string()]);
+    });
+}
+
+/// Leaving as the app does it since the fix: the service moves the conversations with
+/// the memories to the device's new private id. History, which lists by user id, still
+/// shows them on a device that has left, and everything goes along when it joins again.
+#[test]
+fn k12_a_device_that_leaves_keeps_its_history_and_brings_it_along_when_it_joins_again() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let n = Peer::spawn("oneplus").await;
+        n.pair_with(&a).await;
+        let network_id = a.user_id();
+        n.add_memory("The gravel for the drive comes on Friday").await;
+        crate::conversation_history::log_exchange(&n.pool, "thread-kept", &network_id, "question", "answer", "anthropic", "guardian", true, "typed").await.unwrap();
+
+        n.leave_and_be_forgotten_by(&a).await;
+        let private_id = uuid::Uuid::new_v4().to_string();
+        n.svc.adopt_user_id(&private_id).await.expect("a private id");
+        assert_eq!(n.user_id(), private_id);
+        let listed = crate::conversation_history::list_sessions(&n.pool, &private_id, 50, 0).await.unwrap();
+        assert_eq!(listed.len(), 1, "History is empty on a device that has left");
+        assert_eq!(n.memory_contents().await.len(), 1, "the memory is out of view on a device that has left");
+
+        let host_id = n.pair_only(&a).await;
+        a.sync_with(&n).await;
+        n.adopt_like_the_screen(&host_id).await;
+        for _ in 0..3 { n.sync_with(&a).await; a.sync_with(&n).await; }
+
+        for p in [&a, &n] {
+            assert_eq!(thread_counts(p, "thread-kept").await, (1, 2), "{}", p.name);
+            assert_eq!(p.memory_contents().await, vec!["The gravel for the drive comes on Friday".to_string()], "{}", p.name);
+            assert_eq!(crate::conversation_history::list_sessions(&p.pool, &network_id, 50, 0).await.unwrap().len(), 1, "{}: History under the shared id", p.name);
+        }
+    });
+}
+
+/// A slice of the live tables picked under a user id the device no longer has is not
+/// counted when its receipt comes in after the change: the host is not marked as served.
+#[test]
+fn k13_a_receipt_for_a_slice_picked_under_an_earlier_identity_is_not_counted() {
+    rt_test(async {
+        let a = Peer::spawn("desktop").await;
+        let n = Peer::spawn("oneplus").await;
+        n.add_memory("The box of screws is in the left drawer").await;
+        let host_id = n.pair_only(&a).await;
+
+        let early = n.svc.prepare_batch_for(&a.device_id(), "desktop", &n.user_id()).await.unwrap().expect("a first slice");
+        assert!(early.handout.full.is_some(), "a first contact sends the live tables");
+        n.adopt_like_the_screen(&host_id).await;
+
+        let receipt = crate::sync_outbox::OutboxReceipt { through: early.handout.through, applied: early.batch.len(), known_before: None };
+        let more = n.svc.acknowledge_batch(&a.device_id(), "desktop", &early.handout, &receipt).await.unwrap();
+        assert!(more, "the late receipt ended the send");
+        assert_eq!(crate::sync_outbox::cursor_row(&n.pool, &a.device_id()).await.unwrap(), None, "the desktop counts as served by a slice picked under the old id");
+
+        // The next rounds send the live tables under the shared id, and the desktop has the memory.
+        for _ in 0..2 { n.sync_with(&a).await; a.sync_with(&n).await; }
+        assert_eq!(a.memory_contents().await, vec!["The box of screws is in the left drawer".to_string()]);
+        assert!(crate::sync_outbox::cursor_row(&n.pool, &a.device_id()).await.unwrap().is_some(), "the send under the shared id was never finished");
+    });
+}

@@ -10,19 +10,22 @@ Performance descriptions in this guide are based on published benchmarks from mo
 
 ## Installation Directory
 
-Download models to: `zynkbot_rust/src-tauri/models/user/`
+The setup offers to download the Zynkbot model at first run, and the Current Model page in System Controls downloads others. To add a `.gguf` file by hand, put it in the models folder:
 
-Models will appear in the app's model selector after placing them in this directory.
+- an installed copy: `models/user/` inside the app's data folder (on Linux `~/.local/share/zynkbot/models/user/`)
+- a copy built from source: `zynkbot_rust/src-tauri/models/user/`
+
+A model placed there appears on the Current Model page. The download commands below use the path of a copy built from source; for an installed copy, use the data folder's path instead.
 
 ---
 
-## Recommended Models (Included in Installer)
+## Recommended Models
 
-**Local models vs. API models:** API models (Claude, GPT-4o, Grok) produce the most consistent results for memory extraction, contradiction detection, and long-form reasoning. Local models work well for conversation but vary in how precisely they follow Zynkbot's internal structured instructions — this affects how reliably memories are created and contradictions flagged. Results depend on the model, hardware, and question type. As open-source models continue to improve, so will local model performance in Zynkbot.
+**Local models vs. API models:** API models (Claude, GPT, Grok, Mistral) produce the most consistent results for memory extraction, contradiction detection, and long-form reasoning. Local models work well for conversation but vary in how precisely they follow Zynkbot's internal structured instructions — this affects how reliably memories are created and contradictions flagged. Results depend on the model, hardware, and question type. As open models continue to improve, so will local model performance in Zynkbot.
 
-**How a local model is prompted.** Any model loaded from a `.gguf` file gets a shorter prompt than a cloud model: the last 8 messages of the conversation (each cut to 400 characters), up to 4 recalled memories (each cut to 300 characters), and a shorter opening. Cloud models get 40 messages and 30 memories. This is why a local model sometimes forgets something said ten messages ago that a cloud model would still have.
+**How a local model is prompted.** Any model loaded from a `.gguf` file gets a shorter prompt than a cloud model: the last 5 to 8 messages of the conversation (each cut to 400 characters), up to 4 recalled memories (each cut to 300 characters), and a shorter opening. Cloud models get the whole conversation up to about 80,000 characters (never fewer than the last 40 messages) and up to 30 memories. This is why a local model sometimes forgets something said ten messages ago that a cloud model would still have.
 
-**Sophro.** Sophro-4B-memory-v1 is a fine-tune of Qwen3-4B-Instruct-2507 trained on memory extraction: store what was said, nothing more. Since 0.9.6 it is the Zynkbot model that a fresh install offers. Its results are in [BENCHMARKS.md](BENCHMARKS.md). It is being used day to day on the developer's devices before any decision to ship it; the installer still offers Qwen3-4B.
+**Sophro.** Sophro-4B-memory-v1 is a fine-tune of Qwen3-4B-Instruct-2507 trained on memory extraction: store what was said, nothing more. Since 0.9.6 it is the Zynkbot model that a fresh install offers. Its results are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ### The Zynkbot model: Sophro-4B-memory-v1 ⭐ **Recommended**
 - **Size:** 2.4GB
@@ -244,7 +247,7 @@ For most users, **Q4_K_M** is a good place to start
 - Workstation: 13B-32B models
 
 ### 2. GPU Acceleration
-If you have an NVIDIA GPU, Zynkbot will automatically use it for faster inference if CUDA is installed
+A copy built from source with CUDA uses an NVIDIA GPU for faster inference. The ready-made installers run local models on the processor only.
 
 ### 3. Lower Quantization for Speed
 If a model is too slow, try a lower quantization (Q3 or Q2) of the same model.
@@ -271,7 +274,7 @@ On HuggingFace, search for:
 
 ## Using Downloaded Models
 
-1. **Place in models directory:**
+1. **Place in the models folder** (see "Installation Directory" above; this is the path of a copy built from source):
    ```bash
    mv model-name.gguf ~/zynkbot/zynkbot_rust/src-tauri/models/user/
    ```
@@ -279,7 +282,7 @@ On HuggingFace, search for:
 2. **Restart Zynkbot** if already running
 
 3. **Select model in UI:**
-   - Click model dropdown in chat interface
+   - Open System Controls, then Current Model
    - Choose your downloaded model
    - Start chatting!
 
@@ -290,10 +293,11 @@ On HuggingFace, search for:
 For best quality responses without local downloads, use API models:
 
 - **Claude (Anthropic)** - Best overall, most intelligent
-- **GPT-4 (OpenAI)** - Strong general capabilities
+- **GPT (OpenAI)** - Strong general capabilities
 - **Grok (xAI)** - Fast, conversational
+- **Mistral (Mistral AI)** - European provider
 
-Add API keys via: **⚙️ System Controls → Current Model**
+Add API keys via: **⚙️ System Controls → Current Model → Keys and servers**
 
 ---
 

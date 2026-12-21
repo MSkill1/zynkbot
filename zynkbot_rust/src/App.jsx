@@ -633,6 +633,13 @@ export default function App() {
   // messages swaps the row for them on a tap, with a way back. Using a message closes the kit's row again;
   // a kit switched off while open closes it too.
   const [kitOpen, setKitOpen] = useState(null);
+  // "Change your answers" in the Kits & snap-ins list beside the message box (Matt,
+  // 2026-12-19: nothing where the kits are used led to where their questions are, KI-235).
+  // It opens the kit's own page in System Controls, Kits or Snap-ins, with that kit's
+  // questions open.
+  const [answersFor, setAnswersFor] = useState(null);
+  const openKitAnswers = (kit) => { setAnswersFor(kit.id); setControlsPage(kit.kind === 'snapin' ? 'snap' : 'kits'); };
+  useEffect(() => { if (controlsPage !== 'kits' && controlsPage !== 'snap') setAnswersFor(null); }, [controlsPage]);
   useEffect(() => { if (kitOpen && !kitsOn.some((k) => k.id === kitOpen)) setKitOpen(null); }, [kitsOn, kitOpen]);
   const kitChip = (kit, prompt) => {
     setKitOpen(null);
@@ -2937,18 +2944,18 @@ export default function App() {
       )}
 
       {controlsPage === 'kits' && (
-        <ControlsPage icon="🧰" title="Kits" tour="kits" subtitle="Give your memory a job" accent="#50fa7b" introKey="kits" onClose={() => setControlsPage(null)}
+        <ControlsPage icon="🧰" title="Kits" tour="kits" subtitle="Give your memory a job" accent="#50fa7b" introKey="kits" onClose={() => setControlsPage(null)} closeLabel={answersFor ? 'Close' : undefined}
           intro={<>A kit is a packaged use of Zynkbot's memory, switched on when you want it. The Grocery kit is free and keeps a shopping list you add to by voice and check off in the store. The Kitchen kit is the first paid kit, a one-time purchase, free for 7 days from the day you first switch it on (and free while Zynkbot is in beta): it knows what is in your kitchen, from the lists you check when it goes on and from what you buy, and tells you what you can make tonight. The Scanner kit, also paid, reads the barcode on a package. Until a paid kit is yours, tap its card to read what it does and what it costs. Grocery and Kitchen are a set of instructions and a place in memory, nothing more: no permissions, and nothing leaves the device. The Scanner is the one exception, and its page says so: it uses the phone's camera and looks the barcode's number up online, only when you scan. "How it works" under each kit says what it does and where its data lives. Zynkbot itself is free and stays free; buying a kit keeps the companion free for everyone. Turn a kit off and its buttons above the message box go away, but what it kept (the grocery list, for example) stays on your devices. To delete that too, use "Forget everything from this kit" next to the kit below.</>}>
-          <KitsPanel userId={userId} notify={notify} onChanged={loadKits} />
+          <KitsPanel userId={userId} notify={notify} onChanged={loadKits} openAnswers={answersFor} />
         </ControlsPage>
       )}
 
       {controlsPage === 'snap' && (
-        <ControlsPage icon="snapins" title="Snap-ins" tour="diet" subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)}
+        <ControlsPage icon="snapins" title="Snap-ins" tour="diet" subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)} closeLabel={answersFor ? 'Close' : undefined}
           intro={<>A snap-in is a bigger piece than a kit: a tool of its own inside Zynkbot, with its own window. Diet is the first, a food log you keep by saying what you ate. Check it to switch it on, answer its questions, and a Diet button appears above the message box. Snap-ins are paid; each is free for 7 days from the day you first switch it on, and all of them are free while Zynkbot is in beta. Zynkbot itself stays free.</>}>
           {/* Two families, as in the first plan for snap-ins (Matt, 2026-12-06). */}
           <h3 className="snapin-family">Personal <small>for your own life</small></h3>
-          <KitsPanel kind="snapin" family="personal" userId={userId} notify={notify} onChanged={loadKits} />
+          <KitsPanel kind="snapin" family="personal" userId={userId} notify={notify} onChanged={loadKits} openAnswers={answersFor} />
           <SnapInPlans group="personal" />
           <h3 className="snapin-family">Professional <small>for one kind of work</small></h3>
           <SnapInPlans group="professional" onTrySample={() => setShowSnapInModal(true)} />
@@ -3475,7 +3482,7 @@ export default function App() {
                   {/* On a phone the kits opener is a full button in the grid beside Send
                       (Matt, 2026-12-11: "it's going to be used all the time and it's really
                       small and at the very edge of the screen"). */}
-                  {!isMobile && <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} disabled={isLoading} />}
+                  {!isMobile && <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} onAnswers={openKitAnswers} disabled={isLoading} />}
                   {/* KB Search Button — three states: off / on-next / locked */}
                   <button
                     onClick={() => {
@@ -3819,7 +3826,7 @@ export default function App() {
                     sheet rises above it. Nothing is drawn while no kit is on. */}
                 {isMobile && kitsOn.length > 0 && (
                   <div style={{ position: 'relative', gridColumn: 2, gridRow: 2 }}>
-                    <KitRow big kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} disabled={isLoading} />
+                    <KitRow big kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} onAnswers={openKitAnswers} disabled={isLoading} />
                   </div>
                 )}
 

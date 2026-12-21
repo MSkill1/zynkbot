@@ -188,6 +188,7 @@ This needs to be resolved before Play Store launch. The core tension:
   - ~~**New closes the thread on every device; an unclosed thread opens directly**~~ ✅ 2026-11-17 *(tester Mike's second message: the Continue line is gone; `closed_at` on the session row, synced like a pin)*
 - ~~**Quick question**~~ ✅ 2026-11-12 *(Matt)* — a one-off question in its own window, answered without the open thread's history, dictation in, copy out, filed in a standing "Quick questions" thread. Built as a modal (`QuickQuestionModal.jsx`); see FEATURES.md.
 - **Ask Mike to review the README before 1.0 is released** *(Matt, 2026-12-17; a release gate)* — A read by someone who did not write it, before the README is what a new visitor sees as 1.0.
+- **Find out what is behind tester Mike's two open reports, starting by asking him** *(Matt, 2026-12-20; before 1.0)* — GitHub issues 38 (Zynkbot did not use a standing instruction that was still in his Memory Manager) and 39 (his devices showed different counts after the sync was removed and added again). Both were made on 0.9.7-beta2, and much has changed since, the sync above all, so either may be gone already. First step: Matt asks him what he sees once he has beta 3. Nothing is reproduced, measured or changed for them before his answer.
 - **Manual review of all documentation on the website and in `docs/` by Matt before release** *(Matt, 2026-10-25; a release gate)* — Months of Claude-written updates to the docs that Matt has not read, including the 2026-10-25 rewrite for the memory pipeline. Read every page for claims the code does not support (hallucinations), stale numbers and stale paths before anything is published as 1.0. Not before the next beta; the beta notes are reviewed separately.
 - ~~**Mid-November checkpoint for the on-device model**~~ ✅ *(met early, 2026-11-03)* — Sophro-4B-memory-v1, Zynkbot's fine-tune of Qwen3-4B-Instruct-2507, runs on both phones in 0.9.6: the llama.cpp engine builds for Android, the memory bench is `labs/memory_bench` (results in `docs/BENCHMARKS.md`), and the standard benchmarks (IFEval, GSM8K, MMLU) show nothing lost against the base model. The Gemma/Qwen3.5 comparison was not run; the finalist was chosen on the memory bench. Elder UI moved to 1.1. *(Original text: the engine was compiled for desktop only, and 15 November was the date by which a finalist had to run on a phone.)*
 
@@ -517,6 +518,26 @@ It is all still in the code, switched off in two places: `WEEK_PLAN_IN_APP` in `
 
 If it comes back, to settle first: how it sits beside Meal prep without being a second planning feature, whether a week is planned from what is in the kitchen or also from a shopping trip, and the fault that was open when it was set aside (a suggested dinner for a day outside the eight shown had nowhere to appear).
 
+### One switch for the model: use the best one available (Matt's idea, 2026-12-20; after version 1.0, for Elder Mode first; not designed)
+
+Matt: "Just a checkbox so that the elderly person doesn't have to think about which model to use."
+
+**What exists today.** The person picks the model on the Current Model page: a cloud model by API key, a model served by Ollama, or the model on the device. Someone who does not know what a model is has to choose all the same.
+
+**The idea.** With the switch on, Zynkbot picks from what it can reach at that moment. With a key and a connection, that is a cloud model. Where a large model is run across several machines (ZynkCluster, which is research today and not part of a release), in a hospital for example, it would be that one. At home with no connection, it would be the best model Ollama has there, or the model on the device.
+
+**To settle before it is built.** What "best" means and who sets the order, most likely the person who sets the device up, once. The switch must not move a question from a model on the device to a cloud model unless that was chosen: where a question goes is the privacy choice Zynkbot is built around. And the app has to say which model answered.
+
+### Forgetting a whole subject at once (Matt, 2026-12-19; after version 1.0, not designed)
+
+Matt: "We need a way to let a user purge something from the memory system that they don't want without trying to go back and isolate individual memories, because once it reaches thousands of interconnected memories, that's going to be impossible for a user to do."
+
+**What exists today.** The Memory Manager searches by a word, in a memory's text, title and tags. On a computer, "Select All" then checks every memory found and one Delete button removes them all, after one question; the deletion travels to the other devices by ZynkSync. Since 2026-12-19 a phone has Select All too (KI-236).
+
+**What is missing.** A word finds only the memories that contain it. A subject is wider than its word: a memory about the same thing in other words is not found, and neither is one that is only linked to a found memory. What a kit was told (a way of eating, for example), a kit's own rows such as the food log, and past conversations are kept in other places and are not touched by a deletion in the Memory Manager.
+
+**The shape of it, to be designed.** The person names the subject once. Zynkbot gathers what belongs to it by meaning as well as by word, shows the whole list before anything is removed, with a way to leave single memories out, and says where else the subject is kept (a kit's answers, the food log, conversations). Then one confirmation removes it on every device. Whether "set aside for a while" should exist beside "delete" is part of the same design: a way of eating a person pauses is not one they want gone for good.
+
 ### A Restore that offers cleared memories back (Matt, 2026-12-17; after version 1.0)
 
 A restore leaves a memory deleted when it was deleted after the backup was made (KI-094). That is right for a single memory someone removed on purpose, and hard on someone who pressed Clear All and then wants the backup back (KI-198). Later: when a restore meets memories deleted since the backup, it says how many and asks whether to bring them back too. Not a priority; the Storage panel says plainly what Clear All does.
@@ -671,7 +692,7 @@ Matt asked again the same night what I thought of it. What it would take, and an
 
 ### Automatic backup (idea, Matt 2026-12-09; after v1.0, not designed)
 
-Matt, after going through the backup walkthrough: "Also on the roadmap, an auto backup feature." Today a backup is made when Backup is pressed. To add: a backup made by the app itself on a rhythm the person picks (daily, weekly, or after so many new memories), only where storage is set up and the key has been kept, quiet when it works and said plainly when it does not ("the last backup was nine days ago: Cloudflare refused the key"). To decide when it is designed: which device makes it when several are on (one, not all of them at once), and whether it waits for Wi-Fi and a charger on the phone. (An entry of 2026-09-22 under v1.5, "Scheduled automatic backup", is the same wish.) Asked the same day and not decided: whether backup stays free or is priced (with "free for beta testers forever").
+Matt, after going through the backup walkthrough: "Also on the roadmap, an auto backup feature." Today a backup is made when Backup is pressed. To add: a backup made by the app itself on a rhythm the person picks (daily, weekly, or after so many new memories), only where storage is set up and the key has been kept, quiet when it works and said plainly when it does not ("the last backup was nine days ago: Cloudflare refused the key"). To decide when it is designed: which device makes it when several are on (one, not all of them at once), and whether it waits for Wi-Fi and a charger on the phone. (An entry of 2026-09-22 under v1.5, "Scheduled automatic backup", is the same wish.) Asked the same day and not decided: whether backup stays free or is priced (with "free for beta testers forever"). Asked again on 2026-12-20 (Matt: "Maybe we should have a way to enable an auto backup."), after a morning of sync faults. It would not have helped there: nothing was lost, one device had not sent rows to another. It is for a lost or broken device.
 
 ### A Budget kit and a Finance snap-in (idea, Matt 2026-12-08; after v1.0, not designed)
 

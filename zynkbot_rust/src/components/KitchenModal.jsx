@@ -46,6 +46,17 @@ export const recipeFor = (recipes, dish) => {
   const fits = all.filter((r) => { const w = nameWords(r.name); return w.length > 0 && (d.every((x) => w.includes(x)) || w.every((x) => d.includes(x))); });
   return fits.length === 1 ? fits[0] : null;
 };
+/** Does a dish have leftovers on `today` (YYYY-MM-DD)? The same rule as meals.rs. */
+export const leftoversOn = (m, today) => m.until === 'keep' || (!!m.until && m.until >= today);
+/**
+ * Does a dish stay under Meals you made? (Matt, 2026-12-20: "Why would we save meals that I'm
+ * never going to make again?") It stays while it has leftovers, while it is new enough to be
+ * asked about (made today or yesterday), while its saved recipe is kept (not answered No), and
+ * while it carries a note from before notes moved into recipes. Any other dish the window
+ * takes off the list: a dish that was only typed is gone when its leftovers are.
+ */
+export const mealStays = (m, recipes, today) => leftoversOn(m, today) || madeLately(m.made, today) || !!m.note
+  || (m.verdict !== 'no' && !!recipeFor(recipes, m.name));
 /** How long a bought grocery item counts as in the kitchen; the same number as kits.rs. */
 const PANTRY_DAYS = 14;
 
@@ -65,21 +76,29 @@ const PANTRY_DAYS = 14;
  *   (something new added by voice shows there checked until "Done shopping" unchecks it).
  * - An item in the Grocery list's cart is still out, so it stays checked until Done shopping.
  * - The lists are laid out in columns (he had fifty rows to scroll).
- * - "Meals you made" (Matt, 2026-12-06): a dish is typed in once; the top of the window asks
- *   about the newest one, "Last time: chili. How did it go?", with three answers, then asks
- *   for anything to change next time. Every dish stays in the section with its answer and
- *   its note, both of which can be changed there. Zynkbot is told them (meals.rs).
+ * - "Meals you made" (Matt, 2026-12-06): a dish is typed in once, or entered by "I made it"
+ *   under a recipe. Until 2026-12-20 the top of the window asked "How did it go?" with Good,
+ *   OK and Not again, then for a note. Matt that day: "the not again should be save this to
+ *   your recipes, and you say no. If you do like the recipe, you can save it either as you
+ *   liked it the way it was or with a note on what to do differently." So the newest dish
+ *   that has a saved recipe is asked once, "Save this to your recipes?": Save as it was,
+ *   Save with a note (the note becomes the recipe's last line), or No, which then asks
+ *   "Remove its recipe too?". A dish that was only typed has no recipe and is not asked
+ *   ("why are you trying to create a recipe ... that has no recipe?"). A dish stays in the
+ *   section while `mealStays` says so; Zynkbot is told the leftovers only (meals.rs).
  * - Every section folds (Matt, 2026-12-06, on his phone: the dishes were "at the very bottom
  *   after all these lists", and a note he typed had "no way to save"). "Meals you made" is
  *   first and open; the lists start closed, each heading saying how many things it holds
- *   and how many are on the Grocery list; what was opened is remembered on the device. A
- *   dish's note has a Save button that answers "Saved" (it was kept on leaving the box,
- *   which nothing said).
+ *   and how many are on the Grocery list; what was opened is remembered on the device.
  * - "Recipes" (Matt, 2026-12-09: "we need a recipe section for the kitchen"): the names; a
  *   tap opens the text as it was saved; Change edits the name and the text; Remove asks
  *   first; "Add a recipe" takes one pasted or typed. A reply is saved from the conversation
- *   with "save that as a recipe" (recipes.rs). A dish under "Meals you made" that has a
- *   recipe shows a "Recipe" link that opens it in place.
+ *   with the Save recipe button under it (RecipeButtons.jsx). A dish under "Meals you made"
+ *   that has a recipe shows a "Recipe" link that opens it in place.
+ * - Since 2026-12-20 the window is where the kitchen is changed (Matt: "It's not wrong to
+ *   expect users, if they want to use the kitchen app or the snap-in, to open the snap-in").
+ *   Until then the app also read sentences for the lists, the freezer, the leftovers and
+ *   the recipes. "We're out of eggs" is the one that stays, with the Grocery list.
  *
  * Props: kit (from list_kits), userId, onClose, onAsk(text), onChanged, notify.
  */
@@ -108,13 +127,13 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     return () => { uns.forEach((u) => u()); };
   }, [loadGrocery]);
 
-  // Meals you made: newest first. `rated` is the dish whose answer was just tapped at the
-  // top, so the question about changes stays up after the answer is in.
+  // Meals you made: newest first. `saving` is the dish whose recipe question is past its first
+  // tap: { id, step: 'note', note } while a note is typed, { id, name, step: 'remove' } while
+  // "Remove its recipe too?" stands after a No. That step keeps the name: a dish answered No
+  // with no leftovers left is off the list at once, and the question still stands.
   const [meals, setMeals] = useState(null);
   const [mealName, setMealName] = useState('');
-  const [rated, setRated] = useState(null);
-  const [notes, setNotes] = useState({});     // dish id -> the note as it is being typed
-  const [kept, setKept] = useState({});       // dish id -> its note was just saved
+  const [saving, setSaving] = useState(null);
   // Which sections are open. Every one is closed each time the Kitchen is opened (Matt,
   // 2026-12-08: "When you open any of the kits, all of the drop-downs should be closed");
   // until then Meals and This week began open and the rest were remembered on the device.
@@ -133,11 +152,34 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const [preps, setPreps] = useState([]);
   const [prepN, setPrepN] = useState(null);
   const loadMeals = useCallback(async () => {
-    try { setMeals(await invoke('kitchen_meals', { userId })); } catch (_) { setMeals([]); }
+    let ms = null;
+    let rs = null;
+    try { ms = await invoke('kitchen_meals', { userId }); } catch (_) { ms = null; }
     // The week of dinners is set aside for 1.0 (utils/weekPlan.js): not read while it is.
     if (weekPlanOn()) { try { setWeek(await invoke('kitchen_week', { userId })); } catch (_) { setWeek([]); } } else setWeek([]);
     try { setPreps((await invoke('kitchen_prep', { userId })) || []); } catch (_) { setPreps([]); }
-    try { setRecipes(await invoke('kitchen_recipes', { userId })); } catch (_) { setRecipes([]); }
+    try { rs = await invoke('kitchen_recipes', { userId }); } catch (_) { rs = null; }
+    // Two things are put in order here, and only when both lists were read: a list that
+    // failed to load must not look like "this dish has no recipe".
+    if (ms && rs) {
+      // A note from before notes moved into recipes (2026-12-20) goes to the dish's recipe
+      // as its last line, once the dish has a recipe. Until then it stays with the dish.
+      for (const m of ms.filter((x) => x.note && recipeFor(rs, x.name))) {
+        try {
+          const r = await invoke('kitchen_recipe_note', { memoryId: recipeFor(rs, m.name).id, note: m.note });
+          await invoke('kitchen_meal_set', { memoryId: m.id, verdict: null, note: '' });
+          rs = rs.map((x) => (r && x.id === r.id ? r : x));
+          ms = ms.map((x) => (x.id === m.id ? { ...x, note: '' } : x));
+        } catch (_) { /* tried again the next time the list is read */ }
+      }
+      // A dish that is not kept leaves the list when its leftovers are gone (`mealStays`).
+      const today = localDay();
+      const gone = ms.filter((m) => !mealStays(m, rs, today));
+      for (const m of gone) { try { await invoke('kitchen_meal_forget', { memoryId: m.id }); } catch (_) { /* gone already */ } }
+      if (gone.length) ms = ms.filter((m) => !gone.some((g) => g.id === m.id));
+    }
+    setMeals(ms || []);
+    setRecipes(rs || []);
   }, [userId]);
   // This week: a dinner planned for each of the coming days (meals.rs, 2026-12-07). `week`
   // holds the planned days; `dishes` what is being typed on a day, by its date.
@@ -164,7 +206,8 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   useEffect(() => {
     const uns = [];
     listen('zynksync-memories-updated', () => loadMeals()).then((u) => uns.push(u));
-    // A dish's leftovers finished or frozen by voice while the window is open (KI-134).
+    // The kitchen changed from the conversation while the window is open: "we're out of
+    // chili" takes it out of the freezer, I made it adds a dish (KI-134).
     listen('kit-items-changed', () => loadMeals()).then((u) => uns.push(u));
     return () => { uns.forEach((u) => u()); };
   }, [loadMeals]);
@@ -177,16 +220,32 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     if (!name) return;
     if (await meal('add that', () => invoke('kitchen_meal_add', { userId, name }))) setMealName('');
   };
-  const setVerdict = (m, verdict) => meal('save that', () => invoke('kitchen_meal_set', { memoryId: m.id, verdict, note: null }));
-  const noteOf = (m) => (notes[m.id] !== undefined ? notes[m.id] : (m.note || ''));
-  const saveNote = async (m) => {
-    if (notes[m.id] === undefined || notes[m.id].trim() === (m.note || '')) return;
-    if (await meal('save that', () => invoke('kitchen_meal_set', { memoryId: m.id, verdict: null, note: notes[m.id] }))) {
-      setNotes((n) => { const next = { ...n }; delete next[m.id]; return next; });
-      setKept((k) => ({ ...k, [m.id]: true }));
-    }
+  // "Save this to your recipes?" The recipe is saved already: "I made it" keeps it at once,
+  // and a dish typed in is asked only when a recipe of its name is saved. So "as it was"
+  // records the answer, a note becomes the recipe's last line, and No asks whether the
+  // recipe goes too.
+  const answerRecipe = (m, verdict) => meal('save that', () => invoke('kitchen_meal_set', { memoryId: m.id, verdict, note: null }));
+  const saveWithNote = async (m) => {
+    const note = (saving?.note || '').trim();
+    const r = recipeFor(recipes, m.name);
+    try {
+      if (note && r) await invoke('kitchen_recipe_note', { memoryId: r.id, note });
+      await invoke('kitchen_meal_set', { memoryId: m.id, verdict: 'kept', note: null });
+    } catch (e) { notify?.(`Could not save that: ${e}`); return; }
+    setSaving(null);
+    await loadMeals();
   };
-  const changed = (m) => notes[m.id] !== undefined && notes[m.id].trim() !== (m.note || '');
+  // The next question is put up at the tap, before the answer is stored: the dish may leave
+  // the list with that answer, and the box must not go away and come back.
+  const sayNo = async (m) => {
+    setSaving({ id: m.id, name: m.name, step: 'remove' });
+    if (!(await answerRecipe(m, 'no'))) setSaving(null);
+  };
+  const removeItsRecipe = async (m) => {
+    const r = recipeFor(recipes, m.name);
+    if (r && !(await meal('remove that', () => invoke('kitchen_recipe_forget', { memoryId: r.id })))) return;
+    setSaving(null);
+  };
   const formReady = !!form && !!form.name.trim() && !!form.text.trim();
   const saveRecipe = async () => {
     if (!formReady) return;
@@ -209,12 +268,14 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     if (!(await confirmDialog(`Remove the recipe "${r.name}"? Its text is deleted for good.`))) return;
     if (await meal('remove that', () => invoke('kitchen_recipe_forget', { memoryId: r.id }))) { setShown(null); setForm(null); }
   };
-  // The box at the top of the window is about one dish. "How did it go?" is asked of a dish
-  // once, the first time it is made; the dish just answered for is then asked what to change.
+  // The box at the top of the window is about one dish. "Save this to your recipes?" is asked
+  // once of a dish that has a saved recipe, and not at all of a dish that was only typed.
   // What a making used up, and how many portions of it went in the freezer, are asked each
   // time the dish is made (`asking`, below, with those two questions).
   const latest = (meals || [])[0] || null;
-  const ratedDish = (meals || []).find((m) => m.id === rated) || null;
+  const savingDish = saving
+    ? (meals || []).find((m) => m.id === saving.id) || (saving.step === 'remove' ? { id: saving.id, name: saving.name } : null)
+    : null;
 
   const save = async (next) => {
     setAnswers(next);
@@ -294,7 +355,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const count = lists.reduce((n, q) => n + splitList(answers[q.id]).length, 0) + fromGrocery.length - outCount;
 
   // "What is left?" after a dish is made: the things in the kitchen that the dish's name
-  // names, in one list, before "How did it go?". The spice rack is left out; a thing already
+  // names, in one list, before the recipe question. The spice rack is left out; a thing already
   // on the Grocery list counts as out. Until 2026-12-19 each thing was a question of its own,
   // "Did that use up your brisket?", with "Used one", "Used all of it" and "Some left". Matt
   // that day, after a chili made from the freezer's ground beef: "It didn't give me really an
@@ -310,11 +371,10 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     ...fromGrocery.filter((i) => i.state === 'bought').map((row) => ({ kind: 'row', row, name: row.name })),
   ];
   // The newest dish, made today or yesterday: the list and the question below are put for
-  // each making, whether or not the dish has its answer to "How did it go?". Until 2026-12-18
-  // they were put only for a dish without that answer, so a dish made a second time was never
-  // asked about again, and Meal prep, which suggests the dishes that were liked first, would
-  // not have asked about the freezer for any of them.
-  const fresh = !ratedDish && latest && madeLately(latest.made, localDay()) ? latest : null;
+  // each making, whether or not the dish has had its recipe question. Until 2026-12-18 they
+  // were put only for a dish not yet answered for, so a dish made a second time was never
+  // asked about again.
+  const fresh = !savingDish && latest && madeLately(latest.made, localDay()) ? latest : null;
   // Not listed: the freezer's entry that is this making's own portions. `frozen` is the app's
   // note with the dish (meals.rs), so a second device does not list it either.
   const itsOwnPortions = (th) => th.kind === 'shelf' && th.q.id === 'freezer' && fresh.frozen && sameDish(th.name, fresh.name);
@@ -347,13 +407,15 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
 
   // "How many portions went in the freezer?" (Matt, 2026-12-18): asked once of a dish made
   // today or yesterday that was picked for a large batch (prep.rs keeps which), after what it
-  // used up and before "How did it go?". A number puts so many in the freezer's list under
+  // used up and before the recipe question. A number puts so many in the freezer's list under
   // the dish's name; "None" leaves the freezer alone. The leftovers in the fridge stay.
   const [, setPrepTick] = useState(0);
   const prepQ = fresh && !usedQ && !prepAsked(fresh.id, fresh.made) ? prepFor(fresh.name, preps) : null;
-  // The dish the box is about: the one just answered for, or the newest one while it has a
-  // question open.
-  const asking = ratedDish || (usedQ || prepQ ? fresh : (latest && !latest.verdict ? latest : null));
+  // The dish the box is about: the one whose recipe question is being answered, or the newest
+  // one while it has a question open. The recipe question is for a dish that has a saved
+  // recipe and no answer yet.
+  const recipeQ = latest && !latest.verdict && recipeFor(recipes, latest.name) ? latest : null;
+  const asking = savingDish || (usedQ || prepQ ? fresh : recipeQ);
   const prepCount = prepN ?? 4;
   // A number puts so many in the freezer; "None" puts nothing in. Either way the app is told,
   // so the batch is answered for on every device and not only on this one.
@@ -392,14 +454,13 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const box = { width: '20px', height: '20px', margin: 0, flexShrink: 0 };
   const x = { background: 'none', border: 'none', color: '#6272a4', cursor: 'pointer', fontSize: '0.9rem', padding: '0 2px', marginLeft: 'auto', flexShrink: 0 };
   const linkBtn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', fontSize: '0.8rem', padding: 0, whiteSpace: 'nowrap' };
-  const VERDICTS = [['good', 'Good', '#50fa7b'], ['ok', 'OK', '#f1fa8c'], ['bad', 'Not again', '#ff5555']];
   const field = { flex: 1, minWidth: 0, background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem' };
   const pill = (on, color, big) => ({ background: on ? color : '#44475a', color: on ? '#282a36' : '#f8f8f2', border: 'none', borderRadius: '8px', padding: big ? '10px 16px' : '5px 10px', fontSize: big ? '0.95rem' : '0.8rem', fontWeight: on || big ? 'bold' : 'normal', cursor: 'pointer' });
   // Leftovers (2026-12-07): a dish made in the last four days counts as food in the fridge; the
   // line under it says when that stops, and a tap offers ten more days, until told, or finished.
   const [keeping, setKeeping] = useState(null);
   const todayKey = localDay();
-  const hasLeftovers = (m) => m.until === 'keep' || (!!m.until && m.until >= todayKey);
+  const hasLeftovers = (m) => leftoversOn(m, todayKey);
   const leftoverWords = (m) => {
     if (m.until === 'keep') return 'kept until you say';
     const d = new Date(`${m.until}T12:00:00`);
@@ -463,7 +524,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     <ControlsPage icon={kit.icon || '🍳'} tour="kitchen" title="Your kitchen" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
       subtitle={(count ? `${count} things in it` : 'Nothing in it yet') + (outCount ? `, ${outCount} on the Grocery list` : '')}
       introKey="kitchen_window"
-      intro={<>This is everything Zynkbot believes is in your kitchen when you ask what you can make. <b>Check a box when you run out of something.</b> It goes on your Grocery list and counts as out. <b>Uncheck it</b> if you have it after all, and it comes off the Grocery list. When you buy it and tap "Done shopping" on the Grocery list, the box unchecks by itself. The ✕ removes an item from your kitchen for good. Something new you add to the Grocery list, by voice or by typing, shows here under "From the Grocery list", checked until it is bought. Things bought there stay in your kitchen for two weeks. Under <b>Recipes</b> are the recipes you kept: say "save that as a recipe" after Zynkbot gives you one, or add your own.</>}>
+      intro={<>This is everything Zynkbot believes is in your kitchen when you ask what you can make. <b>Check a box when you run out of something.</b> It goes on your Grocery list and counts as out. <b>Uncheck it</b> if you have it after all, and it comes off the Grocery list. When you buy it and tap "Done shopping" on the Grocery list, the box unchecks by itself. The ✕ removes an item from your kitchen for good. Something new you add to the Grocery list, by voice or by typing, shows here under "From the Grocery list", checked until it is bought. Things bought there stay in your kitchen for two weeks. Under <b>Recipes</b> are the recipes you kept: tap Save recipe under one Zynkbot gives you, or add your own.</>}>
       {ownModel && <OwnModelNote>{KITCHEN_NOTE}</OwnModelNote>}
       <KitVoiceButton section="Kitchen kit" />
       {asking && (
@@ -510,23 +571,32 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
                 <button type="button" style={pill(false, '#44475a', true)} onClick={() => answerPrep(0)}>None</button>
               </div>
             </>
-          ) : rated !== asking.id ? (
+          ) : !savingDish ? (
             <>
-              <div style={{ fontSize: '0.95rem', marginBottom: '10px' }}><b>Last time: {asking.name}.</b> How did it go?</div>
+              <div style={{ fontSize: '0.95rem', marginBottom: '10px' }}><b>You made {asking.name}.</b> Save this to your recipes?</div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {VERDICTS.map(([v, label, color]) => (
-                  <button key={v} type="button" style={pill(true, color, true)} onClick={async () => { if (await setVerdict(asking, v)) setRated(asking.id); }}>{label}</button>
-                ))}
+                <button type="button" style={pill(true, '#50fa7b', true)} onClick={() => answerRecipe(asking, 'kept')}>Save as it was</button>
+                <button type="button" style={pill(true, '#8be9fd', true)} onClick={() => setSaving({ id: asking.id, step: 'note', note: '' })}>Save with a note</button>
+                <button type="button" style={pill(false, '#44475a', true)} onClick={() => sayNo(asking)}>No</button>
               </div>
+            </>
+          ) : saving.step === 'note' ? (
+            <>
+              <div style={{ fontSize: '0.95rem', marginBottom: '10px' }}><b>{asking.name}.</b> What would you do differently next time?</div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <input type="text" value={saving.note} onChange={(e) => setSaving({ ...saving, note: e.target.value })} placeholder="For example: less paprika" aria-label={`Your note for the ${asking.name} recipe`}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveWithNote(asking); } }} style={field} />
+                <button type="button" style={pill(true, '#50fa7b', true)} onClick={() => saveWithNote(asking)}>Save</button>
+                <button type="button" style={linkBtn} onClick={() => setSaving(null)}>Back</button>
+              </div>
+              <div style={{ ...small, marginTop: '6px' }}>Your note becomes the last line of the recipe.</div>
             </>
           ) : (
             <>
-              <div style={{ fontSize: '0.95rem', marginBottom: '10px' }}><b>{asking.name}.</b> Anything to change next time?</div>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <input type="text" value={noteOf(asking)} onChange={(e) => setNotes({ ...notes, [asking.id]: e.target.value })} placeholder="For example: less paprika" aria-label={`What to change next time you make ${asking.name}`}
-                  onKeyDown={async (e) => { if (e.key === 'Enter') { e.preventDefault(); await saveNote(asking); setRated(null); } }} style={field} />
-                <button type="button" style={pill(true, '#50fa7b', true)} onClick={async () => { await saveNote(asking); setRated(null); }}>Save</button>
-                <button type="button" style={linkBtn} onClick={() => { setNotes((n) => { const next = { ...n }; delete next[asking.id]; return next; }); setRated(null); }}>Nothing to change</button>
+              <div style={{ fontSize: '0.95rem', marginBottom: '10px' }}><b>{asking.name}</b> will not stay in this list. Remove its recipe too?</div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button type="button" style={pill(false, '#44475a', true)} onClick={() => setSaving(null)}>Keep the recipe</button>
+                <button type="button" style={pill(true, '#ff5555', true)} onClick={() => removeItsRecipe(asking)}>Remove the recipe</button>
               </div>
             </>
           )}
@@ -540,7 +610,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
         <div style={body}>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" style={pill(true, '#50fa7b', true)} onClick={() => { onClose?.(); onAsk?.(planText); }}>Plan my week</button>
-            <span style={small}>Zynkbot suggests dinners from the dishes you liked and what you have, and you keep the ones you want. Or type a dish on a day.</span>
+            <span style={small}>Zynkbot suggests dinners from what you have, and you keep the ones you want. Or type a dish on a day.</span>
           </div>
           {ideas.length > 0 && (
             <div role="group" aria-label="Suggested dinners" style={{ background: '#282a36', border: '1px solid #f1fa8c', borderRadius: '10px', padding: '10px 12px', margin: '10px 0' }}>
@@ -578,7 +648,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
       {fold('meals', 'Meals you made', (meals || []).length ? `${meals.length}` : 'none yet')}
       {open.meals && (
         <div style={body}>
-          <div style={small}>Type a dish after you cook it. Zynkbot asks how it went, and uses your answers the next time you ask what to make.</div>
+          <div style={small}>Type a dish after you cook it. Its leftovers count as food for four days. A dish with a saved recipe stays in this list. The others leave it when their leftovers are gone.</div>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '8px' }}>
             <input type="text" value={mealName} onChange={(e) => setMealName(e.target.value)} placeholder="What did you make?" aria-label="What did you make?"
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addMeal(); } }} style={field} />
@@ -630,22 +700,9 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
                 <button type="button" style={x} title="Take this dish off the list for good" aria-label={`Forget ${m.name}`} onClick={() => meal('remove that', () => invoke('kitchen_meal_forget', { memoryId: m.id }))}><Icon name="close" /></button>
               </div>
               {seen === m.id && recipeFor(recipes, m.name) && <div style={{ ...recipeText, marginTop: '6px' }} data-testid={`meal-recipe-${m.id}`}>{recipeFor(recipes, m.name).text}</div>}
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '6px 0' }}>
-                {VERDICTS.map(([v, label, color]) => (
-                  <button key={v} type="button" aria-pressed={m.verdict === v} aria-label={`${m.name}: ${label}`} style={pill(m.verdict === v, color, false)}
-                    onClick={() => setVerdict(m, m.verdict === v ? '' : v)}>{label}</button>
-                ))}
-              </div>
-              {/* The note is kept on leaving the box as well, so a tap on Save finds it saved
-                  already and the button only has to say so. */}
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <input type="text" value={noteOf(m)} onChange={(e) => { setNotes({ ...notes, [m.id]: e.target.value }); setKept((k) => ({ ...k, [m.id]: false })); }} onBlur={() => saveNote(m)} placeholder="Change next time…" aria-label={`What to change next time you make ${m.name}`}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} style={field} />
-                <button type="button" aria-label={`Save the note for ${m.name}`} disabled={!changed(m)} onClick={() => saveNote(m)}
-                  style={{ background: kept[m.id] && !changed(m) ? 'none' : '#50fa7b', color: kept[m.id] && !changed(m) ? '#50fa7b' : '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: changed(m) ? 'pointer' : 'default', opacity: changed(m) || kept[m.id] ? 1 : 0.5, whiteSpace: 'nowrap' }}>
-                  {kept[m.id] && !changed(m) ? 'Saved ✓' : 'Save'}
-                </button>
-              </div>
+              {/* A note from before notes moved into recipes (2026-12-20): shown until the dish has a
+                  recipe to hold it, which is when the window moves it there. */}
+              {m.note && <div style={{ ...small, marginTop: '4px', overflowWrap: 'anywhere' }}>Your note: {m.note}</div>}
             </div>
           ))}
         </div>
@@ -654,7 +711,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
       {fold('recipes', 'Recipes', (recipes || []).length ? `${recipes.length}` : 'none yet')}
       {open.recipes && (
         <div style={body}>
-          <div style={small}>When Zynkbot gives you a recipe you want to keep, tap Save recipe under it, or say "save that as a recipe". Or add your own here. Tap a name to read it.</div>
+          <div style={small}>When Zynkbot gives you a recipe you want to keep, tap Save recipe under it. Or add your own here. Tap a name to read it.</div>
           {(recipes || []).map((r) => (
             <div key={r.id} data-testid={`recipe-${r.id}`} style={{ padding: '10px 2px', borderBottom: '1px solid #2b2d3a' }}>
               <button type="button" aria-expanded={shown === r.id} onClick={() => { setShown(shown === r.id ? null : r.id); if (form && form.id != null) setForm(null); }}
@@ -690,7 +747,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
           <div key={q.id}>
             {fold(q.id, q.label || q.text, holding(have.length, names.filter(onList).length))}
             {open[q.id] && (<div style={body}>
-            {counted(q) && <div style={{ ...small, marginBottom: '4px' }}>Each thing has a count: − when one comes out, + when one goes in. "Put six pounds of hamburger in the freezer" works by voice.</div>}
+            {counted(q) && <div style={{ ...small, marginBottom: '4px' }}>Each thing has a count: − when one comes out, + when one goes in.</div>}
             <div style={counted(q) ? undefined : grid}>
               {counted(q)
                 ? have.map((e) => { const { name, count } = parseEntry(e); return (

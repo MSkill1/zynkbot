@@ -131,6 +131,13 @@ object OpenAiDictation {
         private var speechPeak = 0.0
         private var lastLevelLog = 0L
         var onSpeechStarted: (() -> Unit)? = null
+        /** The longest quiet inside the speech, in ms: how long the person stopped to think
+         *  before going on. The quiet that ends the question is not counted. It is written
+         *  into the line that closes a hands-free question, so that TRAILING_SILENCE_MS can
+         *  be judged from real use (2026-12-19: Matt could not time his own pause, and the
+         *  log held only where the speech began and where it was cut off). */
+        var longestPauseMs = 0L
+            private set
         /** True once the start has come from outside ([startNow]): the same outside ear says
          *  when the speech is over, and quiet by this detector's own measure ends nothing. The
          *  recording cap still applies. The owner sets it back to false if that ear is lost. */
@@ -192,7 +199,9 @@ object OpenAiDictation {
             // recording ran to the 30 s cap (Pixel, 2026-09-14 and 2026-09-17).
             speechPeak = max(speechPeak, rms)
             val relQuiet = if (speechPeak > 200.0) speechPeak * PEAK_QUIET_RATIO else 0.0
-            silenceMs = if (rms < quiet || rms < relQuiet) silenceMs + chunkMs else 0L
+            val isQuiet = rms < quiet || rms < relQuiet
+            if (!isQuiet && silenceMs > longestPauseMs) longestPauseMs = silenceMs
+            silenceMs = if (isQuiet) silenceMs + chunkMs else 0L
             if (elapsedMs - lastLevelLog >= 2_000L) {
                 log("level ${elapsedMs}ms rms≈${rms.toInt()} floor≈${floorNow.toInt()} quiet<${quiet.toInt()} peak≈${speechPeak.toInt()} relQuiet<${relQuiet.toInt()}")
                 lastLevelLog = elapsedMs

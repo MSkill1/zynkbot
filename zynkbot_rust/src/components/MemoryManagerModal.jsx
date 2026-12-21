@@ -567,6 +567,19 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     });
   };
 
+  // The search box (2026-12-19). A changed search drops every check mark, so what Delete
+  // removes is always what the list shows: until then, memories checked under one search
+  // stayed checked, out of sight, under the next.
+  const changeSearch = (text) => { setSearchQuery(text); setTagFilter(''); setSelectedMemoryIds([]); setSelectAll(false); };
+  // How to forget a whole subject, said under the search box (Matt, 2026-12-19: "add select
+  // all to the memory manager with a little explanation. You could search all for something
+  // like your keto diet to get rid of it"). `how` names the delete button of the layout.
+  const forgetHint = (how) => (
+    <div style={{ color: '#9aa5c4', fontSize: '0.8rem', lineHeight: 1.4, margin: '0 0 8px' }}>
+      To forget a whole subject, search for a word (keto, for example), check Select All, then {how}.
+    </div>
+  );
+
   // Toggle select all
   const handleSelectAll = () => {
     if (selectAll) {
@@ -1172,10 +1185,11 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                 type="text"
                 placeholder="Search memories..."
                 value={searchQuery}
-                onChange={(e) => { setSearchQuery(e.target.value); setTagFilter(''); }}
+                onChange={(e) => changeSearch(e.target.value)}
                 className="search-input"
                 style={{ width: '100%', boxSizing: 'border-box', marginBottom: '8px' }}
               />
+              {forgetHint('tap the trash can')}
               {requestedToggle}
               <div style={{ display: 'flex', gap: '8px' }}>
                 <select value={filterNamespace} onChange={(e) => setFilterNamespace(e.target.value)} className="filter-select" style={{ flex: 1 }}>
@@ -1214,6 +1228,14 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               <span style={{ color: '#8be9fd', fontWeight: 'bold', fontSize: '0.9rem', flex: 1 }}>
                 Memories ({filteredMemories.length})
               </span>
+              {/* Select All, as on a computer (2026-12-19): until then a phone had a check box
+                  on each memory and nothing for all that a search found. */}
+              {filteredMemories.length > 0 && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.85rem', color: '#f8f8f2', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  <input type="checkbox" checked={selectAll} onChange={handleSelectAll} style={{ width: '18px', height: '18px', margin: 0, cursor: 'pointer' }} />
+                  Select All
+                </label>
+              )}
               <button
                 onClick={() => setShowGraphModal(true)}
                 style={{ padding: '5px 12px', background: '#bd93f9', color: '#282a36', border: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.8rem', cursor: 'pointer' }}
@@ -1538,7 +1560,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             type="text"
             placeholder="Search memories..."
             value={searchQuery}
-            onChange={(e) => { setSearchQuery(e.target.value); setTagFilter(''); }}
+            onChange={(e) => changeSearch(e.target.value)}
             className="search-input"
           />
           {requestedToggle}
@@ -1615,6 +1637,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                   <button onClick={() => { setTagFilter(''); setSearchQuery(''); }} style={{ background: 'none', border: '1px solid #bd93f9', color: '#bd93f9', borderRadius: '4px', padding: '2px 8px', cursor: 'pointer', fontSize: '0.8rem' }}>Show all</button>
                 </div>
               )}
+            {forgetHint('press Delete')}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
               <h3>Memories ({filteredMemories.length})</h3>
               {filteredMemories.length > 0 && (

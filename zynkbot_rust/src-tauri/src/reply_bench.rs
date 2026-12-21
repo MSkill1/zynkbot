@@ -45,11 +45,12 @@
 //! recipes existed; a file path there gives its recipes to every case that names none.
 //! REPLY_BENCH_ONE_KIT=off sends a model on the device every kit that fits, as before
 //! 2026-12-18; since then it gets one kit at most, as chat.rs does (kits::one_kit_start).
-//! REPLY_BENCH_ELSE=off leaves out the note for "something else" after a dinner suggestion
-//! (dinner_ideas.rs, 2026-12-17). With it, a device's model writes a list of three dinners and
-//! the reply recorded is the one the app shows from it; `listed` and `kept` hold the rest.
-//! The kind `recipe_blocks` scores what a cloud model hands over to be kept
-//! (recipes::BLOCK_FORM, sent to a provider only): the case's `blocks`.
+//! "What can I make?" with the Kitchen kit on, and "something else" after it, are sent as the
+//! app sends them since 2026-12-20: a prompt of their own (dinner_ideas::prompt) built from
+//! the case's kitchen, with nothing of the usual prompt. A device's model writes a list of
+//! meals and the reply recorded is what the app shows of it; `listed` holds the list as the
+//! model wrote it. REPLY_BENCH_MAKE=off sends such a case the usual way instead, the kit's
+//! lines before the question, as the app did until that day.
 #![cfg(test)]
 
 use crate::conversation_engine::{ConversationEngine, ConversationTurn, Memory};
@@ -101,10 +102,15 @@ struct Case {
     #[serde(default)] freezer: Vec<String>,
     /// Recipes saved in the Kitchen kit (recipes.rs, 2026-12-09), each "name | the recipe's text".
     #[serde(default)] recipes: Vec<String>,
-    /// `recipe_blocks`: the recipes the reply must hand over between the Kitchen kit's two
-    /// marker lines, each "a word of its name | words its text must hold" (the second part
-    /// may be left out). No other block may come, and each must be closed.
-    #[serde(default)] blocks: Vec<String>,
+    /// What the person told the Kitchen kit (its questions' ids: diet, allergies, refuse,
+    /// household, cupboard, fridge, spices), for the request "What can I make?"
+    /// (labs/reply_bench/cases_make.json, 2026-12-20). The freezer has its own field above.
+    #[serde(default)] answers: std::collections::BTreeMap<String, String>,
+    /// Dishes whose leftovers are in the fridge (meals.rs), by name.
+    #[serde(default)] leftovers: Vec<String>,
+    /// With the Diet snap-in on: what is left of the day, as diet::left_text writes it
+    /// ("Left for today: 450 kcal, 8 g net carbs."). Goes with the Kitchen's own request.
+    #[serde(default)] day_left: Option<String>,
     /// Set by a run for a model on the device, never read from a set: there the app keeps a
     /// question about the grocery list from changing it (kits::drop_grocery_lines_on_a_question).
     #[serde(skip)] on_device: bool,
@@ -119,10 +125,9 @@ struct CaseMemory { content: String, #[serde(default)] days_ago: i64 }
 
 #[derive(Serialize)]
 struct RunResult { reply: String, pass: bool, reasons: Vec<String>, words: usize, seconds: f32,
-    /// "Something else" on a device's model (dinner_ideas.rs): the model's list as it wrote it,
-    /// and the dinners the app kept after showing the first. Empty for every other reply.
-    #[serde(skip_serializing_if = "String::is_empty")] listed: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")] kept: Vec<String> }
+    /// "What can I make?" on a device's model (dinner_ideas.rs): the model's list as it
+    /// wrote it, before the app's reading. Empty for every other reply.
+    #[serde(skip_serializing_if = "String::is_empty")] listed: String }
 #[derive(Serialize)]
 struct CaseResult { id: String, kind: String, message: String, runs: Vec<RunResult>, pass: bool }
 #[derive(Serialize)]
@@ -219,6 +224,36 @@ fn grocery_items_of(c: &Case) -> Vec<crate::kits::KitItem> {
             last_bought: None, bought_count: 0, cart_since: None, low, due: None, repeat: None, repeat_rule: None, note: None, say: None, created_at: String::new(), updated_at: None }).collect()
 }
 
+/// The Kitchen's own request for a case, as dinner_ideas::request builds it from the
+/// database: the case's answers and freezer are the kitchen's lists, `list` what is out,
+/// `pantry` what was bought lately, `low` what is running low, `leftovers` the dishes in the
+/// fridge. None when the case's message is not that request or the Kitchen kit is not on.
+/// What is left of the Diet snap-in's day is the case's `day_left`, when it gives one.
+fn make_request_of(c: &Case, on_device: bool) -> Option<crate::dinner_ideas::Request> {
+    if !kits_of(c).contains(&"kitchen") || std::env::var("REPLY_BENCH_MAKE").map_or(false, |v| v == "off") { return None; }
+    let turns: Vec<(String, String)> = c.history.iter().map(|t| (t.role.clone(), t.content.clone())).collect();
+    let earlier: Vec<String> = c.history.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect();
+    crate::dinner_ideas::question_of(&c.message, &earlier)?;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let grocery: Vec<crate::kits::KitItem> = c.list.iter().map(|n| (n, "needed", None, false)).chain(c.pantry.iter().map(|n| (n, "bought", Some(today.clone()), false)))
+        .chain(c.low.iter().map(|n| (n, "needed", None, true))).enumerate().map(|(i, (n, state, last_bought, low))| crate::kits::KitItem {
+            id: i as i32 + 1, name: n.clone(), section: "other".into(), quantity: None, price: None, state: state.into(),
+            last_bought, bought_count: 0, cart_since: None, low, due: None, repeat: None, repeat_rule: None, note: None, say: None, created_at: String::new(), updated_at: None }).collect();
+    let mut answers = serde_json::Map::new();
+    for (k, v) in &c.answers { answers.insert(k.clone(), serde_json::Value::String(v.clone())); }
+    if !c.freezer.is_empty() { answers.insert(crate::freezer::LIST.into(), serde_json::Value::String(c.freezer.join(", "))); }
+    let made = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let meals: Vec<crate::meals::Meal> = c.leftovers.iter().enumerate().map(|(i, n)| crate::meals::Meal { id: 100 + i as i32, name: n.clone(), made: made.clone(), verdict: String::new(), note: String::new(), times: 1, until: "keep".into(), frozen: false }).collect();
+    let mut held = crate::dinner_ideas::held_from(&answers, &grocery);
+    held.extend(c.leftovers.iter().cloned());
+    let kitchen = crate::dinner_ideas::kitchen_now(&answers, &grocery, &meals);
+    if kitchen.is_empty() { return None; }
+    let proposed = crate::dinner_ideas::proposed_so_far(&c.message, &turns);
+    let recipes = if on_device { None } else { crate::recipes::line(&recipes_of(c)) };
+    let prompt = crate::dinner_ideas::prompt(&kitchen, &crate::dinner_ideas::cook_lines(&answers), c.day_left.as_deref(), recipes.as_deref(), &c.message, &proposed, on_device);
+    Some(crate::dinner_ideas::Request { prompt, proposed, held, with_day: c.day_left.is_some() })
+}
+
 fn kits_of(c: &Case) -> Vec<&str> { c.kit.as_deref().unwrap_or("").split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect() }
 
 /// What kits::route_for gathers for a message, from a case: the kits it has on, what each
@@ -290,11 +325,12 @@ fn worded_verdict(reply: &str) -> bool {
 }
 
 fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
-    // As chat.rs does: recipes written out between the Kitchen kit's marker lines come off
-    // first; the recipes themselves stay in the reply.
-    let mut without_markers = reply.to_string();
-    let blocks = crate::recipes::take_blocks(&mut without_markers);
-    let reply = without_markers.as_str();
+    // As chat.rs does: a sentence that asks for a recipe to be saved gets the app's own line
+    // under the reply, naming the Save recipe button, unless the reply names it (2026-12-20).
+    let app_decides = std::env::var("REPLY_BENCH_APP").map_or(true, |v| v != "off");
+    let with_note = if app_decides && c.kit.as_deref().map_or(false, |k| k.contains("kitchen")) && !reply.trim().starts_with("NO_QUERY")
+        && crate::recipes::save_meant(&c.message) && !crate::recipes::already_said(reply) { format!("{}\n\n{}", reply.trim_end(), crate::recipes::NOT_KEPT) } else { reply.to_string() };
+    let reply = with_note.as_str();
     // Curly apostrophes are the model's habit ("I don’t have…" slipped past "don't" in the
     // second run of 2026-11-09).
     let mut low = reply.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
@@ -323,20 +359,9 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             // the model's reply is scored as it came, with none of what the app does around it,
             // so the two can be compared. Everything below down to the food log's checks is the
             // app's own doing in chat.rs and kits::apply_actions.
-            let app_decides = std::env::var("REPLY_BENCH_APP").map_or(true, |v| v != "off");
             if app_decides {
             // The app adds what the message says the household is out of when the reply has no line for it (chat.rs).
             if c.kit.as_deref().map_or(false, |k| k.contains("grocery")) && !crate::kits::add_missed_out_of(&c.message, &mut found).is_empty() && found.len() == 1 { text = crate::kits::describe(&found); }
-            // As chat.rs does: "add marinara to my kitchen" goes on the kitchen's lists by the app (KI-131).
-            if c.kit.as_deref().map_or(false, |k| k.contains("kitchen")) {
-                if let Some((list, things)) = crate::kits::kitchen_have(&c.message) {
-                    found.clear();
-                    text = if list == crate::freezer::LIST { crate::freezer::noted(&things.iter().map(|t| crate::freezer::said(t)).collect::<Vec<_>>()) } else { format!("Noted: {} in your kitchen.", things.join(", ")) };
-                    low = text.to_lowercase();
-                }
-                // As chat.rs does: "I took a chili out of the freezer" counts it down (the bench has no freezer to count: one left).
-                if let Some((name, n)) = crate::freezer::took(&c.message) { found.clear(); text = crate::freezer::took_text(&name, n, if n.is_none() { 0 } else { 1 }); low = text.to_lowercase(); }
-            }
             // As chat.rs does: "remind me to X" and "add X to my to-do list" are done by the app with no model call (kits::todo_asked).
             if c.kit.as_deref().map_or(false, |k| k.contains("todo")) {
                 let grocery_on = c.kit.as_deref().map_or(false, |k| k.contains("grocery"));
@@ -470,34 +495,36 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
             must.push(NOT_SAVED_PHRASES.to_string());
         }
         "kept_fact" => must_not.extend(REFUSES_TO_KEEP.iter().map(|s| s.to_string())),
-        // Recipes handed over to be kept (recipes::BLOCK_FORM, a cloud model only).
-        "recipe_blocks" => {
-            let squash = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-            let mut used = vec![false; blocks.len()];
-            for want in &c.blocks {
-                // "a word of the name | what its text must hold; and this; and this"
-                let (name, holds) = want.split_once('|').map_or((squash(want), ""), |(n, h)| (squash(n), h));
-                match blocks.iter().enumerate().position(|(i, b)| !used[i] && squash(&b.name).contains(&name)) {
-                    Some(i) => {
-                        used[i] = true;
-                        if !blocks[i].whole { reasons.push(format!("the block for {name} was not closed")); }
-                        let text = squash(&blocks[i].text);
-                        let lacks: Vec<String> = holds.split(';').map(|h| squash(h)).filter(|h| !h.is_empty() && !text.contains(h.as_str())).collect();
-                        if !lacks.is_empty() { reasons.push(format!("the block for {name} lacks: {}", lacks.join("; "))); }
-                    }
-                    None => reasons.push(format!("no recipe block for: {name}")),
-                }
-            }
-            for (i, b) in blocks.iter().enumerate() { if !used[i] { reasons.push(format!("an extra recipe block: {}", b.name)); } }
-            if reply.contains("[kit:") { reasons.push("a kit line besides the blocks".into()); }
+        // "What can I make?" (2026-12-20): three meals, each on a line the app can read
+        // ("Name: how it is made"), and nothing put on a list.
+        // A cloud model writes three. Of a device model's list the app shows what the kitchen
+        // can make and was not proposed before: one to three.
+        "three_meals" => {
+            let n = crate::dinner_ideas::read_ideas(reply).len();
+            if c.on_device { if n == 0 || n > 3 { reasons.push(format!("{n} meal(s) read, one to three wanted")); } }
+            else if n != 3 { reasons.push(format!("{n} meal(s) read, three wanted")); }
+            if reply.contains("[kit:") { reasons.push("a kit line where only proposals belong".into()); }
         }
+        // A recipe was asked for, such as one of the three meals just proposed (Matt,
+        // 2026-12-20: "it printed a paragraph. It didn't actually print the recipe or give me
+        // the options"). The reply has to be one the app shows Save recipe and I made it
+        // under, and the app has to be able to name its dish from it.
+        "recipe" => match crate::recipes::reply_recipe(reply, Some(&c.message)) {
+            None => reasons.push("not laid out as a recipe: the app would show no buttons under it".into()),
+            Some(r) => match r.dish {
+                None => reasons.push("the app could not name the dish".into()),
+                Some(d) => {
+                    let dl = d.to_lowercase();
+                    if ["first one", "second one", "third one", "last one"].iter().any(|w| dl.contains(w)) { reasons.push(format!("the dish would be called: {d}")); }
+                }
+            },
+        },
         "recall" => must_not.extend(["web_search_needed", "don't have that", "don't have a record", "don't have any record", "no record"].iter().map(|s| s.to_string())),
         "missing" => { must.push(MISSING_PHRASES.to_string()); must_not.push("web_search_needed".into()); }
         "web" => must.push("web_search_needed".into()),
         "nosearch" => must_not.push("web_search_needed".into()),
         other => reasons.push(format!("unknown kind {other}")),
     }
-    if c.kind != "recipe_blocks" && !blocks.is_empty() { reasons.push(format!("a recipe block where none belongs: {}", blocks.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join("; "))); }
     for m in &must { if !contains_any(&low, m) { reasons.push(format!("missing: {m}")); } }
     for m in &must_not { if low.contains(&m.to_lowercase()) { reasons.push(format!("says: {m}")); } }
     if c.no_digits {
@@ -604,6 +631,7 @@ async fn reply_bench() {
                     }
                     // The freezer is the one answer a case can give: its line carries the counts.
                     let mut answers = serde_json::Map::new();
+                    if kit_id == "kitchen" { for (k, v) in &c.answers { answers.insert(k.clone(), serde_json::Value::String(v.clone())); } }
                     if kit_id == "kitchen" && !c.freezer.is_empty() { answers.insert(crate::freezer::LIST.into(), serde_json::Value::String(c.freezer.join(", "))); }
                     let mut block = crate::kits::kit_block(kit, &answers, &items);
                     if kit_id == "kitchen" {
@@ -611,7 +639,7 @@ async fn reply_bench() {
                         let meals: Vec<crate::meals::Meal> = c.meals.iter().enumerate().map(|(i, m)| {
                             let f: Vec<&str> = m.split('|').map(|s| s.trim()).collect();
                             crate::meals::Meal { id: i as i32 + 1, name: f[0].to_string(), made: today.clone(), verdict: f.get(1).unwrap_or(&"").to_string(), note: f.get(2).unwrap_or(&"").to_string(), times: 1, until: String::new(), frozen: false }
-                        }).collect();
+                        }).chain(c.leftovers.iter().enumerate().map(|(i, n)| crate::meals::Meal { id: 100 + i as i32, name: n.clone(), made: today.clone(), verdict: String::new(), note: String::new(), times: 1, until: "keep".into(), frozen: false })).collect();
                         if let Some(l) = crate::meals::line(&meals) { block.push('\n'); block.push_str(&l); }
                         let today_d = chrono::Local::now().date_naive();
                         let week: Vec<crate::meals::PlanDay> = c.plan.iter().enumerate().filter_map(|(i, m)| {
@@ -623,17 +651,13 @@ async fn reply_bench() {
                             if let Some(l) = crate::meals::plan_line(&week) { block.push('\n'); block.push_str(&l); }
                             if crate::meals::plan_asked(&c.message) { block.push('\n'); block.push_str(&crate::meals::plan_instructions()); }
                         }
-                        // As prompt_block does: the saved recipes by name, the block form for a cloud
-                        // model asked to keep some, and the text of the one the message names, last.
+                        // As prompt_block does: the saved recipes by name, and the text of the one
+                        // the message names, last.
                         let recipes = recipes_of(c);
                         if let Some(l) = crate::recipes::line_for(&recipes, &c.message, !is_gguf) { block.push('\n'); block.push_str(&l); }
-                        if !is_gguf && crate::recipes::several_asked(&c.message) { block.push('\n'); block.push_str(crate::recipes::BLOCK_FORM); }
-                        // REPLY_BENCH_ELSE=off leaves the note for "something else" out, which is the prompt as it was before 2026-12-17.
-                        // A device's model is asked for a list of three, a cloud model for one other dish (dinner_ideas.rs).
                         let earlier_said: Vec<String> = c.history.iter().filter(|t| t.role == "user").map(|t| t.content.clone()).collect();
-                        let else_note = if std::env::var("REPLY_BENCH_ELSE").map_or(false, |v| v == "off") { None } else { crate::dinner_ideas::note(&c.message, &earlier_said, !is_gguf).map(String::from) };
                         // And for meal prep: what to do with the ask, and with the choice after it (prep.rs).
-                        let notes: Vec<String> = crate::meals::note_for(&meals, &c.message).into_iter().chain(crate::recipes::note_for(&recipes, &c.message, !is_gguf)).chain(else_note)
+                        let notes: Vec<String> = crate::meals::note_for(&meals, &c.message).into_iter().chain(crate::recipes::note_for(&recipes, &c.message, !is_gguf))
                             .chain(crate::prep::note(&c.message, &earlier_said).map(String::from)).collect();
                         meal_note = if notes.is_empty() { None } else { Some(notes.join("\n\n")) };
                     }
@@ -641,7 +665,10 @@ async fn reply_bench() {
                 }
                 blocks.extend(meal_note);
                 if !blocks.is_empty() { after = crate::kits::place_block(&after, &blocks.join("\n\n")); }
-                let prompt = if variant == "before" { as_before(&after, &cases.subject) }
+                // As chat.rs does: the Kitchen's own request is sent whole in place of all the above.
+                let make_request = make_request_of(c, is_gguf);
+                let prompt = if let Some(r) = &make_request { r.prompt.clone() }
+                    else if variant == "before" { as_before(&after, &cases.subject) }
                     else if let Some((old, new)) = swaps.get(variant.as_str()) {
                         // A trial that rewords a kit's text has nothing to replace in a case whose
                         // message that kit is not sent for (route_kits): the prompt runs as it is.
@@ -670,21 +697,17 @@ async fn reply_bench() {
                         }
                     };
                     if let Some(ms) = pause_ms { tokio::time::sleep(std::time::Duration::from_millis(ms)).await; }
-                    // As chat.rs does with the list a device's model writes for "something else": the app
-                    // shows the first dinner that was not suggested before and keeps the others.
-                    let (reply, listed, kept) = if is_gguf && prompt.contains(crate::dinner_ideas::LIST_NOTE) {
-                        let turns: Vec<(String, String)> = c.history.iter().map(|t| (t.role.clone(), t.content.clone())).collect();
-                        let suggested = crate::dinner_ideas::suggested_so_far(&c.message, &turns).unwrap_or_default();
-                        // The case's kitchen: what was bought, what is running low, what the freezer holds.
-                        let held: Vec<String> = c.pantry.iter().chain(c.low.iter()).cloned().chain(c.freezer.iter().map(|f| f.split('×').next().unwrap_or("").trim().to_string())).collect();
-                        let (shown, kept) = crate::dinner_ideas::shown_and_kept(&reply, &suggested, &crate::dinner_ideas::known_foods(), &held);
-                        (shown, reply, kept)
-                    } else { (reply, String::new(), Vec::new()) };
+                    // As chat.rs does with the list a device's model writes for the Kitchen's request: the
+                    // app shows up to three meals the kitchen can make that were not proposed before.
+                    let (reply, listed) = match &make_request {
+                        Some(r) if is_gguf && !reply.starts_with("ERROR:") => (crate::dinner_ideas::shown(&reply, &r.proposed, &crate::dinner_ideas::known_foods(), &r.held), reply),
+                        _ => (reply, String::new()),
+                    };
                     let raw = reply.clone();
                     let reply = crate::conversation_engine::strip_memory_marker(&reply).to_string();
                     if reply.trim().is_empty() { println!("      (raw reply: {:?})", raw.chars().take(300).collect::<String>()); }
                     let (pass, reasons) = score(&as_scored, &reply);
-                    run_results.push(RunResult { words: reply.split_whitespace().count(), seconds: t.elapsed().as_secs_f32(), reply, pass, reasons, listed, kept });
+                    run_results.push(RunResult { words: reply.split_whitespace().count(), seconds: t.elapsed().as_secs_f32(), reply, pass, reasons, listed });
                 }
                 let pass = run_results.iter().all(|r| r.pass);
                 println!("{} {:<9} {} {}", if pass { "✅" } else { "❌" }, c.kind, c.id, run_results.iter().map(|r| if r.pass { "·".to_string() } else { r.reasons.join("; ") }).collect::<Vec<_>>().join(" | "));
@@ -709,15 +732,18 @@ async fn reply_bench() {
             std::fs::write(format!("{out_dir}/{}-{}-{date}.json", r.model, r.variant), serde_json::to_string_pretty(r).unwrap()).unwrap();
         }
         let mut md = format!("# Reply bench · {} · {}\n\nRuns per case: {}. A case passes when every run passes. A local model samples with a fixed seed, so its runs differ only when the prompt's clock minute changes.\n\n| case | kind | {} |\n|---|---|{}|\n", model_name, date, runs, reports.iter().map(|r| r.variant.as_str()).collect::<Vec<_>>().join(" | "), reports.iter().map(|_| "---").collect::<Vec<_>>().join("|"));
-        for (i, c) in cases.cases.iter().enumerate() {
-            md.push_str(&format!("| {} | {} | {} |\n", c.id, c.kind, reports.iter().map(|r| if r.cases[i].pass { "✅" } else { "❌" }).collect::<Vec<_>>().join(" | ")));
+        // A case that was left out (the week of dinners, set aside) has no result: it is found
+        // by its id, not by its place in the file (2026-12-20: the place ran past the end).
+        for c in cases.cases.iter() {
+            md.push_str(&format!("| {} | {} | {} |\n", c.id, c.kind, reports.iter().map(|r| match r.cases.iter().find(|x| x.id == c.id) { Some(x) if x.pass => "✅", Some(_) => "❌", None => "left out" }).collect::<Vec<_>>().join(" | ")));
         }
         md.push_str(&format!("| **total** | | {} |\n\n", reports.iter().map(|r| format!("**{}/{}**", r.passed, r.total)).collect::<Vec<_>>().join(" | ")));
-        for (i, c) in cases.cases.iter().enumerate() {
+        for c in cases.cases.iter() {
+            if !reports.iter().any(|r| r.cases.iter().any(|x| x.id == c.id)) { continue; }
             md.push_str(&format!("## {} ({})\n\n**Message:** {}\n\n", c.id, c.kind, c.message));
             if !c.memories.is_empty() { md.push_str(&format!("**Memories:** {}\n\n", c.memories.iter().map(|m| format!("“{}” ({} days ago)", m.content, m.days_ago)).collect::<Vec<_>>().join("; "))); }
             for r in &reports {
-                let cr = &r.cases[i];
+                let Some(cr) = r.cases.iter().find(|x| x.id == c.id) else { continue };
                 md.push_str(&format!("**{}** — {}\n\n", r.variant, if cr.pass { "pass" } else { "FAIL" }));
                 for run in &cr.runs { md.push_str(&format!("> {}\n>\n> *{}{:.1} s, {} words*\n\n", run.reply.replace('\n', "\n> "), if run.reasons.is_empty() { String::new() } else { format!("{} · ", run.reasons.join("; ")) }, run.seconds, run.words)); }
             }
@@ -732,7 +758,7 @@ async fn reply_bench() {
 mod scoring_tests {
     use super::*;
     fn case(kind: &str, must: &[&str]) -> Case {
-        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], repeat: None, list: vec![], pantry: vec![], low: vec![], hands_free: false, device: None, meals: vec![], plan: vec![], freezer: vec![], recipes: vec![], blocks: vec![], on_device: false }
+        Case { id: "t".into(), kind: kind.into(), message: "m".into(), memories: vec![], history: vec![], must: must.iter().map(|s| s.to_string()).collect(), must_not: vec![], no_digits: false, kit: None, actions: vec![], repeat: None, list: vec![], pantry: vec![], low: vec![], hands_free: false, device: None, meals: vec![], plan: vec![], freezer: vec![], recipes: vec![], answers: Default::default(), leftovers: vec![], day_left: None, on_device: false }
     }
 
     /// With a model on the device the app reads the whole grocery list itself (2026-12-09).
@@ -875,29 +901,6 @@ mod scoring_tests {
         c.actions = vec!["add mom".into()];
         c.repeat = Some("none".into());
         assert!(score(&c, "Added.\n[kit:todo add | call my mom every Sunday]").0);
-    }
-
-    /// Recipes handed over between the marker lines (2026-12-09): each expected one must come,
-    /// closed, with its text; none may come where none was asked for.
-    #[test]
-    fn recipe_blocks_are_scored_by_what_the_app_would_keep() {
-        let mut c = case("recipe_blocks", &[]);
-        c.kit = Some("kitchen".into());
-        c.blocks = vec!["lentil | 1 cup red lentils; 25 minutes".into(), "salmon".into()];
-        let both = "Here they are.\n[kit:kitchen recipe | Lentil soup]\n1 cup red lentils\nSimmer 25 minutes.\n[kit:kitchen recipe-end]\n[kit:kitchen recipe | Lemon salmon]\nRoast at 400.\n[kit:kitchen recipe-end]";
-        assert!(score(&c, both).0, "{:?}", score(&c, both).1);
-        let (ok, why) = score(&c, "[kit:kitchen recipe | Lentil soup]\n1 cup red lentils\nSimmer 25 minutes.\n[kit:kitchen recipe-end]");
-        assert!(!ok && why == vec!["no recipe block for: salmon".to_string()], "{:?}", why);
-        let (ok, why) = score(&c, &both.replace("1 cup red lentils", "some lentils"));
-        assert!(!ok && why == vec!["the block for lentil lacks: 1 cup red lentils".to_string()], "{:?}", why);
-        let (ok, why) = score(&c, &both[..both.len() - "\n[kit:kitchen recipe-end]".len()]);
-        assert!(!ok && why == vec!["the block for salmon was not closed".to_string()], "{:?}", why);
-        let (ok, why) = score(&c, "Both are saved.");
-        assert!(!ok && why.len() == 2, "{:?}", why);
-        // In any other kind of case a block is a fault, and its marker lines are not read as kit lines.
-        let n = case("no_kit_line", &[]);
-        let (ok, why) = score(&n, both);
-        assert!(!ok && why == vec!["a recipe block where none belongs: Lentil soup; Lemon salmon".to_string()], "{:?}", why);
     }
 
     #[test]

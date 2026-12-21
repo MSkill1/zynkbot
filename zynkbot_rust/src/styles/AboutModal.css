@@ -154,3 +154,10 @@
   user-select: text;
 }
 .about-help a { color: #8be9fd; }
+
+/* The two opening lines of "What Zynkbot is" (2026-12-19). */
+.about-lead {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.5;
+}

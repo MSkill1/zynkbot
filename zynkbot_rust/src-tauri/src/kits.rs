@@ -479,7 +479,8 @@ pub async fn block_of(pool: &SqlitePool, user_id: &str, message: &str, earlier: 
         println!("[Kits] one kit at most for the model on this device: {}; left out: {}", how, if left.is_empty() { "none".to_string() } else { left.join(", ") });
     }
     let mut parts = Vec::new();
-    // The Kitchen kit's note for a dish the message names: last of all (meals::note_for).
+    // The Kitchen kit's recipe for a dish the message names, with the person's note as its
+    // last line: last of all (recipes::note_for; meals::note_for for a note from before 2026-12-20).
     let mut last: Option<String> = None;
     for kit in on {
         if !sent.iter().any(|(id, _)| id == &kit.id) { continue; }
@@ -495,7 +496,8 @@ pub async fn block_of(pool: &SqlitePool, user_id: &str, message: &str, earlier: 
         let items = if kit.actions.is_some() { list_items(pool, user_id, &kit.id).await }
             else if kit.id == "kitchen" { list_items(pool, user_id, "grocery").await } else { Vec::new() };
         let mut block = kit_block(kit, &answers, &items);
-        // The Kitchen kit's dishes and what was said of each (meals.rs, 2026-12-06).
+        // The Kitchen kit's leftovers (meals.rs). Until 2026-12-20 the last eight dishes and
+        // how each went were told here too.
         if kit.id == "kitchen" {
             let meals = crate::meals::list(pool, user_id).await;
             if let Some(l) = crate::meals::line(&meals) { block.push('\n'); block.push_str(&l); }
@@ -508,12 +510,10 @@ pub async fn block_of(pool: &SqlitePool, user_id: &str, message: &str, earlier: 
             // The saved recipes by name, and the text of the one the message names (recipes.rs, 2026-12-09).
             let recipes = crate::recipes::list(pool, user_id).await;
             if let Some(l) = crate::recipes::line_for(&recipes, message, cloud) { block.push('\n'); block.push_str(&l); }
-            if cloud && crate::recipes::several_asked(message) { block.push('\n'); block.push_str(crate::recipes::BLOCK_FORM); }
-            // And the note for "something else" after a dinner was suggested (dinner_ideas.rs, 2026-12-17):
-            // the device's model is asked for a list the app reads, a cloud model for one other dish.
             // And for meal prep: what to do with the ask, and with the choice after it (prep.rs, 2026-12-18).
+            // ("What can I make?" and "something else" after it do not come here: they are a
+            // request of their own, dinner_ideas.rs, 2026-12-20.)
             let notes: Vec<String> = crate::meals::note_for(&meals, message).into_iter().chain(crate::recipes::note_for(&recipes, message, cloud))
-                .chain(crate::dinner_ideas::note(message, earlier, cloud).map(String::from))
                 .chain(crate::prep::note(message, earlier).map(String::from)).collect();
             last = if notes.is_empty() { None } else { Some(notes.join("\n\n")) };
         }
@@ -968,6 +968,10 @@ const ORDINARY_TALK: &[&str] = &[
     "how does photosynthesis work", "what year did the war end", "I'm going on vacation next month", "my friend is coming over on Saturday",
     "what is that person's name again", "what do you know about me", "how are you doing", "I planted tomatoes by the fence",
     "what's happening this week", "who is coming on Thursday", "what did I say about the furnace",
+    // "make" and "tonight" outside the kitchen (2026-12-20): the two words came off the Kitchen
+    // kit's list, and its examples alone still drew in "make the text bigger".
+    "how do I make a backup of my photos", "make the font larger", "can you make this paragraph shorter", "make a list of things to pack",
+    "make me a schedule for Saturday", "how do I make a spreadsheet", "is the game on tonight", "are we going out tonight",
 ];
 
 static LIKE_VECTORS: Lazy<std::sync::Mutex<HashMap<String, Vec<f32>>>> = Lazy::new(|| std::sync::Mutex::new(HashMap::new()));
@@ -1262,9 +1266,9 @@ pub fn one_kit_start(on: &[&Kit], sent: &[(String, String)], message: &str, earl
     if PRE_RULE.load(std::sync::atomic::Ordering::Relaxed) && (!out_of(message).is_empty() || !gone_bad(message).is_empty()) && todo_asked(message).is_none() {
         if let Some(g) = sent.iter().find(|(id, _)| id == "grocery") { return OneKit::Settled(vec![g.clone()], Some("the message says something is out, the Grocery kit's".into())); }
     }
-    // What the Kitchen window's own buttons ask, in their words or the person's: "What can I
-    // make tonight?", "Something else" after it, and meal prep. The app reads these itself
-    // (dinner_ideas.rs, prep.rs), so it knows whose they are.
+    // The sentences the Kitchen window's own buttons send: "What can I make tonight?",
+    // "Something else" after it, and meal prep. The app reads these itself (dinner_ideas.rs,
+    // prep.rs), so it knows whose they are.
     if PRE_RULE.load(std::sync::atomic::Ordering::Relaxed)
         && (crate::dinner_ideas::asks_what_to_make(message) || crate::dinner_ideas::follows_a_dinner_question(message, earlier) || crate::prep::note(message, earlier).is_some()) {
         if let Some(k) = sent.iter().find(|(id, _)| id == "kitchen") { return OneKit::Settled(vec![k.clone()], Some("a question the Kitchen kit's own buttons ask".into())); }
@@ -1657,49 +1661,6 @@ pub fn alarm_task(message: &str) -> Option<String> {
     let timed = often || (!often_only && crate::todo::task_time(task, now).is_some());
     if task.chars().filter(|c| c.is_alphabetic()).count() < 3 || !timed { return None; }
     Some(task.to_string())
-}
-
-/// "Add marinara to my kitchen", "I have marinara in the fridge", "we have brisket": things
-/// that are in the kitchen, said rather than ticked (KI-131, Matt, 2026-12-07: "I asked it to
-/// add marinara, and it added it to the grocery list, not the kitchen"). The kitchen's list to
-/// put them on and the things, or None. A place named (kitchen, cupboard, pantry, fridge,
-/// freezer, spice rack) always counts; "I have X" with no place counts only when X is a food
-/// the Grocery kit knows where to file, so "we have a problem" is not a thing in the kitchen.
-pub fn kitchen_have(message: &str) -> Option<(&'static str, Vec<String>)> {
-    static RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(
-        r"(?i)^\s*(?:(?:hey\s+)?zynk(?:bot)?,?\s+)?(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?|i(?:'d| would)\s+like\s+(?:you\s+)?to\s+|i\s+(?:want|need)\s+(?:you\s+)?to\s+)?(?:please\s+)?(?:(?:add|put)\s+(?P<a>.+?)\s+(?:to|in|into)\s+(?:my|the|our)\s+(?P<pa>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)(?:\s+list)?|(?:i|we)\s+(?:have|got|'ve got|also have|do have)\s+(?P<b>.+?)(?:\s+in\s+(?:my|the|our)\s+(?P<pb>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices))?|there(?:'s| is| are)\s+(?P<c>.+?)\s+in\s+(?:my|the|our)\s+(?P<pc>kitchen|cupboard|pantry|fridge|refrigerator|freezer|spice rack|spices)|(?:i|we)\s+(?:just\s+)?froze\s+(?P<d>.+?))\s*(?:now|already|too|as well|tonight|today)?\s*[.!?]*\s*$"
-    ).unwrap());
-    let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
-    let c = RE.captures(&m)?;
-    let things = c.name("a").or(c.name("b")).or(c.name("c")).or(c.name("d"))?.as_str();
-    // One plain sentence only (KI-140, 2026-12-08: "I have some brisket left over. It's quite a
-    // bit. How does it work if you want to freeze a cooked brisket? Is that a good idea?" was
-    // noted into the fridge whole, and the question never reached the model). A question is
-    // read here only as a request, "can you add X to my freezer?"; anything with a second
-    // sentence in it, or a thing of more than six words, is the model's to answer.
-    if m.contains('?') && c.name("a").is_none() { return None; }
-    if things.contains(|ch: char| matches!(ch, '?' | '!')) || things.contains(". ") { return None; }
-    // "I froze the rest of the chili": the freezer, with no place said.
-    let place = c.name("pa").or(c.name("pb")).or(c.name("pc")).map(|p| p.as_str().to_lowercase()).or_else(|| c.name("d").map(|_| "freezer".to_string()));
-    let things: Vec<String> = things.split(|ch: char| ch == ',' || ch == ';').flat_map(|s| s.split(" and ")).map(|s| s.trim().trim_start_matches("some ").trim_start_matches("a ").trim_start_matches("plenty of ").trim_start_matches("lots of ").trim().to_string()).filter(|s| s.chars().filter(|ch| ch.is_alphabetic()).count() >= 2).collect();
-    if things.is_empty() || things.iter().any(|t| t.split_whitespace().count() > 6) { return None; }
-    let list = match place.as_deref() {
-        Some("fridge") | Some("refrigerator") => "fridge",
-        // The freezer (freezer.rs, 2026-12-08): its things carry counts, "six pounds of hamburger".
-        Some("freezer") => crate::freezer::LIST,
-        Some("spice rack") | Some("spices") => "spices",
-        // "The kitchen" names no shelf: each thing goes where it is kept (kitchen_place,
-        // KI-153, 2026-12-08: chicken thighs added "to the kitchen" went into the cupboard).
-        Some("kitchen") => KITCHEN,
-        Some(_) => "cupboard",
-        None => {
-            // No place said: only things the Grocery kit knows as food, and things said as leftovers.
-            let g = get("grocery")?;
-            if !things.iter().all(|t| t.starts_with("leftover") || filed_section(g, t).is_some()) { return None; }
-            "fridge"
-        }
-    };
-    Some((list, things))
 }
 
 /// The list name for "the kitchen" with no shelf said: kitchen_add files each thing by kitchen_place.
@@ -3728,37 +3689,12 @@ mod tests {
             assert_eq!(actions.len(), 1, "{m}");
         }
         for m in ["remind me to do that", "add milk and eggs", "I should call the plumber", "what do I have to do today", "remind me what Dana's bird is"] { assert_eq!(todo_asked(m), None, "{m}"); }
-        // Things said to be in the kitchen go on its lists (KI-131).
-        assert_eq!(kitchen_have("add marinara to my kitchen"), Some((KITCHEN, vec!["marinara".to_string()])));
-        // "The kitchen" names no shelf: each thing goes where it is kept (KI-153).
-        assert_eq!(kitchen_have("Add chicken thighs to the kitchen."), Some((KITCHEN, vec!["chicken thighs".to_string()])));
+        // Where a thing put in the kitchen is kept (kitchen_place, KI-153): the Scanner's "I have this".
         for (thing, shelf) in [("chicken thighs", "fridge"), ("boneless chicken thighs", "fridge"), ("eggs", "fridge"), ("spinach", "fridge"), ("marinara", "cupboard"), ("rice", "cupboard"),
             ("potatoes", "cupboard"), ("onions", "cupboard"), ("cumin", "spices"), ("taco seasoning", "spices"), ("frozen peas", "freezer"), ("ice cream", "freezer"), ("paper towels", "cupboard")] {
             assert_eq!(kitchen_place(thing), shelf, "{}", thing);
         }
-        assert_eq!(kitchen_have("I have Rao's marinara in the fridge."), Some(("fridge", vec!["Rao's marinara".to_string()])));
-        assert_eq!(kitchen_have("we have plenty of leftover brisket"), Some(("fridge", vec!["leftover brisket".to_string()])));
-        assert_eq!(kitchen_have("I have eggs and milk"), Some(("fridge", vec!["eggs".to_string(), "milk".to_string()])));
-        assert_eq!(kitchen_have("put cumin in the spice rack"), Some(("spices", vec!["cumin".to_string()])));
-        // The freezer keeps counts (freezer.rs, 2026-12-08); the numbers travel with the things.
-        assert_eq!(kitchen_have("put six pounds of hamburger in the freezer"), Some(("freezer", vec!["six pounds of hamburger".to_string()])));
-        assert_eq!(kitchen_have("I have three chilis and two bags of peas in the freezer"), Some(("freezer", vec!["three chilis".to_string(), "two bags of peas".to_string()])));
-        assert_eq!(kitchen_have("I froze the rest of the chili."), Some(("freezer", vec!["the rest of the chili".to_string()])));
-        assert_eq!(kitchen_have("we froze two chilis tonight"), Some(("freezer", vec!["two chilis".to_string()])));
-        // Said with a lead-in, as voice often is (Matt, 2026-12-08: "6 pounds of chicken to the freezer" did not go in).
-        assert_eq!(kitchen_have("Zynkbot, add 6 pounds of chicken to the freezer."), Some(("freezer", vec!["6 pounds of chicken".to_string()])));
-        assert_eq!(kitchen_have("can you add 6 lbs of chicken to my freezer list?"), Some(("freezer", vec!["6 lbs of chicken".to_string()])));
-        assert_eq!(kitchen_have("I'd like to put two bags of peas in the freezer"), Some(("freezer", vec!["two bags of peas".to_string()])));
         assert_eq!(crate::freezer::said("6 pounds of chicken"), ("chicken (1 lb)".to_string(), 6));
-        // A question, or more than one sentence, is not a thing to note (KI-140).
-        assert_eq!(kitchen_have("I have some brisket left over. It's quite a bit. How does it work if you want to freeze a cooked brisket? Is that a good idea?"), None);
-        assert_eq!(kitchen_have("I have chicken in the freezer, what can I make?"), None);
-        assert_eq!(kitchen_have("we have eggs?"), None);
-        assert_eq!(kitchen_have("I have a pound of that ground beef we bought at the farm stand last month"), None);
-        assert_eq!(kitchen_have("I froze the chili. Was that a mistake"), None);
-        assert_eq!(kitchen_have("we have a problem"), None);
-        assert_eq!(kitchen_have("I have a meeting at 3"), None);
-        assert_eq!(kitchen_have("add marinara to my grocery list"), None);
         // A task asked for as an alarm or timer, with a time: the app adds it and reminds (KI-127).
         assert_eq!(todo_asked("call my mechanic at 3 o'clock, can you set a timer or alarm?").as_deref(), Some("call my mechanic at 3 o'clock"));
         assert_eq!(todo_asked("I need to call the vet at 4 pm, set me an alarm").as_deref(), Some("call the vet at 4 pm"));
@@ -4045,17 +3981,19 @@ mod tests {
         // "We're out of eggs" is the Grocery kit's by the app's own reading: no question.
         let three = vec![fits("grocery"), fits("kitchen"), fits("diet")];
         assert!(matches!(one_kit_start(&on, &three, "we're out of eggs", &[], &names, &standing), OneKit::Settled(k, Some(_)) if k == vec![fits("grocery")]));
-        // What the Kitchen window's own buttons ask is the Kitchen kit's by the app's own reading
+        // What the Kitchen window's own buttons send is the Kitchen kit's by the app's own reading
         // too: what to make tonight, "Something else" after it, meal prep and the choice after it.
         let said = |m: &str| vec![m.to_string()];
-        for (m, earlier) in [("What can I make for dinner tonight?", vec![]), ("Something else for tonight, please.", said("What can I make tonight from what I have?")),
+        for (m, earlier) in [(crate::dinner_ideas::ASK_MESSAGE, vec![]), ("Something else for tonight, please.", said("What can I make tonight from what I have?")),
             (crate::prep::ASK, vec![]), ("The chili.", said(crate::prep::ASK))] {
             assert!(matches!(one_kit_start(&on, &three, m, &earlier, &names, &standing), OneKit::Settled(k, Some(_)) if k == vec![fits("kitchen")]), "{m}");
         }
-        // "Something else" with no dinner question before it is about something else, and with
-        // the Kitchen kit not among those that fit the model is asked as for any message.
+        // "Something else" with no dinner question before it is about something else, the question
+        // in the person's own words is a message like any other, and with the Kitchen kit not among
+        // those that fit the model is asked as for any message.
         assert!(matches!(one_kit_start(&on, &three, "Something else for tonight, please.", &[], &names, &standing), OneKit::Ask(_)));
-        assert!(matches!(one_kit_start(&on, &[fits("grocery"), fits("diet")], "What can I make for dinner tonight?", &[], &names, &standing), OneKit::Ask(_)));
+        assert!(matches!(one_kit_start(&on, &three, "What can I make for dinner tonight?", &[], &names, &standing), OneKit::Ask(_)));
+        assert!(matches!(one_kit_start(&on, &[fits("grocery"), fits("diet")], crate::dinner_ideas::ASK_MESSAGE, &[], &names, &standing), OneKit::Ask(_)));
         // A thing a kit holds that the message names is told to the model, and so is the message before.
         names.insert("todo".to_string(), vec!["fix the gate".to_string(), "call the dentist".to_string()]);
         let OneKit::Ask(q) = one_kit_start(&on, &[fits("todo"), fits("grocery")], "the gate is fixed", &["what is on my list?".to_string()], &names, &standing) else { panic!("asked") };
@@ -4437,10 +4375,9 @@ mod tests {
         let cloud = prompt_block_for(&pool, "u", "what comes after step 3 of the long stew?", &[], true).await.unwrap();
         assert!(phone.contains("Step 10:") && !phone.contains("Step 60:") && phone.ends_with("(The rest is in the Kitchen window, under Recipes. Say so rather than guess it.)"), "{phone}");
         assert!(cloud.ends_with("Step 60: stir the pot and wait five minutes."), "{cloud}");
-        // Asked to save more than the app reads itself: the block form, for a cloud model only.
-        let phone = prompt_block_for(&pool, "u", "save both recipes", &[], false).await.unwrap();
-        let cloud = prompt_block_for(&pool, "u", "save both recipes", &[], true).await.unwrap();
-        assert!(!phone.contains("[kit:kitchen recipe") && cloud.contains(crate::recipes::BLOCK_FORM), "{cloud}");
-        assert!(!prompt_block_for(&pool, "u", "what can I make tonight?", &[], true).await.unwrap().contains("[kit:kitchen recipe"));
+        // No model is given a way to save a recipe (2026-12-20): that is the Save recipe button.
+        for cloud in [false, true] {
+            assert!(!prompt_block_for(&pool, "u", "save both recipes", &[], cloud).await.unwrap().contains("[kit:kitchen recipe"));
+        }
     }
 }

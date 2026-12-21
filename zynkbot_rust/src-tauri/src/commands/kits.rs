@@ -211,8 +211,8 @@ pub async fn kitchen_meal_add(user_id: String, name: String) -> Result<crate::me
     r
 }
 
-/// How a dish went ("good", "ok", "bad", or "" to take the answer back) and what to change
-/// next time. A value left out stays as it is.
+/// A dish's answer to "Save this to your recipes?" ("kept", "no", or "" to take it back),
+/// and its old note cleared once that has moved into the recipe. A value left out stays as it is.
 #[tauri::command]
 pub async fn kitchen_meal_set(memory_id: i32, verdict: Option<String>, note: Option<String>) -> Result<crate::meals::Meal, String> {
     let pool = pool().await?;
@@ -383,6 +383,16 @@ pub async fn kitchen_reply_save(user_id: String, text: String, asked: Option<Str
 pub async fn kitchen_recipe_set(memory_id: i32, name: Option<String>, text: Option<String>) -> Result<crate::recipes::Recipe, String> {
     let pool = pool().await?;
     let r = crate::recipes::set(&pool, memory_id, name.as_deref(), text.as_deref()).await;
+    pool.close().await;
+    r
+}
+
+/// "Save with a note" at the top of the Kitchen window: the note becomes the recipe's last
+/// line, "Note: less paprika." (recipes::with_note).
+#[tauri::command]
+pub async fn kitchen_recipe_note(memory_id: i32, note: String) -> Result<crate::recipes::Recipe, String> {
+    let pool = pool().await?;
+    let r = crate::recipes::add_note(&pool, memory_id, &note).await;
     pool.close().await;
     r
 }

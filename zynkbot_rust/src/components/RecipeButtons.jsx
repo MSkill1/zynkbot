@@ -4,11 +4,13 @@ import { invoke } from '@tauri-apps/api/core';
 // Under a reply that reads like a recipe, while the Kitchen kit is on (Matt, 2026-12-19:
 // after Meal prep printed a recipe there was "no way to name it or save it or anything",
 // and nothing led to the Kitchen's questions about a cooked dish).
-//   Save recipe: the app keeps this reply word for word under Recipes, as the sentence
-//     "save that as a recipe" does, and the line under the buttons says what it was saved as.
+//   Save recipe: the app keeps this reply word for word under Recipes, and the line under
+//     the buttons says what it was saved as. Since 2026-12-20 it is the one way to keep a
+//     reply as a recipe (the sentence "save that as a recipe" did the same until then).
 //   I made it: the dish goes under Meals you made and the Kitchen window opens, where it
 //     asks what is left of what the dish used, how many portions went in the freezer, and
-//     how it went. The recipe is kept as well, if it is not yet (Matt, the same day, after
+//     "Save this to your recipes?" (2026-12-20; "how it went" until then). The recipe is kept
+//     as well, if it is not yet (Matt, the same day, after
 //     trying it: the dish stood under Meals you made with nothing to cook it from again, "It
 //     didn't go into recipes or anything"). The dish there then has its Recipe link. A reply
 //     whose dish the app could not name is not kept this way: its name would not be the
@@ -62,7 +64,7 @@ export default function RecipeButtons({ text, asked, userId, onMadeIt }) {
           {saved ? '✓ Recipe saved' : 'Save recipe'}
         </button>
         <button type="button" style={btn} onClick={madeIt}
-          title="Put this dish under Meals you made and keep its recipe; the Kitchen then asks how it went">
+          title="Put this dish under Meals you made and keep its recipe; the Kitchen then asks whether to keep it">
           I made it
         </button>
       </div>

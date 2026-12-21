@@ -55,7 +55,7 @@ Zynkbot's offline-first architecture makes it well-suited for field contexts whe
 
 * **Work Order Memory** — Tracks job sites, equipment, client notes, and flagged issues across visits. Recall by location, client, or equipment type.
 
-* **Hands-Free Logging**  — Dictate documentation and notes for job sites to your bot: log incidents, tag issues, generate reports. Depends on Whisper integration, currently experimental.
+* **Hands-Free Logging**  — Dictate documentation and notes for job sites to your bot: log incidents, tag issues, generate reports. Builds on the dictation Zynkbot already has, on the device or through OpenAI with a key.
 
 * **Agricultural Field Journal** — Crop conditions, treatment history, and observations per plot or field section. Useful for small farms where institutional memory lives in one person's head.
 

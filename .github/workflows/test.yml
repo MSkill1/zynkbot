@@ -11,6 +11,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The run's own pass for the repository may read and nothing more. The steps below run
+# other people's code (three actions, the install scripts of the page's libraries, the
+# build scripts of the Rust libraries); none of it needs to write here (2026-12-21).
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 

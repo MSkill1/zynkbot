@@ -2,8 +2,9 @@
 
 **Running a frontier-class open model on used office PCs**
 
-**Status:** Step 1 measured on 29 October 2026 (see [Step 1 results](#step-1-results-29-october-2026)); steps 2–4 untested
-**Date:** 17 October 2026, results added 29 October 2026
+**Status:** Step 1 measured on 29 October 2026 (see [Step 1 results](#step-1-results-29-october-2026)) and repeated on
+20 December 2026 with a model the desktop cannot hold in memory (see [the repeat](#step-1-repeated-with-a-model-the-desktop-cannot-hold-20-december-2026)); steps 2–4 untested
+**Date:** 17 October 2026, results added 29 October 2026, the repeat added 20 December 2026
 **Source:** working session 16–17 October 2026. Full raw notes are kept locally at
 `~/Documents/Zynk_related/claude_notes/ZynkCluster_moe_discussion_2026-10-17.md`
 (not in this repository).
@@ -343,6 +344,8 @@ and the 16 GB laptop** at 5.1 words/s decode, 412 ms/token prefill, with the 309
 8 layers to stand in for a 16 GB card. The desktop-alone attempt at the same model hung the
 machine (memory exhaustion, 2 GB swap): count ~50 GB usable per 64 GB node, not 64.
 Write-up: `~/Documents/Zynk_related/zynkcluster_step1_wired_2026-11-01.md` (local).
+The 120b run was repeated on 20 December with the whole card and a larger model: see
+[the repeat](#step-1-repeated-with-a-model-the-desktop-cannot-hold-20-december-2026).
 
 **What this changes in the plan.** Step 2 stays, but wired from day one, with messages per
 word as the first thing measured, and with the output layer on the main host. Step 3's
@@ -355,6 +358,85 @@ one output length, n = 1 per timed run (a 3× llama-bench repeat agreed for the 
 split; the CUDA+RPC bench rows disagreed with the timed runs and were not investigated).
 No long-context run. The laptop is a poor stand-in for an office tower in both bandwidth
 and core count.
+
+---
+
+## Step 1 repeated with a model the desktop cannot hold (20 December 2026)
+
+**Why.** The 120b run of 2 November held the desktop's graphics card to 8 layers, to stand
+in for a 16 GB card. Whether the desktop with its whole 24 GB card holds that model alone
+was not tried, so the run showed the split working without showing a model that needs it.
+This repeat uses the whole card and a model whose file is larger than the desktop can hold
+in memory.
+
+**Setup.** The same two machines over the same direct 2.5 GbE cable, and the same program:
+stock llama.cpp, commit `8642541`, `llama-completion` on the desktop and `ggml-rpc-server`
+on the laptop. Desktop: i9-10900F, 64,215 MiB of memory (62.71 GiB), RTX 3090 with
+24,576 MiB, the model on a SATA SSD. Laptop: i7-1255U, 15,551 MiB (15.19 GiB), no graphics
+card used, Ubuntu 24.04. Model: Qwen3.5-122B-A10B, 122 billion parameters, 48 layers of
+256 experts with 8 read per token, as the Q5_K_M GGUF from `unsloth/Qwen3.5-122B-A10B-GGUF`:
+three parts, checked against the published checksums, **85.22 GiB** as the program reports
+it. Sizes in this section are MiB and GiB of 1024 throughout.
+
+**Settings, the same for every run.** `-n 128 -t 10 -no-cnv --temp 0 -s 1 -c 4096 -b 512`.
+`GGML_CUDA_NO_PINNED=1`, so that a memory limit counts everything the program holds. A
+memory limit of what was available at the start minus 1,536 MiB, with no swap
+(`systemd-run --user --scope -p MemoryMax=… -p MemorySwapMax=0`), and a time limit of
+1,500 s. Zynkbot and the browser were closed on both machines. The file was dropped from
+the file cache before every run except the two marked warm.
+
+- Desktop alone: `-ngl 13`, which the program reports as 12 repeating layers and the output
+  layer on the card. A 13th repeating layer does not fit: the card peaks at 23,645 of
+  24,576 MiB. "In memory" is `-lm none`. "From disk" is `-lm mmap`, the file mapped and read
+  as needed.
+- Desktop and laptop: `--rpc <laptop>:50052 -dev RPC0,CUDA0 -ngl 19 -ts 6,13 -lm none`, with
+  `ggml-rpc-server -H <laptop> -p 50052 -t 10` on the laptop. The program reports
+  22,204 MiB on the card, 10,710 MiB on the laptop and 54,355 MiB in the desktop's main
+  memory.
+
+**Runs.** Two questions: a day plan for a family (118 tokens read, 127 written) and a sum
+(51 read, 48 written). The figures are the program's own lines.
+
+| Run | Result | Load | Question read | Answer written | Question to end |
+|---|---|---|---|---|---|
+| Desktop alone, all in memory | stopped for lack of memory after 177 s | – | – | – | – |
+| Desktop alone, from disk, cold | answered | 195 s | 1.20 tokens/s | 1.78 tokens/s | 170 s |
+| Desktop alone, from disk, warm | answered | 132 s | 1.51 tokens/s | 2.81 tokens/s | 124 s |
+| Desktop alone, from disk, warm, the sum | answered | 114 s | 0.79 tokens/s | 1.38 tokens/s | 99 s |
+| Desktop and laptop, run 1 | answered | 248 s | 17.45 tokens/s | 3.25 tokens/s | 46 s |
+| Desktop and laptop, run 2 | answered | 250 s | 16.91 tokens/s | 3.29 tokens/s | 46 s |
+| Desktop and laptop, the sum | answered | 248 s | 11.37 tokens/s | 3.24 tokens/s | 19 s |
+
+The day plan's answer was 127 tokens and 83 or 84 words, so 3.27 tokens a second is about
+2.1 words a second.
+
+**Findings.**
+
+1. *The desktop cannot hold this model in memory.* With the card full, the program needed
+   65,065 MiB of main memory. The desktop has 64,215 MiB in all and had 61,171 MiB
+   available. The run was stopped at its limit of 59,635 MiB, and the system recorded the
+   out-of-memory stop. The laptop, at 15,551 MiB, is not in question.
+2. *Across the two machines the whole model sits in memory and answers.* Three runs, three
+   answers, the same speed each time. The lowest memory left during a run was about
+   6,100 MiB on the desktop and about 2,050 MiB on the laptop, whose helper held about
+   10,780 MiB.
+3. *The desktop alone can still run the file from disk,* reading it as needed. The day plan
+   then took 124 s from question to end on a warm start, against 46 s for the pair. Most of
+   the difference is in reading the question, 17 tokens a second against 1.5. Writing the
+   answer, the pair is at 3.27 tokens a second against 2.81.
+4. *The answers agree.* The sum came out the same on both set-ups, byte for byte. The day
+   plan was the same on both desktop-alone runs and the same on both pair runs. Between the
+   set-ups it is the same for its first 230 characters and then differs in wording.
+
+**Not shown by this run.** Two questions, short answers, a 4,096-token context, one model.
+The pair takes longer to load than the desktop alone, about 249 s against 132 s for a
+second start. The main memory this file needs is 850 MiB more than the desktop has, so a
+more compressed copy of the same model would fit the desktop alone. The laptop was at its
+limit and went 300 to 340 MiB into swap. As in step 1, this is stock llama.cpp over a
+trusted cable, and no part of ZynkSync is in it.
+
+Every run's own output is kept locally at
+`~/Documents/Zynk_related/zynkcluster_repeat_2026-12-20/` (not in this repository).
 
 ---
 
@@ -428,7 +510,12 @@ Two consequences of that removal, both measured from the repository:
 
 ## What this does not claim
 
-- Only step 1 has been measured, on two machines over WiFi. Every other speed figure is
+- Only step 1 has been measured, on two machines, over WiFi and then over a cable. The
+  120b run of 2 November held the desktop's 24 GB graphics card to 8 layers, and whether
+  the desktop with its whole card holds that model alone was not tried; the repeat of
+  20 December used the whole card and a model the desktop cannot hold in memory. "Words"
+  in the October and November speed figures are tokens; in December 127 tokens were 83 or
+  84 words. Every other speed figure is
   derived from bandwidth, FLOP and packet-size arithmetic, and derived figures are wrong in
   the direction of optimism more often than not; step 1's network term was optimistic by
   roughly 20 messages per word.

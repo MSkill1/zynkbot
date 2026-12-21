@@ -41,7 +41,7 @@ measured on the bench; it shows the shape.
     "Ask \"what is on my reading list?\" and it reads it back."
   ],
   "how": [
-    "A list of books kept in Zynkbot's memory. Say what you want to read and it goes on the list; say you finished one and it is ticked off.",
+    "A list of books kept in Zynkbot's memory. Say what you want to read and it goes on the list; say you finished one and it is checked off.",
     "Everything stays on your devices."
   ],
   "namespace": "reading",
@@ -71,8 +71,7 @@ measured on the bench; it shows the shape.
 |---|---|
 | `id` | Lower-case, one word. Used in the action lines and the settings. Never change it after release. |
 | `name`, `icon`, `tagline` | What the Kits page shows. |
-
-`lucide` (optional): the kit's symbol in the app's icon set, by its name in `components/Icon.jsx`; without it the emoji in `icon` is shown.
+| `lucide` | Optional. The kit's symbol in the app's icon set, by its name in `components/Icon.jsx`; without it the emoji in `icon` is shown. |
 | `version` | A number you raise when the file changes. |
 | `intro` | What the person can say to it. Shown once when the kit is switched on, and behind "What you can say" after. |
 | `how` | What the kit does and where its data lives, in plain words, behind "How it works". Write this for a person, not for a model. |

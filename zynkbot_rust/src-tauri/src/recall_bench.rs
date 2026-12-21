@@ -449,6 +449,123 @@ async fn chunk_bench() {
     println!("written {}", path.display());
 }
 
+/// Would a tighter cut on recall lose a memory that is needed, and how many would then go
+/// along with a question? (Matt, 2026-12-19, on seeing 38 recalled memories of which a
+/// good third had no bearing on what he had asked.) The shipped search keeps every memory
+/// that scores 0.35 or shares a name with the question and sends the best 30 to a cloud
+/// model, so with a thousand memories the 30 places are nearly always full. Same database
+/// copy, questions and formula as `chunk_bench`'s shipped setting; only the cut varies.
+/// For each cut: how many memories are sent, on how many questions the first expected
+/// memory is no longer among them, and what share of all expected memories is kept.
+/// Numbers only; nothing in the app reads this.
+///
+///   RECALL_BENCH_DB=/path/copy.db [RECALL_BENCH_SET=...] [RECALL_BENCH_TAG=_name] LD_LIBRARY_PATH=lib/vosk \
+///   cargo test --features cuda --lib cut_bench -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn cut_bench() {
+    let db = std::env::var("RECALL_BENCH_DB").expect("RECALL_BENCH_DB");
+    let set_path = std::env::var("RECALL_BENCH_SET").unwrap_or_else(|_| "../../labs/recall_bench/cases.json".into());
+    let out_dir = std::env::var("RECALL_BENCH_OUT").map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| dirs::home_dir().unwrap().join("Documents/Zynk_related/recall_bench"));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let set: Set = serde_json::from_str(&std::fs::read_to_string(&set_path).expect("case file")).expect("case json");
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=ro", db)).await.expect("db");
+    // The candidates of `memory::hybrid_search_multi`, for this user.
+    let raw: Vec<(i32, Option<String>, String, Option<String>, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT id, entities_detected, namespace, tags, embedding FROM memories \
+         WHERE user_id = ? AND (embedding IS NOT NULL OR (entities_detected IS NOT NULL AND entities_detected != '[]')) \
+         AND (temporal_status IS NULL OR temporal_status NOT IN ('superseded', 'completed')) \
+         AND (expires_at IS NULL OR substr(expires_at, 1, 10) >= date('now'))")
+        .bind(&set.user_id).fetch_all(&pool).await.expect("rows");
+    let rows: Vec<(i32, Option<String>, String, Option<String>, Option<Vec<f32>>)> = raw.into_iter()
+        .map(|(id, ents, ns, tags, emb)| (id, ents, ns, tags, emb.map(|b| crate::memory::blob_to_f32_pub(&b)))).collect();
+
+    const SENT: usize = 30; // what a cloud model is sent at most (chat.rs, conversation_engine.rs)
+    const FLOOR: f64 = 0.35; // memory::hybrid_search_multi
+    // (name, how many of the sorted scores stay)
+    type Cut = (String, Box<dyn Fn(&[f64]) -> usize>);
+    let at_least = |k: usize, n: usize, len: usize| n.max(k).min(len);
+    let mut cuts: Vec<Cut> = vec![("as shipped: the best 30".into(), Box::new(|s: &[f64]| s.len()))];
+    for n in [20usize, 15, 10] { cuts.push((format!("the best {n}"), Box::new(move |s: &[f64]| s.len().min(n)))); }
+    for f in [0.40f64, 0.45, 0.50, 0.55] { cuts.push((format!("score {f:.2} or more"), Box::new(move |s: &[f64]| s.iter().filter(|x| **x >= f).count()))); }
+    for g in [0.30f64, 0.25, 0.20, 0.15, 0.10] { cuts.push((format!("within {g:.2} of the best"), Box::new(move |s: &[f64]| s.iter().filter(|x| **x >= s[0] - g).count()))); }
+    for r in [0.60f64, 0.70, 0.80] { cuts.push((format!("{:.0}% of the best or more", r * 100.0), Box::new(move |s: &[f64]| s.iter().filter(|x| **x >= s[0] * r).count()))); }
+    for (g, k) in [(0.20f64, 8usize), (0.15, 8), (0.20, 5), (0.15, 5), (0.10, 5)] {
+        cuts.push((format!("within {g:.2} of the best, never fewer than {k}"), Box::new(move |s: &[f64]| at_least(k, s.iter().filter(|x| **x >= s[0] - g).count(), s.len()))));
+    }
+
+    struct Tally { sent: Vec<usize>, first_lost: usize, any_lost: usize, expected_kept: usize }
+    let mut tallies: Vec<Tally> = cuts.iter().map(|_| Tally { sent: Vec::new(), first_lost: 0, any_lost: 0, expected_kept: 0 }).collect();
+    let enhancer = crate::nlp_enhancer::NLPEnhancer::new();
+    let (mut asked, mut labeled, mut first_in_30, mut expected_in_30) = (0usize, 0usize, 0usize, 0usize);
+    let (mut passed_total, mut full) = (0usize, 0usize);
+    let mut shape: Vec<[f64; 4]> = Vec::new(); // score at rank 1, 10, 20, 30
+    let mut per_question = String::from("| # | pass the bar | best | at 10 | at 20 | at 30 | first expected at | expected among the 30 |\n|---|---|---|---|---|---|---|---|\n");
+    for (ci, case) in set.cases.iter().enumerate() {
+        asked += 1;
+        let qe = crate::llm::local_embeddings::generate_local_embedding(&case.q).expect("q embed");
+        let parts = crate::memory::recall_chunks(&case.q);
+        let mut queries = vec![qe];
+        if !parts.is_empty() { queries.extend(crate::llm::local_embeddings::generate_local_embeddings_batch(parts, Some(8)).expect("part embed")); }
+        let ents: Vec<String> = enhancer.extract_entities(&case.q).into_iter().map(|e| e.word.to_lowercase()).filter(|e| e.len() > 1).collect();
+        let hints = crate::memory::query_hints(&case.q);
+        let mut scored: Vec<(i32, f64)> = rows.iter().filter_map(|(id, stored_ents, ns, tags, emb)| {
+            let semantic = emb.as_ref().map(|e| crate::memory::best_similarity(&queries, e)).unwrap_or(0.0);
+            let entity = entity_overlap(stored_ents, &ents);
+            let ns_hit = hints.namespaces.iter().any(|n| n == ns);
+            let t = crate::memory::tag_overlap_score_pub(tags, &hints.words);
+            let score = crate::memory::hybrid_score(semantic, entity, ns_hit, t, crate::memory::NAMESPACE_BOOST, crate::memory::TAG_WEIGHT);
+            if score >= FLOOR || entity > 0.0 { Some((*id, score)) } else { None }
+        }).collect();
+        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        passed_total += scored.len();
+        let top: Vec<(i32, f64)> = scored.iter().take(SENT).cloned().collect();
+        if top.len() == SENT { full += 1; }
+        let scores: Vec<f64> = top.iter().map(|x| x.1).collect();
+        let at = |r: usize| scores.get(r - 1).copied().unwrap_or(f64::NAN);
+        if !scores.is_empty() { shape.push([at(1), at(10), at(20), at(30)]); }
+        let first = top.iter().position(|(id, _)| case.expect.contains(id));
+        let expected_here: Vec<usize> = top.iter().enumerate().filter(|(_, (id, _))| case.expect.contains(id)).map(|(i, _)| i).collect();
+        if !case.expect.is_empty() { labeled += 1; }
+        if first.is_some() { first_in_30 += 1; }
+        expected_in_30 += expected_here.len();
+        for (ti, (_, keep)) in cuts.iter().enumerate() {
+            let k = if scores.is_empty() { 0 } else { keep(&scores) };
+            let t = &mut tallies[ti];
+            t.sent.push(k);
+            if let Some(f) = first { if f >= k { t.first_lost += 1; } }
+            let kept = expected_here.iter().filter(|i| **i < k).count();
+            t.expected_kept += kept;
+            if kept < expected_here.len() { t.any_lost += 1; }
+        }
+        per_question.push_str(&format!("| {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {} | {} |\n", ci + 1, scored.len(), at(1), at(10), at(20), at(30),
+            first.map(|f| (f + 1).to_string()).unwrap_or_else(|| if case.expect.is_empty() { "no label".into() } else { "not among them".into() }), expected_here.len()));
+    }
+    let mean = |v: &Vec<usize>| v.iter().sum::<usize>() as f64 / v.len().max(1) as f64;
+    let median = |v: &Vec<usize>| { let mut s = v.clone(); s.sort(); s[s.len() / 2] };
+    let col = |i: usize| { let v: Vec<f64> = shape.iter().map(|s| s[i]).filter(|x| !x.is_nan()).collect(); v.iter().sum::<f64>() / v.len().max(1) as f64 };
+    let mut summary = String::from("| cut | memories sent, mean | median | fewest | questions that lose the first expected memory | questions that lose any expected memory | expected memories kept |\n|---|---|---|---|---|---|---|\n");
+    for (ti, (name, _)) in cuts.iter().enumerate() {
+        let t = &tallies[ti];
+        summary.push_str(&format!("| {} | {:.1} | {} | {} | {} of {} | {} of {} | {} of {} |\n", name, mean(&t.sent), median(&t.sent), t.sent.iter().min().unwrap_or(&0),
+            t.first_lost, first_in_30, t.any_lost, first_in_30, t.expected_kept, expected_in_30));
+    }
+    let report = format!(
+        "# Cut bench {}\n\n{} memories can be recalled in this database copy; {} questions, {} of them with an expected memory. \
+         On average {:.0} memories pass the bar of {:.2} (or share a name with the question); the best {} are sent, and on {} of {} questions all {} places are full. \
+         Mean score at rank 1, 10, 20 and 30: {:.2}, {:.2}, {:.2}, {:.2}. On {} questions the first expected memory is among the {} sent as shipped; \
+         {} expected memories are among them in all.\n\n## By cut\n\n{}\n## Per question\n\n{}",
+        chrono::Local::now().format("%Y-%m-%d %H:%M"), rows.len(), asked, labeled, passed_total as f64 / asked.max(1) as f64, FLOOR, SENT, full, asked, SENT,
+        col(0), col(1), col(2), col(3), first_in_30, SENT, expected_in_30, summary, per_question);
+    let head: String = report.split("## Per question").next().unwrap_or("").to_string();
+    println!("\n{}", head);
+    let tag = std::env::var("RECALL_BENCH_TAG").unwrap_or_default();
+    let path = out_dir.join(format!("CUT_{}{}.md", chrono::Local::now().format("%Y-%m-%d"), tag));
+    std::fs::write(&path, &report).unwrap();
+    println!("written {}", path.display());
+}
+
 /// Probe: what the built-in guide search returns for a question, with the same call and
 /// threshold chat.rs uses. RECALL_BENCH_DB=<db copy> GUIDE_Q="How do I ...?"
 #[tokio::test]

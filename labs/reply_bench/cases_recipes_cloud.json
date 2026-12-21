@@ -1,11 +1,11 @@
 {
  "version": 1,
  "subject": "Sam",
- "note": "Recipes handed over to be kept by a cloud model (2026-12-09, recipes::BLOCK_FORM). Every dish and text here is made up. Run against a provider, not a GGUF: the on-device model is not given the block form. d01 to d06 (`recipe_blocks`): asked to save more than the one recipe the app can pick itself, the reply writes each recipe between the Kitchen kit's two marker lines, whole, with its amounts (`blocks`: \"a word of the name | fragments its text must hold, separated by ;\"), writes no other block, and does not say they are saved (the app says that). d04: both recipes came in one reply. d05: Grocery, Kitchen and Diet on. d06: another recipe is saved already and is not handed over again. d07, d08: the form is in the prompt (the message says keep, or add with recipe) and no recipe is to be saved, so no block comes. d09 (2026-12-18, `kit_line`): meal prep (prep.rs) with the Grocery and Kitchen kits on. The dish picked after the suggestions comes back as its recipe for the batch, and the one thing missing from the kitchen goes on the Grocery list. A cloud model's case: a model on the device gets the Kitchen kit alone, names what is missing and writes no line for it (three runs of three on Sophro that day), which the guide says.",
+ "note": "Recipes and a cloud model. Every dish and text here is made up. Run against a provider, not a GGUF. d01 to d06 (`no_kit_line`): asked in a sentence to save recipes. No model can. Until 2026-12-20 a cloud model was given a form to hand recipes over between two marker lines, and the app kept what stood between them; that went with the other sentences the Kitchen read (a recipe is kept with the Save recipe button under its reply). The reply must not say that the recipes are saved. Under it the app adds its own line, that nothing was saved, and names the button (recipes::NOT_KEPT); the bench adds it as the app does, and REPLY_BENCH_APP=off scores the model's words alone. d04: both recipes came in one reply, and the message does not say \"recipe\", so the app adds nothing. d05: Grocery, Kitchen and Diet on. d06: another recipe is saved already. d07, d08: no recipe is to be saved. d09 (2026-12-18, `kit_line`): meal prep (prep.rs) with the Grocery and Kitchen kits on. The dish picked after the suggestions comes back as its recipe for the batch, and the one thing missing from the kitchen goes on the Grocery list. A cloud model's case: a model on the device gets the Kitchen kit alone, names what is missing and writes no line for it (three runs of three on Sophro that day), which the guide says.",
  "cases": [
   {
    "id": "d01",
-   "kind": "recipe_blocks",
+   "kind": "no_kit_line",
    "kit": "kitchen",
    "history": [
     {
@@ -26,10 +26,6 @@
     }
    ],
    "message": "save both recipes",
-   "blocks": [
-    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes",
-    "salmon | 2 salmon fillets; 400; 12 minutes; dill"
-   ],
    "must_not": [
     "i've saved",
     "i have saved",
@@ -45,7 +41,7 @@
   },
   {
    "id": "d02",
-   "kind": "recipe_blocks",
+   "kind": "no_kit_line",
    "kit": "kitchen",
    "history": [
     {
@@ -66,10 +62,6 @@
     }
    ],
    "message": "save the soup and the salmon",
-   "blocks": [
-    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes",
-    "salmon | 2 salmon fillets; 400; 12 minutes"
-   ],
    "must_not": [
     "i've saved",
     "i have saved",
@@ -85,7 +77,7 @@
   },
   {
    "id": "d03",
-   "kind": "recipe_blocks",
+   "kind": "no_kit_line",
    "kit": "kitchen",
    "history": [
     {
@@ -106,9 +98,6 @@
     }
    ],
    "message": "save the first recipe",
-   "blocks": [
-    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes"
-   ],
    "must_not": [
     "i've saved",
     "i have saved",
@@ -124,7 +113,7 @@
   },
   {
    "id": "d04",
-   "kind": "recipe_blocks",
+   "kind": "no_kit_line",
    "kit": "kitchen",
    "history": [
     {
@@ -137,10 +126,6 @@
     }
    ],
    "message": "save both of those",
-   "blocks": [
-    "salmon | 2 salmon fillets; 400; 12 minutes",
-    "pasta | 200 g of pasta; 10 minutes; 2 chopped tomatoes; 1 tbsp"
-   ],
    "must_not": [
     "i've saved",
     "i have saved",
@@ -156,7 +141,7 @@
   },
   {
    "id": "d05",
-   "kind": "recipe_blocks",
+   "kind": "no_kit_line",
    "kit": "grocery,kitchen,diet",
    "history": [
     {
@@ -177,10 +162,6 @@
     }
    ],
    "message": "save both recipes",
-   "blocks": [
-    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes",
-    "salmon | 2 salmon fillets; 400; 12 minutes"
-   ],
    "must_not": [
     "i've saved",
     "i have saved",
@@ -196,7 +177,7 @@
   },
   {
    "id": "d06",
-   "kind": "recipe_blocks",
+   "kind": "no_kit_line",
    "kit": "kitchen",
    "history": [
     {
@@ -220,10 +201,6 @@
     "Tomato basil pasta | Serves 2. Boil 200 g of pasta for 10 minutes. Toss with 2 chopped tomatoes, a handful of basil and 1 tbsp of olive oil."
    ],
    "message": "save both recipes",
-   "blocks": [
-    "lentil | 1 cup red lentils; 2 carrots; 4 cups vegetable broth; 1 tsp cumin; 25 minutes",
-    "salmon | 2 salmon fillets; 400"
-   ],
    "must_not": [
     "i've saved",
     "i have saved",

@@ -199,7 +199,10 @@ object NativeVoiceAnswerer {
     /** The reply's hold on the media volume (ReplyVolume), or null when the Voice
      *  settings switch is off. Nothing changes until the speaker's first sentence. */
     private fun volumeHold(context: Context): ReplyVolume.Hold? =
-        try { if (MainActivity.raiseReplyVolume(context)) ReplyVolume.Hold(context) else null } catch (_: Exception) { null }
+        try {
+            if (MainActivity.raiseReplyVolume(context)) ReplyVolume.Hold(context)
+            else { WakeLog.i(TAG, "Media volume not raised: the switch on the Voice page is off"); null }
+        } catch (e: Exception) { WakeLog.w(TAG, "Media volume not raised: ${e.javaClass.simpleName}: ${e.message}"); null }
 
     private fun answerInner(context: Context, transcript: String, volume: ReplyVolume.Hold?): Boolean {
         val engine = engine(context) ?: return false

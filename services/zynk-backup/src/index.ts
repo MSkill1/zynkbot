@@ -6,7 +6,7 @@
 // passphrase, or anything readable from a backup.
 
 import {
-	type SignedIn, allow, applySubscription, authenticate, callerKey, canDownload, canUpload, changeEmailForCustomer,
+	type SignedIn, allow, applySubscription, authenticate, callerKey, canDownload, canUpload,
 	endForCustomer, finishSignIn, issueToken, mayEnter, normalEmail, revokeAllTokens, revokeToken, startSignIn,
 } from "./accounts";
 import { beginUpload, completeUpload, download, latestBackup, listBackups, maxBytes, partBytes, uploadPart } from "./backups";
@@ -208,11 +208,9 @@ async function applyEvent(env: Env, deps: Deps, event: any, now: number): Promis
 			await applySubscription(env, now, await getSubscription(env, deps, id), null);
 			return;
 		}
-		case "customer.updated": {
-			const email = normalEmail(o.email);
-			if (typeof o.id === "string" && email) await changeEmailForCustomer(env, now, o.id, email);
-			return;
-		}
+		// "customer.updated" is not acted on. An account's address is the one its owner proved
+		// with a code, and it changes in no other way: until 2026-12-21 a new address typed at
+		// Stripe moved the sign-in to it without proof that the person can read mail there.
 		case "customer.deleted": {
 			if (typeof o.id === "string") await endForCustomer(env, now, o.id);
 			return;
