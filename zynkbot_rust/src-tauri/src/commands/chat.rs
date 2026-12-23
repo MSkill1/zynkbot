@@ -46,6 +46,60 @@ pub fn carry_pictures<T: Clone>(groups: Vec<Vec<T>>) -> Vec<T> {
     out
 }
 
+/// A picture sent with nothing typed (Matt, 2026-12-23: "sometimes you want to do as a
+/// response or to add information, like a screenshot you forgot to attach"). Until then the
+/// page did not send such a message at all: Send did nothing and said nothing. There are no
+/// words to search the memories with and nothing said to remember, so the turn recalls
+/// nothing and stores no memory. The model gets the picture, the thread, and this line where
+/// the person's words would stand. Translate and Editing keep their own prompts, which
+/// already say what a picture without an instruction means there.
+pub(crate) const WORDLESS_PICTURE_LINE: &str = "[The person sent only a picture, with no words. Answer it in the light of the conversation so far, in at least one sentence. If the conversation does not tell you what they want with it, say in a sentence what the picture shows and ask.]";
+
+/// The same line when the person's message before the picture holds one of the words that
+/// ask to keep something (memory_prompts::asks_to_keep). Nothing a picture sent alone shows
+/// is saved: the app keeps a picture's facts only when the message that carries it asks for
+/// that in words. Told nothing of this, after "Please remember my library card number. I'll
+/// send a photo of the card." one cloud model answered the photo with "I've marked your
+/// library card number to be remembered" in one run of five, and with nothing at all in
+/// another (2026-12-23, a made-up card). The app chooses the line and the model judges only
+/// whether that message was a request about the picture ("which store sells this?" holds
+/// such a word too): as part of every line for a picture alone, the sentence made one model
+/// tell the person under a picture sent first that it was not saved, asked or not.
+pub(crate) const WORDLESS_PICTURE_LINE_AFTER_KEEP: &str = "[The person sent only a picture, with no words. Answer it in the light of the conversation so far, in at least one sentence. If their message before it asked you to remember or save what the picture shows: a picture sent without words is not saved, so tell them that, and that sending it again with a few words such as \"remember this\" will save it.]";
+
+/// The line for a picture without words: which of the two, by the person's last message.
+/// The one-line record of a picture sent with that message is the app's text, not the
+/// person's, and is left out ("[Picture: A note on the fridge ...]" asks for nothing).
+pub(crate) fn wordless_picture_line(history: Option<&[crate::ConversationTurn]>) -> &'static str {
+    let asked_to_keep = history.and_then(|h| h.iter().rev().find(|t| t.role == "user")).map_or(false, |t| {
+        let own: Vec<&str> = t.content.lines().filter(|l| !l.trim_start().starts_with("[Picture:")).collect();
+        crate::memory_prompts::asks_to_keep(&own.join("\n"))
+    });
+    if asked_to_keep { WORDLESS_PICTURE_LINE_AFTER_KEEP } else { WORDLESS_PICTURE_LINE }
+}
+
+/// What Child Mode answers to a picture without words. Child Mode checks the words of a
+/// message before anything is answered, and here there are none to check. The page does not
+/// send such a message in Child Mode; this is for any other caller.
+pub(crate) const CHILD_MODE_WORDLESS_PICTURE: &str = "In Child Mode a picture needs a few words with it.";
+
+/// Whether a message is a picture and nothing else: nothing typed, no attached text.
+pub(crate) fn is_wordless_picture(message: &str, query: &str, pictures: usize) -> bool {
+    pictures > 0 && message.trim().is_empty() && query.trim().is_empty()
+}
+
+/// What the thread keeps as the person's turn: their words, and under them the model's
+/// one-line record of a picture sent with them. A picture sent without words is kept as its
+/// record alone, so History and the next turns have a line that stands for it.
+pub(crate) fn stored_user_turn(query: &str, picture_note: Option<&str>, wordless: bool) -> String {
+    match (query.trim().is_empty(), picture_note) {
+        (false, Some(n)) => format!("{}\n[Picture: {}]", query, n),
+        (true, Some(n)) => format!("[Picture: {}]", n),
+        (true, None) if wordless => "[Picture: sent without words]".to_string(),
+        (_, None) => query.to_string(),
+    }
+}
+
 /// "gpt" or "mistral" in it was answered by that provider while the page said the local
 /// model was in use (found 2026-11-10).
 /// The one test for "is this backend a local model" (code review, 2026-11-26: it was
@@ -417,6 +471,20 @@ pub async fn generate_reply(
     // `user_query` carries only the clean question — use it for safety checks, memory search,
     // KB search, and conversation history. Falls back to `message` when no file is attached.
     let query = user_query.unwrap_or_else(|| message.clone());
+    // A picture and nothing else (is_wordless_picture above).
+    let wordless = is_wordless_picture(&message, &query, image_data.as_ref().map_or(0, |v| v.len()));
+    if wordless {
+        println!("[Picture] sent without words: no memory search, and nothing in it to remember");
+        if containment_mode.to_lowercase() == "child" && !skip_containment.unwrap_or(false) {
+            return Ok(ReplyResponse {
+                reply_text: CHILD_MODE_WORDLESS_PICTURE.to_string(),
+                model_backend: Some(forced_backend),
+                containment_mode: Some(containment_mode),
+                blocked: Some(true),
+                ..Default::default()
+            });
+        }
+    }
     // "…and save it as a document called X" (documents.rs, 2026-12-06): the model is asked
     // for the writing only, and the app keeps its reply as a file further down. What is
     // stored and shown is the message as the person wrote it.
@@ -436,7 +504,8 @@ pub async fn generate_reply(
     // nothing is remembered from it (Matt, 2026-12-08: "I think you might confuse quick
     // responses if you send a bunch of memories"; a personal question belongs in the main
     // window). Its thread is `quick-questions-<user>`; the searched answer it writes is the same.
-    let no_recall = lean_editing || session_id.starts_with("quick-questions-");
+    // A picture without words has nothing to search the memories with.
+    let no_recall = lean_editing || session_id.starts_with("quick-questions-") || wordless;
 
     // Put the thread in History now, not after the reply: a thread whose first
     // answer was still streaming was invisible there (2026-09-14). HIPAA keeps no
@@ -862,7 +931,9 @@ pub async fn generate_reply(
     // STEP 1: Safety check via containment layer (skip for internal operations like web search synthesis)
     let mut warning_prefix: Option<String> = None;
 
-    if !skip_containment.unwrap_or(false) {
+    // A picture without words has no text for these checks to read (Child Mode has already
+    // answered it above).
+    if !skip_containment.unwrap_or(false) && !wordless {
         let step_start = std::time::Instant::now();
 
         // Child mode: Use OpenAI Moderation API for safety check
@@ -969,12 +1040,14 @@ pub async fn generate_reply(
 
     // Extract entities from user's message using BERT NER
     let query_text = query.clone();
-    let extracted_entities = tokio::task::spawn_blocking(move || {
-        let enhancer = crate::nlp_enhancer::NLPEnhancer::new();
-        enhancer.extract_entities(&query_text)
-    })
-    .await
-    .map_err(|e| format!("Failed to run entity extraction: {}", e))?;
+    let extracted_entities = if wordless { Vec::new() } else {
+        tokio::task::spawn_blocking(move || {
+            let enhancer = crate::nlp_enhancer::NLPEnhancer::new();
+            enhancer.extract_entities(&query_text)
+        })
+        .await
+        .map_err(|e| format!("Failed to run entity extraction: {}", e))?
+    };
 
     // Convert Entity objects to strings (just the word values, lowercased for comparison)
     let all_entities: Vec<String> = extracted_entities
@@ -1060,7 +1133,7 @@ pub async fn generate_reply(
     let query_hints = crate::memory::query_hints(&query);
     println!("[RUST] Query hints: namespaces {:?}, words {}", query_hints.namespaces, crate::containment::for_log(&format!("{:?}", query_hints.words)));
     let recalled_memories = if no_recall {
-        println!("[Mode] {}: no memory recall", if crate::chat_modes::is_translate(mode.as_deref()) { "translate" } else if lean_editing { "editing" } else if make_request.is_some() { "the Kitchen's own request" } else { "quick question" });
+        println!("[Mode] {}: no memory recall", if crate::chat_modes::is_translate(mode.as_deref()) { "translate" } else if lean_editing { "editing" } else if make_request.is_some() { "the Kitchen's own request" } else if wordless { "a picture without words" } else { "quick question" });
         Vec::new()
     } else {
         crate::memory::hybrid_search_multi(
@@ -1168,7 +1241,7 @@ pub async fn generate_reply(
     let mut kb_grounded = true;
     let mut kb_note: Option<String> = None;
 
-    if kb_enabled {
+    if kb_enabled && !wordless {
         let kb_start = std::time::Instant::now();
 
         // EXPLICIT KB SEARCH (user clicked KB button)
@@ -1258,7 +1331,7 @@ pub async fn generate_reply(
     let mut kit_routed: Vec<String> = Vec::new();
     // Held from the question to the reply, so no background call takes the model between them.
     let mut kit_guard: Option<crate::llm::local_models::ForegroundGuard> = None;
-    let kit_block = if lean_editing || kits_off { None } else {
+    let kit_block = if lean_editing || kits_off || wordless { None } else {
         match crate::kits::route_for(&db_pool, &user_id, &query, &earlier_said).await {
             None => None,
             // The Kitchen's own request (dinner_ideas.rs): which kits fitted is kept for the
@@ -1400,7 +1473,7 @@ pub async fn generate_reply(
         // With the marks where a cloud prompt may be cut for a provider's cache; they are
         // taken out again below, before the call (conversation_engine::CACHE_CUT).
         engine.build_prompt_marked(
-            &message,
+            if wordless { wordless_picture_line(conversation_history.as_deref()) } else { message.as_str() },
             engine_history.as_deref(),
             Some(&engine_memories),
             is_api_model,
@@ -2509,7 +2582,7 @@ pub async fn generate_reply(
         let ch_session = session_id.clone();
         let ch_user = user_id.clone();
         // Store clean question, not file dump; the picture's one-line record goes under it.
-        let ch_message = match &picture_note { Some(n) => format!("{}\n[Picture: {}]", query, n), None => query.clone() };
+        let ch_message = stored_user_turn(&query, picture_note.as_deref(), wordless);
         // A reply that was only the WEB_SEARCH_NEEDED marker is empty once the marker is
         // stripped; an empty assistant turn sat in History as a blank bubble (2026-09-20).
         let ch_reply = match (&web_search_query, final_reply_text.trim().is_empty()) {
@@ -3630,6 +3703,51 @@ mod carry_tests {
         assert_eq!(carry_pictures(vec![vec![1, 2], vec![3, 4]]), vec![3, 4]);
         assert_eq!(carry_pictures(vec![vec![1], vec![2, 3]]), vec![1, 2, 3]);
         assert!(carry_pictures::<i32>(vec![vec![], vec![]]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod wordless_picture_tests {
+    use super::{is_wordless_picture, stored_user_turn, wordless_picture_line, WORDLESS_PICTURE_LINE, WORDLESS_PICTURE_LINE_AFTER_KEEP};
+
+    fn turn(role: &str, content: &str) -> crate::ConversationTurn {
+        crate::ConversationTurn { role: role.to_string(), content: content.to_string(), images: None }
+    }
+
+    #[test]
+    fn the_model_is_told_a_picture_alone_is_not_saved_only_after_a_request_to_keep() {
+        assert_eq!(wordless_picture_line(None), WORDLESS_PICTURE_LINE);
+        let asked = [turn("user", "Which lunch is the cheapest? I'll send the photo."), turn("assistant", "Send it over.")];
+        assert_eq!(wordless_picture_line(Some(&asked)), WORDLESS_PICTURE_LINE);
+        let keep = [turn("user", "Please remember my library card number. I'll send a photo."), turn("assistant", "Sure, send the photo over.")];
+        assert_eq!(wordless_picture_line(Some(&keep)), WORDLESS_PICTURE_LINE_AFTER_KEEP);
+        // Only the person's last message counts: an older request is not about this picture.
+        let older = [turn("user", "Remember that the gate code is 4417."), turn("assistant", "Noted."), turn("user", "What is on at the cinema?"), turn("assistant", "I can't see listings.")];
+        assert_eq!(wordless_picture_line(Some(&older)), WORDLESS_PICTURE_LINE);
+        // The record of a picture sent with the last message is the app's text.
+        let record = [turn("user", "What does this say?\n[Picture: A handwritten note on a fridge door.]"), turn("assistant", "It says the milk is finished.")];
+        assert_eq!(wordless_picture_line(Some(&record)), WORDLESS_PICTURE_LINE);
+        // What the reply says about remembering is not the person asking.
+        let said = [turn("user", "Here comes my new card."), turn("assistant", "Shall I remember it for you?")];
+        assert_eq!(wordless_picture_line(Some(&said)), WORDLESS_PICTURE_LINE);
+    }
+
+    #[test]
+    fn a_picture_is_wordless_only_when_nothing_at_all_was_written() {
+        assert!(is_wordless_picture("", "", 1));
+        assert!(is_wordless_picture("  \n", " ", 3));
+        assert!(!is_wordless_picture("", "", 0), "no picture: an empty message is not a picture");
+        assert!(!is_wordless_picture("What is this?", "What is this?", 1));
+        assert!(!is_wordless_picture("FILE: notes.txt ...\n\nUser question: ", "", 1), "an attached text is words");
+    }
+
+    #[test]
+    fn the_thread_keeps_a_wordless_picture_as_its_record() {
+        assert_eq!(stored_user_turn("Which is cheapest?", Some("A cafe menu."), false), "Which is cheapest?\n[Picture: A cafe menu.]");
+        assert_eq!(stored_user_turn("Which is cheapest?", None, false), "Which is cheapest?");
+        assert_eq!(stored_user_turn("", Some("A cafe menu."), true), "[Picture: A cafe menu.]", "no empty first line");
+        assert_eq!(stored_user_turn("", None, true), "[Picture: sent without words]", "a turn is never stored blank");
+        assert_eq!(stored_user_turn("", None, false), "");
     }
 }
 

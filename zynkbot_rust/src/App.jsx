@@ -41,6 +41,7 @@ import TodoModal from "./components/TodoModal";
 import KitchenModal from "./components/KitchenModal";
 import { isOwnModel } from "./components/OwnModelNote";
 import { picturesToCarry, speaksOfAPicture } from './utils/picturesToCarry';
+import { pictureAlone, withPictureRecord, textToSendAgain } from './utils/pictureAlone';
 import { withKeptPictures } from './utils/keptPictures';
 import { makeClosedWatch, askAboutShownThread, CLOSED_ELSEWHERE_NOTICE } from './utils/closedElsewhere';
 import Icon from './components/Icon';
@@ -1863,7 +1864,9 @@ export default function App() {
       if (finalText) message = live ? padJoin(live.before, finalText, live.after).value : finalText;
       liveDictationRef.current = null;
     }
-    if (!message.trim()) return;
+    // Nothing typed: there is nothing to send, unless a picture is attached and nothing
+    // else (utils/pictureAlone.js; Matt, 2026-12-23).
+    if (!message.trim() && !pictureAlone(message, attachedFiles, options.images, containmentMode)) return;
     // The name is spelled right in what is shown, stored and sent (brandName.js).
     message = fixName(message);
     myAnchorRef.current = Date.now() + 1000; // this device is writing now: no other device's older news moves it
@@ -2061,7 +2064,7 @@ export default function App() {
       // the same way the thread stores it (2026-10-28).
       if (response?.picture_note) {
         setMessages(prev => prev.map(msg =>
-          msg.id === userMessage.id ? { ...msg, content: `${msg.content}\n[Picture: ${response.picture_note}]` } : msg
+          msg.id === userMessage.id ? { ...msg, content: withPictureRecord(msg.content, response.picture_note) } : msg
         ));
       }
       // A "Hey Zynk" question the page answered counts as a real wake, the same as
@@ -2254,7 +2257,7 @@ export default function App() {
     // Regenerate response — skip re-adding the user message since it's already in the
     // list, and send the history up to (not including) the edited message: the
     // message itself travels separately, and the stale reply must not.
-    await handleSendMessage(newContent, { skipUserMessageAdd: true, history: truncated.slice(0, idx), images: messages[idx].images });
+    await handleSendMessage(textToSendAgain(newContent, messages[idx].images), { skipUserMessageAdd: true, history: truncated.slice(0, idx), images: messages[idx].images });
   };
 
   const handleCancelEdit = () => setEditingMessageId(null);
@@ -2266,7 +2269,11 @@ export default function App() {
       if (messages[i].role === 'user') { lastUserIdx = i; break; }
     }
     if (lastUserIdx === -1) return;
-    const prompt = messages[lastUserIdx].content;
+    // A picture that was sent by itself is sent by itself again (utils/pictureAlone.js).
+    const prompt = textToSendAgain(messages[lastUserIdx].content, messages[lastUserIdx].images);
+    // Nothing that Send would send: the exchange stays on the page as it is. The same
+    // question Send asks, with the same things attached, so the two cannot disagree.
+    if (!prompt.trim() && !pictureAlone(prompt, attachedFiles, messages[lastUserIdx].images, containmentMode)) return;
     const history = messages.slice(0, lastUserIdx);
     setMessages(history);
     await handleSendMessage(prompt, { history, images: messages[lastUserIdx].images });

@@ -205,7 +205,8 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                     )}
                 </div>
               )}
-              <div className="message-content">{content}</div>
+              {/* A picture sent by itself has no text under it (2026-12-23). */}
+              {(content || images.length === 0) && <div className="message-content">{content}</div>}
               {actionsVisible && (
               <div className="message-action-row">
                 <ActionButton icon={copied ? 'check' : 'copy'} word={copied ? 'Copied' : 'Copy'} label={copied ? 'Copied' : 'Copy message'} onClick={handleCopy} />

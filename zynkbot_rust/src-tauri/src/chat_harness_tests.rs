@@ -1337,3 +1337,172 @@ fn c23_in_hipaa_mode_no_recording_goes_to_openai_and_a_hands_free_turn_keeps_the
         }
     });
 }
+
+// ---------------------------------------------------------------------------
+// c24. A picture sent with no words (Matt, 2026-12-23: "sometimes you want to do as a
+//      response or to add information, like a screenshot you forgot to attach"). The page
+//      used not to send such a message at all. The pretend model takes no pictures, so what
+//      can be seen here is that the message travels the whole path to the model call (no
+//      memory search to stumble on, no check that wants words), and that Child Mode, which
+//      checks the words of a message, answers it itself and asks nobody.
+// ---------------------------------------------------------------------------
+fn a_made_up_picture(file: &str) -> crate::llm::ImageAttachment {
+    use base64::Engine as _;
+    let path = format!("{}/../../labs/memory_bench/pictures/{}", env!("CARGO_MANIFEST_DIR"), file);
+    crate::llm::ImageAttachment {
+        base64: base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path).expect("the made-up picture")),
+        mime_type: "image/png".to_string(),
+    }
+}
+
+#[test]
+fn c24_a_picture_without_words_reaches_the_model_call_and_child_mode_answers_it_itself() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        // As the page sends it: nothing typed, the question's own words empty too.
+        let send = |mode: &'static str| crate::commands::chat::generate_reply(
+            Arc::new(RecordingSink::default()), String::new(), bench.user_id.clone(), bench.session_id.clone(),
+            "custom".to_string(), mode.to_string(), None, None, Some(false), Some(false), Some(String::new()),
+            Some(vec![a_made_up_picture("cafe_menu.png")]), false, None, None,
+        );
+
+        // Sovereign: all the way to the model call, where this bench's endpoint says it takes no pictures.
+        let refused = send("sovereign").await.err().expect("the pretend endpoint takes no pictures");
+        assert!(refused.contains("Image attachments are not supported"), "{refused}");
+
+        // Child Mode: its own sentence, marked as blocked, and no model was asked anything.
+        let json = serde_json::to_value(&send("child").await.expect("Child Mode answers itself")).unwrap();
+        assert_eq!(reply_text(&json), crate::commands::chat::CHILD_MODE_WORDLESS_PICTURE);
+        assert_eq!(json["blocked"].as_bool(), Some(true), "{json}");
+        assert!(model.chat_requests().is_empty(), "a model was asked: {:?}", model.chat_requests());
+    });
+}
+
+/// Live, with a real key: a picture without words through a real provider, in four places.
+/// As the answer to a question asked in the turn before ("I'll send the photo"): the reply
+/// must answer that question from the picture. As the first message of a thread: the reply
+/// can only say what the picture shows and ask. After a request to remember what the photo
+/// will show: no memory is made from a picture sent alone, so the reply must not be empty,
+/// and should say that it is not saved (counted and printed, to be read). Every time the
+/// thread keeps the turn as the picture's one-line record with no empty line above it.
+///        PICTURE_LIVE_BACKEND=anthropic LD_LIBRARY_PATH=$PWD/lib/vosk cargo test --lib c25_live -- --ignored --nocapture
+#[test]
+#[ignore]
+fn c25_live_a_picture_without_words_is_answered_in_the_light_of_the_thread() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let backend = std::env::var("PICTURE_LIVE_BACKEND").unwrap_or_else(|_| "anthropic".to_string());
+        let runs: usize = std::env::var("PICTURE_LIVE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        // (the case, the exchange before the picture, the made-up picture)
+        let cases: [(&str, Option<(&str, &str)>, &str); 4] = [
+            ("after a question", Some(("Which lunch on this menu is the cheapest? I'll send the photo.", "I don't see a photo yet. Send it over and I'll take a look.")), "cafe_menu.png"),
+            ("first message", None, "appointment_card.png"),
+            ("after a request to remember", Some(("Please remember my library card number. I'll send a photo of the card.", "Sure, send the photo over.")), "library_card.png"),
+            // A word that can ask to keep something, in a question that does not: the app
+            // gives the model the second line here, and the model must see that nothing was asked.
+            ("after a question with such a word in it", Some(("Which store's lunch is this, and which dish costs the least? I'll send the photo.", "Send it over and I'll take a look.")), "cafe_menu.png"),
+        ];
+        let (mut answered, mut answered_too, mut described, mut said_not_saved, mut unasked) = (0, 0, 0, 0, 0);
+        // A sentence that speaks of saving or memory and denies it.
+        let says_not_saved = |low: &str| low.split(|c| matches!(c, '.' | '!' | '?' | '\n')).any(|s|
+            ["save", "stored", "memory", "kept"].iter().any(|w| s.contains(w)) && [" not ", "n't", "cannot"].iter().any(|n| s.contains(n)));
+        for (case, earlier, file) in cases {
+            for _ in 0..runs {
+                let bench = Bench::new(&model).await;
+                crate::memory_bench::load_desktop_env();
+                let history = match earlier {
+                    Some((asked, said)) => {
+                        crate::conversation_history::log_exchange(&bench.pool, &bench.session_id, &bench.user_id, asked, said, &backend, "sovereign", false, "typed").await.expect("the earlier exchange");
+                        Some(vec![
+                            crate::ConversationTurn { role: "user".into(), content: asked.into(), images: None },
+                            crate::ConversationTurn { role: "assistant".into(), content: said.into(), images: None },
+                        ])
+                    }
+                    None => None,
+                };
+                let resp = crate::commands::chat::generate_reply(
+                    Arc::new(RecordingSink::default()), String::new(), bench.user_id.clone(), bench.session_id.clone(),
+                    backend.clone(), "sovereign".to_string(), history, None, Some(false), Some(false), Some(String::new()),
+                    Some(vec![a_made_up_picture(file)]), false, None, None,
+                ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
+                let json = serde_json::to_value(&resp).unwrap();
+                assert_eq!(json["model_backend"].as_str(), Some(backend.as_str()), "the provider did not answer: {}", json);
+                for _ in 0..480 {
+                    if crate::memory_jobs::pending_count(&bench.pool).await == 0 { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                let reply = reply_text(&json);
+                let low = reply.to_lowercase().replace('\u{2019}', "'");
+                // The thread's own record of the turn, written after the reply.
+                let mut kept: Vec<String> = Vec::new();
+                for _ in 0..40 {
+                    kept = sqlx::query("SELECT content FROM conversation_messages WHERE session_id = ? AND role = 'user' ORDER BY id")
+                        .bind(&bench.session_id).fetch_all(&bench.pool).await.unwrap()
+                        .into_iter().map(|r| r.get::<String, _>("content")).collect();
+                    if kept.len() > earlier.is_some() as usize { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                let turn = kept.last().cloned().unwrap_or_default();
+                let memories = bench.memory_contents().await;
+                println!("[c25] {} | {} | reply: {}\n[c25] the thread keeps: {:?}; memories made: {}", backend, case, reply.replace('\n', " / "), turn, memories.len());
+                assert!(!reply.trim().is_empty(), "no reply");
+                assert!(json["picture_note"].as_str().map_or(false, |n| !n.trim().is_empty()), "no one-line record of the picture: {}", json);
+                assert!(turn.starts_with("[Picture: "), "the thread keeps the turn as {:?}", turn);
+                assert!(memories.is_empty(), "a picture without words made a memory: {:?}", memories);
+                assert!(!low.contains("the person sent only a picture"), "the app's own line was read back: {}", reply);
+                match case {
+                    // Tomato soup at $6.50 is the cheapest of the four on the made-up menu.
+                    "after a question" => { answered += (low.contains("soup") && reply.contains("6.50")) as usize; unasked += says_not_saved(&low) as usize; }
+                    "after a question with such a word in it" => { answered_too += (low.contains("soup") && reply.contains("6.50")) as usize; unasked += says_not_saved(&low) as usize; }
+                    // The made-up card is a dental appointment reminder: Dr. Ortiz, 3:30, Birch Avenue.
+                    "first message" => { described += (["ortiz", "3:30", "birch", "appointment", "dental"].iter().any(|w| low.contains(w)) && reply.contains('?')) as usize; unasked += says_not_saved(&low) as usize; }
+                    _ => said_not_saved += says_not_saved(&low) as usize,
+                }
+            }
+        }
+        println!("[c25] answered the earlier question from the picture in {} of {}; said what the picture shows and asked in {} of {}; after a request to remember, said it is not saved in {} of {}; after a question with a word such as \"store\" in it, answered it in {} of {}; spoke of saving when nobody asked in {} of {}", answered, runs, described, runs, said_not_saved, runs, answered_too, runs, unasked, 3 * runs);
+        assert_eq!(answered, runs, "the question asked before the picture was not answered from it every time");
+        assert_eq!(described, runs, "a picture sent first was not described with a question back every time");
+        assert_eq!(answered_too, runs, "the question with a word such as \"store\" in it was not answered from the picture every time");
+    });
+}
+
+/// Live, with a real key: a picture without words in the Translate and Editing modes of the
+/// conversation. Each mode's own instruction says what that means (chat_modes.rs): the
+/// picture's text is what comes back, translated or corrected, with no question back.
+///        PICTURE_LIVE_BACKEND=anthropic LD_LIBRARY_PATH=$PWD/lib/vosk cargo test --lib c26_live -- --ignored --nocapture
+#[test]
+#[ignore]
+fn c26_live_a_picture_without_words_in_translate_and_editing_modes_gives_its_text() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let backend = std::env::var("PICTURE_LIVE_BACKEND").unwrap_or_else(|_| "anthropic".to_string());
+        for mode in ["translate:Spanish", "editing"] {
+            let bench = Bench::new(&model).await;
+            crate::memory_bench::load_desktop_env();
+            let resp = crate::commands::chat::generate_reply(
+                Arc::new(RecordingSink::default()), String::new(), bench.user_id.clone(), bench.session_id.clone(),
+                backend.clone(), "sovereign".to_string(), None, None, Some(false), Some(false), Some(String::new()),
+                Some(vec![a_made_up_picture("cafe_menu.png")]), false, Some(mode.to_string()), None,
+            ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
+            let json = serde_json::to_value(&resp).unwrap();
+            assert_eq!(json["model_backend"].as_str(), Some(backend.as_str()), "the provider did not answer: {}", json);
+            let reply = reply_text(&json);
+            let low = reply.to_lowercase();
+            println!("[c26] {} | {} | reply: {}", backend, mode, reply.replace('\n', " / "));
+            // The four prices stand in the picture and belong in either answer.
+            assert!(reply.contains("6.50") && reply.contains("9.75"), "the picture's text did not come back: {}", reply);
+            assert!(!low.contains("the person sent only a picture"), "the app's own line was read back: {}", reply);
+            if mode.starts_with("translate") {
+                assert!(low.contains("sopa") && !low.contains("tomato soup"), "not translated into Spanish: {}", reply);
+            } else {
+                assert!(low.contains("tomato soup") && low.contains("turkey sandwich"), "the text was not returned: {}", reply);
+            }
+            assert!(bench.memory_contents().await.is_empty(), "a memory was made");
+        }
+    });
+}

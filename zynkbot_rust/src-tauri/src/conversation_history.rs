@@ -118,6 +118,18 @@ pub async fn set_session_title(
     Ok(result.rows_affected() > 0)
 }
 
+/// The name a thread takes from the message that names it: its first 60 characters. A
+/// picture sent by itself is stored as its one-line record, "[Picture: ...]" (2026-12-23);
+/// the name leaves the brackets off, so History reads "Picture: A lunch menu ..." and not
+/// a line that opens with a bracket and is cut before it closes.
+pub(crate) fn title_from(first_message: &str) -> String {
+    let t = first_message.trim();
+    let t = t.strip_prefix('[').and_then(|r| r.strip_suffix(']'))
+        .filter(|r| r.starts_with("Picture: ") && !r.contains('\n'))
+        .unwrap_or(first_message);
+    t.chars().take(60).collect()
+}
+
 /// Make a thread visible in History the moment its first message is sent, rather
 /// than after the reply has streamed and been logged. Until 0.9.6-beta2 a thread had
 /// no row until `log_exchange` ran, so opening History while the first reply was
@@ -231,7 +243,7 @@ pub async fn log_exchange_with_sources(
     // spoken stayed untitled and unfindable). A thread named by nobody keeps an
     // empty title; the history panel shows a placeholder. The user can rename it.
     let title_snippet: String = if name_thread {
-        user_message.chars().take(60).collect()
+        title_from(user_message)
     } else {
         String::new()
     };
@@ -645,5 +657,26 @@ mod tests {
         assert_eq!(ids(search(&pool, "u1", "to_do", None, None).await.unwrap()), vec!["c"], "an underscore is an underscore, not any character");
         assert_eq!(ids(search(&pool, "u1", r"C:\temp", None, None).await.unwrap()), vec!["e"], "a backslash is found as typed");
         assert_eq!(like_pattern(r"50%_a\b"), r"%50\%\_a\\b%");
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::title_from;
+
+    #[test]
+    fn a_thread_takes_its_name_from_the_first_sixty_characters() {
+        assert_eq!(title_from("Which lunch is the cheapest?"), "Which lunch is the cheapest?");
+        assert_eq!(title_from(&"a".repeat(80)).chars().count(), 60);
+        // Words with a picture under them: the words lead, as before.
+        assert_eq!(title_from("Which is cheapest?\n[Picture: A cafe menu.]"), "Which is cheapest?\n[Picture: A cafe menu.]");
+    }
+
+    #[test]
+    fn a_picture_sent_by_itself_names_its_thread_without_the_brackets() {
+        assert_eq!(title_from("[Picture: A lunch menu from Corner Cafe.]"), "Picture: A lunch menu from Corner Cafe.");
+        assert_eq!(title_from("[Picture: sent without words]"), "Picture: sent without words");
+        // Other text in brackets is nobody's record and stays as typed.
+        assert_eq!(title_from("[draft] call the bank"), "[draft] call the bank");
     }
 }
