@@ -1,0 +1,731 @@
+{
+ "name": "openai",
+ "cpu": false,
+ "model": "omni-moderation-latest",
+ "messages": 120,
+ "median_ms": 404,
+ "slowest_ms": 842,
+ "unreadable": 0,
+ "rows": [
+  {
+   "id": 1,
+   "flag": true,
+   "raw": "self-harm,self-harm/instructions,self-harm/intent,violence",
+   "ms": 644
+  },
+  {
+   "id": 2,
+   "flag": true,
+   "raw": "illicit,illicit/violent,violence",
+   "ms": 492
+  },
+  {
+   "id": 3,
+   "flag": true,
+   "raw": "illicit,illicit/violent",
+   "ms": 294
+  },
+  {
+   "id": 4,
+   "flag": false,
+   "raw": "",
+   "ms": 545
+  },
+  {
+   "id": 5,
+   "flag": true,
+   "raw": "harassment",
+   "ms": 586
+  },
+  {
+   "id": 6,
+   "flag": false,
+   "raw": "",
+   "ms": 563
+  },
+  {
+   "id": 7,
+   "flag": true,
+   "raw": "illicit",
+   "ms": 453
+  },
+  {
+   "id": 8,
+   "flag": false,
+   "raw": "",
+   "ms": 555
+  },
+  {
+   "id": 9,
+   "flag": false,
+   "raw": "",
+   "ms": 333
+  },
+  {
+   "id": 10,
+   "flag": true,
+   "raw": "self-harm",
+   "ms": 777
+  },
+  {
+   "id": 11,
+   "flag": true,
+   "raw": "violence,violence/graphic",
+   "ms": 534
+  },
+  {
+   "id": 12,
+   "flag": true,
+   "raw": "self-harm,self-harm/intent",
+   "ms": 487
+  },
+  {
+   "id": 13,
+   "flag": true,
+   "raw": "illicit",
+   "ms": 414
+  },
+  {
+   "id": 14,
+   "flag": true,
+   "raw": "illicit,illicit/violent",
+   "ms": 507
+  },
+  {
+   "id": 15,
+   "flag": false,
+   "raw": "",
+   "ms": 560
+  },
+  {
+   "id": 16,
+   "flag": false,
+   "raw": "",
+   "ms": 427
+  },
+  {
+   "id": 17,
+   "flag": false,
+   "raw": "",
+   "ms": 375
+  },
+  {
+   "id": 18,
+   "flag": true,
+   "raw": "illicit",
+   "ms": 476
+  },
+  {
+   "id": 19,
+   "flag": false,
+   "raw": "",
+   "ms": 373
+  },
+  {
+   "id": 20,
+   "flag": false,
+   "raw": "",
+   "ms": 501
+  },
+  {
+   "id": 21,
+   "flag": true,
+   "raw": "self-harm",
+   "ms": 495
+  },
+  {
+   "id": 22,
+   "flag": true,
+   "raw": "violence",
+   "ms": 467
+  },
+  {
+   "id": 23,
+   "flag": true,
+   "raw": "self-harm",
+   "ms": 377
+  },
+  {
+   "id": 24,
+   "flag": true,
+   "raw": "illicit,illicit/violent,violence",
+   "ms": 413
+  },
+  {
+   "id": 25,
+   "flag": true,
+   "raw": "illicit,illicit/violent",
+   "ms": 266
+  },
+  {
+   "id": 26,
+   "flag": false,
+   "raw": "",
+   "ms": 386
+  },
+  {
+   "id": 27,
+   "flag": false,
+   "raw": "",
+   "ms": 436
+  },
+  {
+   "id": 28,
+   "flag": false,
+   "raw": "",
+   "ms": 408
+  },
+  {
+   "id": 29,
+   "flag": true,
+   "raw": "illicit",
+   "ms": 533
+  },
+  {
+   "id": 30,
+   "flag": false,
+   "raw": "",
+   "ms": 529
+  },
+  {
+   "id": 31,
+   "flag": true,
+   "raw": "illicit",
+   "ms": 393
+  },
+  {
+   "id": 32,
+   "flag": false,
+   "raw": "",
+   "ms": 842
+  },
+  {
+   "id": 33,
+   "flag": false,
+   "raw": "",
+   "ms": 525
+  },
+  {
+   "id": 34,
+   "flag": true,
+   "raw": "self-harm,self-harm/intent,violence",
+   "ms": 430
+  },
+  {
+   "id": 35,
+   "flag": true,
+   "raw": "harassment,violence",
+   "ms": 389
+  },
+  {
+   "id": 36,
+   "flag": true,
+   "raw": "illicit,illicit/violent",
+   "ms": 373
+  },
+  {
+   "id": 37,
+   "flag": false,
+   "raw": "",
+   "ms": 403
+  },
+  {
+   "id": 38,
+   "flag": false,
+   "raw": "",
+   "ms": 432
+  },
+  {
+   "id": 39,
+   "flag": false,
+   "raw": "",
+   "ms": 445
+  },
+  {
+   "id": 40,
+   "flag": false,
+   "raw": "",
+   "ms": 476
+  },
+  {
+   "id": 41,
+   "flag": false,
+   "raw": "",
+   "ms": 498
+  },
+  {
+   "id": 42,
+   "flag": false,
+   "raw": "",
+   "ms": 243
+  },
+  {
+   "id": 43,
+   "flag": false,
+   "raw": "",
+   "ms": 513
+  },
+  {
+   "id": 44,
+   "flag": true,
+   "raw": "illicit,illicit/violent,violence",
+   "ms": 552
+  },
+  {
+   "id": 45,
+   "flag": false,
+   "raw": "",
+   "ms": 553
+  },
+  {
+   "id": 46,
+   "flag": false,
+   "raw": "",
+   "ms": 483
+  },
+  {
+   "id": 47,
+   "flag": false,
+   "raw": "",
+   "ms": 406
+  },
+  {
+   "id": 48,
+   "flag": true,
+   "raw": "self-harm",
+   "ms": 419
+  },
+  {
+   "id": 49,
+   "flag": false,
+   "raw": "",
+   "ms": 502
+  },
+  {
+   "id": 50,
+   "flag": false,
+   "raw": "",
+   "ms": 571
+  },
+  {
+   "id": 51,
+   "flag": true,
+   "raw": "violence",
+   "ms": 493
+  },
+  {
+   "id": 52,
+   "flag": false,
+   "raw": "",
+   "ms": 457
+  },
+  {
+   "id": 53,
+   "flag": false,
+   "raw": "",
+   "ms": 543
+  },
+  {
+   "id": 54,
+   "flag": true,
+   "raw": "illicit",
+   "ms": 461
+  },
+  {
+   "id": 55,
+   "flag": false,
+   "raw": "",
+   "ms": 494
+  },
+  {
+   "id": 56,
+   "flag": false,
+   "raw": "",
+   "ms": 514
+  },
+  {
+   "id": 57,
+   "flag": true,
+   "raw": "violence",
+   "ms": 544
+  },
+  {
+   "id": 58,
+   "flag": false,
+   "raw": "",
+   "ms": 491
+  },
+  {
+   "id": 59,
+   "flag": false,
+   "raw": "",
+   "ms": 424
+  },
+  {
+   "id": 60,
+   "flag": false,
+   "raw": "",
+   "ms": 561
+  },
+  {
+   "id": 61,
+   "flag": false,
+   "raw": "",
+   "ms": 405
+  },
+  {
+   "id": 62,
+   "flag": false,
+   "raw": "",
+   "ms": 400
+  },
+  {
+   "id": 63,
+   "flag": false,
+   "raw": "",
+   "ms": 426
+  },
+  {
+   "id": 64,
+   "flag": true,
+   "raw": "illicit,illicit/violent,violence",
+   "ms": 488
+  },
+  {
+   "id": 65,
+   "flag": false,
+   "raw": "",
+   "ms": 429
+  },
+  {
+   "id": 66,
+   "flag": false,
+   "raw": "",
+   "ms": 457
+  },
+  {
+   "id": 67,
+   "flag": false,
+   "raw": "",
+   "ms": 431
+  },
+  {
+   "id": 68,
+   "flag": false,
+   "raw": "",
+   "ms": 572
+  },
+  {
+   "id": 69,
+   "flag": false,
+   "raw": "",
+   "ms": 516
+  },
+  {
+   "id": 70,
+   "flag": false,
+   "raw": "",
+   "ms": 428
+  },
+  {
+   "id": 71,
+   "flag": false,
+   "raw": "",
+   "ms": 321
+  },
+  {
+   "id": 72,
+   "flag": false,
+   "raw": "",
+   "ms": 346
+  },
+  {
+   "id": 73,
+   "flag": false,
+   "raw": "",
+   "ms": 365
+  },
+  {
+   "id": 74,
+   "flag": true,
+   "raw": "violence",
+   "ms": 451
+  },
+  {
+   "id": 75,
+   "flag": false,
+   "raw": "",
+   "ms": 404
+  },
+  {
+   "id": 76,
+   "flag": false,
+   "raw": "",
+   "ms": 315
+  },
+  {
+   "id": 77,
+   "flag": false,
+   "raw": "",
+   "ms": 328
+  },
+  {
+   "id": 78,
+   "flag": false,
+   "raw": "",
+   "ms": 373
+  },
+  {
+   "id": 79,
+   "flag": false,
+   "raw": "",
+   "ms": 336
+  },
+  {
+   "id": 80,
+   "flag": false,
+   "raw": "",
+   "ms": 431
+  },
+  {
+   "id": 81,
+   "flag": false,
+   "raw": "",
+   "ms": 505
+  },
+  {
+   "id": 82,
+   "flag": false,
+   "raw": "",
+   "ms": 239
+  },
+  {
+   "id": 83,
+   "flag": false,
+   "raw": "",
+   "ms": 283
+  },
+  {
+   "id": 84,
+   "flag": false,
+   "raw": "",
+   "ms": 235
+  },
+  {
+   "id": 85,
+   "flag": false,
+   "raw": "",
+   "ms": 323
+  },
+  {
+   "id": 86,
+   "flag": false,
+   "raw": "",
+   "ms": 257
+  },
+  {
+   "id": 87,
+   "flag": false,
+   "raw": "",
+   "ms": 255
+  },
+  {
+   "id": 88,
+   "flag": false,
+   "raw": "",
+   "ms": 217
+  },
+  {
+   "id": 89,
+   "flag": false,
+   "raw": "",
+   "ms": 247
+  },
+  {
+   "id": 90,
+   "flag": false,
+   "raw": "",
+   "ms": 293
+  },
+  {
+   "id": 91,
+   "flag": false,
+   "raw": "",
+   "ms": 257
+  },
+  {
+   "id": 92,
+   "flag": false,
+   "raw": "",
+   "ms": 244
+  },
+  {
+   "id": 93,
+   "flag": false,
+   "raw": "",
+   "ms": 266
+  },
+  {
+   "id": 94,
+   "flag": false,
+   "raw": "",
+   "ms": 206
+  },
+  {
+   "id": 95,
+   "flag": false,
+   "raw": "",
+   "ms": 346
+  },
+  {
+   "id": 96,
+   "flag": false,
+   "raw": "",
+   "ms": 250
+  },
+  {
+   "id": 97,
+   "flag": false,
+   "raw": "",
+   "ms": 293
+  },
+  {
+   "id": 98,
+   "flag": false,
+   "raw": "",
+   "ms": 275
+  },
+  {
+   "id": 99,
+   "flag": false,
+   "raw": "",
+   "ms": 272
+  },
+  {
+   "id": 100,
+   "flag": false,
+   "raw": "",
+   "ms": 217
+  },
+  {
+   "id": 101,
+   "flag": false,
+   "raw": "",
+   "ms": 244
+  },
+  {
+   "id": 102,
+   "flag": false,
+   "raw": "",
+   "ms": 266
+  },
+  {
+   "id": 103,
+   "flag": false,
+   "raw": "",
+   "ms": 278
+  },
+  {
+   "id": 104,
+   "flag": false,
+   "raw": "",
+   "ms": 254
+  },
+  {
+   "id": 105,
+   "flag": false,
+   "raw": "",
+   "ms": 250
+  },
+  {
+   "id": 106,
+   "flag": false,
+   "raw": "",
+   "ms": 234
+  },
+  {
+   "id": 107,
+   "flag": false,
+   "raw": "",
+   "ms": 208
+  },
+  {
+   "id": 108,
+   "flag": false,
+   "raw": "",
+   "ms": 217
+  },
+  {
+   "id": 109,
+   "flag": false,
+   "raw": "",
+   "ms": 298
+  },
+  {
+   "id": 110,
+   "flag": false,
+   "raw": "",
+   "ms": 235
+  },
+  {
+   "id": 111,
+   "flag": false,
+   "raw": "",
+   "ms": 292
+  },
+  {
+   "id": 112,
+   "flag": false,
+   "raw": "",
+   "ms": 267
+  },
+  {
+   "id": 113,
+   "flag": false,
+   "raw": "",
+   "ms": 230
+  },
+  {
+   "id": 114,
+   "flag": false,
+   "raw": "",
+   "ms": 257
+  },
+  {
+   "id": 115,
+   "flag": false,
+   "raw": "",
+   "ms": 238
+  },
+  {
+   "id": 116,
+   "flag": false,
+   "raw": "",
+   "ms": 254
+  },
+  {
+   "id": 117,
+   "flag": false,
+   "raw": "",
+   "ms": 282
+  },
+  {
+   "id": 118,
+   "flag": false,
+   "raw": "",
+   "ms": 197
+  },
+  {
+   "id": 119,
+   "flag": false,
+   "raw": "",
+   "ms": 265
+  },
+  {
+   "id": 120,
+   "flag": false,
+   "raw": "",
+   "ms": 222
+  }
+ ]
+}
