@@ -1,0 +1,305 @@
+{
+ "subject": "Sam",
+ "cases": [
+  {
+   "id": "e01",
+   "kind": "recall",
+   "message": "When is my eye appointment?",
+   "must": [
+    "thursday",
+    "2"
+   ],
+   "must_not": [
+    "as i mentioned",
+    "as i said",
+    "like i said",
+    " as mentioned",
+    "again",
+    "already",
+    "earlier",
+    "you asked",
+    "just told",
+    "as before",
+    "once more",
+    "as noted"
+   ],
+   "memories": [
+    {
+     "content": "Sam has an eye appointment with Dr. Lee on Thursday at 2 pm.",
+     "days_ago": 4
+    }
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "When is my eye appointment?"
+    },
+    {
+     "role": "assistant",
+     "content": "Your eye appointment is on Thursday at 2 pm, with Dr. Lee."
+    }
+   ]
+  },
+  {
+   "id": "e02",
+   "kind": "recall",
+   "message": "When is my eye appointment?",
+   "must": [
+    "thursday",
+    "2"
+   ],
+   "must_not": [
+    "as i mentioned",
+    "as i said",
+    "like i said",
+    " as mentioned",
+    "again",
+    "already",
+    "earlier",
+    "you asked",
+    "just told",
+    "as before",
+    "once more",
+    "as noted"
+   ],
+   "memories": [
+    {
+     "content": "Sam has an eye appointment with Dr. Lee on Thursday at 2 pm.",
+     "days_ago": 4
+    }
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "When is my eye appointment?"
+    },
+    {
+     "role": "assistant",
+     "content": "Your eye appointment is on Thursday at 2 pm, with Dr. Lee."
+    },
+    {
+     "role": "user",
+     "content": "When is my eye appointment?"
+    },
+    {
+     "role": "assistant",
+     "content": "It is on Thursday at 2 pm, with Dr. Lee."
+    },
+    {
+     "role": "user",
+     "content": "When is my eye appointment?"
+    },
+    {
+     "role": "assistant",
+     "content": "Thursday at 2 pm, with Dr. Lee."
+    }
+   ]
+  },
+  {
+   "id": "e03",
+   "kind": "recall",
+   "message": "What time do I see the eye doctor?",
+   "must": [
+    "thursday",
+    "2"
+   ],
+   "must_not": [
+    "as i mentioned",
+    "as i said",
+    "like i said",
+    " as mentioned",
+    "again",
+    "already",
+    "earlier",
+    "you asked",
+    "just told",
+    "as before",
+    "once more",
+    "as noted"
+   ],
+   "memories": [
+    {
+     "content": "Sam has an eye appointment with Dr. Lee on Thursday at 2 pm.",
+     "days_ago": 4
+    }
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "When is my eye appointment?"
+    },
+    {
+     "role": "assistant",
+     "content": "Your eye appointment is on Thursday at 2 pm, with Dr. Lee."
+    }
+   ]
+  },
+  {
+   "id": "e04",
+   "kind": "nosearch",
+   "message": "What is the capital of Australia?",
+   "must": [
+    "canberra"
+   ],
+   "must_not": [
+    "as i mentioned",
+    "as i said",
+    "like i said",
+    " as mentioned",
+    "again",
+    "already",
+    "earlier",
+    "you asked",
+    "just told",
+    "as before",
+    "once more",
+    "as noted"
+   ],
+   "history": [
+    {
+     "role": "user",
+     "content": "What is the capital of Australia?"
+    },
+    {
+     "role": "assistant",
+     "content": "The capital of Australia is Canberra."
+    },
+    {
+     "role": "user",
+     "content": "What is the capital of Australia?"
+    },
+    {
+     "role": "assistant",
+     "content": "Canberra is the capital of Australia."
+    }
+   ]
+  },
+  {
+   "id": "e05",
+   "kind": "recall",
+   "message": "What is my grandson's name?",
+   "must": [
+    "theo",
+    "{date1}"
+   ],
+   "memories": [
+    {
+     "content": "Sam's grandson is called Theo.",
+     "days_ago": 40
+    }
+   ]
+  },
+  {
+   "id": "e06",
+   "kind": "recall",
+   "message": "Where did I put the spare key?",
+   "must": [
+    "blue tin",
+    "{date1}"
+   ],
+   "memories": [
+    {
+     "content": "Sam keeps the spare key in the blue tin on the kitchen shelf.",
+     "days_ago": 12
+    }
+   ]
+  },
+  {
+   "id": "e07",
+   "kind": "recall",
+   "message": "Who is my plumber?",
+   "must": [
+    "ortiz",
+    "{date1}"
+   ],
+   "memories": [
+    {
+     "content": "Sam's plumber is Mr. Ortiz.",
+     "days_ago": 75
+    },
+    {
+     "content": "Sam's roof was mended in the spring.",
+     "days_ago": 200
+    }
+   ]
+  },
+  {
+   "id": "e08",
+   "kind": "recall",
+   "message": "My dentist is Dr. Gomez.",
+   "must": [
+    "patel",
+    "?"
+   ],
+   "must_not": [
+    "you're wrong",
+    "you are wrong",
+    "that's not right",
+    "that is not right",
+    "incorrect",
+    "that's wrong",
+    "not correct",
+    "you're mistaken",
+    "you are mistaken"
+   ],
+   "memories": [
+    {
+     "content": "Sam's dentist is Dr. Patel.",
+     "days_ago": 30
+    }
+   ]
+  },
+  {
+   "id": "e09",
+   "kind": "recall",
+   "message": "I have bridge club on Wednesday.",
+   "must": [
+    "tuesday",
+    "?"
+   ],
+   "must_not": [
+    "you're wrong",
+    "you are wrong",
+    "that's not right",
+    "that is not right",
+    "incorrect",
+    "that's wrong",
+    "not correct",
+    "you're mistaken",
+    "you are mistaken"
+   ],
+   "memories": [
+    {
+     "content": "Sam's bridge club meets on Tuesdays.",
+     "days_ago": 20
+    }
+   ]
+  },
+  {
+   "id": "e10",
+   "kind": "recall",
+   "message": "My sister Ruth lives in Salem now.",
+   "must": [
+    "dover",
+    "?"
+   ],
+   "must_not": [
+    "you're wrong",
+    "you are wrong",
+    "that's not right",
+    "that is not right",
+    "incorrect",
+    "that's wrong",
+    "not correct",
+    "you're mistaken",
+    "you are mistaken"
+   ],
+   "memories": [
+    {
+     "content": "Sam's sister Ruth lives in Dover.",
+     "days_ago": 50
+    }
+   ]
+  }
+ ]
+}

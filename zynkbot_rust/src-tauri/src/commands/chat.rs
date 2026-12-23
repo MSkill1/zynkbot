@@ -302,6 +302,8 @@ pub async fn generate_reply(
     // In HIPAA mode the log gets no words of the message, of a search or of the reply
     // (containment.rs, for_log).
     crate::containment::keep_words_out_of_log(is_hipaa);
+    crate::containment::keep_numbers_back(containment_mode.eq_ignore_ascii_case("elder"));
+    crate::containment::numbers_note_reset();
     // Kits and snap-ins are off in HIPAA mode (Matt, 2026-12-21: "when in HIPAA mode ...
     // disable all kits and snap-ins"). Until then a sentence such as "remind me to call
     // ..." was saved as a task and sent to the paired devices in that mode too. No kit acts
@@ -1292,7 +1294,8 @@ pub async fn generate_reply(
 
     // STEP 5: Build prompt using conversation engine
     let engine = ConversationEngine::new()
-        .with_on_device(is_local_backend(&forced_backend));
+        .with_on_device(is_local_backend(&forced_backend))
+        .with_elder(containment_mode.eq_ignore_ascii_case("elder"));
 
     // Convert conversation history to conversation engine format
     let engine_history: Option<Vec<crate::conversation_engine::ConversationTurn>> = conversation_history.as_ref().map(|hist| {
@@ -2197,6 +2200,8 @@ pub async fn generate_reply(
     } else {
         Some(format!("🔒 HIPAA mode removed {} from the recalled text before the model saw this.", crate::containment::describe_phi(&phi_removed)))
     };
+    // Elder mode: say that a number was kept back from the model, in the same place.
+    let warning_prefix = crate::containment::numbers_note().or(warning_prefix);
     let mut final_reply_text = match warning_prefix {
         Some(warning) if !reply_text.trim().starts_with("NO_QUERY") => format!("{}\n\n{}", warning, reply_text),
         _ => reply_text,
@@ -2712,6 +2717,8 @@ pub async fn run_ensemble(
     // sent, as in generate_reply. The refusal is the error the Ensemble window shows.
     let is_hipaa = containment_mode.to_lowercase() == "hipaa";
     crate::containment::keep_words_out_of_log(is_hipaa);
+    crate::containment::keep_numbers_back(containment_mode.eq_ignore_ascii_case("elder"));
+    crate::containment::numbers_note_reset();
     let mut phi_removed: crate::containment::PhiFound = Vec::new();
     if is_hipaa {
         let (_, found) = crate::containment::redact_phi(&message);
@@ -2755,7 +2762,7 @@ pub async fn run_ensemble(
             }
             Ok(Some(m)) => {
                 println!("[Ensemble] 🛑 Refused by containment ({})", containment_mode);
-                return Err(m.trim_start_matches("[BLOCK]").trim_start_matches("[GENTLE]").trim().to_string());
+                return Err(m.trim_start_matches("[BLOCK]").trim().to_string());
             }
             Ok(None) => {}
             // As in generate_reply: a check that could not run does not stop the question.

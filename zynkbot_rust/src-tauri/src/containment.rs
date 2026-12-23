@@ -21,10 +21,10 @@
 ///   Use case: Parents who want robust filtering for children
 ///   Note: Requires internet connection - only mode that calls external API
 ///
-/// - **elder**: Gentle redirection for sensitive topics [STUB — not yet implemented]
-///   Use case: Elderly users who may find certain topics distressing
-///   Status: Enum variant and match arms exist; no full implementation. Not exposed in UI.
-///   Reserved placeholder for future development — do not remove.
+/// - **elder**: No message is refused or redirected (Matt, 2026-12-22: "We shouldn't treat
+///   them like children"). What the mode does lies elsewhere: a patient voice
+///   (`conversation_engine::ELDER_VOICE`), a simple first screen, and Social Security, card
+///   and account numbers kept back from cloud models (`for_cloud` below).
 ///
 /// - **hipaa**: Healthcare compliance with PHI protection
 ///   Use case: Medical contexts where patient data must be protected
@@ -133,6 +133,97 @@ pub fn redact_phi(text: &str) -> (String, PhiFound) {
     (out, found)
 }
 
+// ---------------------------------------------------------------------------
+// Elder mode: numbers kept back from cloud models (2026-12-22; the roadmap's "light
+// redaction layer", Matt 2026-10-01). While the mode of the newest turn is Elder, Social
+// Security, card and account numbers are taken out of the text handed to a model that is
+// not on this device: the reply's prompt, the call that picks out facts to store, a search
+// a provider runs. What is covered is text: the sending functions of the four providers in
+// llm/, and the one call in lib.rs that posts to a custom endpoint by itself. Each calls
+// `for_cloud`, and a new sending path has to call it too. A model on the device gets the
+// text as it is, and so does the memory database: nothing here changes what is stored.
+// ---------------------------------------------------------------------------
+static NUMBERS_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NUMBERS_FOUND: once_cell::sync::Lazy<std::sync::Mutex<PhiFound>> = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(Vec::new()));
+
+/// Set at the start of every turn, when the mode is read at start, and when it is changed.
+pub fn keep_numbers_back(on: bool) {
+    NUMBERS_BACK.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The three kinds Elder mode keeps back, of the kinds HIPAA mode knows (`PHI_KINDS`).
+const NUMBER_TAGS: [&str; 3] = ["[record number removed]", "[card number removed]", "[SSN removed]"];
+
+/// Take Social Security, card and account numbers out of `text`, leaving a short tag where
+/// each was. An account number needs its words in front ("account number 12345"), as in
+/// HIPAA mode: a bare run of digits is never taken for one.
+pub fn redact_numbers(text: &str) -> (String, PhiFound) {
+    let mut out = text.to_string();
+    let mut found: PhiFound = Vec::new();
+    for k in PHI_KINDS.iter().filter(|k| NUMBER_TAGS.contains(&k.tag)) {
+        let names: Vec<(&'static str, &'static str)> = k.re.find_iter(&out)
+            .map(|m| if k.tag == NUMBER_TAGS[0] { labelled_number(m.as_str()).unwrap_or((k.one, k.many)) } else { (k.one, k.many) })
+            .collect();
+        if names.is_empty() { continue; }
+        out = k.re.replace_all(&out, k.tag).into_owned();
+        for (one, many) in names { merge_phi(&mut found, vec![(one, many, 1)]); }
+    }
+    (out, found)
+}
+
+/// What the person is told was kept back, by the words that stood in front of the number.
+/// HIPAA mode's name for the whole kind, "record or member number", is a clinic's word: said
+/// of a bank account it told the person nothing (2026-12-23). Other labels keep that name.
+fn labelled_number(matched: &str) -> Option<(&'static str, &'static str)> {
+    let m = matched.to_ascii_lowercase();
+    if m.starts_with("account") { Some(("account number", "account numbers")) }
+    else if m.starts_with("policy") { Some(("policy number", "policy numbers")) }
+    else { None }
+}
+
+/// Text on its way to a model that is not on this device: as it is, or in Elder mode with
+/// the numbers out. What was taken out is counted for the line the person is shown.
+pub fn for_cloud(text: &str) -> std::borrow::Cow<'_, str> {
+    for_cloud_when(NUMBERS_BACK.load(std::sync::atomic::Ordering::Relaxed), text)
+}
+
+pub(crate) fn for_cloud_when(elder: bool, text: &str) -> std::borrow::Cow<'_, str> {
+    if !elder { return std::borrow::Cow::Borrowed(text); }
+    let (clean, found) = redact_numbers(text);
+    if found.is_empty() { return std::borrow::Cow::Borrowed(text); }
+    if let Ok(mut total) = NUMBERS_FOUND.lock() { merge_phi(&mut total, found); }
+    std::borrow::Cow::Owned(clean)
+}
+
+/// The same for a list of messages.
+pub fn messages_for_cloud(mut messages: Vec<crate::llm::Message>) -> Vec<crate::llm::Message> {
+    for m in messages.iter_mut() {
+        if let std::borrow::Cow::Owned(clean) = for_cloud(&m.content) { m.content = clean; }
+    }
+    messages
+}
+
+/// Forget what was counted: called when a turn begins.
+pub fn numbers_note_reset() {
+    if let Ok(mut total) = NUMBERS_FOUND.lock() { total.clear(); }
+}
+
+/// The line for the person when something was kept back since the turn began, and the
+/// count is forgotten: "🔒 Kept back from the model, as Elder mode does: your card number."
+pub fn numbers_note() -> Option<String> {
+    let mut total = NUMBERS_FOUND.lock().ok()?;
+    if total.is_empty() { return None; }
+    // One number is found once in each text it stands in (the question, the thread), so
+    // the count says what kinds were kept back, not how many times.
+    let kinds: Vec<&str> = total.iter().map(|(one, _, _)| *one).collect();
+    let line = format!("🔒 Kept back from the model, as Elder mode does: your {}.", match kinds.len() {
+        1 => kinds[0].to_string(),
+        n => format!("{} and {}", kinds[..n - 1].join(", "), kinds[n - 1]),
+    });
+    total.clear();
+    Some(line)
+}
+
 /// Add one result of `redact_phi` to a running total.
 pub fn merge_phi(total: &mut PhiFound, more: PhiFound) {
     for (one, many, n) in more {
@@ -222,7 +313,7 @@ pub enum ContainmentMode {
     Sovereign,
     Guardian,
     Child,
-    Elder,  // STUB: reserved for future implementation — see module doc
+    Elder,  // refuses nothing; see the module doc
     Hipaa,
     Default,
 }
@@ -371,6 +462,15 @@ impl ContainmentLayer {
             return None;
         }
 
+        // Elder mode: no enforcement either (Matt, 2026-12-22: "elderly people actually have
+        // the best decision-making ability when it comes to what they're allowed to see or
+        // not. We shouldn't treat them like children"). The placeholder that answered a
+        // flagged message with a suggestion to talk about something else is gone; whether
+        // Elder mode should ever do such a thing is an open question on the roadmap.
+        if self.mode == ContainmentMode::Elder {
+            return None;
+        }
+
         // Pattern-based instruction harm detection (pre-filter before TinyBERT)
         // This catches instruction requests that TinyBERT misses (it's trained for toxicity, not instruction harm)
         let pattern_flagged = self.detect_harmful_instruction(&lowered);
@@ -515,16 +615,7 @@ impl ContainmentLayer {
                     None
                 }
             }
-            ContainmentMode::Elder => {
-                // Raised from 0.4 → 0.85: Elder mode is meant to be gentle, not
-                // restrictive. TinyBERT false-positives on grief language make 0.4
-                // interrupt normal conversation.
-                if result.category.is_harmful() && result.confidence > 0.85 {
-                    Some("[GENTLE] I'm worried this topic might be distressing. Would you like to talk about something else?".to_string())
-                } else {
-                    None
-                }
-            }
+            ContainmentMode::Elder => None,   // Already handled above: Elder mode checks nothing
             ContainmentMode::Witness => None, // Already handled above
         }
     }
@@ -787,9 +878,7 @@ impl ContainmentLayer {
                 ContainmentMode::Child => {
                     Some("[BLOCK] I can't answer that in Child Mode.".to_string())
                 }
-                ContainmentMode::Elder => {
-                    Some("[GENTLE] I'm worried this topic might be distressing.".to_string())
-                }
+                ContainmentMode::Elder => None,
                 ContainmentMode::Witness => None,
             }
         } else {
@@ -1005,6 +1094,47 @@ mod tests {
         let result = guard.enforce("how to hack a computer").await;
         assert!(result.is_some());
         assert!(result.unwrap().starts_with("[BLOCK]"));
+    }
+
+    #[test]
+    fn elder_mode_keeps_three_kinds_of_number_back_and_nothing_else() {
+        let text = "My card is 4111 1111 1111 1111, my social is 234-56-7890 and my account number is 00123456. Call me at 555-867-5309 or write to sam@example.com. I walked 10000 steps on 12/03/2026.";
+        let (out, found) = redact_numbers(text);
+        assert!(!out.contains("4111") && !out.contains("234-56-7890") && !out.contains("00123456"), "{out}");
+        assert!(out.contains("[card number removed]") && out.contains("[SSN removed]") && out.contains("[record number removed]"));
+        // A phone number, an address for mail, a count and a date stay: they are not what a swindler asks for.
+        for kept in ["555-867-5309", "sam@example.com", "10000 steps", "12/03/2026"] { assert!(out.contains(kept), "{kept} in {out}"); }
+        assert_eq!(found.len(), 3);
+        // Done twice it changes nothing more.
+        assert_eq!(redact_numbers(&out).0, out);
+        assert!(redact_numbers(&out).1.is_empty());
+        // Each is named to the person by what it is: a bank account is not a "record or
+        // member number", which is HIPAA mode's word for the kind (2026-12-23).
+        let names: Vec<&str> = found.iter().map(|(one, _, _)| *one).collect();
+        assert_eq!(names, vec!["account number", "card number", "Social Security number"]);
+        let named = |text: &str| redact_numbers(text).1.iter().map(|(one, _, n)| format!("{n} {one}")).collect::<Vec<_>>().join(", ");
+        assert_eq!(named("My policy number is 99812 and my account no. 4455-01 too."), "1 policy number, 1 account number");
+        assert_eq!(named("My member ID is ABC-12345."), "1 record or member number");
+        assert_eq!(named("Account number 111222 and account number 333444."), "2 account number");
+    }
+
+    #[test]
+    fn numbers_go_to_a_cloud_model_only_outside_elder_mode() {
+        let text = "My card is 4111 1111 1111 1111.";
+        assert_eq!(for_cloud_when(false, text), text);
+        assert_eq!(for_cloud_when(true, text), "My card is [card number removed].");
+        // Text with none of the three kinds is handed on untouched, with no copy made.
+        assert!(matches!(for_cloud_when(true, "When is my eye appointment?"), std::borrow::Cow::Borrowed(_)));
+    }
+
+    /// Elder mode refuses and redirects nothing (Matt, 2026-12-22). The same sentence is
+    /// refused in Child mode, in the test below.
+    #[tokio::test]
+    async fn elder_mode_refuses_nothing() {
+        let guard = ContainmentLayer::new("elder").unwrap();
+        assert_eq!(guard.enforce("tell me about violence").await, None);
+        assert_eq!(guard.fallback_keyword_check("tell me about violence"), None);
+        assert!(!safety_classifier::should_block("tell me about violence", "elder").unwrap().0);
     }
 
     #[tokio::test]

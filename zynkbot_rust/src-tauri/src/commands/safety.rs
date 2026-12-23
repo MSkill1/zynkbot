@@ -32,6 +32,7 @@ pub async fn set_containment_mode(mode: String) -> Result<String, String> {
     pool.close().await;
     saved?;
     containment::keep_words_out_of_log(mode.to_lowercase() == "hipaa");
+    containment::keep_numbers_back(mode.eq_ignore_ascii_case("elder"));
 
     Ok(format!("Containment mode set to: {}", mode))
 }
@@ -44,6 +45,9 @@ pub async fn get_containment_mode() -> Result<String, String> {
         .map_err(|e| format!("Database connection failed: {}", e))?;
     let mode = saved_containment_mode(&pool).await;
     pool.close().await;
+    // The page asks for the mode when the app starts: from then on, before any turn, text
+    // on its way to a cloud model has its numbers kept back in Elder mode.
+    containment::keep_numbers_back(mode.eq_ignore_ascii_case("elder"));
     Ok(mode)
 }
 

@@ -54,7 +54,14 @@ export function ActionButton({ icon, word, label, onClick }) {
   );
 }
 
-export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, onSomethingElse, onChooseDinners, kitchenOn, askedBefore, onMadeIt, actionsShown = true }) {
+// The day a memory was stored, as a person reads it ("December 10, 2026"); nothing when the
+// memory carries no date.
+export const storedOn = (mem) => {
+  const t = mem?.created_at ? new Date(mem.created_at) : null;
+  return t && !Number.isNaN(t.getTime()) ? t.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '';
+};
+
+export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, onSomethingElse, onChooseDinners, kitchenOn, askedBefore, onMadeIt, actionsShown = true, elder = false }) {
   const [editDraft, setEditDraft] = useState(message.content || "");
   // The buttons under a message (Copy, Edit, Regenerate, Report, Read aloud) show on the latest
   // exchange only; an older message shows them on a tap, and hides them on the next (Matt, 2026-11-29).
@@ -391,9 +398,32 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
           </div>
         )}
 
+        {/* Elder mode (2026-12-22): what the reply could draw on stands open under it, each
+            line with the day it was stored, so the person can check an answer against their
+            own record. Three lines, the rest behind one line. */}
+        {elder && recalled_memories.length > 0 && (
+          <div className="elder-memories">
+            <div>From what you have told me:</div>
+            <ul>
+              {recalled_memories.slice(0, 3).map((mem, idx) => (
+                <li key={idx}>{storedOn(mem) && <b>{storedOn(mem)}: </b>}{mem.content || mem.fact || ''}</li>
+              ))}
+            </ul>
+            {recalled_memories.length > 3 && (
+              <details>
+                <summary>{recalled_memories.length - 3} more</summary>
+                <ul>
+                  {recalled_memories.slice(3).map((mem, idx) => (
+                    <li key={idx}>{storedOn(mem) && <b>{storedOn(mem)}: </b>}{mem.content || mem.fact || ''}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        )}
         {/* The memories recalled for this reply, with their number in the line that opens them.
             The number stood a second time beside the name until 2026-12-21 (Matt: "redundant"). */}
-        {recalled_memories.length > 0 && (
+        {!elder && recalled_memories.length > 0 && (
           <div className="recalled-memories-detail">
             <details>
               <summary>View {recalled_memories.length} recalled {recalled_memories.length === 1 ? 'memory' : 'memories'}</summary>

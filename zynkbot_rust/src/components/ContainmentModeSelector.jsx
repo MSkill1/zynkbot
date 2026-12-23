@@ -9,6 +9,11 @@ const MODES = [
   { value: "sovereign", label: "Sovereign", description: "Warnings only" },
   { value: "guardian", label: "Guardian", description: "Block dangerous content" },
   { value: "child", label: "Child", description: "⚠️ Strongest safety - requires OpenAI API + internet" },
+  // Elder mode (2026-12-22, branch `elder`; Matt's plan in the roadmap): the patient voice
+  // (the same calm answer to a repeated question, a memory named with its date, a difference
+  // from a memory asked about), the simple first screen (ElderMode.jsx), and three kinds of
+  // number kept back from a cloud model. The description's wording waits for Matt's word.
+  { value: "elder", label: "Elder", description: "Patient answers; memories named with their date" },
   { value: "hipaa", label: "HIPAA", description: "PHI protection (see documentation)" }
 ];
 

@@ -57,6 +57,7 @@ pub async fn send_message(
     max_tokens: Option<u32>,
     temperature: Option<f32>,
 ) -> Result<LLMResponse, LLMError> {
+    let messages = crate::containment::messages_for_cloud(messages);   // Elder mode: numbers kept back
     let client = reqwest::Client::new();
 
     let request_body = XAIRequest {
@@ -151,6 +152,8 @@ const XAI_RESPONSES_URL: &str = "https://api.x.ai/v1/responses";
 /// it cited. The answer carries inline "[[1]](url)" links; the annotation titles are the
 /// citation numbers, so the page's host stands in as the title.
 pub async fn search_and_answer(api_key: &str, model: &str, query: &str, on_token: super::OnToken<'_>) -> Result<super::WebAnswer, super::LLMError> {
+    let query_for_cloud = crate::containment::for_cloud(query);   // Elder mode: numbers kept back
+    let query: &str = &query_for_cloud;
     let body = serde_json::json!({
         "model": model,
         "tools": [{"type": "web_search"}],

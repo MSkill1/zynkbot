@@ -941,6 +941,9 @@ async fn call_mistral_for_memory_decision(prompt: &str) -> Result<String, String
 
 /// Call a custom OpenAI-compatible endpoint (Ollama, llama-server, etc.) for memory decision
 async fn call_custom_for_memory_decision(prompt: &str) -> Result<String, String> {
+    // In Elder mode the numbers are taken out here as well, as they are from a reply's
+    // prompt on its way to the same machine (2026-12-23: this call had been left out).
+    let prompt = crate::containment::for_cloud(prompt);
     let base_url = std::env::var("CUSTOM_API_URL")
         .map_err(|_| "Custom endpoint not configured".to_string())?;
     let model = std::env::var("CUSTOM_MODEL")

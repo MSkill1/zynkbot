@@ -6,6 +6,8 @@ use super::{LLMError, WebAnswer, WebSource};
 const MISTRAL_CONVERSATIONS_URL: &str = "https://api.mistral.ai/v1/conversations";
 
 pub async fn search_and_answer(api_key: &str, model: &str, query: &str, on_token: super::OnToken<'_>) -> Result<WebAnswer, LLMError> {
+    let query_for_cloud = crate::containment::for_cloud(query);   // Elder mode: numbers kept back
+    let query: &str = &query_for_cloud;
     match request(api_key, model, query, on_token).await {
         // The small "ministral" models refuse the connector; a model that takes it answers instead.
         Err(LLMError::APIError(msg)) if msg.contains("connector") && model != "mistral-small-latest" => {

@@ -214,6 +214,7 @@ pub async fn send_message(
     max_tokens: Option<u32>,
     temperature: Option<f32>,
 ) -> Result<LLMResponse, LLMError> {
+    let messages = crate::containment::messages_for_cloud(messages);   // Elder mode: numbers kept back
     let client = reqwest::Client::new();
     let model = chat_model_for(model, OPENAI_API_URL);
 
@@ -302,6 +303,7 @@ pub async fn send_message_streaming<F>(
 where
     F: Fn(String),
 {
+    let messages = crate::containment::messages_for_cloud(messages);   // Elder mode: numbers kept back
     let model = chat_model_for(model, api_url);
 
     let request_body = OpenAIRequest {
@@ -417,6 +419,8 @@ pub async fn send_vision_streaming<F>(
 where
     F: Fn(String),
 {
+    let text_for_cloud = crate::containment::for_cloud(text);   // Elder mode: numbers kept back
+    let text: &str = &text_for_cloud;
     let client = reqwest::Client::new();
 
     let mut content_blocks: Vec<serde_json::Value> = images.iter().map(|img| serde_json::json!({
@@ -598,6 +602,8 @@ const OPENAI_RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
 /// One Responses API request with the `web_search` tool: the user's query as the
 /// instruction, the model's answer with its cited pages back. Billed to the user's key.
 pub async fn search_and_answer(api_key: &str, model: &str, query: &str, on_token: super::OnToken<'_>) -> Result<super::WebAnswer, LLMError> {
+    let query_for_cloud = crate::containment::for_cloud(query);   // Elder mode: numbers kept back
+    let query: &str = &query_for_cloud;
     let body = serde_json::json!({
         "model": model,
         "tools": [{"type": "web_search"}],

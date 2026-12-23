@@ -369,10 +369,7 @@ pub fn should_block(text: &str, mode: &str) -> Result<(bool, Option<SafetyResult
                 _ => false,
             }
         }
-        "elder" => {
-            // Elder mode: gentle, not restrictive — only fire on very high confidence.
-            result.category.is_harmful() && result.confidence > 0.9
-        }
+        "elder" => false,  // Never block (Matt, 2026-12-22); containment.rs does not ask in Elder mode
         "child" => {
             // Child mode primary check is OpenAI Moderation API. TinyBERT is a fallback
             // only, so keep it stricter than adult modes but not aggressive-to-false-positives.

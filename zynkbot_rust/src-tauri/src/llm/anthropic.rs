@@ -206,6 +206,8 @@ pub async fn send_message(
     max_tokens: Option<u32>,
     temperature: Option<f32>,
 ) -> Result<LLMResponse, LLMError> {
+    let messages = crate::containment::messages_for_cloud(messages);   // Elder mode: numbers kept back
+    let system_prompt = system_prompt.map(|s| crate::containment::for_cloud(&s).into_owned());
     let client = reqwest::Client::new();
 
     let request_body = AnthropicRequest {
@@ -299,6 +301,8 @@ pub async fn send_message_streaming<F>(
 where
     F: Fn(String),
 {
+    let messages = crate::containment::messages_for_cloud(messages);   // Elder mode: numbers kept back
+    let system_prompt = system_prompt.map(|s| crate::containment::for_cloud(&s).into_owned());
     let messages = serde_json::to_value(&messages).map_err(|e| LLMError::RequestFailed(e.to_string()))?;
     stream_with_retry(api_key, model, messages, system_prompt, max_tokens, temperature, on_token).await
 }
@@ -315,6 +319,8 @@ pub async fn send_pieces_streaming<F>(
 where
     F: Fn(String),
 {
+    let pieces_for_cloud: Vec<String> = pieces.iter().map(|p| crate::containment::for_cloud(p).into_owned()).collect();   // Elder mode: numbers kept back
+    let pieces: &[String] = &pieces_for_cloud;
     let messages = serde_json::json!([{ "role": "user", "content": cached_content(pieces) }]);
     stream_with_retry(api_key, model, messages, None, max_tokens, None, on_token).await
 }
@@ -502,6 +508,9 @@ pub async fn send_vision_streaming<F>(
 where
     F: Fn(String),
 {
+    let text_for_cloud = crate::containment::for_cloud(text);   // Elder mode: numbers kept back
+    let text: &str = &text_for_cloud;
+    let system_prompt = system_prompt.map(|s| crate::containment::for_cloud(&s).into_owned());
     let client = reqwest::Client::new();
 
     let mut content_blocks: Vec<serde_json::Value> = images.iter().map(|img| serde_json::json!({
@@ -796,6 +805,8 @@ mod tests {
 /// the searches on its own index and bills the user's key per search plus tokens. The
 /// page text itself comes back encrypted, so the answer is Claude's, not ours.
 pub async fn search_and_answer(api_key: &str, model: &str, query: &str, max_searches: u32, on_token: super::OnToken<'_>) -> Result<super::WebAnswer, LLMError> {
+    let query_for_cloud = crate::containment::for_cloud(query);   // Elder mode: numbers kept back
+    let query: &str = &query_for_cloud;
     let body = serde_json::json!({
         "model": model,
         "max_tokens": 1500,

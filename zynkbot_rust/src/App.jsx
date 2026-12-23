@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 import { open as openFileDialog, save as saveFileDialog } from '@tauri-apps/plugin-dialog';
 import "./styles/App.css";
 // LiveInsightsPanel removed - simplified to single-column layout
+import ElderMode from './components/ElderMode';
 import ContainmentModeSelector from "./components/ContainmentModeSelector";
 import ChatMessage from "./components/ChatMessage";
 import MemoryManager from "./components/MemoryManager";
@@ -636,6 +637,26 @@ export default function App() {
   const [kitchenStart, setKitchenStart] = useState(null); // a section the Kitchen window opens with (I made it, with no dish known)
   const [scanOpen, setScanOpen] = useState(false);     // the Scanner kit's window (2026-12-06)
   const [dietKit, setDietKit] = useState(null);         // the Diet snap-in's food log (2026-12-06)
+  // Elder mode's simple first screen (ElderMode.jsx, 2026-12-22, branch `elder`): shown in
+  // place of the main page while the mode is on, until "Everything else" opens the usual
+  // app. Its Reminders and Grocery list buttons open the To-do and Grocery windows, and
+  // switch the kit on first where it is off: both kits are free and ask for nothing.
+  const [elderFull, setElderFull] = useState(false);
+  const elderSimple = containmentMode === 'elder' && !elderFull;
+  useEffect(() => { if (containmentMode !== 'elder') setElderFull(false); }, [containmentMode]);
+  const openElderKit = async (id) => {
+    let kit = kitsOn.find((k) => k.id === id);
+    if (!kit) {
+      try {
+        await invoke('set_kit_enabled', { kitId: id, enabled: true, answers: null });
+        const on = ((await invoke('list_kits')).kits || []).filter((k) => k.enabled);
+        setKitsOn(on);
+        kit = on.find((k) => k.id === id);
+      } catch (e) { notify(`Could not open it: ${e}`, 6000); return; }
+    }
+    if (!kit) return;
+    if (id === 'todo') setTodoKit(kit); else setListKit(kit);
+  };
   const loadKits = useCallback(async () => {
     try { const v = await invoke('list_kits'); setKitsOn((v.kits || []).filter((k) => k.enabled)); } catch (_) { /* no kits */ }
   }, []);
@@ -2502,8 +2523,68 @@ export default function App() {
     );
   }
 
+  // The Stop button of a ringing timer, alarm or reminder, and the line of a reminder that has
+  // rung, which stays until it is dismissed. The usual app shows the two above its message box,
+  // and Elder mode's simple screen shows the same two with the same words (2026-12-23: on that
+  // screen a ring could not be stopped on a computer without pressing "Everything else" first).
+  const ringNotice = (() => {
+    const ts = voice.timerState;
+    if (!ts || !(ts.ringing || ts.reminder)) return null;
+    return (
+      <>
+        {ts.ringing && (
+          <button onClick={voice.stopRinging}
+            style={{ width: '100%', padding: '18px', borderRadius: '12px', border: 'none', background: '#ffb86c', color: '#282a36', fontSize: '1.15rem', fontWeight: 'bold', cursor: 'pointer', marginBottom: '6px' }}>
+            <Icon name="bell" /> {ts.reminder ? `Reminder: ${ts.reminder.name} · Stop` : 'Stop'}
+          </button>
+        )}
+        {/* A to-do reminder that has rung stays in sight until it is dismissed (2026-12-07). */}
+        {!ts.ringing && ts.reminder && (
+          <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '12px', background: '#1e1f29', border: '1px solid #ffb86c', color: '#f8f8f2', marginBottom: '6px' }}>
+            <span style={{ overflowWrap: 'anywhere' }}><Icon name="bell" /> Reminder: {ts.reminder.name} <span style={{ color: '#9aa5c4', fontSize: '0.8rem' }}>· {dueWords(ts.reminder.at)}</span>{ts.reminder.note && <span style={{ display: 'block', color: '#9aa5c4', fontSize: '0.85rem' }}>{ts.reminder.note}</span>}</span>
+            <button style={{ background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', padding: 0, marginLeft: 'auto' }} onClick={voice.dismissReminder}>Dismiss</button>
+          </div>
+        )}
+      </>
+    );
+  })();
+
   return (
     <div className="app dark-theme" data-shell="ostler-quill-4417">
+      {/* Elder mode's simple first screen stands in place of the header, System Controls and
+          the main page (2026-12-22, ElderMode.jsx). The windows further down, the To-do and
+          Grocery windows among them, are shared with the usual app. */}
+      {elderSimple ? (
+        <ElderMode
+          messages={messages}
+          isLoading={isLoading}
+          waiting={waitingShown ? (chatStatus || 'Zynkbot is thinking…') : null}
+          onStop={handleStopGeneration}
+          ring={ringNotice}
+          input={input}
+          setInput={setInput}
+          inputRef={inputTextareaRef}
+          onSend={(text) => handleSendMessage(text)}
+          voiceButtonRef={voiceButtonRef}
+          onTranscript={handleDictationTranscript}
+          onLive={handleLiveDictation}
+          onExecuteWebSearch={handleExecuteWebSearch}
+          sessionId={sessionId}
+          userId={userId}
+          onReminders={() => openElderKit('todo')}
+          onGrocery={() => openElderKit('grocery')}
+          onEverything={() => setElderFull(true)}
+          onPhone={!!window.WakeWordBridge}
+          heyZynkOn={!!window.WakeWordBridge && voice.heyZynkEnabled}
+          onHeyZynkOff={() => voice.setHeyZynkEnabled(false)}
+        />
+      ) : (<>
+      {containmentMode === 'elder' && (
+        <button type="button" onClick={() => setElderFull(false)}
+          style={{ display: 'block', width: 'calc(100% - 16px)', margin: '8px', font: 'inherit', fontSize: '1.15rem', fontWeight: 600, padding: '12px 18px', borderRadius: '14px', border: '2px solid #50fa7b', background: '#1f6f3d', color: '#fff', cursor: 'pointer' }}>
+          ‹ Back to the simple screen
+        </button>
+      )}
       <header className="app-header">
         <div>
           <h1>Zynkbot</h1>
@@ -3342,19 +3423,7 @@ export default function App() {
               const btn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', padding: 0 };
               return (
                 <div style={{ marginBottom: '6px', padding: '0 4px' }}>
-                  {ts.ringing && (
-                    <button onClick={voice.stopRinging}
-                      style={{ width: '100%', padding: '18px', borderRadius: '12px', border: 'none', background: '#ffb86c', color: '#282a36', fontSize: '1.15rem', fontWeight: 'bold', cursor: 'pointer', marginBottom: '6px' }}>
-                      <Icon name="bell" /> {ts.reminder ? `Reminder: ${ts.reminder.name} · Stop` : 'Stop'}
-                    </button>
-                  )}
-                  {/* A to-do reminder that has rung stays in sight until it is dismissed (2026-12-07). */}
-                  {!ts.ringing && ts.reminder && (
-                    <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '12px', background: '#1e1f29', border: '1px solid #ffb86c', color: '#f8f8f2', marginBottom: '6px' }}>
-                      <span style={{ overflowWrap: 'anywhere' }}><Icon name="bell" /> Reminder: {ts.reminder.name} <span style={{ color: '#9aa5c4', fontSize: '0.8rem' }}>· {dueWords(ts.reminder.at)}</span>{ts.reminder.note && <span style={{ display: 'block', color: '#9aa5c4', fontSize: '0.85rem' }}>{ts.reminder.note}</span>}</span>
-                      <button style={{ ...btn, marginLeft: 'auto' }} onClick={voice.dismissReminder}>Dismiss</button>
-                    </div>
-                  )}
+                  {ringNotice}
                   <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
                     {timers.map((t) => <span key={`t${t.id}`} style={chip}><Icon name="timer" /> {fmt((t.end - Date.now()) / 1000)} <button style={btn} onClick={() => voice.cancelTimerById(t.id)}>Cancel</button></span>)}
                     {alarms.map((al) => <span key={`a${al.id}`} style={chip}><Icon name="alarm" /> {new Date(al.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} <button style={btn} onClick={() => voice.cancelAlarmById(al.id)}>Cancel</button></span>)}
@@ -3903,6 +3972,7 @@ export default function App() {
 
         {/* Live Insights panel removed - simplified to single-column layout */}
       </div>
+      </>)}
 
       <WhyZynkbotModal isOpen={showWhyZynkbot} onClose={() => setShowWhyZynkbot(false)} />
       <AboutModal isOpen={showAbout} onClose={() => setShowAbout(false)} />

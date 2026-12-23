@@ -1,0 +1,41 @@
+/* Elder mode's simple first screen (ElderMode.jsx, 2026-12-22): large type, few things,
+   strong contrast. Sizes are in px on purpose: the screen does not shrink with the app's
+   own smaller type. */
+.elder { min-height: 100vh; box-sizing: border-box; background: #1e1f29; color: #f8f8f2; font-size: 22px; line-height: 1.45; padding: 20px 18px 28px; }
+.elder h1 { font-size: 34px; margin: 6px 0 22px; color: #f8f8f2; }
+.elder p { margin: 0 0 12px; }
+.elder-home { max-width: 640px; margin: 0 auto; }
+.elder-buttons { display: flex; flex-direction: column; gap: 16px; margin-bottom: 26px; }
+.elder-btn { font: inherit; font-weight: 600; color: #f8f8f2; background: #343746; border: 2px solid #6272a4; border-radius: 14px; padding: 12px 20px; min-height: 56px; cursor: pointer; }
+.elder-btn:disabled { opacity: 0.45; cursor: default; }
+.elder-btn:focus-visible, .elder-link:focus-visible { outline: 3px solid #8be9fd; outline-offset: 2px; }
+.elder-btn-big { font-size: 28px; min-height: 92px; text-align: left; padding: 18px 24px; }
+.elder-btn-go { background: #1f6f3d; border-color: #50fa7b; }
+.elder-btn-call { background: #20506b; border-color: #8be9fd; }
+.elder-btn-quiet { background: transparent; border-style: dashed; color: #c9d1e8; }
+.elder-btn-home { font-size: 24px; }
+.elder-number { font-size: 28px; margin: -4px 0 0; }
+.elder-card { background: #282a36; border: 1px solid #44475a; border-radius: 14px; padding: 16px 18px; margin-bottom: 18px; }
+.elder-card label { display: block; margin: 10px 0 4px; color: #c9d1e8; }
+.elder-card input { font: inherit; width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 2px solid #6272a4; background: #1e1f29; color: #f8f8f2; }
+.elder-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.elder-link { font: inherit; font-size: 18px; color: #9aa5c4; background: none; border: none; text-decoration: underline; cursor: pointer; padding: 8px 0; }
+
+.elder-talk { display: flex; flex-direction: column; height: 100vh; min-height: 0; padding: 12px 14px 14px; }
+.elder-top { flex: 0 0 auto; margin-bottom: 10px; }
+.elder-thread { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding-right: 4px; }
+.elder-thread .chat-message, .elder-thread .message-content { font-size: 22px; line-height: 1.5; }
+.elder-hint { color: #c9d1e8; }
+.elder-waiting { display: flex; align-items: center; gap: 16px; padding: 10px 0; color: #c9d1e8; }
+.elder-ask { flex: 0 0 auto; display: flex; gap: 12px; align-items: stretch; margin-top: 10px; }
+.elder-ask textarea { flex: 1 1 auto; font: inherit; min-height: 64px; box-sizing: border-box; padding: 12px 14px; border-radius: 14px; border: 2px solid #6272a4; background: #282a36; color: #f8f8f2; resize: none; }
+.elder-ask-buttons { display: flex; gap: 12px; align-items: stretch; }
+.elder-memories { margin-top: 12px; padding-top: 10px; border-top: 1px solid #44475a; font-size: 19px; color: #c9d1e8; }
+.elder-memories ul { margin: 6px 0 0; padding-left: 22px; }
+.elder-memories li { margin-bottom: 6px; }
+@media (max-width: 600px) {
+  .elder { font-size: 20px; padding: 14px 12px 22px; }
+  .elder-btn-big { font-size: 25px; min-height: 84px; }
+  .elder-ask { flex-direction: column; }
+  .elder-ask-buttons { justify-content: space-between; }
+}

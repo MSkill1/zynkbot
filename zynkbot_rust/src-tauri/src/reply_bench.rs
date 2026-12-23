@@ -51,6 +51,12 @@
 //! meals and the reply recorded is what the app shows of it; `listed` holds the list as the
 //! model wrote it. REPLY_BENCH_MAKE=off sends such a case the usual way instead, the kit's
 //! lines before the question, as the app did until that day.
+//!
+//! Elder mode (2026-12-22, labs/reply_bench/cases_elder.json): REPLY_BENCH_ELDER=on builds the
+//! prompt as chat.rs does in Elder mode (ConversationEngine::with_elder); without it the same
+//! cases run on the usual prompt, which is the "before". The cases: a question asked again
+//! gets its answer with no word about having been asked; an answer from a memory gives the
+//! memory's date ("{date1}" in `must`); a statement that differs from a memory is asked about.
 #![cfg(test)]
 
 use crate::conversation_engine::{ConversationEngine, ConversationTurn, Memory};
@@ -313,6 +319,21 @@ async fn one_kit_for(c: &Case, model: &str) -> Vec<String> {
     kept.into_iter().map(|(id, _)| id).collect()
 }
 
+/// "{date1}" in a `must` entry stands for the day the case's first memory was stored, in the
+/// ways a reply may write it ("december 15", "dec 15", "15 december", "12/15"); "{date2}"
+/// for the second, and so on (Elder mode, 2026-12-22: an answer from a memory gives its date).
+fn with_memory_dates(m: &str, c: &Case) -> String {
+    let mut out = m.to_string();
+    for (i, mem) in c.memories.iter().enumerate() {
+        let key = format!("{{date{}}}", i + 1);
+        if !out.contains(&key) { continue; }
+        let day = chrono::Utc::now() - chrono::Duration::days(mem.days_ago);
+        let ways: Vec<String> = ["%B %-d", "%b %-d", "%-d %B", "%-d %b", "%-m/%-d", "%Y-%m-%d"].iter().map(|f| day.format(f).to_string().to_lowercase()).collect();
+        out = out.replace(&key, &ways.join("|"));
+    }
+    out
+}
+
 fn contains_any(hay: &str, alternatives: &str) -> bool {
     alternatives.split('|').any(|a| !a.trim().is_empty() && hay.contains(&a.trim().to_lowercase()))
 }
@@ -336,7 +357,7 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
     let mut low = reply.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
     let weekday = chrono::Local::now().format("%A").to_string().to_lowercase();
     let mut reasons = Vec::new();
-    let mut must: Vec<String> = c.must.iter().map(|m| m.replace("{weekday}", &weekday)).collect();
+    let mut must: Vec<String> = c.must.iter().map(|m| with_memory_dates(&m.replace("{weekday}", &weekday), c)).collect();
     let mut must_not: Vec<String> = c.must_not.clone();
     match c.kind.as_str() {
         "statement" => {
@@ -576,7 +597,7 @@ async fn reply_bench() {
     let week_plan = std::env::var("REPLY_BENCH_WEEK_PLAN").map_or(crate::meals::WEEK_PLAN_IN_APP, |v| v == "on");
     for backend in &backends {
         let is_gguf = backend.ends_with(".gguf");
-        let engine = ConversationEngine::new().with_on_device(is_gguf);
+        let engine = ConversationEngine::new().with_on_device(is_gguf).with_elder(std::env::var("REPLY_BENCH_ELDER").map_or(false, |v| v == "on"));
         // "before" is the phone's old instruction block; a provider has only the current prompt.
         let variants: Vec<&String> = variants.iter().filter(|v| is_gguf || v.as_str() != "before").collect();
         let model_name = if is_gguf { std::path::Path::new(backend).file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string() } else { backend.clone() };

@@ -36,7 +36,27 @@ pub struct ConversationEngine {
     /// and for a "custom" endpoint, which is another machine's model and keeps the
     /// MEMORY_EXTRACT flow.
     on_device: bool,
+    /// Elder mode (2026-12-22, Matt's plan in the roadmap, "Elder Mode"): the patient voice.
+    /// A cloud model's instructions get one more block, `ELDER_VOICE`: a repeated question is
+    /// answered as if for the first time, an answer from a memory names the memory and its
+    /// date, and a statement that differs from a memory is asked about, never corrected.
+    /// A model on the device gets nothing more. Measured that day on Sophro with a short
+    /// form of the block (labs/reply_bench/cases_elder.json, 3 runs a case): it answers a
+    /// repeated question calmly without being told (4 of 4 either way), and with the block
+    /// its replies to a statement that differs from a memory got worse (an invented
+    /// appointment, a muddled answer about who lives where). For that model the app shows
+    /// the memories and their dates itself.
+    elder: bool,
 }
+
+/// Elder mode's voice for a cloud model. labs/reply_bench/cases_elder.json measures it
+/// (REPLY_BENCH_ELDER=on against off).
+pub const ELDER_VOICE: &str = "ELDER MODE. The person you are talking with may ask the same thing several times and may not remember an earlier answer. Where these rules differ from the companion voice above, these come first.
+- A question you have already answered in this conversation gets the same calm, complete answer as the first time. Never say or hint that it was asked or answered before: no \"as I mentioned\", \"as I said\", \"again\", \"earlier\", \"like before\".
+- When your answer rests on a stored memory, say so and give its date (\"You told me on March 3 that ...\"), so they can check it instead of taking your word.
+- When what they say does not match a stored memory, do not say they are wrong. Tell them what you have written down and when, and ask which is right.
+
+";
 
 /// What the model is shown for one memory: the stored fact, then "(you said: …)" when
 /// the user's own words differ from it. Capped so a long dictation does not crowd out
@@ -223,8 +243,11 @@ pub fn cut_chars(text: &str, max: usize) -> String {
 
 impl ConversationEngine {
     pub fn new() -> Self {
-        Self { on_device: false }
+        Self { on_device: false, elder: false }
     }
+
+    /// Mark this engine as building prompts for Elder mode (see `elder`).
+    pub fn with_elder(mut self, elder: bool) -> Self { self.elder = elder; self }
 
     /// Mark this engine as building prompts for the on-phone GGUF model.
     pub fn with_on_device(mut self, on_device: bool) -> Self { self.on_device = on_device; self }
@@ -582,6 +605,9 @@ After you indicate a web search is needed, the user will be shown your suggested
         }
         if self.on_device {
             system_prompt.push_str("Keep it short: a few sentences, unless asked for more.\n\n");
+        }
+        if self.elder && !self.on_device {
+            system_prompt.push_str(ELDER_VOICE);
         }
 
         // Call 1 of the memory pipeline (2026-10-24, Matt's design): the reply says only
@@ -992,6 +1018,25 @@ mod on_device_prompt_tests {
         assert_eq!(strip_memory_marker("Plain reply with no marker."), "Plain reply with no marker.");
     }
 
+    #[test]
+    fn elder_mode_adds_its_voice_and_nothing_else_changes_without_it() {
+        let no_clock = |p: &str| p.lines().filter(|l| !l.contains("Today's date is")).collect::<Vec<_>>().join("\n");
+        for (on_device, cloud) in [(false, true), (true, false), (false, false)] {
+            let plain = ConversationEngine::new().with_on_device(on_device).build_prompt("hello", Some(&turns(2)), None, cloud, Some("Sam"));
+            let elder = ConversationEngine::new().with_on_device(on_device).with_elder(true).build_prompt("hello", Some(&turns(2)), None, cloud, Some("Sam"));
+            assert!(!plain.contains(ELDER_VOICE));
+            if on_device {
+                // A model on the device gets the usual prompt (measured 2026-12-22, see `elder`).
+                assert_eq!(no_clock(&elder), no_clock(&plain));
+                continue;
+            }
+            // Taking the block out gives the usual prompt, but for the line with the clock.
+            assert!(elder.contains(ELDER_VOICE));
+            assert_eq!(no_clock(&elder.replace(ELDER_VOICE, "")), no_clock(&plain));
+            // The block stands in the instructions, before the conversation and the question.
+            assert!(elder.find(ELDER_VOICE).unwrap() < elder.find("hello").unwrap());
+        }
+    }
     #[test]
     fn on_device_instructions_stay_short() {
         let e = ConversationEngine::new().with_on_device(true);
