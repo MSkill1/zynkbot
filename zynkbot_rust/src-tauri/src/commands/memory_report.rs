@@ -48,6 +48,11 @@ async fn build(pool: &sqlx::SqlitePool, user_id: &str) -> Result<serde_json::Val
     let mine = |alias: &str| format!(
         "{a}.user_id = ? AND {a}.namespace != '_zynkbot' AND COALESCE({a}.source_type,'') != 'demo_data'", a = alias);
     let MINE = mine("m");
+    // The day a memory was stored, on this device's clock. Taken from the first ten
+    // letters of the stored world time, a memory from the evening showed the next day's
+    // date in these lists (2026-12-23, Matt: "update the correct time on the About Me page").
+    // An event date is a calendar day already and is shown as it is.
+    let DAY = "COALESCE(date(m.created_at, 'localtime'), substr(m.created_at, 1, 10))";
 
     let totals = sqlx::query(&format!(
         "SELECT COUNT(*) AS memories, MIN(created_at) AS first_at, MAX(created_at) AS last_at,
@@ -102,7 +107,7 @@ async fn build(pool: &sqlx::SqlitePool, user_id: &str) -> Result<serde_json::Val
         .iter().map(|r| serde_json::json!({"label": s(r, "label"), "count": n(r, "c")})).collect();
 
     let recent: Vec<serde_json::Value> = sqlx::query(&format!(
-        "SELECT m.id AS id, m.title AS title, substr(m.created_at, 1, 10) AS day, m.namespace AS namespace, m.tags AS tags FROM memories m
+        "SELECT m.id AS id, m.title AS title, {DAY} AS day, m.namespace AS namespace, m.tags AS tags FROM memories m
          WHERE {MINE} ORDER BY m.created_at DESC LIMIT 10"))
         .bind(user_id).fetch_all(pool).await?
         .iter().map(|r| serde_json::json!({"id": n(r, "id"), "title": s(r, "title"), "day": s(r, "day"), "namespace": s(r, "namespace"), "tags": s(r, "tags")})).collect();
@@ -114,13 +119,13 @@ async fn build(pool: &sqlx::SqlitePool, user_id: &str) -> Result<serde_json::Val
         .iter().map(|r| serde_json::json!({"outcome": s(r, "outcome"), "count": n(r, "c")})).collect();
 
     let kitchen: Vec<serde_json::Value> = sqlx::query(&format!(
-        "SELECT m.id AS id, m.title AS title, substr(COALESCE(m.event_date, m.created_at), 1, 10) AS day FROM memories m
+        "SELECT m.id AS id, m.title AS title, COALESCE(substr(m.event_date, 1, 10), {DAY}) AS day FROM memories m
          WHERE {MINE} AND m.namespace = 'kitchen' ORDER BY COALESCE(m.event_date, m.created_at) DESC LIMIT 10"))
         .bind(user_id).fetch_all(pool).await?
         .iter().map(|r| serde_json::json!({"id": n(r, "id"), "title": s(r, "title"), "day": s(r, "day")})).collect();
 
     let hands_free: Vec<serde_json::Value> = sqlx::query(&format!(
-        "SELECT m.id AS id, m.title AS title, substr(m.created_at, 1, 10) AS day FROM memories m
+        "SELECT m.id AS id, m.title AS title, {DAY} AS day FROM memories m
          WHERE {MINE} AND m.source_type = 'hands_free' ORDER BY m.created_at DESC LIMIT 30"))
         .bind(user_id).fetch_all(pool).await?
         .iter().map(|r| serde_json::json!({"id": n(r, "id"), "title": s(r, "title"), "day": s(r, "day")})).collect();
@@ -128,7 +133,7 @@ async fn build(pool: &sqlx::SqlitePool, user_id: &str) -> Result<serde_json::Val
     // "Remember: ..." memories, newest first. Marked at write time in provenance_json
     // (2026-09-09); anything stored before that date has no mark and is not listed.
     let requested: Vec<serde_json::Value> = sqlx::query(&format!(
-        "SELECT m.id AS id, m.title AS title, substr(m.created_at, 1, 10) AS day FROM memories m
+        "SELECT m.id AS id, m.title AS title, {DAY} AS day FROM memories m
          WHERE {MINE} AND m.provenance_json LIKE '%\"requested\":true%' ORDER BY m.created_at DESC LIMIT 100"))
         .bind(user_id).fetch_all(pool).await?
         .iter().map(|r| serde_json::json!({"id": n(r, "id"), "title": s(r, "title"), "day": s(r, "day")})).collect();
@@ -367,6 +372,34 @@ mod tests {
             let empty = get_memory_report("nobody".into()).await.unwrap();
             assert_eq!(empty["totals"]["memories"], 0);
             assert!(empty["recent"].as_array().unwrap().is_empty());
+        });
+    }
+
+    /// The lists show the day on this device's clock (2026-12-23): a memory stored at 8:30
+    /// in the evening in New York carries that day, whatever the day is in world time. The
+    /// day something happened is a calendar day and is not shifted. On a machine set to
+    /// world time the days are the same.
+    #[test]
+    fn the_lists_show_the_day_on_this_clock() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let walk = home.add("sam", "personal", "hands_free", "Sam walked Biscuit by the river", 0).await;
+            let soup = home.add("sam", "kitchen", "conversation", "Lentil soup for the week", 0).await;
+            let trip = home.add("sam", "kitchen", "conversation", "The picnic in Salem", 0).await;
+            home.run(&format!("UPDATE memories SET created_at = '2026-03-02T01:30:00+00:00', provenance_json = '{{\"requested\":true}}' WHERE id IN ({}, {}, {})", walk, soup, trip)).await;
+            home.run(&format!("UPDATE memories SET event_date = '2026-02-14T00:00:00+00:00' WHERE id = {}", trip)).await;
+            let at = chrono::DateTime::parse_from_rfc3339("2026-03-02T01:30:00+00:00").unwrap().with_timezone(&chrono::Utc);
+            let day = crate::conversation_engine::stored_day(at).to_string();
+
+            let report = get_memory_report("sam".into()).await.unwrap();
+            assert_eq!(column(&report, "recent", "day"), [day.as_str(); 3]);
+            assert_eq!(column(&report, "hands_free", "day"), [day.as_str()]);
+            assert_eq!(column(&report, "requested", "day"), [day.as_str(); 3]);
+            let mut kitchen: Vec<(&str, &str)> = column(&report, "kitchen", "title").into_iter().zip(column(&report, "kitchen", "day")).collect();
+            kitchen.sort();
+            assert_eq!(kitchen, [("Lentil soup for the week", day.as_str()), ("The picnic in Salem", "2026-02-14")]);
+            assert_eq!(column(&report, "timeline", "day"), ["2026-02-14"]);
         });
     }
 }

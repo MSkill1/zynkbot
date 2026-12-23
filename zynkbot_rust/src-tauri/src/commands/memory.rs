@@ -40,8 +40,10 @@ pub async fn list_memories(
     if session_id.is_some() { sql.push_str(" AND session_id = ?"); }
     if namespace.is_some() { sql.push_str(" AND namespace = ?"); }
     if event_type.is_some() { sql.push_str(" AND event_type = ?"); }
-    if date_from.is_some() { sql.push_str(" AND date(created_at) >= ?"); }
-    if date_to.is_some() { sql.push_str(" AND date(created_at) <= ?"); }
+    // The day on this device's clock, as the list shows it: by the day in world time, a
+    // memory said in the evening was found under the next day's date (2026-12-23).
+    if date_from.is_some() { sql.push_str(" AND date(created_at, 'localtime') >= ?"); }
+    if date_to.is_some() { sql.push_str(" AND date(created_at, 'localtime') <= ?"); }
     sql.push_str(" ORDER BY datetime(created_at) DESC");
 
     let mut query = sqlx::query_as::<_, memory::Memory>(&sql);
@@ -1858,6 +1860,25 @@ mod command_tests {
             assert_eq!(ids(&list_memories(None, None, None, s("appointment"), None, None).await.unwrap()), vec![dentist]);
             assert_eq!(ids(&list_memories(None, None, None, None, s("2026-03-02"), s("2026-03-03")).await.unwrap()), vec![dentist, fences]);
             assert!(list_memories(s("nobody"), None, None, None, None, None).await.unwrap().is_empty());
+        });
+    }
+
+    /// The Memory Manager's dates are days on this device's clock (2026-12-23): a memory
+    /// said at 8:30 in the evening in New York is found under that day, where the list
+    /// shows it. On a machine set to world time the two days are the same.
+    #[test]
+    fn the_date_filter_goes_by_the_day_on_this_clock() {
+        let _env = crate::chat_harness_tests::hold_env();
+        on_a_new_database(async {
+            let home = Home::new().await;
+            let walk = home.add("sam", "personal", "Walk", "Sam walked Biscuit by the river", None).await;
+            home.run(&format!("UPDATE memories SET created_at = '2026-03-02T01:30:00+00:00' WHERE id = {}", walk)).await;
+            let at = chrono::DateTime::parse_from_rfc3339("2026-03-02T01:30:00+00:00").unwrap().with_timezone(&chrono::Utc);
+            let day = crate::conversation_engine::stored_day(at);
+            let (on, before, after) = (day.to_string(), (day - chrono::Duration::days(1)).to_string(), (day + chrono::Duration::days(1)).to_string());
+            assert_eq!(ids(&list_memories(None, None, None, None, s(&on), s(&on)).await.unwrap()), vec![walk]);
+            assert!(list_memories(None, None, None, None, s(&after), s(&after)).await.unwrap().is_empty(), "not under the day after");
+            assert!(list_memories(None, None, None, None, s(&before), s(&before)).await.unwrap().is_empty(), "nor under the day before");
         });
     }
 

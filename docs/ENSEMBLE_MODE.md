@@ -107,13 +107,13 @@ Models may cite different studies or different practical implications. The synth
 | Model | Position |
 |---|---|
 | Claude | Mixed — enabled unprecedented connection and democratized information, but amplified polarization and contributed to mental health crises |
-| GPT-4 | Cautiously negative — the way these platforms are designed to maximize engagement makes harmful outcomes predictable and hard to fix |
+| GPT | Cautiously negative — the way these platforms are designed to maximize engagement makes harmful outcomes predictable and hard to fix |
 | Local (Llama) | Depends on who's using it — positive for adults and professional networking, harmful for teenagers |
 
 **Synthesis output (approximate):**
 
 > **DISAGREEMENT DETECTED**
-> All three models acknowledge both benefits and harms, but differ on which outweighs the other. GPT-4 focuses on how the platforms are built as the root cause; Claude and the local model weigh the outcomes differently depending on use case and age group.
+> All three models acknowledge both benefits and harms, but differ on which outweighs the other. GPT focuses on how the platforms are built as the root cause; Claude and the local model weigh the outcomes differently depending on use case and age group.
 >
 > **SYNTHESIZED ANSWER:** Social media has had genuinely mixed effects that resist a clean verdict. The benefits are real — political movements, health support communities, and long-distance relationships have all been helped by it. But the documented harms — rising anxiety and depression in teenagers, political polarization, the spread of misinformation — are also real, and largely a result of how these platforms chose to build their recommendation systems. The honest answer: net positive for adults using it deliberately, net negative for teenagers using it constantly, and largely a function of design choices that could have been made differently.
 
@@ -154,7 +154,7 @@ This is more useful than asking any single model — you get the actual dispute 
 
 - Requires at least 2 configured models
 - Coordinator waits for the slowest model — one slow model delays the whole response
-- Web search is best-effort (Brave, a SearXNG server or DuckDuckGo, whichever is set up in Keys and servers; 5-second timeout); some queries may not return useful results
+- Web search is best-effort (Brave, a SearXNG server or DuckDuckGo, whichever is set up in Keys and servers; a search or a page that does not answer is given up after 10 to 20 seconds); some queries may not return useful results
 - Synthesis quality depends on the coordinator model — a weak coordinator produces weaker synthesis
 - The coordinator is one of the models, with that model's own rules. It can decline, shade or leave something out. Zynkbot counts refusals itself, but it cannot detect an answer that is merely slanted
 - The coordinator also decides whether a web search is run

@@ -225,11 +225,6 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
       <div className="message-bot">
         <div className="message-header">
           <strong>Zynkbot:</strong>
-          {recalled_memories.length > 0 && (
-            <span className="memory-indicator">
-              <Icon name="memory" /> {recalled_memories.length} {recalled_memories.length === 1 ? 'memory' : 'memories'}
-            </span>
-          )}
           {kbNote && (
             <span className="memory-indicator" title="This reply is not grounded in your Knowledge Base documents">
               <Icon name="folder" /> {kbNote}
@@ -396,11 +391,12 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
           </div>
         )}
 
-        {/* Show recalled memories below the message */}
+        {/* The memories recalled for this reply, with their number in the line that opens them.
+            The number stood a second time beside the name until 2026-12-21 (Matt: "redundant"). */}
         {recalled_memories.length > 0 && (
           <div className="recalled-memories-detail">
             <details>
-              <summary>View recalled memories</summary>
+              <summary>View {recalled_memories.length} recalled {recalled_memories.length === 1 ? 'memory' : 'memories'}</summary>
               <ul>
                 {recalled_memories.map((mem, idx) => (
                   <li key={idx}>

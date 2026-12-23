@@ -698,7 +698,9 @@ pub(crate) async fn ask_llm_for_relationships(
     similar_memories: &[(i32, String, Option<String>, f32)],
     backend: &str,
 ) -> Result<(Option<String>, Vec<RelationshipClassification>, memory_extras::MemoryExtras), String> {
-    let extras_instructions = memory_extras::prompt_instructions(chrono::Utc::now().date_naive());
+    // Today on this device's clock: told the day in world time, the model resolved a
+    // "yesterday" said after 7 PM Eastern time against tomorrow's date (2026-12-23).
+    let extras_instructions = memory_extras::prompt_instructions(chrono::Local::now().date_naive());
     let similar_memories_text = if similar_memories.is_empty() {
         "(none)".to_string()
     } else {
@@ -1993,37 +1995,20 @@ pub fn run() {
             // The data folder and the key files in it are this user's alone (KI-176).
             crate::env_file::close_data_folder(&crate::db::get_app_data_dir());
 
-            // Load .env — check user data dir first (installed binary), then dev paths
-            let data_dir_env = crate::db::get_app_data_dir().join(".env");
-            if data_dir_env.exists() {
-                println!("[Dotenv] Loading .env from: {}", data_dir_env.display());
-                load_env_file(&data_dir_env);
-                crate::commands::models::forget_removed_keys(&data_dir_env);
-            } else {
-                // Dev mode fallbacks
-                let env_paths = [
-                    "../../.env",
-                    "../../../.env",
-                    ".env",
-                    "../../../../../../.env",
-                ];
-                for path in &env_paths {
-                    if std::path::Path::new(path).exists() {
-                        println!("[Dotenv] Loading .env from: {}", path);
-                        load_env_file(std::path::Path::new(path));
-                        break;
-                    }
-                }
-                // Last resort: search upward
-                let mut current_dir = std::env::current_dir().unwrap_or_default();
-                for _ in 0..5 {
-                    let env_file = current_dir.join(".env");
-                    if env_file.exists() {
-                        println!("[Dotenv] Found .env at: {:?}", env_file);
-                        load_env_file(&env_file);
-                        break;
-                    }
-                    if !current_dir.pop() { break; }
+            // The settings file. A released build reads its own file in the data folder and
+            // no other; a development build also looks in the source tree
+            // (env_file::startup_files, 2026-12-23).
+            let own_env = crate::db::get_app_data_dir().join(".env");
+            let started_in = std::env::current_dir().unwrap_or_default();
+            let env_files = crate::env_file::startup_files(&crate::db::get_app_data_dir(), &started_in, cfg!(debug_assertions));
+            if env_files.is_empty() {
+                println!("[Dotenv] No settings file of its own yet");
+            }
+            for env_file in &env_files {
+                println!("[Dotenv] Loading .env from: {}", env_file.display());
+                load_env_file(env_file);
+                if *env_file == own_env {
+                    crate::commands::models::forget_removed_keys(&own_env);
                 }
             }
 

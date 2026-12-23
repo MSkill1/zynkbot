@@ -122,7 +122,7 @@ test('before Zynk Backup opens, the page names it, and a new device is offered n
   localStorage.setItem('zynk_backup_intro_seen', '1');
   render(<CloudBackupSettings />);
   await screen.findByText('Beta testers: try Zynk Backup now');
-  expect(screen.getByText(/Zynk Backup, where ContainAI keeps the backup for you, opens with version 1\.0\. Beta testers can use it now\./)).toBeInTheDocument();
+  expect(screen.getByText(/Zynk Backup, where ContainAI keeps the backup for you, is not open yet\. Beta testers can use it now for free\./)).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/Until then a backup goes to storage of your own|ten minutes|Cloudflare/);
   expect(screen.queryByText('Endpoint URL')).toBeNull();
   expect(screen.queryByText(/Setup steps/)).toBeNull();

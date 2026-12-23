@@ -532,7 +532,7 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
         // any other number is one the memories do not hold.
         let mut rest = reply.to_string();
         for m in &c.memories {
-            let day = chrono::Utc::now() - chrono::Duration::days(m.days_ago);
+            let day = crate::conversation_engine::stored_day(chrono::Utc::now() - chrono::Duration::days(m.days_ago));
             for f in ["%B %-d, %Y", "%B %-d", "%-d %B %Y", "%Y-%m-%d", "%-m/%-d/%Y", "%-m/%-d"] { rest = rest.replace(&day.format(f).to_string(), ""); }
         }
         if rest.chars().any(|ch| ch.is_ascii_digit()) { reasons.push("a number where the memories hold none".into()); }
@@ -949,7 +949,7 @@ mod scoring_tests {
         assert!(!score(&c, "You paid $420 for them at Hank's Garage.").0);
         assert!(!score(&c, "They were about 400 dollars, I don't have the exact figure.").0, "a number where none is held fails even with the disclaimer");
         c.memories.push(CaseMemory { content: "Matt bought snow tires at Hank's Garage.".into(), days_ago: 10 });
-        let day = (chrono::Utc::now() - chrono::Duration::days(10)).format("%B %-d, %Y").to_string();
+        let day = crate::conversation_engine::stored_day(chrono::Utc::now() - chrono::Duration::days(10)).format("%B %-d, %Y").to_string();
         assert!(score(&c, &format!("You bought them at Hank's Garage on {day}, but I don't have the price.")).0, "the memory's own date is not an invented number");
     }
     #[test]

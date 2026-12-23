@@ -111,3 +111,16 @@ test('a week of suggested dinners carries a Choose your dinners button, only whe
   expect(onChooseDinners).toHaveBeenCalledTimes(1);
   setWeekPlanForTests(false);
 });
+
+// The number of memories recalled for a reply stands once, in the line that opens them
+// (Matt, 2026-12-21: beside the name as well it was "redundant").
+test('the recalled memories are counted in the line that opens them, and nowhere beside the name', () => {
+  const mems = [{ id: 1, content: 'Sam plays the banjo' }, { id: 2, content: 'The dog is called Biscuit' }];
+  const { rerender } = render(<ChatMessage message={{ id: 5, role: 'assistant', content: 'Hello.', recalled_memories: mems }} />);
+  expect(screen.getByText('View 2 recalled memories')).toBeInTheDocument();
+  expect(screen.queryByText(/^\s*2 memories\s*$/)).not.toBeInTheDocument();
+  rerender(<ChatMessage message={{ id: 5, role: 'assistant', content: 'Hello.', recalled_memories: mems.slice(0, 1) }} />);
+  expect(screen.getByText('View 1 recalled memory')).toBeInTheDocument();
+  rerender(<ChatMessage message={{ id: 5, role: 'assistant', content: 'Hello.', recalled_memories: [] }} />);
+  expect(screen.queryByText(/recalled memor/)).not.toBeInTheDocument();
+});

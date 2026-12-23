@@ -82,7 +82,7 @@ Zynkbot's architecture inverts that dependency. Semantic search, local LLM infer
 - ✅ ZynkLink peer-to-peer file transfer
 - ✅ HIPAA mode
 
-**Optional safety net:** ContainAI's backup service, Zynk Backup, opens with version 1.0 and is open to beta testers now. Memories are encrypted on the device before they leave it — the server stores only encrypted blobs it cannot read. For deployments where hardware replacement is slow or expensive (remote clinics, disaster relief operations), this provides a zero-knowledge recovery path if a device is lost or destroyed.
+**Optional safety net:** ContainAI's backup service, Zynk Backup, is not open yet; beta testers can use it now for free. Memories are encrypted on the device before they leave it — the server stores only encrypted blobs it cannot read. For deployments where hardware replacement is slow or expensive (remote clinics, disaster relief operations), this provides a zero-knowledge recovery path if a device is lost or destroyed.
 
 ---
 

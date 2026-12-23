@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Icon, { KitIcon } from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import ControlsPage from './ControlsPage';
@@ -13,10 +13,7 @@ import ControlsPage from './ControlsPage';
  * Props: userId; onChanged() after any switch or forget, so the buttons above the message
  * box follow; notify(text) for errors; kind "snapin" lists the snap-ins (Diet) for the
  * Snap-ins page instead of the kits (Matt, 2026-12-06), with the same switches and links;
- * `family` ("personal" or "professional") keeps to one of that page's two headings;
- * `openAnswers`, a kit's id, opens that kit's questions as soon as the page has loaded and
- * brings its card into view: the way in from "Change your answers" in the Kits & snap-ins
- * list beside the message box (2026-12-19).
+ * `family` ("personal" or "professional") keeps to one of that page's two headings.
  *
  * A paid kit or snap-in is free for 7 days from its first switch-on (2026-12-06). The row
  * says where it stands: free in the beta, days left, or over.
@@ -34,7 +31,7 @@ const onPage = (k, snap, family) => (k.kind === 'snapin') === snap && (!family |
 /** "rice, pasta" -> ["rice", "pasta"]; a tick-list answer is kept as one line. */
 const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 
-export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', family = null, openAnswers = null }) {
+export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', family = null }) {
   const snap = kind === 'snapin';
   const word = snap ? 'snap-in' : 'kit';
   const [view, setView] = useState(null);
@@ -50,29 +47,6 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
     try { setView(await invoke('list_kits')); } catch (e) { notify?.(`Could not load the kits: ${e}`); }
   };
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Sent here to change one kit's answers: its questions open once, when the list arrives.
-  const root = useRef(null);
-  const [opened, setOpened] = useState(false);
-  const toShow = useRef(null);
-  useEffect(() => {
-    if (!openAnswers || opened || !view) return;
-    const kit = view.kits.find((k) => k.id === openAnswers && onPage(k, snap, family));
-    setOpened(true);
-    if (!kit || !kit.enabled || (kit.questions || []).length === 0) return;
-    setAnswers(kit.answers || {});
-    setAsking(kit.id);
-    toShow.current = kit.id;
-  }, [openAnswers, opened, view, snap, family]);
-  // Once the questions are drawn, the kit's card is brought to the top of the page: on a
-  // phone it would otherwise open below the edge, under the page's own introduction. Once
-  // only, so that typing an answer never moves the page.
-  useEffect(() => {
-    if (!toShow.current || asking !== toShow.current) return;
-    const el = root.current && root.current.querySelector(`[data-kit="${toShow.current}"]`);
-    toShow.current = null;
-    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
-  }, [asking]);
 
   // The first time a kit goes on, a card says what you can say to it (Matt, 2026-11-29: "it's
   // not at all obvious that you could just say 'Hey Zynk, we're out of coffee'"); after that
@@ -138,7 +112,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
   const btn = { background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '7px 12px', cursor: 'pointer', fontSize: '0.85rem' };
 
   return (
-    <div ref={root}>
+    <div>
       {view.kits.filter((k) => onPage(k, snap, family)).map((kit) => {
         const access = kit.access || (kit.paid ? 'beta' : 'free');
         const days = kit.trial_days_left || 0;

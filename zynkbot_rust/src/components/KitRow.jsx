@@ -22,30 +22,17 @@ import Icon, { KitIcon } from './Icon';
  * later that day: "use the and symbol ... the cube and then next to it kits over snap-ins"):
  * on the phone the symbol, then "Kits &" over "snap-ins"; on the desktop one line after it.
  *
- * onAnswers(kit), when given, puts one more button at the foot of the sheet, "Change your
- * answers": what a kit asked when it was switched on (a way of eating, the usual store, the
- * goals). Matt, 2026-12-19: "there should be a link from within the sidebar where you access
- * your kits and snap-ins to the place where you change your original settings ... it's not
- * really clear that what you need to do is go back to where you originally started". With
- * one such kit on, the button goes straight to its questions; with several, the sheet asks
- * which one first.
- *
  * off (Matt, 2026-12-21: "when in HIPAA mode ... disable all kits and snap-ins"): the button
  * stays where it is, grayed, and opens nothing; a tap calls onOff, which says why.
  */
 /** The colour of each kit's edge in the phone's column; any other kit gets the slate one. */
 const KIT_EDGE = { todo: '#8be9fd', grocery: '#50fa7b', kitchen: '#ffb86c', diet: '#ff79c6', scanner: '#bd93f9' };
 
-export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, onAnswers, disabled = false, big = false, off = false, onOff }) {
+export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, disabled = false, big = false, off = false, onOff }) {
   const [open, setOpen] = useState(false);
-  // The sheet's second list: which kit's answers to change (2026-12-19).
-  const [answersOpen, setAnswersOpen] = useState(false);
   if (!kitsOn || kitsOn.length === 0) return null;
-  const close = () => { setOpen(false); setKitOpen(null); setAnswersOpen(false); };
+  const close = () => { setOpen(false); setKitOpen(null); };
   const choose = (kit, prompt) => { onPrompt(kit, prompt); close(); };
-  // The kits that asked something when they were switched on.
-  const asked = onAnswers ? kitsOn.filter((k) => (k.questions || []).length > 0) : [];
-  const answersOf = (kit) => { onAnswers(kit); close(); };
   const openKit = open ? kitsOn.find((k) => k.id === kitOpen) : null;
   const pill = { flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '14px', background: '#1e1f29', border: '1px solid #44475a', color: '#f8f8f2', fontSize: '0.85rem', cursor: 'pointer', whiteSpace: 'nowrap' };
   const tab = { ...pill, padding: '6px 10px', color: '#9aa5c4' };
@@ -55,11 +42,6 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, onAnswer
     ? { ...pill, width: '100%', boxSizing: 'border-box', justifyContent: 'flex-start', gap: '10px', padding: '12px 14px', borderRadius: '10px',
         fontSize: '0.95rem', borderLeft: `4px solid ${KIT_EDGE[kit?.id] || '#6272a4'}` }
     : pill);
-  const foot = big
-    ? { ...pill, width: '100%', boxSizing: 'border-box', flexDirection: 'column', alignItems: 'flex-start', gap: '2px', padding: '10px 14px', borderRadius: '10px',
-        fontSize: '0.9rem', background: 'none', border: '1px dashed #6272a4', color: '#8be9fd' }
-    : { ...pill, background: 'none', border: '1px dashed #6272a4', color: '#8be9fd' };
-  const hint = { color: '#9aa5c4', fontSize: '0.75rem', lineHeight: 1.3, textAlign: 'left', whiteSpace: 'normal' };
   if (off) {
     return (
       <button type="button" onClick={() => onOff?.()} aria-disabled="true"
@@ -108,16 +90,6 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, onAnswer
                   </button>
                 ))}
               </>
-            ) : answersOpen ? (
-              <>
-                <button type="button" onClick={() => setAnswersOpen(false)} title="Back to the kits" aria-label="Back to the kits" style={tab}>‹ Back</button>
-                <span style={{ ...hint, fontSize: '0.8rem', alignSelf: 'center' }}>Change your answers for:</span>
-                {asked.map((kit) => (
-                  <button key={kit.id} type="button" onClick={() => answersOf(kit)} title={`${kit.name}: change your answers`} aria-label={`${kit.name}: change your answers`} style={row(kit)}>
-                    <KitIcon kit={kit} /> {kit.name}
-                  </button>
-                ))}
-              </>
             ) : (
               <>
                 {kitsOn.map((kit) => {
@@ -129,14 +101,6 @@ export default function KitRow({ kitsOn, kitOpen, setKitOpen, onPrompt, onAnswer
                     </button>
                   );
                 })}
-                {asked.length > 0 && (
-                  <button type="button" onClick={() => (asked.length === 1 ? answersOf(asked[0]) : setAnswersOpen(true))}
-                    title="Your preferences, such as a way of eating" style={foot}>
-                    <span>Change your answers</span>
-                    {/* Matt's words for the second line (2026-12-19); it read "what you told a kit when you switched it on". */}
-                    {big && <span style={hint}>your preferences</span>}
-                  </button>
-                )}
               </>
             )}
           </div>

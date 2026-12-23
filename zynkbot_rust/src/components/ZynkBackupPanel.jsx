@@ -105,7 +105,7 @@ export default function ZynkBackupPanel({ onChange, stamp, askSignIn = 0 }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', border: '1px solid #44475a', borderRadius: '8px', padding: '10px', background: '#21222c' }}>
         <div style={{ opacity: 0.5 }}>
           <strong style={{ color: '#f8f8f2', fontSize: '0.9rem' }}><Icon name="cloud" /> Zynk Backup</strong>
-          <div style={{ fontSize: '0.82rem', color: '#f8f8f2', lineHeight: 1.45, marginTop: '4px' }}>Opens with version 1.0.</div>
+          <div style={{ fontSize: '0.82rem', color: '#f8f8f2', lineHeight: 1.45, marginTop: '4px' }}>Not open yet.</div>
         </div>
         <div>
           <button onClick={() => setInvited(true)} style={{ background: 'none', border: 'none', padding: 0, color: '#6272a4', fontSize: '0.78rem', textDecoration: 'underline', cursor: 'pointer', fontFamily: 'inherit' }}>Beta testers: try Zynk Backup now</button>

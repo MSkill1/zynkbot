@@ -79,7 +79,6 @@ test('in HIPAA mode the Kits & snap-ins button is grayed, opens nothing and says
   expect(screen.getByText(`${OFF}.`)).toBeInTheDocument();
   // No sheet of kits rose above the message box.
   expect(screen.queryByRole('group', { name: 'Your kits and snap-ins' })).toBeNull();
-  expect(screen.queryByText('Change your answers')).toBeNull();
 });
 
 test('on a phone the same button is grayed too', async () => {

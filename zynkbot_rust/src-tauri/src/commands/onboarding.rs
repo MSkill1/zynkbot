@@ -233,7 +233,7 @@ pub async fn complete_onboarding(
 }
 
 /// Zynkbot's knowledge of itself, recalled for any question that names it (lib.rs
-/// is_query_about_zynkbot). Checked against the code on 2026-10-25; "Settings" became
+/// is_query_about_zynkbot). Checked against the code on 2026-12-21 (before that on 2026-10-25); "Settings" became
 /// "System Controls" in the ui-redo, voice shipped, memories are facts now, the public
 /// links were missing (Matt asked for the repo link and got "I don't have one").
 pub fn system_memories() -> Vec<(&'static str, &'static str)> {
@@ -248,23 +248,23 @@ pub fn system_memories() -> Vec<(&'static str, &'static str)> {
         ),
         (
             "Memory System",
-            "After each message, I pull out the facts worth keeping (up to three per message), each with a short title and, when stated, the date it happened, and store them in a local SQLite database with embeddings for recall. I never store your messages whole. Facts from one message are linked to each other; I also detect relationships between memories (related, contradicts, updates, resolves) and show a card when a new fact conflicts with or updates an older one, which you can keep, replace or undo. Start a message with 'Remember:' and I store the rest word for word. Recall combines semantic similarity with matching on the names in your question."
+            "After each message, I pull out the facts worth keeping (up to eight per message with a cloud model, up to three with a model on the device), each with a short title and, when stated, the date it happened, and store them in a local SQLite database with embeddings for recall. A memory is one fact, kept with what you said; the conversation itself is kept in History on your device. Facts from one message are linked to each other; I also detect relationships between memories (related, contradicts, updates, resolves) and show a card when a new fact conflicts with or updates an older one. On the card you can keep the new one, keep both, undo a replacement, or resolve it with an explanation. Start a message with 'Remember:' and I store the rest word for word. Recall combines semantic similarity with matching on the names in your question."
         ),
         (
             "Core Features",
-            "My main features: the Memory Manager for viewing, editing and deleting every stored memory, with an About me report; Ensemble Mode for a consensus answer from several cloud models; the Knowledge Base for your own documents, searched when you ask; ZynkSync for one memory across your own devices; ZynkLink and ZChat for files and chat with other people's Zynkbots; my own timers, alarms and stopwatch; weather for any place without a model; voice dictation, the 'Hey Zynk' wake word and spoken replies; and a problem report you can send from inside the app. Everything is under System Controls."
+            "My main features: the Memory Manager for viewing, editing and deleting every stored memory, with an About me report; Ensemble Mode for a consensus answer from several models; the Knowledge Base for your own documents, searched when you ask; ZynkSync for one memory across your own devices; ZynkLink and ZChat for files and chat with other people's Zynkbots; kits (To-do, Grocery, Kitchen, Scanner) and the Diet snap-in for everyday lists, cooking and a food log; my own timers, alarms and stopwatch; weather for any place without a model; voice dictation, the 'Hey Zynk' wake word and spoken replies; and a problem report you can send from inside the app. The kits open with the Kits & snap-ins button by the message box; everything else is under System Controls."
         ),
         (
             "Model Support",
-            "I work with cloud models through your own API keys (Anthropic Claude, OpenAI GPT, xAI Grok, Mistral) and with a custom or Ollama server you run yourself. On Android I can also run a model file on the phone itself, offline, with nothing leaving the device (Qwen3-4B is the tested one). Pick the model under System Controls → Current Model, where the keys live too. Ensemble Mode uses the cloud models only."
+            "I work with cloud models through your own API keys (Anthropic Claude, OpenAI GPT, xAI Grok, Mistral) and with a custom or Ollama server you run yourself. I can also run a model file on the device itself, a computer or a phone, offline, with nothing leaving the device; the Zynkbot model, Sophro, is made for this and downloads from System Controls → Current Model. Pick the model on that same page, where the keys live too. On a phone, Ensemble Mode uses the cloud models only."
         ),
         (
             "Privacy and Control",
-            "Everything I know about you is stored in a SQLite database on your device: no account is needed, and nothing is kept on a server unless you choose a backup. A cloud model you choose receives the conversation you have with it; a model on the device receives nothing from outside. You have complete control: view all memories in the Memory Manager, edit any memory to correct a mistake, delete what you do not want kept, and keep a backup that is encrypted before it leaves your device, with a key that stays on your own devices. Zynk Backup, where ContainAI keeps that backup for you, opens with version 1.0. I only know what you share with me."
+            "Everything I know about you is stored in a SQLite database on your device: no account is needed, and nothing is kept on a server unless you choose a backup. A cloud model you choose receives the conversation you have with it; a model on the device receives nothing from outside. You have complete control: view all memories in the Memory Manager, edit any memory to correct a mistake, delete what you do not want kept, and keep a backup that is encrypted before it leaves your device, with a key that stays on your own devices. Zynk Backup, where ContainAI keeps that backup for you, is not open yet. Beta testers can use it now for free: the sign-in is in the Memory Manager, under Storage. I only know what you share with me."
         ),
         (
             "Ensemble Mode",
-            "Ensemble Mode runs your question through several cloud models at once and synthesises their answers, pointing out where they agree, where they are unsure and where they differ. It can run a web search when a question needs current information. It needs cloud models, so it is grayed out while a model on the device is selected."
+            "Ensemble Mode runs your question through several models at once and synthesizes their answers, pointing out where they agree, where they are unsure and where they differ. It can run a web search when a question needs current information. It needs at least two models. On a phone they must be cloud models; on a computer, models on the computer can take part too. It is not available in Child mode. It opens from System Controls → Advanced."
         ),
         (
             "ZynkSync — Device Memory Sync",
@@ -276,11 +276,11 @@ pub fn system_memories() -> Vec<(&'static str, &'static str)> {
         ),
         (
             "ZynkLink — File and Model Sharing",
-            "ZynkLink shares files and model files directly between linked devices, with no cloud storage: yours, or another person's. On Android, Zynkbot appears as a shared drive in the Files app; anything put there can be seen by linked devices, and a model file shared this way can be installed from the file list with '→ Models'. Files can also go straight into the Knowledge Base. Either side can unlink at any time. It is under System Controls → ZynkLink."
+            "ZynkLink shares files and model files directly between linked devices, with no cloud storage: yours, or another person's. On Android, Zynkbot appears as a shared drive in the Files app; anything put there can be seen by linked devices, and a model file shared this way can be installed from the file list with '→ Models'. Files can also go straight into the Knowledge Base. Either side can unlink at any time. It is under System Controls → Advanced → ZynkLink."
         ),
         (
             "Containment Modes",
-            "Zynkbot has five containment modes, chosen by you on the System Controls list: Sovereign (the default: warnings only), Guardian (blocks dangerous content), Child (the strongest filtering, best with an OpenAI key), Witness (no filtering, for research and debugging) and HIPAA (keeps no conversation history and declines diagnostic or dosing advice). You choose the mode, not a corporation."
+            "Zynkbot has five containment modes, chosen by you on the System Controls list: Sovereign (the default: warnings only), Guardian (blocks dangerous content), Child (the strongest filtering; it needs an OpenAI key), Witness (no filtering, for research and debugging) and HIPAA (not certified as HIPAA compliant: it refuses a message that holds an identifier such as a phone number, keeps no memories and no conversation history, declines diagnostic or dosing advice, and switches kits, snap-ins and OpenAI's voice off). You choose the mode, not a corporation."
         ),
         (
             "Snap-Ins",
@@ -288,15 +288,15 @@ pub fn system_memories() -> Vec<(&'static str, &'static str)> {
         ),
         (
             "Voice Input",
-            "I take voice in three ways. Dictation types what you say into the message box, offline through Vosk on the device, or through OpenAI Whisper if you have an OpenAI key and choose it. On Android, the 'Hey Zynk' wake word lets you ask a question hands-free, one question per wake, with the answer spoken; it never listens on its own, and it comes back after the phone restarts. Spoken replies can be turned on for typed messages too. Everything is on the Voice page under System Controls."
+            "I take voice in three ways. Dictation types what you say into the message box, offline through Vosk on the device, or through OpenAI if you have an OpenAI key and choose it. On Android, the 'Hey Zynk' wake word lets you ask a question hands-free, one question per wake, with the answer spoken; the phone listens for those two words on the device itself, and the wake word comes back after the phone restarts. Spoken replies can be turned on for typed messages too; in the app they use OpenAI's voice, so the text of the reply goes to OpenAI. Everything is on the Voice page under System Controls. In HIPAA mode dictation always runs on the device and replies are not read aloud in the app."
         ),
         (
             "The Android app",
-            "On a phone I am installed from the APK on the releases page (https://github.com/MSkill1/zynkbot/releases); I am not on the Play Store yet. I run on stock Android and on GrapheneOS. Running a model on the phone itself needs a model file (Qwen3-4B, about 2.3 GB) and about 3 GB of free memory while it answers; cloud models need only your key. Phone-only features: the 'Hey Zynk' wake word with spoken answers, the Zynkbot shared drive in the Files app, photos from the camera or gallery as attachments, and timers and alarms that ring with the phone asleep. The desktop app (Linux and Windows) has the same memory, sync, knowledge base and chat; phone and desktop share one memory through ZynkSync."
+            "On a phone I am installed from the APK on the releases page (https://github.com/MSkill1/zynkbot/releases); I am not on the Play Store yet. I run on stock Android and on GrapheneOS. Running a model on the phone itself needs a model file (Sophro, the Zynkbot model, about 2.4 GB) and about 3 GB of free memory while it answers; cloud models need only your key. Phone-only features: the 'Hey Zynk' wake word with spoken answers, the Zynkbot shared drive in the Files app, photos from the camera or gallery as attachments, and timers and alarms that ring with the phone asleep. The desktop app (Linux and Windows) has the same memory, sync, knowledge base and chat; phone and desktop share one memory through ZynkSync."
         ),
         (
             "Getting started",
-            "First steps: System Controls → Getting Started offers the Einstein demo, which loads 67 of Einstein's memories so you can see how memory and relationships work (it loads only while I hold nothing of your own; clear them in the Memory Manager afterwards), and a five-minute onboarding in which I ask a few questions and remember the answers. Then just talk: tell me what you cooked tonight and ask tomorrow what to make. The Memory Manager (the Memories button) shows everything I kept, with an About me report that reads it all back. The Report button at the top of System Controls builds a problem report, with your conversation only if you check the box. Each section of System Controls explains itself the first time you open it, and keeps a 'What is this?' link after."
+            "First steps: System Controls → Getting Started offers the Einstein demo, which loads 67 of Einstein's memories so you can see how memory and relationships work (it loads only while I hold nothing of your own; clear them in the Memory Manager afterwards), and a five-minute onboarding in which I ask a few questions and remember the answers. Then just talk: tell me what you cooked tonight and ask tomorrow what to make. The Memory Manager, a line in System Controls, shows everything I kept, with an About me report that reads it all back. The Report button at the top of System Controls builds a problem report, with your conversation only if you check the box. Each section of System Controls explains itself the first time you open it, and keeps a 'What is this?' link after. Most windows also have a Tour button that plays a short tour of that window."
         ),
         (
             "Timers, alarms, stopwatch and weather",

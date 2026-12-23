@@ -19,8 +19,9 @@ use std::time::Duration;
 /// Where the service lives.
 const SERVICE: &str = "https://zynk-backup.zynk-backup.workers.dev";
 
-/// Whether Zynk Backup is open to everyone in this build. False until version 1.0: the
-/// box is greyed ("Opens with version 1.0") and only a beta tester signs in.
+/// Whether Zynk Backup is open to everyone in this build. False until the service opens
+/// (not tied to version 1.0 since 2026-12-23): the box is greyed ("Not open yet.") and
+/// only a beta tester signs in.
 const OPEN: bool = false;
 
 /// Whether "Send to ContainAI" shows in Report a problem. True since the service was

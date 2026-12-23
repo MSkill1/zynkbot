@@ -4205,7 +4205,7 @@ pub(crate) async fn run_memory_background(bg: MemoryBg, fact: crate::memory_prom
             // The decision call's own fields win over the NLP guesses when present and
             // valid (2026-09-07): a real event date, a namespace from the known list,
             // tags, tone, and named entities. NLP stays as the fallback.
-            let today = chrono::Utc::now().date_naive();
+            let today = chrono::Local::now().date_naive();
             let namespace = crate::memory_extras::resolve_namespace(llm_extras.namespace.as_deref(), &namespace);
             let event_date = crate::memory_extras::validate_event_date(llm_extras.event_date.as_deref(), &bg_message, today)
                 .map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc())

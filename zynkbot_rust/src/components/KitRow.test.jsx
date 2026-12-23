@@ -57,57 +57,15 @@ test('on a phone the opener is a full button that says Kits & snap-ins, and open
   expect(onPrompt).toHaveBeenCalledWith(kits[0], kits[0].prompts[0]);
 });
 
-// "Change your answers" (KI-235, 2026-12-19): the way from where the kits are used to what
-// each was told when it was switched on. Nothing in this list led there.
-const asked = [
-  { id: 'grocery', name: 'Grocery', icon: '🛒', prompts: [{ label: 'My list', action: 'open_list' }], questions: [{ id: 'store', text: 'Which store do you usually shop at?' }] },
-  { id: 'kitchen', name: 'Kitchen', icon: '🍳', prompts: [{ label: 'My kitchen', action: 'open_kitchen' }], questions: [{ id: 'diet', text: 'Are you following a way of eating right now?' }] },
-  { id: 'todo', name: 'To-do', icon: '✅', prompts: [{ label: 'My list', action: 'open_todo' }], questions: [] },
-];
-function Asked({ onAnswers, on = asked, big = false }) {
-  const [open, setOpen] = useState(null);
-  return <KitRow big={big} kitsOn={on} kitOpen={open} setKitOpen={setOpen} onPrompt={jest.fn()} onAnswers={onAnswers} />;
-}
-
-test('Change your answers, under the kits, asks which kit and hands that kit on; the sheet goes away', () => {
-  const onAnswers = jest.fn();
-  render(<Asked onAnswers={onAnswers} big />);
-  fireEvent.click(screen.getByLabelText('Your kits and snap-ins'));
-  // On a phone the button says what the answers are.
-  expect(screen.getByText('your preferences')).toBeInTheDocument();
-  fireEvent.click(screen.getByText('Change your answers'));
-  expect(screen.getByText('Change your answers for:')).toBeInTheDocument();
-  // Only the kits that asked something: To-do asked nothing.
-  expect(screen.getByLabelText('Grocery: change your answers')).toBeInTheDocument();
-  expect(screen.queryByText(/To-do/)).not.toBeInTheDocument();
-  // The way back shows the kits again.
-  fireEvent.click(screen.getByLabelText('Back to the kits'));
-  expect(screen.getByText(/To-do/)).toBeInTheDocument();
-  fireEvent.click(screen.getByText('Change your answers'));
-  fireEvent.click(screen.getByLabelText('Kitchen: change your answers'));
-  expect(onAnswers).toHaveBeenCalledWith(asked[1]);
-  expect(screen.queryByText('Change your answers for:')).not.toBeInTheDocument();
-  expect(screen.getByLabelText('Your kits and snap-ins')).toHaveAttribute('aria-expanded', 'false');
-  // Opened again, the sheet starts at the kits, not at the second list.
-  fireEvent.click(screen.getByLabelText('Your kits and snap-ins'));
-  expect(screen.getByText(/To-do/)).toBeInTheDocument();
-});
-
-test('with one kit that asked something, Change your answers goes straight to it', () => {
-  const onAnswers = jest.fn();
-  render(<Asked onAnswers={onAnswers} on={[asked[1], asked[2]]} />);
-  fireEvent.click(screen.getByLabelText('Your kits and snap-ins'));
-  fireEvent.click(screen.getByText('Change your answers'));
-  expect(onAnswers).toHaveBeenCalledWith(asked[1]);
-  expect(screen.queryByText('Change your answers for:')).not.toBeInTheDocument();
-});
-
-test('no kit asked anything, or nowhere to send the person: no such button', () => {
-  const { unmount } = render(<Asked onAnswers={jest.fn()} on={[asked[2]]} />);
-  fireEvent.click(screen.getByLabelText('Your kits and snap-ins'));
-  expect(screen.queryByText('Change your answers')).not.toBeInTheDocument();
-  unmount();
-  render(<Asked on={asked} />);
-  fireEvent.click(screen.getByLabelText('Your kits and snap-ins'));
+// The "Change your answers" button left this list on 2026-12-21 (Matt: "take the button out
+// of the pop-up"); a kit's answers are changed on its card, under "Your answers".
+test('the list holds the kits and no button for changing answers', () => {
+  const asked = [
+    { id: 'kitchen', name: 'Kitchen', questions: [{ id: 'diet' }], prompts: [{ label: 'Kitchen', action: 'open_kitchen' }] },
+    { id: 'grocery', name: 'Grocery', questions: [{ id: 'store' }], prompts: [{ label: 'Grocery', action: 'open_list' }] },
+  ];
+  render(<KitRow kitsOn={asked} kitOpen={null} setKitOpen={jest.fn()} onPrompt={jest.fn()} />);
+  fireEvent.click(screen.getByText(/Kits/));
+  expect(screen.getByText('Kitchen')).toBeInTheDocument();
   expect(screen.queryByText('Change your answers')).not.toBeInTheDocument();
 });

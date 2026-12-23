@@ -513,7 +513,7 @@ See [NETWORKING_FEATURES.md](../NETWORKING_FEATURES.md) for detailed documentati
 - **ZynkLink** - File sharing between paired devices
 - **ZChat** - Device-to-device messaging
 - **Cloud backup** - Encrypted backup and restore of memories, conversation history and API keys (with model choices and web-search settings) to your own storage bucket, with a once-a-week reminder when memories have changed since the last backup (see the Cloud Backup section there)
-- **Zynk Backup (opens with version 1.0)** - A backup that ContainAI keeps for you, locked on your device before it leaves, so there is no storage to set up. In this build its box in Memory Manager → Storage is grayed, with the line "Opens with version 1.0". "Beta testers: try Zynk Backup now" under it is for beta testers: they sign in with a code sent to their email address, and the account is free. Nothing is sent to the service unless you sign in, or press Send to ContainAI in Report a problem.
+- **Zynk Backup (not open yet)** - A backup that ContainAI keeps for you, locked on your device before it leaves, so there is no storage to set up. In this build its box in Memory Manager → Storage is grayed, with the line "Not open yet." "Beta testers: try Zynk Backup now" under it is for beta testers: they sign in with a code sent to their email address, and the account is free. Nothing is sent to the service unless you sign in, or press Send to ContainAI in Report a problem.
 
 ---
 

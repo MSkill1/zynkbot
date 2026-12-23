@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import GroceryListModal, { localDay } from './GroceryListModal';
+import GroceryListModal, { localDay, localDayOf } from './GroceryListModal';
 
 // The Tauri bridge as the list window sees it.
 const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -58,6 +58,25 @@ test('an item taken off on another device is offered to put back as well, for a 
   fireEvent.click(screen.getByText('Put back'));
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kit_set_item_state', { memoryId: 2, state: 'needed' }));
   await waitFor(() => expect(screen.queryByText('Taken off the list')).not.toBeInTheDocument());
+});
+
+// "removed today" is said against the day on this device's clock (2026-12-23). A row's time
+// is world time: cut at its tenth character, an item taken off at 8:30 in the evening in
+// New York carried the next day's date, and still read "removed today" the day after.
+const asSqliteWrites = (date) => date.toISOString().slice(0, 19).replace('T', ' ');
+test('the day an item was taken off is the day on this clock', () => {
+  const evening = new Date(2026, 11, 22, 20, 30); // 8:30 PM on the clock of the machine that runs the test
+  expect(localDayOf(asSqliteWrites(evening))).toBe('2026-12-22');
+  expect(localDayOf(fromAnotherDevice(evening.getTime()))).toBe('2026-12-22');
+  expect(localDayOf('')).toBe('');
+});
+test('an item taken off yesterday evening says yesterday', async () => {
+  const then = new Date();
+  then.setDate(then.getDate() - 1);
+  then.setHours(20, 30, 0, 0);
+  store.items = [{ id: 2, name: 'Coffee', state: 'removed', section: 'other', bought_count: 0, updated_at: asSqliteWrites(then) }];
+  render(<GroceryListModal kit={kit} userId="u" onClose={() => {}} />);
+  expect(await screen.findByText(/removed yesterday/)).toBeInTheDocument();
 });
 
 test('an item under Taken off the list can be put back or forgotten', async () => {

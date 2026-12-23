@@ -250,8 +250,8 @@ test('a note from the app is shown: the device was signed out elsewhere', async 
 test('under the greyed box the Storage card says who will keep the backup, and that beta testers can use it now', async () => {
   app.zynk_backup_state = { available: true, open: false, signed_in: false, email: null, pay_here: true };
   render(<CloudBackupSettings />);
-  await screen.findByText('Opens with version 1.0.');
-  expect(await screen.findByText(/Zynk Backup, where ContainAI keeps the backup for you, opens with version 1\.0\. Beta testers can use it now\./)).toBeInTheDocument();
+  await screen.findByText('Not open yet.');
+  expect(await screen.findByText(/Zynk Backup, where ContainAI keeps the backup for you, is not open yet\. Beta testers can use it now for free\./)).toBeInTheDocument();
   expect(screen.queryByText(/Until then a backup goes to storage of your own/)).not.toBeInTheDocument();
   expect(screen.queryByText(/a free account/)).not.toBeInTheDocument();
 });
@@ -260,7 +260,7 @@ test('under the greyed box the Storage card says who will keep the backup, and t
 test('the greyed box shows its sign-in when the Storage page asks for it', async () => {
   app.zynk_backup_state = { available: true, open: false, signed_in: false, email: null, pay_here: true };
   const view = render(<ZynkBackupPanel askSignIn={0} />);
-  await screen.findByText('Opens with version 1.0.');
+  await screen.findByText('Not open yet.');
   expect(screen.queryByLabelText('Your email address')).not.toBeInTheDocument();
   view.rerender(<ZynkBackupPanel askSignIn={1} />);
   expect(await screen.findByLabelText('Your email address')).toBeInTheDocument();
@@ -271,7 +271,7 @@ test('before it opens the box is greyed with one line, and a beta tester signs i
   app.zynk_backup_state = { available: true, open: false, signed_in: false, email: null, pay_here: true };
   const onChange = jest.fn();
   render(<ZynkBackupPanel onChange={onChange} />);
-  await screen.findByText('Opens with version 1.0.');
+  await screen.findByText('Not open yet.');
   // Nothing to type into, no price, and to the rest of the panel it is not there.
   expect(screen.queryByLabelText('Your email address')).not.toBeInTheDocument();
   expect(screen.queryByText(/\$2\.99/)).not.toBeInTheDocument();

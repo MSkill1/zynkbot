@@ -12,6 +12,43 @@
 
 use std::path::Path;
 
+/// The settings files read at a start, in the order they are read. A released build
+/// reads its own file in the data folder and no other. Until 2026-12-23 a start that
+/// found no file of its own went on to look in the folder it was started from and in
+/// five folders above it, a leftover of development: from a Linux menu that folder is
+/// the person's home folder, so a `.env` lying there or in a project folder had its keys
+/// loaded, cloud models showed as available and one was chosen. A development build
+/// (`debug`) keeps looking, which is what `tauri dev` in the source tree relies on.
+pub fn startup_files(data_dir: &Path, started_in: &Path, debug: bool) -> Vec<std::path::PathBuf> {
+    let own = data_dir.join(".env");
+    if own.exists() {
+        return vec![own];
+    }
+    if !debug {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for rel in ["../../.env", "../../../.env", ".env", "../../../../../../.env"] {
+        let p = started_in.join(rel);
+        if p.exists() {
+            found.push(p);
+            break;
+        }
+    }
+    let mut dir = started_in.to_path_buf();
+    for _ in 0..5 {
+        let p = dir.join(".env");
+        if p.exists() {
+            found.push(p);
+            break;
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+    found
+}
+
 /// `KEY=value`, quoting the value when a plain write would not read back as is.
 pub fn format_line(key: &str, value: &str) -> String {
     format!("{}={}", key, quote_value(value))
@@ -284,6 +321,30 @@ mod tests {
         assert_eq!(std::env::var("ZB_T_Q").unwrap(), "a b");
         for k in ["ZB_T_PATH", "ZB_T_KEY", "ZB_T_Q"] { std::env::remove_var(k); }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A settings file that is not Zynkbot's own, in the folder the app was started from
+    /// or above it, is not read by a released build (2026-12-23).
+    #[test]
+    fn a_released_build_reads_only_its_own_settings_file() {
+        let base = std::env::temp_dir().join(format!("zynkbot-envfile-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let started = base.join("home").join("a").join("b");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&started).unwrap();
+        std::fs::write(started.join(".env"), "ZB_T_FOREIGN=1\n").unwrap();
+        std::fs::write(base.join("home").join(".env"), "ZB_T_FOREIGN=2\n").unwrap();
+
+        assert!(startup_files(&data, &started, false).is_empty(), "a released build with no file of its own reads none");
+        let dev = startup_files(&data, &started, true);
+        assert!(!dev.is_empty() && dev.iter().all(|p| !p.starts_with(&data)), "a development build keeps looking: {:?}", dev);
+
+        std::fs::write(data.join(".env"), "ZB_T_OWN=1\n").unwrap();
+        for debug in [false, true] {
+            assert_eq!(startup_files(&data, &started, debug), vec![data.join(".env")], "its own file, and only that one");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

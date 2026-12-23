@@ -69,7 +69,7 @@ A kit has no permissions of its own, and what it tells Zynkbot is shown in full 
 - A paid kit that is off opens a page that says what it does, what it costs and why it is paid.
 - The only thing a kit ever sends to ContainAI is a purchase code, once, when you enter it.
 
-**The Kits & snap-ins button.** The kits and snap-ins that are on sit behind one **Kits & snap-ins** button by the message box. Tap it for one button each. One that is switched off is not in it. A kit with one ready-made message runs it at once; a kit with several shows them. Under them, **Change your answers** opens what a kit asked when you switched it on, such as a way of eating or your usual store, so that you can change it or empty it.
+**The Kits & snap-ins button.** The kits and snap-ins that are on sit behind one **Kits & snap-ins** button by the message box. Tap it for one button each. One that is switched off is not in it. A kit with one ready-made message runs it at once; a kit with several shows them. What a kit asked when you switched it on, such as a way of eating or your usual store, is changed or emptied on the kit's card: System Controls, then Kits or Snap-ins, then **Your answers**.
 
 **What a kit holds is not a memory.** List items, tasks, dishes, recipes and food log entries live in their kit's own window. They stay out of the Memory Manager and out of recall. They sync between your devices and are part of the backup.
 
@@ -260,10 +260,12 @@ A containment mode sets how much Zynkbot filters. It is enforced by the app's co
 
 **HIPAA mode:**
 - **Ten kinds of identifier are checked:** record or member number, card number, SSN, phone, email, labeled birth date, street address, ZIP, IP address, and a name introduced as a patient's.
-- **A typed message that holds one is not sent.** The reply says what was found, and nothing is logged, stored or sent.
+- **A typed message that holds one is not sent.** The reply says what was found, and nothing of the message is logged, stored or sent.
 - **Recalled text is cleaned.** Identifiers are removed from memories and Knowledge Base text before the model sees them, and the reply says what was removed.
 - **It matches patterns; it does not understand.** A name with nothing to mark it is not removed.
 - **No memories and no conversation history** are kept in this mode.
+- **Kits and snap-ins are off.** A plain request for a task is answered by the app itself: "Kits and snap-ins are off in HIPAA mode. Nothing was saved."
+- **No voice goes through OpenAI.** Dictation runs on the device, and replies are not read aloud in the app.
 - **An audit log** is written each day in the app's data folder, under `logs/hipaa_audit/`.
 - **A medical disclaimer** is added to replies about health.
 
@@ -507,10 +509,10 @@ Your devices work together over your own network. See [NETWORKING_FEATURES.md](N
 - **ZynkSync** keeps memories and conversations the same on your paired devices.
 - **ZynkLink** shares files between paired devices. Each device has its own folder, **Files from this device**, and can look into the folders of its linked devices. **Select** in a file list acts on several files at once.
 - **ZChat** sends messages from device to device.
-- **Backup** keeps an encrypted copy of your memories, conversations and keys in a storage bucket of your own, with a reminder once a week when memories have changed.
-- **Zynk Backup** opens with version 1.0. It is a backup that ContainAI keeps for you, locked on your device before it leaves, so there is no storage to set up. Until then its box in the Memory Manager is grayed. Beta testers can use it now, free: tap "Beta testers: try Zynk Backup now" under the box and sign in with an email address.
+- **Backup** keeps an encrypted copy of your memories, conversations and keys outside your devices, with a reminder once a week when memories have changed.
+- **Zynk Backup** is not open yet. It is a backup that ContainAI keeps for you, locked on your device before it leaves, so there is no storage to set up. Until it opens, its box in the Memory Manager is grayed. Beta testers can use it now for free: tap "Beta testers: try Zynk Backup now" under the box and sign in with an email address.
 
-Nothing is sent to ContainAI's service unless you sign in to Zynk Backup, or press **Send to ContainAI** in Report a problem.
+What goes to ContainAI: the once-a-day check for a new version, which has a switch; a kit's purchase code, once, when you enter it; your email address and your encrypted backup, when you sign in to Zynk Backup; and a problem report, when you press **Send to ContainAI** in Report a problem. Nothing else.
 
 ---
 
@@ -518,7 +520,7 @@ Nothing is sent to ContainAI's service unless you sign in to Zynk Backup, or pre
 
 "Hey Zynk" asks a question hands-free, one question per wake.
 
-- **Two checks, both on the phone.** A wake-word model decides whether the words were said, and a voice profile decides whether it was you. No audio leaves the phone for either check, so a television or another person does not set it off.
+- **Two checks, both on the phone.** A wake-word model decides whether the words were said, and a voice profile decides whether it was you. No audio leaves the phone for either check. Together they keep a television or another person from setting it off most of the time, not every time.
 - **Said after a pause.** "Hey Zynk" counts when it comes after a short break in your talking. In the middle of a sentence it is ignored, so your own conversation sets it off less often. If it does not answer, stop for a moment and say it again. Each phone learns from your own wakes how this sounds through its microphone.
 - **Teach it your voice** on the Voice page: say "Hey Zynk" twenty times. If twenty are not enough, it asks for ten more. Each phone is taught once, through its own microphone.
 - **"Was that you?"** When the phone hears the words but is not sure of the voice, and the screen is on, a card appears for ten seconds with Yes and No. Yes starts listening at once and teaches the profile that try. No teaches it what is not you.
@@ -774,6 +776,9 @@ On a computer, Zynkbot is a real desktop application, not a page in a web browse
 - **Your conversation,** when you use a cloud model.
 - **A search query,** when you tap a search. It goes to your model's provider, Brave, your search server or DuckDuckGo.
 - **Dictation audio,** if you choose the OpenAI engine. The offline engine sends nothing.
+- **The text of a reply,** when you have it read aloud in the app. It goes to OpenAI. A hands-free answer on a phone is spoken by the phone itself.
+- **The place in a weather question.** It goes to Open-Meteo, with nothing else.
+- **Your messages, in Child mode.** They are checked by OpenAI's moderation service.
 - **A packaged food's name or barcode number,** if you check "Look up packaged foods online" in the Food log, or scan a barcode. It goes to Open Food Facts, with nothing else from your log.
 - **A dish and its amount,** when the food table has no numbers for it and a cloud model is asked for an estimate. No memories and no conversation go with it.
 - **Your backup,** if you set one up. It is encrypted on your device before it leaves.
@@ -783,7 +788,7 @@ On a computer, Zynkbot is a real desktop application, not a page in a web browse
 - The request carries the version you run and the platform, and nothing else: no identifier, no account, nothing from your data.
 - The site's ordinary server log then shows how many copies of each version are in use. That is all it learns.
 - A beta copy is also told when a newer beta exists.
-- The switch is in the sidebar, under Help and documentation. The check is off in HIPAA mode.
+- The switch is at the foot of System Controls, below the Advanced line. The check is off in HIPAA mode.
 
 **Deleting.** A deleted conversation or memory is overwritten in the database file at the moment you delete it. It is not left behind in free space.
 

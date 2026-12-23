@@ -45,11 +45,31 @@ pub struct ConversationEngine {
 /// model read "driving to the funeral on September 24" as a plan when the line carried
 /// only the stored date (Matt, 2026-10-26).
 pub fn event_note(mem: &Memory) -> Option<String> {
+    event_note_in(mem, &Local)
+}
+
+/// `event_note` for a given time zone, so a test can name the zone. The event's day is a
+/// calendar day kept at midnight world time and is printed as it stands; the day the
+/// memory was stored is taken on the person's clock.
+pub fn event_note_in<Tz: chrono::TimeZone>(mem: &Memory, zone: &Tz) -> Option<String> {
     let ev = mem.event_date?;
-    if ev.date_naive() == mem.created_at.date_naive() {
+    if ev.date_naive() == stored_day_in(mem.created_at, zone) {
         return None;
     }
     Some(ev.format("%B %-d, %Y").to_string())
+}
+
+/// The day a memory was stored, on the clock of this device. The stored time is world
+/// time (UTC); printed as it stood, anything said after 7 PM Eastern time carried the
+/// next day's date in what the model read, while the Memory Manager showed the day on
+/// the person's clock (found 2026-12-22, in 0.9.6 and the 0.9.7 betas; fixed 2026-12-23,
+/// Matt: "so that the dates are accurate on people's devices").
+pub fn stored_day(created_at: chrono::DateTime<chrono::Utc>) -> chrono::NaiveDate {
+    stored_day_in(created_at, &Local)
+}
+
+pub fn stored_day_in<Tz: chrono::TimeZone>(created_at: chrono::DateTime<chrono::Utc>, zone: &Tz) -> chrono::NaiveDate {
+    created_at.with_timezone(zone).date_naive()
 }
 
 pub fn memory_line(content: &str, original_text: Option<&str>) -> String {
@@ -399,7 +419,7 @@ impl ConversationEngine {
             idx += 1;
             if members.len() >= 2 {
                 let first = members[0];
-                let date_str = first.created_at.format("%B %-d, %Y").to_string();
+                let date_str = stored_day(first.created_at).format("%B %-d, %Y").to_string();
                 let said = cut_chars(first.original_text.as_deref().unwrap_or(""), quote_chars);
                 context.push_str(&format!("{}. ({}) You said: \"{}\"\n", idx, date_str, said));
                 for mem in members {
@@ -419,8 +439,8 @@ impl ConversationEngine {
             // 2026-10-08): the fact goes first, the user's words after it when they differ.
             let text_for_llm = if self.on_device { cut_chars(&mem.content, ON_DEVICE_MEMORY_CHARS) } else { memory_line(&mem.content, mem.original_text.as_deref()) };
             let date_str = match event_note(mem) {
-                Some(d) => format!("{}; about {}", mem.created_at.format("%B %-d, %Y"), d),
-                None => mem.created_at.format("%B %-d, %Y").to_string(),
+                Some(d) => format!("{}; about {}", stored_day(mem.created_at).format("%B %-d, %Y"), d),
+                None => stored_day(mem.created_at).format("%B %-d, %Y").to_string(),
             };
             context.push_str(&format!("{}. ({}) {}\n", idx, date_str, text_for_llm));
             // Character-based, not byte-based: a byte slice panics inside a multi-byte
@@ -923,7 +943,8 @@ mod on_device_prompt_tests {
     /// and alone; the same day prints nothing extra (2026-10-26, the funeral read as a plan).
     #[test]
     fn memory_lines_carry_the_event_day_when_it_differs() {
-        let stored = chrono::DateTime::parse_from_rfc3339("2026-09-20T15:00:00Z").unwrap().with_timezone(&chrono::Utc);
+        // Noon world time: the same day on nearly every clock a test machine can be set to.
+        let stored = chrono::DateTime::parse_from_rfc3339("2026-09-20T12:00:00Z").unwrap().with_timezone(&chrono::Utc);
         let event = chrono::DateTime::parse_from_rfc3339("2026-09-24T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
         let said = "I'm driving to my uncle's funeral on the 24th, and my cousin Ann is coming too.";
         let m = |id: i32, content: &str, said: Option<&str>, ev: Option<chrono::DateTime<chrono::Utc>>| Memory { id, content: content.into(), original_text: said.map(str::to_string), title: None, similarity: Some(0.9), created_at: stored, event_date: ev };
@@ -938,6 +959,30 @@ mod on_device_prompt_tests {
         assert!(ctx.contains("   - Matt is driving to his uncle's funeral. (about September 24, 2026)\n   - Matt's cousin Ann is coming to the funeral.\n"), "{}", ctx);
         let p = ConversationEngine::new().with_on_device(true).build_prompt("q", None, None, false, Some("Matt"));
         assert!(p.contains("already happened"));
+    }
+
+    /// A memory's day is the day on the person's clock, not the day in world time
+    /// (2026-12-23): said at 8:30 in the evening in New York, it is that day's memory.
+    #[test]
+    fn a_memory_said_in_the_evening_keeps_its_own_day() {
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&chrono::Utc);
+        let stored = at("2026-12-23T01:30:00Z");
+        let new_york = chrono::FixedOffset::west_opt(5 * 3600).unwrap();
+        let tokyo = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+        assert_eq!(stored_day_in(stored, &new_york).format("%B %-d, %Y").to_string(), "December 22, 2026");
+        assert_eq!(stored_day_in(stored, &chrono::Utc).format("%B %-d, %Y").to_string(), "December 23, 2026");
+        // East of world time the day is ahead: 7:30 in the morning in Tokyo is already the 23rd.
+        assert_eq!(stored_day_in(at("2026-12-22T22:30:00Z"), &tokyo).format("%B %-d, %Y").to_string(), "December 23, 2026");
+
+        // Said that evening about that same day: no second date. Read in world time, the
+        // line would have said "December 23, 2026; about December 22, 2026".
+        let m = Memory { id: 1, content: "Sam walked Biscuit by the river.".into(), original_text: None, title: None, similarity: Some(0.9), created_at: stored, event_date: Some(at("2026-12-22T00:00:00Z")) };
+        assert_eq!(event_note_in(&m, &new_york), None);
+        assert_eq!(event_note_in(&m, &chrono::Utc), Some("December 22, 2026".to_string()));
+
+        // What the model reads carries the day on this machine's clock.
+        let ctx = ConversationEngine::new().build_memory_context(&[Memory { event_date: None, ..m }], "q", false);
+        assert!(ctx.contains(&format!("1. ({}) Sam walked Biscuit", stored_day(stored).format("%B %-d, %Y"))), "{}", ctx);
     }
 
     #[test]

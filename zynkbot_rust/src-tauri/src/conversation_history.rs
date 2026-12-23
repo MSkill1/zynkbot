@@ -388,11 +388,11 @@ pub async fn search(
     date_from: Option<&str>,
     date_to: Option<&str>,
 ) -> Result<Vec<ConversationSession>, sqlx::Error> {
+    // Both ends are days on this device's clock, compared with the day a conversation was
+    // last written to on that same clock. Compared with the stored world time, a
+    // conversation from the evening was found under the next day's date (2026-12-23).
     let date_from_val = date_from.unwrap_or("1970-01-01");
-    // Append end-of-day so the full selected date is included, not just midnight.
-    let date_to_val = date_to
-        .map(|d| format!("{}T23:59:59Z", d))
-        .unwrap_or_else(|| "2999-12-31T23:59:59Z".to_string());
+    let date_to_val = date_to.unwrap_or("2999-12-31").to_string();
 
     if query.trim().is_empty() {
         // Date-only filter — no text condition
@@ -401,8 +401,8 @@ pub async fn search(
                     message_count, model_backend, containment_mode, pinned
              FROM conversation_sessions
              WHERE user_id = ?
-               AND last_active >= ?
-               AND last_active <= ?
+               AND date(last_active, 'localtime') >= ?
+               AND date(last_active, 'localtime') <= ?
              ORDER BY pinned DESC, last_active DESC
              LIMIT 50",
         )
@@ -439,8 +439,8 @@ pub async fn search(
          WHERE s.user_id = ?
            AND (s.title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM conversation_messages m
                                           WHERE m.session_id = s.session_id AND m.content LIKE ? ESCAPE '\\'))
-           AND s.last_active >= ?
-           AND s.last_active <= ?
+           AND date(s.last_active, 'localtime') >= ?
+           AND date(s.last_active, 'localtime') <= ?
          ORDER BY (s.title LIKE ? ESCAPE '\\') DESC, s.last_active DESC
          LIMIT 50",
     )
@@ -608,6 +608,25 @@ mod tests {
         // Outside a text search there is nothing to count.
         assert!(list_sessions(&pool, "u1", 10, 0).await.unwrap().iter().all(|s| s.match_count.is_none()));
         assert!(search(&pool, "u1", "", Some("2026-12-01"), Some("2026-12-31")).await.unwrap().iter().all(|s| s.match_count.is_none()));
+    }
+
+    /// The dates of a search are days on this device's clock (2026-12-23): a thread last
+    /// written to at 8:30 in the evening in New York is that day's thread, whatever the
+    /// day is in world time. On a machine set to world time the two days are the same.
+    #[tokio::test]
+    async fn search_by_date_goes_by_the_day_on_this_clock() {
+        let pool = test_pool().await;
+        log_exchange(&pool, "evening", "u1", "what goes with lentil soup", "Bread.", "anthropic", "guardian", true, "typed").await.unwrap();
+        sqlx::query("UPDATE conversation_sessions SET last_active = '2026-03-02T01:30:00+00:00' WHERE session_id = 'evening'").execute(&pool).await.unwrap();
+        let at = chrono::DateTime::parse_from_rfc3339("2026-03-02T01:30:00+00:00").unwrap().with_timezone(&chrono::Utc);
+        let day = crate::conversation_engine::stored_day(at);
+        let (on, before, after) = (day.to_string(), (day - chrono::Duration::days(1)).to_string(), (day + chrono::Duration::days(1)).to_string());
+        let count = |from: &str, to: &str, text: &str| { let (pool, from, to, text) = (pool.clone(), from.to_string(), to.to_string(), text.to_string()); async move { search(&pool, "u1", &text, Some(&from), Some(&to)).await.unwrap().len() } };
+        assert_eq!(count(&on, &on, "").await, 1, "found under its own day");
+        assert_eq!(count(&on, &on, "lentil").await, 1, "and with a word as well");
+        assert_eq!(count(&after, &after, "").await, 0, "not under the day after");
+        assert_eq!(count(&before, &before, "lentil").await, 0, "nor under the day before");
+        assert_eq!(count(&before, &after, "").await, 1);
     }
 
     #[tokio::test]

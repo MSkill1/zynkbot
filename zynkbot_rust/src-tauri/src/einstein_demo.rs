@@ -326,12 +326,19 @@ fn timestamp(date: &str) -> String {
     format!("{date}T12:00:00+00:00")
 }
 
-/// What this device holds that is not the demo: memories, and what the kits keep.
+/// What this device holds that is the person's own: memories, and what the kits keep.
+/// The demo's memories are not, and neither are Zynkbot's built-in texts about itself
+/// (namespace `_zynkbot`, user `system`, written at start by `seed_system_memories`): the
+/// same two conditions keep those texts out of the Memory Manager's list. Until
+/// 2026-12-23 they were counted here, so a Zynkbot with nothing of the person's own was
+/// told it "holds 16 of your memories", also right after Clear All (KI-249).
 pub async fn own_memories(pool: &SqlitePool) -> i64 {
     sqlx::query_scalar(
         "SELECT COUNT(*) FROM memories
          WHERE COALESCE(source_type, '') != 'demo_data'
-           AND COALESCE(session_id, '') NOT IN (?, 'einstein-demo-small-session')")
+           AND COALESCE(session_id, '') NOT IN (?, 'einstein-demo-small-session')
+           AND COALESCE(namespace, '') != '_zynkbot'
+           AND COALESCE(user_id, '') != 'system'")
         .bind(SESSION_ID).fetch_one(pool).await.unwrap_or(0)
 }
 
@@ -426,6 +433,38 @@ mod tests {
         assert!(refused.contains("holds 1 of your memories") && refused.contains("call you Albert"), "{refused}");
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories").fetch_one(&pool).await.unwrap();
         assert_eq!(n as usize, facts().len() + 1, "a refused load changed something");
+    }
+
+    /// Zynkbot's own texts about itself, written the way `seed_system_memories` writes
+    /// them at every start.
+    async fn write_built_in_texts(pool: &SqlitePool, n: usize) {
+        for i in 0..n {
+            sqlx::query("INSERT INTO memories (title, content, namespace, user_id, source_type, is_syncable, is_shareable) VALUES (?, 'Zynkbot keeps its memories on this device.', '_zynkbot', 'system', 'system', 0, 0)")
+                .bind(format!("About Zynkbot {i}")).execute(pool).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn zynkbots_own_texts_are_not_the_persons_memories_and_the_demo_loads_again_after_clear_all() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        // Every device that has started once holds the built-in texts.
+        write_built_in_texts(&pool, 16).await;
+        assert_eq!(own_memories(&pool).await, 0, "the built-in texts were counted as the person's own");
+        load(&pool, "u1").await.expect("a Zynkbot that holds only its own texts takes the demo");
+
+        // The tester's steps of 2026-12-23: a memory of one's own beside the demo, then
+        // Clear All, which deletes what is kept under the person's id and leaves the
+        // built-in texts, then the demo once more.
+        sqlx::query("INSERT INTO memories (content, namespace, user_id, source_type) VALUES ('Sam has a dog named Biscuit.', 'personal', 'u1', 'conversation')")
+            .execute(&pool).await.unwrap();
+        assert_eq!(own_memories(&pool).await, 1);
+        sqlx::query("DELETE FROM memories WHERE user_id = 'u1'").execute(&pool).await.unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories").fetch_one(&pool).await.unwrap();
+        assert_eq!(left, 16, "Clear All leaves the built-in texts and nothing else");
+        assert_eq!(own_memories(&pool).await, 0);
+        let (memories, _) = load(&pool, "u1").await.expect("after Clear All the demo loads again");
+        assert_eq!(memories, facts().len());
     }
 
     #[test]

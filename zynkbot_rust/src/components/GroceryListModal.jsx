@@ -10,6 +10,14 @@ import { storedTime } from '../utils/storedTime';
 /** The local day as YYYY-MM-DD, the form the kit's dates are kept in (kits.rs uses local time). */
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+/** The day a row's stored time falls on, on this device's clock. The stored time is world
+ *  time: cut at its tenth character, an item taken off the list in the evening carried the
+ *  next day's date, and "removed today" stayed for a day too long (2026-12-23). */
+export const localDayOf = (stamp) => {
+  const t = storedTime(stamp);
+  return Number.isNaN(t) ? '' : localDay(new Date(t));
+};
+
 /**
  * The list window of a kit with actions (the Grocery kit, 2026-11-27). Three parts, top to
  * bottom (Matt, 2026-12-06, after "Got today" and unticking meant different things in the
@@ -168,7 +176,7 @@ export default function GroceryListModal({ kit, userId, onClose, notify }) {
             <div key={i.id} style={{ ...line, fontSize: '0.88rem' }}>
               <button type="button" title="Put it back on the list" onClick={() => setState(i, 'needed')}
                 style={{ background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '6px', padding: '0 10px', height: '26px', cursor: 'pointer', flexShrink: 0 }}>Put back</button>
-              <span>{i.name} <span style={small}>· removed {when((i.updated_at || '').slice(0, 10))}</span></span>
+              <span>{i.name} <span style={small}>· removed {when(localDayOf(i.updated_at))}</span></span>
               <button type="button" style={x} title="Forget this item" aria-label={`Forget ${i.name}`} onClick={() => forget(i)}><Icon name="close" /></button>
             </div>
           ))}

@@ -217,7 +217,7 @@ export const TOURS = {
       "It is locked before it leaves this device, with a key only your devices hold. Whoever stores it cannot read it.",
       "Zynk Backup is our service for this. It keeps your locked copy on storage we rent from Cloudflare.",
       "Zynk Backup costs $3 a month, or $30 a year. That payment is how Zynkbot funds its further development.",
-      "Zynk Backup opens with version 1.0. Until then its box is shown grayed.",
+      "Zynk Backup is not open yet. Until it opens, its box is shown grayed. Beta testers can use it now for free.",
       "Open the Memory Manager and tap Backup. It walks you through the rest.",
       "Beside Backup is a Restore button. It brings everything back, on this device or on a new one. Memories already here are kept.",
       "Your paired devices share the key among themselves.",
