@@ -154,6 +154,8 @@ The Kitchen kit knows what is in your kitchen and helps you decide what to cook.
 
 **The freezer** keeps a count of each thing, with − and + beside it. Tap + when one goes in and − when one comes out. To add something new, type it in the box under the list, with the number first for more than one: "3 chilis". "We're out of chili" takes it out of the freezer too.
 
+**Still there?** Every thing in the fridge and the freezer carries the day it came in. After a week in the fridge or three months in the freezer, a box headed "Still there?" stands near the top of the Kitchen window, with a line for each such thing, for example "eggs" and under it "in the fridge since December 14". Tap **Yes** and the thing stays, and it is not asked about again until it comes in anew. Tap **Gone** and it comes off its list; nothing goes on the Grocery list. **All still there** answers Yes for every line at once. Until a thing is answered, What can I make tonight? and Meal prep suggest nothing from it. The checkbox under the lists turns the asking off. The cupboard and the spices are never asked about.
+
 **Meal prep.** At the foot of the Kitchen window, **Meal prep** asks Zynkbot for two or three dishes worth cooking in a large batch from what is in your kitchen. For each it says what it uses, what you would have to buy, and about how many portions it makes. Nothing goes on the Grocery list for a suggestion. Say or type which one you want, "the chili", and you get its recipe for the large batch, with what is missing. With a cloud model and the Grocery kit on, the missing things go on your Grocery list then; the model on your device names them and leaves the list to you. After you cook the dish, add it under Meals you made. The Kitchen lists what the dish is named for, such as the ground beef, and you set what is left of each: lower the freezer's number, check Used up, or check Buy more to put it on your Grocery list. Then it asks how many portions went in the freezer. That many go into the freezer's list under the dish's name, and each one is a dinner with no cooking.
 
 **Recipes:**
@@ -677,8 +679,6 @@ Personal facts are taken from your messages by a separate step after the reply, 
 **What each memory holds:** the fact in the third person, your own message, a title, the date it happened when you said one, a category, tags, your tone, and the people, places and things it names.
 
 **Guards for small models.** A fact that shares no word with your message is dropped, and so is a repeat of a fact already taken. One message makes at most three memories with the model on the device, and at most eight with a cloud model. A cloud model given room writes one memory for each fact; held to three, it squeezed several facts into one long sentence.
-
-**Older memories.** Memories stored before some of these details existed are filled in by a background pass after the app starts. About me shows how many are still waiting.
 
 ---
 

@@ -23,15 +23,10 @@ struct Set { user_id: String, cases: Vec<Case> }
 
 struct Row { id: i32, title: Option<String>, content: String, original_text: Option<String>, entities: Option<String>, stored: Option<Vec<f32>> }
 
+/// The app's own rule for a question's names against a memory's names. Until 2026-12-23
+/// this file kept a copy of it, which would have stayed behind when the rule changed.
 fn entity_overlap(entities_json: &Option<String>, query_entities: &[String]) -> f64 {
-    if query_entities.is_empty() { return 0.0; }
-    let stored: Vec<String> = entities_json.as_ref()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-        .and_then(|v| v.as_array().cloned())
-        .map(|arr| arr.iter().filter_map(|e| e.get("word").and_then(|w| w.as_str()).map(|s| s.to_lowercase())).collect())
-        .unwrap_or_default();
-    let matches = query_entities.iter().filter(|qe| stored.iter().any(|se| se.contains(qe.as_str()) || qe.contains(se.as_str()))).count();
-    matches as f64 / query_entities.len() as f64
+    crate::memory::entity_overlap_score_pub(entities_json, query_entities)
 }
 
 fn rank_of(scores: &[(i32, f64)], expect: &[i32]) -> Option<usize> {

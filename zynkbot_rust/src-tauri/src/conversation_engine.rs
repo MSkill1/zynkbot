@@ -351,18 +351,16 @@ impl ConversationEngine {
         context
     }
 
-    /// Build memory context with adaptive limits
-    /// API models: 20 memories, Local models: 7 memories
-    pub fn build_memory_context(
+    /// The recalled memories the model is handed: all but one that only repeats the
+    /// message, and of those the first 30 for a cloud model, 7 for a computer's own model
+    /// and 4 for the phone's. `build_memory_context` writes its text from this list, and
+    /// the memory check (`memory_check.rs`) counts by it, so the two cannot drift apart.
+    pub fn within_budget<'a>(
         &self,
-        recalled_memories: &[Memory],
+        recalled_memories: &'a [Memory],
         user_input: &str,
         is_api_model: bool,
-    ) -> String {
-        if recalled_memories.is_empty() {
-            return String::new();
-        }
-
+    ) -> Vec<&'a Memory> {
         // Filter out memories that are identical to user input
         let useful_memories: Vec<&Memory> = recalled_memories
             .iter()
@@ -379,7 +377,7 @@ impl ConversationEngine {
         let max_memories = if is_api_model { 30 } else if self.on_device { 4 } else { 7 };
 
         // Limit based on model type
-        let limited_memories: Vec<&Memory> = if useful_memories.len() > max_memories {
+        if useful_memories.len() > max_memories {
             println!(
                 "[Engine] Limiting memories from {} to {}",
                 useful_memories.len(),
@@ -388,7 +386,22 @@ impl ConversationEngine {
             useful_memories.into_iter().take(max_memories).collect()
         } else {
             useful_memories
-        };
+        }
+    }
+
+    /// Build memory context with adaptive limits
+    /// API models: 30 memories, a computer's own model: 7, the phone's: 4
+    pub fn build_memory_context(
+        &self,
+        recalled_memories: &[Memory],
+        user_input: &str,
+        is_api_model: bool,
+    ) -> String {
+        if recalled_memories.is_empty() {
+            return String::new();
+        }
+
+        let limited_memories: Vec<&Memory> = self.within_budget(recalled_memories, user_input, is_api_model);
 
         if limited_memories.is_empty() {
             println!("[Engine] No useful memories after filtering");

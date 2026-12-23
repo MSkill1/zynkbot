@@ -447,6 +447,10 @@ pub async fn request(pool: &sqlx::SqlitePool, user_id: &str, message: &str, turn
     if !crate::kits::is_enabled(pool, "kitchen").await { return None; }
     let answers = crate::kits::answers(pool, "kitchen").await;
     let grocery = crate::kits::list_items(pool, user_id, "grocery").await;
+    // A thing in the fridge or the freezer that waits for "Still there?" is not proposed from
+    // until the person has answered (kitchen_since.rs): it is not among what the kitchen holds here.
+    let (answers, grocery, waiting) = crate::kitchen_since::for_suggesting(pool, &answers, &grocery).await;
+    if waiting > 0 { println!("[Kits] kitchen: {} thing(s) wait for \"Still there?\" and are left out of this request", waiting); }
     let meals = crate::meals::list(pool, user_id).await;
     // A dish left over is in the kitchen like anything else: "leftover chicken soup" is not a
     // meal that lacks chicken.

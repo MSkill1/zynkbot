@@ -213,7 +213,7 @@ pub async fn example_recipe_once(pool: &SqlitePool, user_id: &str) -> bool {
 /// because the kit was off there). They ride the outbox's key channel: the row goes
 /// into sync_secrets, whose trigger queues it, and the receiver's apply_secret writes
 /// a `kit_` name to app_settings instead of the .env file.
-async fn put_shared_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), String> {
+pub(crate) async fn put_shared_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), String> {
     put_setting(pool, key, value).await?;
     crate::sync_outbox::record_secret(pool, key, value).await
 }
@@ -234,9 +234,12 @@ pub async fn seed_shared_settings(pool: &SqlitePool) -> Result<usize, String> {
 }
 
 /// True for the settings a kit shares with the user's other devices: `kit_<id>_enabled`,
-/// `kit_<id>_answers`, `kit_<id>_unlocked` and `kit_<id>_trial`.
+/// `kit_<id>_answers`, `kit_<id>_unlocked` and `kit_<id>_trial`; the Kitchen kit's mark that
+/// its example recipe was added, and the days its fridge and freezer things came in
+/// (`kit_kitchen_since`, kitchen_since.rs). A build that does not know an ending leaves such
+/// a setting alone when a paired device sends it.
 pub fn is_kit_setting(name: &str) -> bool {
-    name.starts_with("kit_") && ["_enabled", "_answers", "_unlocked", "_trial", "_example"].iter().any(|s| name.ends_with(s))
+    name.starts_with("kit_") && ["_enabled", "_answers", "_unlocked", "_trial", "_example", "_since"].iter().any(|s| name.ends_with(s))
 }
 
 // ── paid kits ────────────────────────────────────────────────────────────────
@@ -377,7 +380,11 @@ pub async fn answers(pool: &SqlitePool, id: &str) -> serde_json::Map<String, ser
 }
 
 pub async fn set_answers(pool: &SqlitePool, id: &str, answers: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
-    put_shared_setting(pool, &answers_key(id), &serde_json::Value::Object(answers.clone()).to_string()).await
+    put_shared_setting(pool, &answers_key(id), &serde_json::Value::Object(answers.clone()).to_string()).await?;
+    // The Kitchen kit's fridge and freezer: a thing new to its list gets today as the day it
+    // came in, whoever wrote the list (kitchen_since.rs).
+    if id == "kitchen" { crate::kitchen_since::stamp(pool).await; }
+    Ok(())
 }
 
 pub async fn enabled_kits(pool: &SqlitePool) -> Vec<&'static Kit> {
@@ -495,6 +502,14 @@ pub async fn block_of(pool: &SqlitePool, user_id: &str, message: &str, earlier: 
         }
         let items = if kit.actions.is_some() { list_items(pool, user_id, &kit.id).await }
             else if kit.id == "kitchen" { list_items(pool, user_id, "grocery").await } else { Vec::new() };
+        // The Meal prep button's message asks for dishes from what the kitchen holds: a thing in
+        // the fridge or the freezer that waits for "Still there?" is not among it
+        // (kitchen_since.rs). Any other message for the Kitchen kit is told the lists as they stand.
+        let (answers, items) = if kit.id == "kitchen" && crate::prep::asked(message) {
+            let (a, g, waiting) = crate::kitchen_since::for_suggesting(pool, &answers, &items).await;
+            if waiting > 0 { println!("[Kits] kitchen: {} thing(s) wait for \"Still there?\" and are left out of the meal prep request", waiting); }
+            (a, g)
+        } else { (answers, items) };
         let mut block = kit_block(kit, &answers, &items);
         // The Kitchen kit's leftovers (meals.rs). Until 2026-12-20 the last eight dishes and
         // how each went were told here too.
@@ -2751,6 +2766,8 @@ pub async fn forget(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<us
     // The answers go too, on every device: a local write left this device with no tick
     // lists while the others, and its own sync row, kept them (desktop, 2026-12-04).
     put_shared_setting(pool, &answers_key(kit_id), "{}").await?;
+    // With the Kitchen kit's lists empty, the days of what was on them go too.
+    if kit_id == "kitchen" { crate::kitchen_since::stamp(pool).await; }
     println!("[Kits] {}: forgot {} memories", kit.id, n);
     Ok(n)
 }

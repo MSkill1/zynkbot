@@ -319,6 +319,45 @@ pub async fn kitchen_prep_frozen(user_id: String, prep_id: i32, memory_id: i32, 
     r
 }
 
+/// What the Kitchen window shows of the days its fridge and freezer things came in
+/// (kitchen_since.rs): whether the asking is on, and the things to ask "Still there?" about.
+#[derive(serde::Serialize)]
+pub struct SinceView {
+    pub on: bool,
+    pub old: Vec<crate::kitchen_since::Old>,
+}
+
+/// Read when the Kitchen window opens and after each change in it. The days are first brought
+/// in step with the lists, so a thing a paired device put on a list has a day from here on.
+#[tauri::command]
+pub async fn kitchen_since(user_id: String) -> Result<SinceView, String> {
+    let pool = pool().await?;
+    let since = crate::kitchen_since::stamp(&pool).await;
+    let answers = crate::kits::answers(&pool, "kitchen").await;
+    let grocery = crate::kits::list_items(&pool, &user_id, "grocery").await;
+    let old = crate::kitchen_since::old(&since, &answers, &grocery, crate::kitchen_since::today());
+    pool.close().await;
+    Ok(SinceView { on: !since.off, old })
+}
+
+/// "Yes" to "Still there?": `things` are (list, name) as kitchen_since gave them.
+#[tauri::command]
+pub async fn kitchen_still_there(things: Vec<(String, String)>) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::kitchen_since::keep(&pool, &things).await;
+    pool.close().await;
+    r
+}
+
+/// The switch under the Kitchen window's lists: whether old things are asked about.
+#[tauri::command]
+pub async fn kitchen_since_switch(on: bool) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::kitchen_since::set_off(&pool, !on).await;
+    pool.close().await;
+    r
+}
+
 #[tauri::command]
 pub async fn kitchen_meal_forget(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;

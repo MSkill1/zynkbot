@@ -26,6 +26,8 @@ mod memory_bench; // which model makes the right memories: labs/memory_bench
 #[cfg(test)]
 mod recall_bench; // does recall find the right memory: labs/recall_bench
 #[cfg(test)]
+mod memory_check; // are the memories handed to the model the right ones: labs/memory_check
+#[cfg(test)]
 mod reply_bench; // does the phone's prompt make the model answer well: labs/reply_bench
 #[cfg(test)]
 mod finetune_export; // the app's own prompts as training input: labs/finetune
@@ -114,6 +116,7 @@ pub mod meals;  // the Kitchen kit: dishes made, how each went, what to change n
 pub mod dinner_ideas;  // the Kitchen kit: "Something else" after a dinner suggestion, from a list the app keeps (2026-12-17)
 pub mod prep;  // the Kitchen kit: meal prep, one dish cooked in a large batch and frozen (2026-12-18)
 pub mod freezer;  // the Kitchen kit's freezer: each thing with a count (2026-12-08)
+pub mod kitchen_since;  // the Kitchen kit: the day each fridge and freezer thing came in, and "Still there?" (2026-12-23)
 pub mod recipes;  // the Kitchen kit's recipes: a reply kept whole, by asking or in the window (2026-12-09)
 pub mod ensemble;
 pub mod todo;  // Ensemble mode: who answered, who declined, who writes the combined answer (2026-12-06)
@@ -1143,97 +1146,6 @@ where
     }
 }
 
-/// Extras-only call for the one-time enrichment of memories stored before the
-/// decision prompt returned them (migration 0011, 2026-09-08). `said_on` is the
-/// day the memory was recorded, so "yesterday" in its text resolves against that
-/// day, not today.
-pub(crate) async fn ask_llm_for_extras(
-    text: &str,
-    said_on: chrono::NaiveDate,
-    backend: &str,
-) -> Result<memory_extras::MemoryExtras, String> {
-    let instructions = memory_extras::prompt_instructions(said_on)
-        .replace("Today's date is", "This memory was recorded on");
-    let prompt = format!(
-        r#"You are annotating an existing personal memory. Do not judge whether to keep it and do not rewrite it.
-
-MEMORY:
-{text}
-
-{instructions}
-
-Respond with ONLY valid JSON, no markdown, starting with {{:
-{{
-  "event_date": "YYYY-MM-DD" or null,
-  "namespace": "personal",
-  "tags": ["tag1"],
-  "tone": "neutral",
-  "entities": [{{"name": "Vermont", "kind": "place"}}]
-}}"#
-    );
-    let response = if commands::chat::is_local_backend(backend) {
-        call_local_for_memory_decision(&prompt, backend, Some(EXTRAS_SCHEMA)).await?
-    } else if backend.contains("anthropic") {
-        call_anthropic_for_memory_decision(&prompt).await?
-    } else if backend.contains("openai") {
-        call_openai_for_memory_decision(&prompt).await?
-    } else if backend.contains("xai") {
-        call_xai_for_memory_decision(&prompt).await?
-    } else if backend.contains("mistral") {
-        call_mistral_for_memory_decision(&prompt).await?
-    } else if backend == "custom" {
-        call_custom_for_memory_decision(&prompt).await?
-    } else {
-        return Err(format!("Unknown backend '{}'", backend));
-    };
-    parse_extras_reply(&response)
-}
-
-/// The extras out of a model's reply: the first complete JSON object in it. A model that
-/// wraps its JSON in prose, or follows it with a second object or a remark containing a
-/// brace, used to fail here with "trailing characters" (memory 2528, 2026-10-17), because
-/// everything from the first brace to the last was parsed as one value.
-fn parse_extras_reply(response: &str) -> Result<memory_extras::MemoryExtras, String> {
-    let json_str = first_json_object(response).unwrap_or_else(|| response.trim());
-    serde_json::from_str::<memory_extras::MemoryExtras>(json_str)
-        .map_err(|e| format!("extras parse failed: {}", e))
-}
-
-#[cfg(test)]
-mod parse_extras_reply_tests {
-    const OBJECT: &str = r#"{"event_date": "2026-10-17", "namespace": "health", "tags": ["weight"], "tone": "neutral", "entities": [{"name": "Vermont", "kind": "place"}]}"#;
-
-    #[test]
-    fn prose_around_the_json_is_ignored() {
-        let reply = format!("Here is the annotation:\n{}\nI used {{braces}} to mark nothing.", OBJECT);
-        let extras = super::parse_extras_reply(&reply).expect("the first object parses");
-        assert_eq!(extras.tags, Some(vec!["weight".to_string()]));
-    }
-
-    #[test]
-    fn a_second_object_after_the_first_is_ignored() {
-        let reply = format!("{}\n{{\"note\": \"done\"}}", OBJECT);
-        assert!(super::parse_extras_reply(&reply).is_ok());
-    }
-
-    #[test]
-    fn a_reply_with_no_json_is_an_error() {
-        assert!(super::parse_extras_reply("I could not annotate that.").unwrap_err().starts_with("extras parse failed"));
-    }
-}
-
-const EXTRAS_SCHEMA: &str = r#"{
-  "type": "object",
-  "properties": {
-    "event_date": {"type": ["string", "null"]},
-    "namespace": {"type": "string"},
-    "tags": {"type": "array", "items": {"type": "string"}},
-    "tone": {"type": "string"},
-    "entities": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "kind": {"type": "string"}}, "required": ["name"]}}
-  },
-  "required": ["namespace"]
-}"#;
-
 /// Relationship classification returned by LLM
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 pub struct RelationshipClassification {
@@ -2204,7 +2116,6 @@ pub fn run() {
             commands::report::save_problem_report,
             commands::report::app_version,
             commands::memory_report::get_memory_report,
-            commands::memory_report::enrich_memory_backlog,
             commands::memory_report::list_requested_memory_ids,
             commands::backup::derive_key_from_passphrase,
             commands::backup::use_saved_backup_key,
@@ -2372,6 +2283,7 @@ pub fn run() {
             commands::kits::todo_save_reminder,
             commands::kits::todo_not_repeated_note,
             commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_freeze, commands::kits::kitchen_prep, commands::kits::kitchen_prep_frozen, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_plan_keep, commands::kits::kitchen_plan_drop_suggested, commands::kits::kitchen_meal_forget,
+            commands::kits::kitchen_since, commands::kits::kitchen_still_there, commands::kits::kitchen_since_switch,
             commands::kits::kitchen_recipes, commands::kits::kitchen_recipe_add, commands::kits::kitchen_recipe_set, commands::kits::kitchen_recipe_note, commands::kits::kitchen_recipe_forget, commands::kits::kitchen_reply_recipe, commands::kits::kitchen_reply_save,
             commands::kits::kit_finish_shopping,
             commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,

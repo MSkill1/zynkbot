@@ -79,6 +79,30 @@ impl EmbeddingModel {
         })
     }
 
+    /// Runs the model on a batch of token ids.
+    ///
+    /// Found by the memory check on 2026-12-23 (labs/memory_check): the call as it has
+    /// stood hands the attention mask in where the model takes the token types, and hands
+    /// in no attention mask. The model's own order is `forward(input_ids, token_type_ids,
+    /// attention_mask)`; the name finder (`nlp_enhancer.rs`) calls it that way. So every
+    /// real token is read as "second sentence", a kind this model never saw in training,
+    /// and in a batch the padding is read along with the text.
+    ///
+    /// Every stored memory's vector, on every device, was made by the call as it stands,
+    /// and every score that is compared with a fixed number in the app (the bar of 0.35,
+    /// the near-copy check, the kits' routing, the Knowledge Base) was set on such vectors.
+    /// So the app goes on calling it this way until the corrected call arrives together
+    /// with a new embedding scheme (`memory::EMBEDDING_SCHEME`, which makes each device
+    /// compute its vectors again) and with those numbers measured anew. Test builds can
+    /// switch to the corrected call to measure the difference.
+    fn run_model(&self, token_ids: &Tensor, attention_mask: &Tensor) -> candle_core::Result<Tensor> {
+        if corrected_call() {
+            self.model.forward(token_ids, &token_ids.zeros_like()?, Some(attention_mask))
+        } else {
+            self.model.forward(token_ids, attention_mask, None)
+        }
+    }
+
     /// Generate embedding for text using mean pooling
     fn embed(&self, text: &str) -> Result<Vec<f32>, LLMError> {
         // Tokenize with max length truncation (BERT models typically use 512)
@@ -116,8 +140,7 @@ impl EmbeddingModel {
 
         // Run model - candle 0.9 requires attention mask and position IDs
         let embeddings = self
-            .model
-            .forward(&token_ids, &attention_mask_tensor, None)
+            .run_model(&token_ids, &attention_mask_tensor)
             .map_err(|e| LLMError::RequestFailed(format!("Model forward pass failed: {}", e)))?;
 
         // Mean pooling - average all token embeddings
@@ -219,8 +242,7 @@ impl EmbeddingModel {
 
         // Single forward pass for entire batch! This is where the speedup happens
         let embeddings = self
-            .model
-            .forward(&token_ids_tensor, &attention_mask_tensor, None)
+            .run_model(&token_ids_tensor, &attention_mask_tensor)
             .map_err(|e| LLMError::RequestFailed(format!("Batch forward pass failed: {}", e)))?;
 
         // Mean pooling for each sequence in the batch
@@ -268,6 +290,13 @@ impl EmbeddingModel {
         Ok(embeddings_2d)
     }
 }
+
+/// Test builds only: with MEMORY_CHECK_CORRECTED_CALL set, the model is run with the
+/// token types and the attention mask in their places (see `EmbeddingModel::run_model`).
+#[cfg(test)]
+pub fn corrected_call() -> bool { std::env::var("MEMORY_CHECK_CORRECTED_CALL").is_ok() }
+#[cfg(not(test))]
+fn corrected_call() -> bool { false }
 
 /// Initialize the local embedding model
 pub fn init_model() -> Result<(), LLMError> {

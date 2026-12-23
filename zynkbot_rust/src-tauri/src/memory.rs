@@ -215,22 +215,81 @@ pub async fn get_user_display_name(_pool: &SqlitePool, _user_id: &str) -> Option
     }
 }
 
-/// Fraction of query_entities that fuzzy-match any stored entity word.
+/// The words of a name: its runs of letters and digits, in lower case.
+fn name_words(name: &str) -> Vec<String> {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether the words of `part` stand side by side, in their order, among the words of `whole`.
+fn stands_in(part: &[String], whole: &[String]) -> bool {
+    !part.is_empty() && part.len() <= whole.len() && whole.windows(part.len()).any(|w| w == part)
+}
+
+/// Whether a name in the question and a name stored with a memory are the same name, or one
+/// is a part of the other by whole words: "ruth" meets "Ruth Rivers", and "lake arden" meets
+/// "Arden".
+///
+/// Until 2026-12-23 it was enough for the letters of one to stand inside the other. The
+/// memory check (labs/memory_check) counted what that did in a made-up person's 250
+/// memories: of 297 meetings of a question's name with a memory, 41 were letters inside
+/// another word. "dana" met the stored name "Ana", "hank" met "Thanksgiving", "mr" met
+/// "Mrs", and "australia" and "christmas" met the "St" of a church's name, so a question
+/// about the capital of Australia had three church memories on top. A memory that meets a
+/// name comes back whatever its meaning score is, which is why a wrong meeting costs a place.
+fn names_meet(asked: &[String], stored: &[String]) -> bool {
+    stands_in(asked, stored) || stands_in(stored, asked)
+}
+
+/// A message of at most this many words can be a follow-up.
+pub const FOLLOW_UP_WORDS: usize = 8;
+/// The words that point back at someone or something said before.
+const POINTING_WORDS: [&str; 12] = ["he", "she", "him", "her", "his", "hers", "they", "them", "their", "theirs", "it", "its"];
+
+/// What the memory search is given in place of a follow-up, or None for any other message.
+///
+/// The search goes by the message alone. "When is her birthday?" after "Tell me about my
+/// sister." names nobody and says nothing of its subject, so the search found the sister's
+/// memories for the first message and lost them for the second. A message of at most
+/// FOLLOW_UP_WORDS words that holds no name (`names`, from the name finder) and says he, she,
+/// it or they is searched together with the person's message before it.
+///
+/// Measured in the memory check (labs/memory_check, 2026-12-23): of the six needed memories
+/// of six follow-ups, a cloud model was handed 4, a computer's own model 3 and the phone's
+/// model 2; searched this way 6, 5 and 4, and no other of the 94 questions changed. Wider
+/// rules cost more than they found: every message that says "it" searched this way lost a
+/// needed memory of "Where do I take my truck when it needs work?", and every message
+/// searched with the one before it lost 12 of 110 for a cloud model. A long message before
+/// (LONG_MESSAGE_WORDS or more) is left out: none was measured.
+pub fn search_text(message: &str, names: &[String], said_before: Option<&str>) -> Option<String> {
+    let before = said_before?.trim();
+    if before.is_empty() || !names.is_empty() {
+        return None;
+    }
+    if message.split_whitespace().count() > FOLLOW_UP_WORDS || before.split_whitespace().count() >= LONG_MESSAGE_WORDS {
+        return None;
+    }
+    if !name_words(message).iter().any(|w| POINTING_WORDS.contains(&w.as_str())) {
+        return None;
+    }
+    Some(format!("{before} {}", message.trim()))
+}
+
+/// The share of the question's names that meet a name stored with the memory.
 fn entity_overlap_score(entities_json: &Option<String>, query_entities: &[String]) -> f64 {
     if query_entities.is_empty() {
         return 0.0;
     }
-    let stored: Vec<String> = entities_json
+    let stored: Vec<Vec<String>> = entities_json
         .as_ref()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
         .and_then(|v| v.as_array().cloned())
         .map(|arr| {
             arr.iter()
-                .filter_map(|e| {
-                    e.get("word")
-                        .and_then(|w| w.as_str())
-                        .map(|s| s.to_lowercase())
-                })
+                .filter_map(|e| e.get("word").and_then(|w| w.as_str()).map(name_words))
                 .collect()
         })
         .unwrap_or_default();
@@ -238,9 +297,8 @@ fn entity_overlap_score(entities_json: &Option<String>, query_entities: &[String
     let matches = query_entities
         .iter()
         .filter(|qe| {
-            stored
-                .iter()
-                .any(|se| se.contains(qe.as_str()) || qe.contains(se.as_str()))
+            let asked = name_words(qe);
+            stored.iter().any(|se| names_meet(&asked, se))
         })
         .count();
 
@@ -433,6 +491,106 @@ pub fn hybrid_score(semantic: f64, entity: f64, namespace_hit: bool, tag_overlap
 #[cfg(test)]
 pub fn tag_overlap_score_pub(tags_json: &Option<String>, words: &[String]) -> f64 {
     tag_overlap_score(tags_json, words)
+}
+
+/// For the memory check: the share of a question's names found among a memory's names.
+#[cfg(test)]
+pub fn entity_overlap_score_pub(entities_json: &Option<String>, query_entities: &[String]) -> f64 {
+    entity_overlap_score(entities_json, query_entities)
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    fn stored(names: &[&str]) -> Option<String> {
+        Some(serde_json::json!(names.iter().map(|n| serde_json::json!({ "word": n })).collect::<Vec<_>>()).to_string())
+    }
+    fn asked(names: &[&str]) -> Vec<String> { names.iter().map(|n| n.to_string()).collect() }
+
+    /// A name meets a stored name by whole words, in either direction.
+    #[test]
+    fn a_name_meets_a_stored_name_by_whole_words() {
+        assert_eq!(entity_overlap_score(&stored(&["Ruth Rivers"]), &asked(&["ruth"])), 1.0);
+        assert_eq!(entity_overlap_score(&stored(&["Arden"]), &asked(&["lake arden"])), 1.0);
+        assert_eq!(entity_overlap_score(&stored(&["Ruth"]), &asked(&["ruth's"])), 1.0);
+        assert_eq!(entity_overlap_score(&stored(&["St. Anne"]), &asked(&["st anne"])), 1.0);
+        assert_eq!(entity_overlap_score(&stored(&["Ruth", "Biscuit"]), &asked(&["ruth", "walt"])), 0.5);
+    }
+
+    /// Letters inside another word are not a meeting (the cases the memory check counted).
+    #[test]
+    fn letters_inside_another_word_are_no_meeting() {
+        assert_eq!(entity_overlap_score(&stored(&["Ana"]), &asked(&["dana"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Thanksgiving"]), &asked(&["hank"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Mrs"]), &asked(&["mr"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["St"]), &asked(&["australia"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Driftwood"]), &asked(&["dr"])), 0.0);
+        // words in another order, or with a word between them, are not the name either
+        assert_eq!(entity_overlap_score(&stored(&["Rivers Ruth"]), &asked(&["ruth rivers"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Ruth Ann Rivers"]), &asked(&["ruth rivers"])), 0.0);
+    }
+
+    #[test]
+    fn no_names_no_score() {
+        assert_eq!(entity_overlap_score(&stored(&["Ruth"]), &[]), 0.0);
+        assert_eq!(entity_overlap_score(&None, &asked(&["ruth"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["..."]), &asked(&["ruth"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Ruth"]), &asked(&["?"])), 0.0);
+    }
+
+    /// A short follow-up that points back is searched with the message before it; nothing else is.
+    #[test]
+    fn a_short_follow_up_is_searched_with_the_message_before() {
+        let nobody: Vec<String> = Vec::new();
+        assert_eq!(search_text("When is her birthday?", &nobody, Some("Tell me about my sister.")).as_deref(),
+            Some("Tell me about my sister. When is her birthday?"));
+        assert_eq!(search_text("How old is it?", &nobody, Some(" What do I drive? ")).as_deref(), Some("What do I drive? How old is it?"));
+        assert_eq!(search_text("And what's it called?", &nobody, Some("Do I have a dog?")).as_deref(), Some("Do I have a dog? And what's it called?"));
+        // it names someone
+        assert_eq!(search_text("When is Ruth's birthday?", &asked(&["ruth"]), Some("Tell me about my sister.")), None);
+        // it points at nothing
+        assert_eq!(search_text("What's for dinner?", &nobody, Some("Tell me about my sister.")), None);
+        // it is no short message
+        assert_eq!(search_text("Where do I take my truck when it needs work on the brakes?", &nobody, Some("Good morning.")), None);
+        // nothing was said before
+        assert_eq!(search_text("When is her birthday?", &nobody, None), None);
+        assert_eq!(search_text("When is her birthday?", &nobody, Some("  ")), None);
+        // a long message before is left out
+        let long = vec!["word"; LONG_MESSAGE_WORDS].join(" ");
+        assert_eq!(search_text("When is her birthday?", &nobody, Some(&long)), None);
+    }
+
+    /// A linked memory comes along unless it was replaced, is finished, or has run out.
+    #[tokio::test]
+    async fn a_link_does_not_bring_back_a_memory_that_ran_out() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let mut ids = Vec::new();
+        for (title, fact) in [
+            ("Ruth's visit", "Sam's sister Ruth visits in March."),
+            ("Ruth's train", "Ruth arrives by train on Friday."),
+            ("Ruth's dog", "Ruth has a dog named Biscuit."),
+            ("Ruth's old address", "Ruth lives in Dover."),
+            ("The guest room", "Sam painted the guest room for Ruth's visit."),
+        ] {
+            ids.push(insert_memory(&pool, Some(title), fact, Some("conversation"), Some("talk-1"), None, None, None,
+                Some("sam"), "family", true, false, None, None, None, None).await.unwrap());
+        }
+        for other in &ids[1..] {
+            create_memory_link(&pool, ids[0], *other, "related", 0.8, None, "system").await.unwrap();
+        }
+        // the train ran out yesterday, the dog runs out tomorrow, the old address was replaced, the room is finished
+        let now = Utc::now();
+        sqlx::query("UPDATE memories SET is_ephemeral = 1, expires_at = ? WHERE id = ?").bind(now - chrono::Duration::days(1)).bind(ids[1]).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE memories SET is_ephemeral = 1, expires_at = ? WHERE id = ?").bind(now + chrono::Duration::days(1)).bind(ids[2]).execute(&pool).await.unwrap();
+        set_temporal_status(&pool, ids[3], Some("superseded")).await.unwrap();
+        set_temporal_status(&pool, ids[4], Some("completed")).await.unwrap();
+
+        let found = vec![get_memory(&pool, ids[0]).await.unwrap().unwrap()];
+        let linked: Vec<i32> = linked_to(&pool, &found).await.iter().map(|m| m.id).collect();
+        assert_eq!(linked, vec![ids[2]]);
+    }
 }
 
 /// Fetch full Memory rows for a list of IDs (similarity field left as None, set by caller).
@@ -748,6 +906,117 @@ pub async fn hybrid_search_multi(
     }
 
     Ok(memories)
+}
+
+// ============================================================================
+// The steps of recall around the search, shared by the reply path and the memory check
+// ============================================================================
+// Moved here from `commands/chat.rs` as they stood (2026-12-23), so that the memory check
+// (`memory_check.rs`, labs/memory_check) runs the same code a reply runs.
+
+/// The names picked out of a message, without the words that are no names: stop words
+/// dilute the entity overlap score in hybrid search.
+pub fn meaningful_names(all_entities: Vec<String>) -> Vec<String> {
+    let stop_words: std::collections::HashSet<&str> = vec![
+        "i", "me", "my", "myself", "we", "our", "ours", "ourselves", "you", "your", "yours",
+        "yourself", "yourselves", "he", "him", "his", "himself", "she", "her", "hers", "herself",
+        "it", "its", "itself", "they", "them", "their", "theirs", "themselves",
+        "what", "which", "who", "whom", "this", "that", "these", "those",
+        "am", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had", "having",
+        "do", "does", "did", "doing", "a", "an", "the", "and", "but", "if", "or", "because", "as",
+        "until", "while", "of", "at", "by", "for", "with", "about", "against", "between", "into",
+        "through", "during", "before", "after", "above", "below", "to", "from", "up", "down", "in",
+        "out", "on", "off", "over", "under", "again", "further", "then", "once",
+        "here", "there", "when", "where", "why", "how", "all", "both", "each", "few", "more", "most",
+        "other", "some", "such", "no", "nor", "not", "only", "own", "same", "so", "than", "too",
+        "very", "s", "t", "can", "will", "just", "don", "should", "now",
+        ".", ",", "!", "?", ";", ":", "-", "'", "\"",
+        // Add common words that aren't meaningful as entities
+        "never", "always", "anything", "something", "nothing", "everything",
+        // Contractions the fallback extractor let through as names ("i'm", 2026-11-12)
+        "i'm", "i've", "i'd", "i'll", "it's", "that's", "there's", "what's", "let's", "don't", "can't",
+        "didn't", "won't", "isn't", "wasn't", "you're", "we're", "they're", "im", "ive", "dont",
+    ].into_iter().collect();
+
+    all_entities
+        .into_iter()
+        .filter(|e| !stop_words.contains(e.as_str()) && e.len() > 1)  // Keep entities longer than 1 char
+        .collect()
+}
+
+/// What recall may hand over of the search's result for a question that is not about
+/// Zynkbot itself: none of Zynkbot's built-in texts, and no rows of a kit's list.
+pub fn the_persons_own(recalled_memories: Vec<Memory>) -> Vec<Memory> {
+    recalled_memories.into_iter()
+        .filter(|m| m.namespace != "_zynkbot")
+        // Food log entries are not recalled as memories: there are several a day, and the
+        // Diet block carries the day and the week when the snap-in is on (2026-12-06).
+        .filter(|m| crate::kits::shown_as_memory(&m.namespace, m.source_type.as_deref()))
+        .collect()
+}
+
+/// ONE-HOP GRAPH TRAVERSAL: For each recalled memory, pull in all directly
+/// linked memories regardless of relation type (related, contradicts, updates,
+/// resolves), skipping memories a newer one has replaced, ones that are finished, and ones
+/// whose time has run out. Links are sorted by confidence so the
+/// strongest associations are included first. Capped at 8 hop-memories total to
+/// bound prompt size; build_memory_context enforces the final per-model limit.
+pub async fn linked_to(pool: &SqlitePool, recalled_memories: &[Memory]) -> Vec<Memory> {
+    const MAX_HOP_MEMORIES: usize = 8;
+    let mut linked_memories: Vec<Memory> = Vec::new();
+    let already_included_ids: std::collections::HashSet<i32> = recalled_memories.iter()
+        .map(|m| m.id)
+        .collect();
+    let mut already_included_content: std::collections::HashSet<String> = recalled_memories.iter()
+        .map(|m| m.content.clone())
+        .collect();
+
+    'outer: for mem in recalled_memories {
+        if let Ok(mut links) = get_memory_links(pool, mem.id).await {
+            // Strongest links first so the cap preserves the most meaningful ones
+            links.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
+            for link in links {
+                if linked_memories.len() >= MAX_HOP_MEMORIES {
+                    break 'outer;
+                }
+                let linked_id = if link.source_memory_id == mem.id {
+                    link.target_memory_id
+                } else {
+                    link.source_memory_id
+                };
+                if already_included_ids.contains(&linked_id)
+                    || linked_memories.iter().any(|m| m.id == linked_id)
+                {
+                    continue;
+                }
+                if let Ok(Some(linked_mem)) = get_memory(pool, linked_id).await {
+                    if matches!(linked_mem.temporal_status.as_deref(), Some("superseded") | Some("completed")) {
+                        continue;
+                    }
+                    // A passing memory whose day is over is no longer found by the search
+                    // (`hybrid_search_multi`, by the same day). Until 2026-12-23 a link still
+                    // brought it back: in the memory check (labs/memory_check) 93 run-out
+                    // memories stood in the lists under the replies to 94 questions, and 5
+                    // were handed to a cloud model.
+                    if linked_mem.expires_at.map_or(false, |at| at.date_naive() < Utc::now().date_naive()) {
+                        continue;
+                    }
+                    if already_included_content.contains(&linked_mem.content) {
+                        continue;
+                    }
+                    println!("[RUST] 🔗 Graph traversal: memory #{} → linked #{} ({:?}) via '{}' (conf {:.2})",
+                        mem.id, linked_id, linked_mem.title, link.relation_type, link.confidence);
+                    already_included_content.insert(linked_mem.content.clone());
+                    linked_memories.push(linked_mem);
+                }
+            }
+        }
+    }
+
+    if !linked_memories.is_empty() {
+        println!("[RUST] ✅ Graph traversal added {} linked memories", linked_memories.len());
+    }
+    linked_memories
 }
 
 // ============================================================================

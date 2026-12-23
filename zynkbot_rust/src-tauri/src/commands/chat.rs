@@ -982,33 +982,27 @@ pub async fn generate_reply(
         .map(|e| e.word.to_lowercase())  // IMPORTANT: Lowercase to match SQL's LOWER(elem->>'word')
         .collect();
 
-    // Filter out stop words to improve entity matching quality
-    // Stop words dilute the entity overlap score in hybrid search
-    let stop_words: std::collections::HashSet<&str> = vec![
-        "i", "me", "my", "myself", "we", "our", "ours", "ourselves", "you", "your", "yours",
-        "yourself", "yourselves", "he", "him", "his", "himself", "she", "her", "hers", "herself",
-        "it", "its", "itself", "they", "them", "their", "theirs", "themselves",
-        "what", "which", "who", "whom", "this", "that", "these", "those",
-        "am", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had", "having",
-        "do", "does", "did", "doing", "a", "an", "the", "and", "but", "if", "or", "because", "as",
-        "until", "while", "of", "at", "by", "for", "with", "about", "against", "between", "into",
-        "through", "during", "before", "after", "above", "below", "to", "from", "up", "down", "in",
-        "out", "on", "off", "over", "under", "again", "further", "then", "once",
-        "here", "there", "when", "where", "why", "how", "all", "both", "each", "few", "more", "most",
-        "other", "some", "such", "no", "nor", "not", "only", "own", "same", "so", "than", "too",
-        "very", "s", "t", "can", "will", "just", "don", "should", "now",
-        ".", ",", "!", "?", ";", ":", "-", "'", "\"",
-        // Add common words that aren't meaningful as entities
-        "never", "always", "anything", "something", "nothing", "everything",
-        // Contractions the fallback extractor let through as names ("i'm", 2026-11-12)
-        "i'm", "i've", "i'd", "i'll", "it's", "that's", "there's", "what's", "let's", "don't", "can't",
-        "didn't", "won't", "isn't", "wasn't", "you're", "we're", "they're", "im", "ive", "dont",
-    ].into_iter().collect();
+    // Stop words are dropped: they dilute the entity overlap score in hybrid search
+    let query_entities: Vec<String> = crate::memory::meaningful_names(all_entities);
 
-    let query_entities: Vec<String> = all_entities
-        .into_iter()
-        .filter(|e| !stop_words.contains(e.as_str()) && e.len() > 1)  // Keep entities longer than 1 char
-        .collect();
+    // A short follow-up that names nobody and points back ("When is her birthday?") is
+    // searched together with the person's message before it (`memory::search_text`). The
+    // names are then those of the two messages together.
+    let said_before: Option<String> = conversation_history.as_ref()
+        .and_then(|h| h.iter().rev().filter(|t| t.role == "user").map(|t| t.content.clone()).find(|said| said.trim() != query.trim()));
+    let search_query: String = if no_recall { None } else { crate::memory::search_text(&query, &query_entities, said_before.as_deref()) }
+        .unwrap_or_else(|| query.clone());
+    let searched_with_the_message_before = search_query != query;
+    let query_entities: Vec<String> = if searched_with_the_message_before {
+        println!("[RUST] A follow-up that points back: searched together with the message before it");
+        let both = search_query.clone();
+        let extracted = tokio::task::spawn_blocking(move || crate::nlp_enhancer::NLPEnhancer::new().extract_entities(&both))
+            .await
+            .map_err(|e| format!("Failed to run entity extraction: {}", e))?;
+        crate::memory::meaningful_names(extracted.into_iter().map(|e| e.word.to_lowercase()).collect())
+    } else {
+        query_entities
+    };
 
     println!("[RUST] ✅ Extracted {} meaningful entities from query: {}",
         query_entities.len(),
@@ -1027,7 +1021,7 @@ pub async fn generate_reply(
     // on the phone and were thrown away (code review, 2026-11-26).
     let step_start = std::time::Instant::now();
     let query_embeddings: Vec<Vec<f32>> = if no_recall { Vec::new() } else {
-        let query_text_for_embedding = query.clone();
+        let query_text_for_embedding = search_query.clone();
         let query_embedding = tokio::task::spawn_blocking(move || {
             crate::llm::local_embeddings::generate_local_embedding(&query_text_for_embedding)
         })
@@ -1035,8 +1029,11 @@ pub async fn generate_reply(
         .map_err(|e| format!("Failed to run embedding task: {}", e))?
         .map_err(|e| format!("Failed to generate embedding: {}", e))?;
         // The kits' routing compares this same vector with its sentences; it does not compute it again.
-        crate::kits::remember_vector(&query, &query_embedding);
-        embed_with_parts(query_embedding, &query).await
+        // A follow-up's vector is that of two messages, so the kits make their own for it.
+        if !searched_with_the_message_before {
+            crate::kits::remember_vector(&query, &query_embedding);
+        }
+        embed_with_parts(query_embedding, &search_query).await
     };
 
     // HYBRID SEARCH: Use hybrid_search for weighted entity + semantic scoring
@@ -1057,7 +1054,7 @@ pub async fn generate_reply(
         (user_id.as_str(), None)  // Search user's memories, filter system memories manually below
     };
 
-    let query_hints = crate::memory::query_hints(&query);
+    let query_hints = crate::memory::query_hints(&search_query);
     println!("[RUST] Query hints: namespaces {:?}, words {}", query_hints.namespaces, crate::containment::for_log(&format!("{:?}", query_hints.words)));
     let recalled_memories = if no_recall {
         println!("[Mode] {}: no memory recall", if crate::chat_modes::is_translate(mode.as_deref()) { "translate" } else if lean_editing { "editing" } else if make_request.is_some() { "the Kitchen's own request" } else { "quick question" });
@@ -1081,67 +1078,15 @@ pub async fn generate_reply(
     let recalled_memories: Vec<crate::memory::Memory> = if is_zynkbot_query {
         recalled_memories  // Keep all (should only be system memories anyway)
     } else {
-        recalled_memories.into_iter()
-            .filter(|m| m.namespace != "_zynkbot")
-            // Food log entries are not recalled as memories: there are several a day, and the
-            // Diet block carries the day and the week when the snap-in is on (2026-12-06).
-            .filter(|m| crate::kits::shown_as_memory(&m.namespace, m.source_type.as_deref()))
-            .collect()
+        crate::memory::the_persons_own(recalled_memories)
     };
 
-    // ONE-HOP GRAPH TRAVERSAL: For each recalled memory, pull in all directly
-    // linked memories regardless of relation type (related, contradicts, updates,
-    // resolves), skipping memories a newer one has replaced. Links are sorted by confidence so the
-    // strongest associations are included first. Capped at 8 hop-memories total to
-    // bound prompt size; build_memory_context enforces the final per-model limit.
-    const MAX_HOP_MEMORIES: usize = 8;
-    let mut linked_memories: Vec<crate::memory::Memory> = Vec::new();
-    if !is_zynkbot_query {
-        let already_included_ids: std::collections::HashSet<i32> = recalled_memories.iter()
-            .map(|m| m.id)
-            .collect();
-        let mut already_included_content: std::collections::HashSet<String> = recalled_memories.iter()
-            .map(|m| m.content.clone())
-            .collect();
-
-        'outer: for mem in &recalled_memories {
-            if let Ok(mut links) = crate::memory::get_memory_links(&db_pool, mem.id).await {
-                // Strongest links first so the cap preserves the most meaningful ones
-                links.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
-                for link in links {
-                    if linked_memories.len() >= MAX_HOP_MEMORIES {
-                        break 'outer;
-                    }
-                    let linked_id = if link.source_memory_id == mem.id {
-                        link.target_memory_id
-                    } else {
-                        link.source_memory_id
-                    };
-                    if already_included_ids.contains(&linked_id)
-                        || linked_memories.iter().any(|m| m.id == linked_id)
-                    {
-                        continue;
-                    }
-                    if let Ok(Some(linked_mem)) = crate::memory::get_memory(&db_pool, linked_id).await {
-                        if matches!(linked_mem.temporal_status.as_deref(), Some("superseded") | Some("completed")) {
-                            continue;
-                        }
-                        if already_included_content.contains(&linked_mem.content) {
-                            continue;
-                        }
-                        println!("[RUST] 🔗 Graph traversal: memory #{} → linked #{} ({:?}) via '{}' (conf {:.2})",
-                            mem.id, linked_id, linked_mem.title, link.relation_type, link.confidence);
-                        already_included_content.insert(linked_mem.content.clone());
-                        linked_memories.push(linked_mem);
-                    }
-                }
-            }
-        }
-
-        if !linked_memories.is_empty() {
-            println!("[RUST] ✅ Graph traversal added {} linked memories", linked_memories.len());
-        }
-    }
+    // ONE-HOP GRAPH TRAVERSAL: the memories linked to the recalled ones (`memory::linked_to`).
+    let linked_memories: Vec<crate::memory::Memory> = if is_zynkbot_query {
+        Vec::new()
+    } else {
+        crate::memory::linked_to(&db_pool, &recalled_memories).await
+    };
 
     let total_memories = recalled_memories.len() + linked_memories.len();
     println!("[RUST] ✅ Found {} relevant memories ({} hybrid search + {} linked)",
@@ -3742,7 +3687,7 @@ pub(crate) struct MemoryBg {
 /// The message's embedding and, for a long message, one per part of it
 /// (memory::recall_chunks, 2026-11-12), so recall is not lost on a 114-word question.
 /// A part that cannot be embedded is logged and left out; the message's own always stays.
-async fn embed_with_parts(whole: Vec<f32>, message: &str) -> Vec<Vec<f32>> {
+pub(crate) async fn embed_with_parts(whole: Vec<f32>, message: &str) -> Vec<Vec<f32>> {
     let mut out = vec![whole];
     let parts = crate::memory::recall_chunks(message);
     if parts.is_empty() { return out; }

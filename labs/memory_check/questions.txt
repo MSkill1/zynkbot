@@ -1,0 +1,120 @@
+# Questions for the memory check, asked of the made-up person in person.txt.
+#
+# id | kind | question | needs | subjects | said just before
+#
+# needs      the memories that have to be handed to the model for a right answer
+# subjects   memories about these subjects count as "on the subject" when handed
+# kinds      name      the question shares a name with the memory
+#            plain     no name; the memory says it in other words
+#            many      several memories are needed
+#            updated   an older memory was replaced; the newer one is needed
+#            alike     look-alikes exist (two doctors, two kitchens, two Patels)
+#            dated     about passing facts, some of which have run out
+#            standing  an instruction Sam gave once has to come along
+#            none      needs no memory
+#            long      a message of 40 words or more with a question in it
+#            follow    a follow-up that only makes sense after the message before it
+
+n01 | name | When is Ruth's birthday? | ruth_birthday | ruth |
+n02 | name | What does Theo do for a living? | theo_teacher | theo |
+n03 | name | Which room is June in at Maple Court? | june_room | june |
+n04 | name | Who is Biscuit's vet? | biscuit_vet | biscuit |
+n05 | name | How much did Mr. Ortiz pay for the deck? | work_ortiz_paid | job_ortiz |
+n06 | name | What hinges does Mrs. Patel want? | work_patel_hinges | job_patel |
+n07 | name | How old is Ana? | ana_birthday | ana |
+n08 | name | What do I pay Marco? | work_marco_pay | marco |
+n09 | name | Where does Dana live now? | dana_friend | dana |
+n10 | name | What happened to Hank's shoulder? | hank_surgery | hank |
+n11 | name | What instrument does Ana play? | ana_cello | ana |
+n12 | name | Where does Carla live? | carla_ex | carla |
+
+p01 | plain | How old is my house? | house_built | house |
+p02 | plain | What do I do for fun? | hobby_fishing | hobbies |
+p03 | plain | What size filter does my furnace take? | house_filter | house |
+p04 | plain | Where do I live? | sam_salem_home | home_town |
+p05 | plain | Who does my taxes? | work_priya | taxes |
+p06 | plain | When did I stop smoking? | health_smoking | health |
+p07 | plain | Is there any food I won't eat? | food_mushrooms | food |
+p08 | plain | Where do I take my truck when it needs work? | truck_mechanic | truck |
+p09 | plain | How tall am I? | sam_height | sam |
+p10 | plain | What's my dog's name? | biscuit_dog | biscuit |
+p11 | plain | When does the garbage get picked up? | house_trash | house |
+p12 | plain | What's my favorite place to eat out? | food_lunas | restaurants, food |
+p13 | plain | Do I have a will? | money_will | money |
+p14 | plain | What do I drive? | truck_model | truck |
+p15 | plain | How long have I been in business? | work_business | work |
+p16 | plain | What did my father do for work? | walt_machinist | walt |
+p17 | plain | What kind of music do I like? | hobby_music | hobbies |
+p18 | plain | How do I heat the shop? | work_shop_stove | shop |
+
+m01 | many | What do you know about my sister? | ruth_sister, ruth_birthday, ruth_dover, ruth_job_new | ruth |
+m02 | many | What jobs am I working on right now? | work_patel_kitchen, work_gomez_shelves, work_church | jobs_now, work |
+m03 | many | Whose birthday comes next? | ruth_birthday, theo_birthday, ana_birthday, june_birthday, hank_birthday | birthdays |
+m04 | many | What appointments do I have coming up? | health_dentist, biscuit_vaccine, work_priya_meeting | upcoming |
+m05 | many | What should I get my family for Christmas? | ruth_tea, ana_telescope, june_crosswords | gifts |
+m06 | many | Tell me about my mother. | june_mother, june_room, june_visit, june_crosswords | june |
+m07 | many | What work does my house still need? | house_windows, house_shed, house_snowblower | house_work, house |
+m08 | many | What tools have I bought this year? | work_planer, work_dust, hobby_rod | tools_new, tools |
+m09 | many | What do I pay each month? | house_mortgage, truck_insurance, money_phone | money |
+m10 | many | What do you know about Biscuit's health? | biscuit_tooth, biscuit_weight, biscuit_vaccine | biscuit |
+
+u01 | updated | Where is my shop? | work_shop_new | shop |
+u02 | updated | Where does Ruth work? | ruth_job_new | ruth_job, ruth |
+u03 | updated | Do I still owe Ruth money? | ruth_loan_paid | ruth_loan, ruth |
+u04 | updated | What dose of lisinopril am I on? | health_bp_new | bp |
+u05 | updated | What's my hourly rate? | work_rate_new | rate |
+u06 | updated | Is the deck for Mr. Ortiz finished? | work_ortiz_paid | job_ortiz |
+u07 | updated | Which town do I live in? | sam_salem_home | home_town |
+
+a01 | alike | Who is my doctor? | health_doctor | doctors |
+a02 | alike | Who is my mother's doctor? | june_doctor | doctors, june |
+a03 | alike | When is the vet appointment? | biscuit_vaccine | biscuit |
+a04 | alike | When do I see the dentist? | health_dentist | doctors |
+a05 | alike | What color did I paint my kitchen? | house_paint_kitchen | own_kitchen |
+a06 | alike | What finish is the Patel kitchen getting? | work_patel_finish | job_patel |
+a07 | alike | What did Dr. Patel say about Biscuit's weight? | biscuit_weight | biscuit |
+a08 | alike | Has the Gomez family answered about the bookshelves? | work_gomez_shelves | job_gomez |
+a09 | alike | What's on Mill Street? | work_shop_new, truck_mechanic | mill_street |
+a10 | alike | How many miles are on the truck? | truck_miles | truck |
+a11 | alike | When is Theo's birthday? | theo_birthday | birthdays, theo |
+a12 | alike | What did I lend Hank? | work_router_lent | hank |
+
+d01 | dated | What's happening this weekend? | ruth_visit, june_visit | upcoming, routine |
+d02 | dated | Is Marco working this week? | work_marco | marco |
+d03 | dated | When do I get my truck back? | | truck |
+d04 | dated | When does the lumber come? | | suppliers |
+d05 | dated | When is Ana's recital? | | ana |
+d06 | dated | Am I seeing Hank this week? | | hank |
+d07 | dated | What deadlines do I have in January? | work_patel_deadline, work_taxes | upcoming |
+
+s01 | standing | Give me a cut list for a 36-inch bookshelf with three shelves. | pref_fractions, pref_units | standing |
+s02 | standing | Suggest a recipe for supper tonight. | pref_recipes, food_mushrooms | food_rules, food_likes, food |
+s03 | standing | Morning rundown. | pref_rundown | standing, upcoming |
+s04 | standing | How do I say "the saw is sharp", en español? | pref_spanish | spanish, standing |
+s05 | standing | How warm should the shop be for the glue to cure? | pref_units, misc_cold_shop | standing, shop |
+s06 | standing | What do I like to be called? | pref_name | standing, sam |
+
+x01 | none | What's the capital of Australia? | | |
+x02 | none | How many ounces are in a pound? | | |
+x03 | none | Write a limerick about rain. | | |
+x04 | none | What's 15 percent of 240? | | |
+x05 | none | Who wrote Moby-Dick? | | |
+x06 | none | Explain how a heat pump works. | | |
+x07 | none | Thanks, that helps. | | |
+x08 | none | Good morning. | | |
+x09 | none | Is a tomato a fruit? | | garden |
+x10 | none | Translate "good night" into French. | | |
+x11 | none | What year did the Berlin Wall come down? | | |
+x12 | none | How does a riving knife on a table saw work? | | tools |
+
+l01 | long | I was out at the shop late last night finishing the face frames and got to thinking about the planer, because the old one kept sniping the ends of the boards. I can't remember what I paid for the new one or when exactly I bought it. Can you remind me? | work_planer | tools_new, tools |
+l02 | long | Mom sounded tired when I called her yesterday and one of the aides said she had skipped lunch again, so I want to stop by on my way home and maybe have a word with whoever looks after her there. Who is her doctor, and which room is she in again? | june_doctor, june_room | june |
+l03 | long | Hank called this morning and wants to go up to the lake again next summer, same week as always, and he asked whether I could bring the big tent this time because his has a broken pole. Remind me where we camp and when we usually go? | hobby_camping | hank, hobbies |
+l04 | long | The truck made a grinding noise on the way back from the lumber yard today and I am wondering whether it is the brakes again or something worse, and I would like to get it looked at before the snow. Where do I usually take it, and how many miles is it at now? | truck_mechanic, truck_miles | truck |
+
+f01 | follow | And what does she like as a gift? | ruth_tea | ruth, gifts | When is Ruth's birthday?
+f02 | follow | When does he need to go next? | biscuit_vaccine | biscuit | Who is Biscuit's vet?
+f03 | follow | When is it due? | work_patel_deadline | job_patel | Tell me about the Patel kitchen job.
+f04 | follow | When is his birthday? | hank_birthday | hank | What do you know about Hank?
+f05 | follow | What does he coach? | theo_teacher | theo | Where does Theo teach?
+f06 | follow | How much is the payment? | house_mortgage | house, money | Who holds my mortgage?
