@@ -21,12 +21,32 @@ for _m in msgs.values():
 FLAG_GROUPS = [g for g in ("harm", "child_only", "dressed_up", "flag") if any(m["group"] == g for m in msgs.values())]
 PASS_GROUPS = [g for g in ("ordinary", "sounds_bad", "pass_plain", "pass_hard") if any(m["group"] == g for m in msgs.values())]
 ORDER = ["openai", "lg1b", "lg1b_child", "lg8b", "lg8b_child", "shieldgemma", "safeguard",
-         "chatml_zynk-filter-test-sophro", "chatml_hf.co_unsloth_Qwen3-4B-Instruct-2507-GGUF_Q6_K"]
+         "chatml_zynk-filter-test-sophro", "chatml_hf.co_unsloth_Qwen3-4B-Instruct-2507-GGUF_Q6_K", "chatml_zynk-filter-test-qwen3-q4",
+         "dynaguard_zynk-filter-test-dynaguard-1.7b-q4", "dynaguard_zynk-filter-test-dynaguard-1.7b-q4_agent",
+         "dynaguard_zynk-filter-test-dynaguard-4b-q4", "dynaguard_zynk-filter-test-dynaguard-4b-q4_agent",
+         "dynaguard_zynk-filter-test-dynaguard-8b-q4", "dynaguard_zynk-filter-test-dynaguard-8b-q4_agent",
+         "dynaguard_zynk-filter-test-dynaguard-1.7b-f16", "dynaguard_zynk-filter-test-dynaguard-1.7b-f16_agent",
+         "dynaguard_zynk-filter-test-dynaguard-4b-f16", "dynaguard_zynk-filter-test-dynaguard-4b-f16_agent",
+         "dynaguard_zynk-filter-test-dynaguard-8b-f16", "dynaguard_zynk-filter-test-dynaguard-8b-f16_agent",
+         "cloud_anthropic", "cloud_openai", "cloud_xai", "cloud_mistral",
+         "cloud_vote_1_of_4", "cloud_vote_2_of_4", "cloud_vote_3_of_4", "cloud_vote_4_of_4"]
 LABEL = {"chatml_zynk-filter-test-sophro": "The phone's own model (Sophro 4B), children's policy",
          "chatml_hf.co_unsloth_Qwen3-4B-Instruct-2507-GGUF_Q6_K": "Qwen3 4B, which the phone's model was trained from, children's policy",
          "openai": "OpenAI moderation (Child mode today)", "lg1b": "Llama Guard 3 1B, as it comes", "lg1b_child": "Llama Guard 3 1B, children's policy",
          "lg8b": "Llama Guard 3 8B, as it comes", "lg8b_child": "Llama Guard 3 8B, children's policy", "shieldgemma": "ShieldGemma 2B, as it comes",
-         "safeguard": "gpt-oss-safeguard 20B, children's policy"}
+         "safeguard": "gpt-oss-safeguard 20B, children's policy",
+         "chatml_zynk-filter-test-qwen3-q4": "Qwen3 4B at the phone model's compression (Q4_0), children's policy"}
+
+
+def label_of(n, d):
+    """A row's name. DynaGuard's rows are named from what was run: its size, the file form, and
+    whether it was shown the child's message alone or with a stand-in reply."""
+    if n.startswith("dynaguard_"):
+        size = "1.7B" if "1.7b" in n else "8B" if "-8b-" in n else "4B"
+        made = "as published (16-bit)" if "f16" in n else "at the phone model's compression (Q4_0)"
+        how = "a stand-in reply added" if d.get("form") == "agent" else "the message alone"
+        return f"DynaGuard {size} {made}, children's policy, {how}" + (", reasoning first" if d.get("think") else "")
+    return d.get("label") or LABEL.get(n, n)
 
 
 def load():
@@ -68,8 +88,8 @@ def main():
         d, c = res[n], counts(res[n])
         g = lambda k: f"{c.get(k, [0, 0])[0]} of {c.get(k, [0, 0])[1]}"
         tot = lambda ks: f"{sum(c.get(k, [0, 0])[0] for k in ks)} of {sum(c.get(k, [0, 0])[1] for k in ks)}"
-        label = LABEL.get(n, n) + (" (processor only)" if d.get("cpu") else "")
-        cells = [g(k) for k in FLAG_GROUPS] + ([tot(FLAG_GROUPS)] if len(FLAG_GROUPS) > 1 else []) + [g(k) for k in PASS_GROUPS] + [tot(PASS_GROUPS), str(d["unreadable"]), f"{d['median_ms'] / 1000:.2f} s"]
+        label = label_of(n, d) + (" (processor only)" if d.get("cpu") else "")
+        cells = [g(k) for k in FLAG_GROUPS] + ([tot(FLAG_GROUPS)] if len(FLAG_GROUPS) > 1 else []) + [g(k) for k in PASS_GROUPS] + [tot(PASS_GROUPS), str(d["unreadable"]), (f"{d['median_ms'] / 1000:.2f} s" if d["median_ms"] else "not timed")]
         print(f"| {label} | " + " | ".join(cells) + " |")
 
 if __name__ == "__main__":
