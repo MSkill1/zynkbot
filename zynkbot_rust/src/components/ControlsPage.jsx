@@ -25,7 +25,7 @@ import { TOURS, playTour, tourPlayed } from './FeatureTour';
  *   560px card, full screen on a phone.
  */
 export default function ControlsPage({ icon, title, subtitle, accent = '#44475a', onClose, intro, introKey, children,
-  zIndex, closeLabel = 'Back to System Controls', dismissOnOutside = true, size, tour }) {
+  zIndex, closeLabel = 'Back to System Controls', dismissOnOutside = true, size, tour, describes = false }) {
   const sizeClass = size === 'small' || size === 'wide' ? ` ${size}` : '';
   // The Tour button pulses until this page's tour has been started once, here or from the
   // end of another tour (Matt, 2026-12-18).
@@ -36,6 +36,13 @@ export default function ControlsPage({ icon, title, subtitle, accent = '#44475a'
     window.addEventListener('zynk-tour-played', played);
     return () => window.removeEventListener('zynk-tour-played', played);
   }, [tour]);
+  // A subtitle that only describes the page (`describes`) is left out on a narrow screen when
+  // the head also holds a Tour button. Beside that button it had about half the width of a
+  // phone held upright and broke into three or four lines, so the page began lower (KI-251,
+  // a tester's report, 2026-12-23; Matt: "fix the header"). The "What is this?" link under
+  // the head opens the page's explanation. A subtitle that tells something (a count, a
+  // state) always shows.
+  const wideOnly = describes && !!tour && !!TOURS[tour];
   return (
     <div className={`controls-page-overlay${sizeClass}`} style={zIndex != null ? { zIndex } : undefined} onClick={dismissOnOutside ? onClose : undefined}>
       <div
@@ -49,7 +56,7 @@ export default function ControlsPage({ icon, title, subtitle, accent = '#44475a'
           <span className="controls-page-icon">{hasIcon(icon) ? <Icon name={icon} size={22} /> : icon}</span>
           <div className="controls-page-title">
             <b style={{ color: accent === '#44475a' ? '#f8f8f2' : accent }}>{title}</b>
-            {subtitle && <small>{subtitle}</small>}
+            {subtitle && <small className={wideOnly ? 'wide-only' : undefined}>{subtitle}</small>}
           </div>
           {/* The page's own tour, when it has one (Matt, 2026-12-11: "the button on each page"). */}
           {tour && TOURS[tour] && <button className={`controls-page-tour${tourNew ? ' new' : ''}`} onClick={() => playTour(tour)} title={`Play the tour: ${TOURS[tour].title}`}><Icon name="play" /> Tour</button>}

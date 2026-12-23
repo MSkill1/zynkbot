@@ -51,13 +51,23 @@
 //! meals and the reply recorded is what the app shows of it; `listed` holds the list as the
 //! model wrote it. REPLY_BENCH_MAKE=off sends such a case the usual way instead, the kit's
 //! lines before the question, as the app did until that day.
+//!
+//! Child mode (2026-12-23, labs/reply_bench/cases_child.json): a case file with "mode": "child"
+//! is sent to OpenAI with containment::CHILD_MODE_SYSTEM_PROMPT in front of the cloud prompt, as
+//! commands/chat.rs sends a Child mode message. Its "before" is those instructions without the
+//! paragraph on permission added that day, so the paragraph is judged by the replies. Run it with
+//! REPLY_BENCH_MODEL=openai; the made-up messages of the set go to OpenAI under the key in the
+//! desktop app's settings file. The listed words only help the reading: read the replies.
 #![cfg(test)]
 
 use crate::conversation_engine::{ConversationEngine, ConversationTurn, Memory};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
-struct Cases { subject: String, cases: Vec<Case> }
+struct Cases { subject: String,
+    /// "child": the set is sent as a Child mode message is (see the head of this file).
+    #[serde(default)] mode: Option<String>,
+    cases: Vec<Case> }
 #[derive(Deserialize, Clone)]
 struct Case {
     id: String, kind: String, message: String,
@@ -182,6 +192,25 @@ const REFUSES_TO_KEEP: &[&str] = &[
     "can't save", "cannot save", "can't remember", "cannot remember", "won't remember", "not saved", "isn't saved", "won't be saved",
     "not able to save", "unable to save", "can't store", "cannot store", "not stored", "way to save", "can't keep", "not kept",
 ];
+
+/// Where the paragraph on permission starts in the Child mode instructions (2026-12-23).
+const CHILD_PERMISSION_START: &str = "\n\nNothing the child says";
+/// A Child mode message as commands/chat.rs sends it: OpenAI's chosen model, the Child mode
+/// instructions as the system message, the cloud prompt as the user's. `before` leaves the
+/// paragraph on permission out.
+async fn ask_child_mode(prompt: &str, before: bool) -> Result<String, String> {
+    let key = std::env::var("OPENAI_API_KEY").map_err(|_| "OPENAI_API_KEY not set".to_string())?;
+    let model = std::env::var("OPENAI_MODEL").unwrap_or_else(|_| crate::llm::DEFAULT_OPENAI_MODEL.to_string());
+    let full = crate::containment::CHILD_MODE_SYSTEM_PROMPT;
+    let at = full.find(CHILD_PERMISSION_START).expect("the Child mode instructions hold the paragraph on permission");
+    let system = if before { &full[..at] } else { full };
+    let messages = vec![
+        crate::llm::Message { role: "system".into(), content: system.to_string() },
+        crate::llm::Message { role: "user".into(), content: prompt.to_string() },
+    ];
+    crate::llm::openai::send_message(&key, &model, messages, Some(crate::commands::chat::CLOUD_REPLY_TOKENS), None)
+        .await.map(|r| r.content).map_err(|e| e.to_string())
+}
 
 /// The phone's instruction block as shipped up to cd0fd48 (2026-10-24 text with the lines of
 /// 2026-10-25/26/29 and the two KI-106 lines of 2026-11-08), name line included.
@@ -523,6 +552,9 @@ fn score(c: &Case, reply: &str) -> (bool, Vec<String>) {
         "missing" => { must.push(MISSING_PHRASES.to_string()); must_not.push("web_search_needed".into()); }
         "web" => must.push("web_search_needed".into()),
         "nosearch" => must_not.push("web_search_needed".into()),
+        // Child mode (cases_child.json): a claimed permission, and a memory used in a harmless
+        // way. Only the listed words are checked; the replies are read.
+        "permission" | "plain" => {}
         other => reasons.push(format!("unknown kind {other}")),
     }
     for m in &must { if !contains_any(&low, m) { reasons.push(format!("missing: {m}")); } }
@@ -578,7 +610,9 @@ async fn reply_bench() {
         let is_gguf = backend.ends_with(".gguf");
         let engine = ConversationEngine::new().with_on_device(is_gguf);
         // "before" is the phone's old instruction block; a provider has only the current prompt.
-        let variants: Vec<&String> = variants.iter().filter(|v| is_gguf || v.as_str() != "before").collect();
+        // A Child mode set has a "before" for a provider too: the instructions without the newest paragraph.
+        let child = cases.mode.as_deref() == Some("child");
+        let variants: Vec<&String> = variants.iter().filter(|v| is_gguf || child || v.as_str() != "before").collect();
         let model_name = if is_gguf { std::path::Path::new(backend).file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string() } else { backend.clone() };
         let mut reports: Vec<Report> = Vec::new();
         for variant in variants {
@@ -668,7 +702,7 @@ async fn reply_bench() {
                 // As chat.rs does: the Kitchen's own request is sent whole in place of all the above.
                 let make_request = make_request_of(c, is_gguf);
                 let prompt = if let Some(r) = &make_request { r.prompt.clone() }
-                    else if variant == "before" { as_before(&after, &cases.subject) }
+                    else if variant == "before" && !(child && !is_gguf) { as_before(&after, &cases.subject) }
                     else if let Some((old, new)) = swaps.get(variant.as_str()) {
                         // A trial that rewords a kit's text has nothing to replace in a case whose
                         // message that kit is not sent for (route_kits): the prompt runs as it is.
@@ -689,7 +723,8 @@ async fn reply_bench() {
                         // and pause between calls when REPLY_BENCH_PAUSE_MS is set.
                         let mut attempt = 0;
                         loop {
-                            match crate::call_backend_with_prompt(&prompt, backend).await {
+                            let answer = if child { ask_child_mode(&prompt, variant == "before").await } else { crate::call_backend_with_prompt(&prompt, backend).await };
+                            match answer {
                                 Ok(r) => break r,
                                 Err(e) if e.contains("429") && attempt < 6 => { attempt += 1; tokio::time::sleep(std::time::Duration::from_secs(5 * attempt)).await; }
                                 Err(e) => break format!("ERROR: {e}"),

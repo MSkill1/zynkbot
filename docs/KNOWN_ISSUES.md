@@ -638,6 +638,13 @@ Matt saved a report as a file and asked whether it was right. It was, except for
 
 ## Mobile UI
 
+### KI-251 — On a phone held upright, the top band of five System Controls pages was three or four lines high (found 2026-12-23 from a tester's report; fixed the same day and seen in the phone-size view, not yet on a phone)
+**Status:** Fixed 2026-12-23 (Matt: "fix the header"). The description below is of the fault as it was.  
+**Affected:** 0.9.7-beta3 on a phone, the first public build with the Tour button in the band. The pages ZynkSync, ZynkLink, Knowledge Base, Kits and Snap-ins.  
+**Description:** The band at the top of a System Controls page holds the page's symbol, its name with a gray sentence under the name, the Tour button and the Close button, all in one row. Beside the Tour button the gray sentence had about half the width of an upright phone. "Link your own devices: the same memory on each, no cloud in between" broke into three lines in the phone-size view, where the band grew from 68 to 96 points on a screen 850 points high, and into four lines on the tester's phone, which shows larger text. Nothing was cut off; the page began lower.  
+**Fix:** `ControlsPage` takes the mark `describes` for a gray sentence that only describes the page. Where a page has that mark and a Tour button, `ControlsPage.css` leaves the sentence out on a screen up to 520 points wide. The link "What is this?" under the band opens the page's explanation as before. A line that tells something (a count, a day's total, the name of the model in use) is not marked and shows on every screen, and so does the sentence on a page with no Tour button. A wider screen is unchanged.  
+**Checked:** `ControlsPage.test.jsx`; in the phone-size view the band is 68 points high on all five pages, and at 800 points wide the sentence is shown.
+
 ### KI-195 — A spoken answer with a web address read the address out a character at a time, and the Stop was gone when the app was opened (Matt, OnePlus, 2026-12-16; fixed the same day; the address part seen working by Matt that evening: "seems to work perfect"; the Stop seen working by Matt on 17 December; the listener not yet seen)
 
 **What happened.** A "Hey Zynk" question that needed a web search got an answer with a web address in it. The phone's voice spelled the address out one character at a time. Matt opened the app to stop it and the "Stop speaking" bar of KI-187 was not there.

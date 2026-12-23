@@ -165,6 +165,8 @@
   }
   /* No safe-area padding: MainActivity reserves the status bar natively; env() here
      added it a second time and left a gray band above every page (Matt, 2026-10-25). */
+  /* A describing subtitle beside a Tour button broke into four lines here (2026-12-23). */
+  .controls-page-title small.wide-only { display: none; }
   .controls-page-overlay.small { padding: 16px; }
   .controls-page.small {
     height: auto;
