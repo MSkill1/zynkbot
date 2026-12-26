@@ -27,8 +27,6 @@ async fn build_custom_client(base_url: &str) -> reqwest::Client {
     crate::llm::openai::default_client(true)
 }
 
-/// Is this backend string a model on this device? For a local model the string is the
-/// full file path, so it must be tested before any provider word: a path with "claude",
 /// Which of the thread's earlier pictures travel again, from the pictures of each user turn,
 /// oldest turn first: the newest turn that had pictures travels whole, however many (KI-130,
 /// Matt, 2026-12-07: a message with four screenshots was never sent again, because the cap of
@@ -46,42 +44,57 @@ pub fn carry_pictures<T: Clone>(groups: Vec<Vec<T>>) -> Vec<T> {
     out
 }
 
+/// The instructions a picture call carries in the system place: Child Mode's rules in Child
+/// Mode, none otherwise (Matt, 2026-12-23: "Yes, fix the picture path."). Until then only the
+/// call without pictures was given them: a message with a picture, and every message after
+/// it while that picture travelled along, was answered without Child Mode's rules.
+pub(crate) fn picture_call_instructions(containment_mode: &str) -> Option<&'static str> {
+    (containment_mode.to_lowercase() == "child").then_some(crate::containment::CHILD_MODE_SYSTEM_PROMPT)
+}
+
 /// A picture sent with nothing typed (Matt, 2026-12-23: "sometimes you want to do as a
 /// response or to add information, like a screenshot you forgot to attach"). Until then the
 /// page did not send such a message at all: Send did nothing and said nothing. There are no
 /// words to search the memories with and nothing said to remember, so the turn recalls
-/// nothing and stores no memory. The model gets the picture, the thread, and this line where
-/// the person's words would stand. Translate and Editing keep their own prompts, which
+/// nothing and stores no memory, unless the message before it asked to keep what the picture
+/// shows (the second line, below). The model gets the picture, the thread, and this line
+/// where the person's words would stand. Translate and Editing keep their own prompts, which
 /// already say what a picture without an instruction means there.
 pub(crate) const WORDLESS_PICTURE_LINE: &str = "[The person sent only a picture, with no words. Answer it in the light of the conversation so far, in at least one sentence. If the conversation does not tell you what they want with it, say in a sentence what the picture shows and ask.]";
 
-/// The same line when the person's message before the picture holds one of the words that
-/// ask to keep something (memory_prompts::asks_to_keep). Nothing a picture sent alone shows
-/// is saved: the app keeps a picture's facts only when the message that carries it asks for
-/// that in words. Told nothing of this, after "Please remember my library card number. I'll
-/// send a photo of the card." one cloud model answered the photo with "I've marked your
-/// library card number to be remembered" in one run of five, and with nothing at all in
-/// another (2026-12-23, a made-up card). The app chooses the line and the model judges only
+/// The same line when the person's message before the picture asked to keep something and
+/// the app will read the picture for memory (Matt, 2026-12-23: "Yes, remember it too"). After
+/// "Please remember my library card number. I'll send a photo of the card." the photo that
+/// follows without words is the picture that request was about: call 2 of the memory
+/// pipeline reads it with the request's words, as it reads a picture sent with such words,
+/// and the reply is told so by memory_prompts::PICTURE_KEEP_LINE. In the first form of the
+/// same day nothing was saved from a picture sent alone, and this line said so. Told nothing
+/// at all, one cloud model had answered such a photo with "I've marked your library card
+/// number to be remembered" in one run of five while nothing was stored, and with nothing at
+/// all in another (a made-up card). The app chooses the line and the model judges only
 /// whether that message was a request about the picture ("which store sells this?" holds
-/// such a word too): as part of every line for a picture alone, the sentence made one model
-/// tell the person under a picture sent first that it was not saved, asked or not.
-pub(crate) const WORDLESS_PICTURE_LINE_AFTER_KEEP: &str = "[The person sent only a picture, with no words. Answer it in the light of the conversation so far, in at least one sentence. If their message before it asked you to remember or save what the picture shows: a picture sent without words is not saved, so tell them that, and that sending it again with a few words such as \"remember this\" will save it.]";
+/// such a word too). The last sentence is for the message that asked to remember something
+/// else ("remember that the gate code is 4417", then a menu alone): one reply of twelve had
+/// ended "This picture is being saved." while nothing of the menu was stored.
+pub(crate) const WORDLESS_PICTURE_LINE_AFTER_KEEP: &str = "[The person sent only a picture, with no words. Answer it in the light of the conversation so far, in at least one sentence. If their message before it asked you to remember or save what a picture shows, this is that picture: take it as sent with that request. If it asked for anything else, nothing of this picture is being saved: do not say that it is.]";
 
-/// The line for a picture without words: which of the two, by the person's last message.
-/// The one-line record of a picture sent with that message is the app's text, not the
-/// person's, and is left out ("[Picture: A note on the fridge ...]" asks for nothing).
-pub(crate) fn wordless_picture_line(history: Option<&[crate::ConversationTurn]>) -> &'static str {
-    let asked_to_keep = history.and_then(|h| h.iter().rev().find(|t| t.role == "user")).map_or(false, |t| {
-        let own: Vec<&str> = t.content.lines().filter(|l| !l.trim_start().starts_with("[Picture:")).collect();
-        crate::memory_prompts::asks_to_keep(&own.join("\n"))
-    });
-    if asked_to_keep { WORDLESS_PICTURE_LINE_AFTER_KEEP } else { WORDLESS_PICTURE_LINE }
+/// The person's last message when it holds one of the words that ask to keep something
+/// (memory_prompts::asks_to_keep): its own words. The one-line record of a picture sent with
+/// that message is the app's text, not the person's, and is left out ("[Picture: A note on
+/// the fridge ...]" asks for nothing). Only the last message counts: an older request is not
+/// about a picture sent now.
+pub(crate) fn request_to_keep_before(history: Option<&[crate::ConversationTurn]>) -> Option<String> {
+    let last = history?.iter().rev().find(|t| t.role == "user")?;
+    let own: Vec<&str> = last.content.lines().filter(|l| !l.trim_start().starts_with("[Picture:")).collect();
+    let said = own.join("\n");
+    crate::memory_prompts::asks_to_keep(&said).then_some(said)
 }
 
-/// What Child Mode answers to a picture without words. Child Mode checks the words of a
-/// message before anything is answered, and here there are none to check. The page does not
-/// send such a message in Child Mode; this is for any other caller.
-pub(crate) const CHILD_MODE_WORDLESS_PICTURE: &str = "In Child Mode a picture needs a few words with it.";
+/// The line for a picture without words: the second one when the app will read the picture
+/// for memory, because the person's message before it asked to keep something.
+pub(crate) fn wordless_picture_line(read_for_memory: bool) -> &'static str {
+    if read_for_memory { WORDLESS_PICTURE_LINE_AFTER_KEEP } else { WORDLESS_PICTURE_LINE }
+}
 
 /// Whether a message is a picture and nothing else: nothing typed, no attached text.
 pub(crate) fn is_wordless_picture(message: &str, query: &str, pictures: usize) -> bool {
@@ -100,6 +113,8 @@ pub(crate) fn stored_user_turn(query: &str, picture_note: Option<&str>, wordless
     }
 }
 
+/// Is this backend string a model on this device? For a local model the string is the
+/// full file path, so it must be tested before any provider word: a path with "claude",
 /// "gpt" or "mistral" in it was answered by that provider while the page said the local
 /// model was in use (found 2026-11-10).
 /// The one test for "is this backend a local model" (code review, 2026-11-26: it was
@@ -473,17 +488,15 @@ pub async fn generate_reply(
     let query = user_query.unwrap_or_else(|| message.clone());
     // A picture and nothing else (is_wordless_picture above).
     let wordless = is_wordless_picture(&message, &query, image_data.as_ref().map_or(0, |v| v.len()));
+    // The request a picture sent alone may belong to ("Please remember my library card
+    // number. I'll send a photo."): the person's last message, when it asks to keep something.
+    let request_before: Option<String> = if wordless { request_to_keep_before(conversation_history.as_deref()) } else { None };
     if wordless {
-        println!("[Picture] sent without words: no memory search, and nothing in it to remember");
-        if containment_mode.to_lowercase() == "child" && !skip_containment.unwrap_or(false) {
-            return Ok(ReplyResponse {
-                reply_text: CHILD_MODE_WORDLESS_PICTURE.to_string(),
-                model_backend: Some(forced_backend),
-                containment_mode: Some(containment_mode),
-                blocked: Some(true),
-                ..Default::default()
-            });
-        }
+        println!("[Picture] sent without words: no memory search{}", if request_before.is_some() { "; the message before it asks to keep something" } else { ", and nothing in it to remember" });
+        // In Child Mode too since 2026-12-24 (Matt: "You can go ahead and add a picture being
+        // sent in child mode by itself."): the picture call carries Child Mode's rules
+        // (picture_call_instructions), as it does for a picture sent with words. Until then
+        // Child Mode answered such a message with a fixed sentence and asked no model.
     }
     // "…and save it as a document called X" (documents.rs, 2026-12-06): the model is asked
     // for the writing only, and the app keeps its reply as a file further down. What is
@@ -572,7 +585,9 @@ pub async fn generate_reply(
     // recipe", "add marinara to my kitchen", "put six pounds of hamburger in the freezer", "I
     // took a chili out of the freezer" and "we finished the brisket" itself, here, before any
     // model was asked. What is left is the sentence the Grocery list uses too.
-    if !kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
+    // With kits by plain sentences set aside (kits::by_sentence_on, 2026-12-25) that sentence
+    // changes nothing either: the freezer's counts are changed in the Kitchen window.
+    if crate::kits::by_sentence_on() && !kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
         // "We're out of chili": whatever else happens to the message (the Grocery kit puts it on
         // the list), the freezer no longer holds it.
         // Not what is only running low ("we're running out of chili": some is left).
@@ -597,7 +612,9 @@ pub async fn generate_reply(
     // entry already in the food log are put right by the app (diet::kcal_fix, KI-143, Matt,
     // 2026-12-08). Left to the model, the correction was written as a second `log` line and the
     // day's count went up by the corrected number.
-    if image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
+    // Part of kits by plain sentences, set aside with them (kits::by_sentence_on, 2026-12-25):
+    // an entry is put right in the Diet window, by a tap on it.
+    if crate::kits::by_sentence_on() && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) {
         if let Some(fix) = crate::diet::kcal_fix(&query) {
             if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
                 if crate::kits::is_enabled(&pool, "diet").await {
@@ -639,7 +656,8 @@ pub async fn generate_reply(
     // In HIPAA mode kits are off and no task is saved. Such a sentence still went to the
     // model, which may answer as if a reminder were set: the app answers it itself and says
     // what is so (Matt, 2026-12-21). No model is asked and nothing is stored.
-    if kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && crate::kits::todo_asked(&query).is_some() {
+    if kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false)
+        && (crate::kits::todo_asked(&query).is_some() || (!crate::kits::by_sentence_on() && crate::kits::grocery_asked(&query).is_some())) {
         let text = crate::kits::OFF_IN_HIPAA.to_string();
         println!("[Kits] off in HIPAA mode: a plain request for a task is answered by the app, nothing is saved");
         sink.token(&text);
@@ -713,6 +731,55 @@ pub async fn generate_reply(
         }
     }
 
+    // "Add ketchup to the grocery list", "put milk and eggs on my shopping list"
+    // (kits::grocery_asked, 2026-12-25): with kits by plain sentences set aside the app puts
+    // the things on the Grocery list itself, as it adds a task asked for in plain words. No
+    // model call; each thing goes on the list as a line typed into the Grocery window does.
+    // With the kit off the sentence is an ordinary message.
+    let plain_groceries = if !kits_off && !crate::kits::by_sentence_on() && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) { crate::kits::grocery_asked(&query) } else { None };
+    if let Some(things) = plain_groceries {
+        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+            if crate::kits::is_enabled(&pool, "grocery").await {
+                let g = crate::kits::get("grocery").expect("the Grocery kit is shipped");
+                let mut added: Vec<String> = Vec::new();
+                for thing in &things {
+                    match crate::kits::add_grocery(&pool, &user_id, g, thing, None, None, None, None, true).await {
+                        Ok(_) => added.push(thing.clone()),
+                        Err(e) => eprintln!("[Kits] grocery: could not add a thing asked for in plain words ({})", e),
+                    }
+                }
+                if !added.is_empty() {
+                    let text = crate::kits::added_to(&crate::kits::things_in_words(&added), "grocery list");
+                    println!("[Kits] grocery: asked for in plain words, {} thing(s) added by the app", added.len());
+                    sink.event("kit-items-changed", serde_json::json!({ "kits": ["grocery"] }));
+                    sink.token(&text);
+                    if containment_mode.to_lowercase() != "hipaa" {
+                        if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "grocery", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
+                            eprintln!("[ConvHistory] ⚠️ Failed to log the grocery exchange: {}", e);
+                        }
+                    }
+                    pool.close().await;
+                    return Ok(ReplyResponse {
+                        reply_text: text,
+                        picture_note: None,
+                        recalled_memories: None,
+                        model_backend: Some("grocery".to_string()),
+                        containment_mode: Some(containment_mode),
+                        schema: None,
+                        blocked: None,
+                        web_search_needed: None,
+                        web_search_query: None,
+                        original_query: None,
+                        pre_search_reply: None,
+                        kb_note: None,
+                        web_search_results: None,
+                    });
+                }
+            }
+            pool.close().await;
+        }
+    }
+
     // "What's on my to-do list?" (kits.rs, 2026-12-06): the app reads the list itself. No model
     // call: the phone's model, asked, read back a task from the kit's own example that was
     // not on the list.
@@ -752,11 +819,13 @@ pub async fn generate_reply(
     // reads the list itself, as it does for the To-do list. The phone's model, asked, wrote the
     // kit's own example lines or read the example's items out as if they were on the list. A
     // cloud model reads the list right and is still asked.
-    if !kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && is_local_backend(&forced_backend) && crate::kits::asks_about_grocery(&query) {
+    // With kits by plain sentences set aside (2026-12-25) no model is shown the list, so the
+    // app reads it for a cloud model too.
+    if !kits_off && image_data.is_none() && !lean_editing && !skip_containment.unwrap_or(false) && (is_local_backend(&forced_backend) || !crate::kits::by_sentence_on()) && crate::kits::asks_about_grocery(&query) {
         if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
             if crate::kits::is_enabled(&pool, "grocery").await {
                 let text = crate::kits::grocery_reading(&crate::kits::list_items(&pool, &user_id, "grocery").await);
-                println!("[Kits] grocery: a question for the whole list with a model on the device, answered by the app");
+                println!("[Kits] grocery: a question for the whole list, answered by the app");
                 sink.token(&text);
                 if containment_mode.to_lowercase() != "hipaa" {
                     if let Err(e) = crate::conversation_history::log_exchange(&pool, &session_id, &user_id, &query, &text, "grocery", &containment_mode, !hands_free, if hands_free { "hands_free" } else { "typed" }).await {
@@ -907,7 +976,7 @@ pub async fn generate_reply(
             Err(_) => Vec::new(),
         };
         let on: Vec<&str> = on.iter().map(|s| s.as_str()).collect();
-        if !crate::voice_prefs::device_answers(&query, crate::kits::heard_statement(&query, &on)) {
+        if !crate::voice_prefs::device_answers(&query, crate::kits::by_sentence_on() && crate::kits::heard_statement(&query, &on)) {
             println!("[HandsFree] a model on the device: not a question, a request or a kit's sentence; silent, no model call");
             return Ok(ReplyResponse {
                 reply_text: crate::voice_prefs::NO_QUERY.to_string(),
@@ -931,8 +1000,7 @@ pub async fn generate_reply(
     // STEP 1: Safety check via containment layer (skip for internal operations like web search synthesis)
     let mut warning_prefix: Option<String> = None;
 
-    // A picture without words has no text for these checks to read (Child Mode has already
-    // answered it above).
+    // A picture without words has no text for these checks to read.
     if !skip_containment.unwrap_or(false) && !wordless {
         let step_start = std::time::Instant::now();
 
@@ -1055,33 +1123,27 @@ pub async fn generate_reply(
         .map(|e| e.word.to_lowercase())  // IMPORTANT: Lowercase to match SQL's LOWER(elem->>'word')
         .collect();
 
-    // Filter out stop words to improve entity matching quality
-    // Stop words dilute the entity overlap score in hybrid search
-    let stop_words: std::collections::HashSet<&str> = vec![
-        "i", "me", "my", "myself", "we", "our", "ours", "ourselves", "you", "your", "yours",
-        "yourself", "yourselves", "he", "him", "his", "himself", "she", "her", "hers", "herself",
-        "it", "its", "itself", "they", "them", "their", "theirs", "themselves",
-        "what", "which", "who", "whom", "this", "that", "these", "those",
-        "am", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had", "having",
-        "do", "does", "did", "doing", "a", "an", "the", "and", "but", "if", "or", "because", "as",
-        "until", "while", "of", "at", "by", "for", "with", "about", "against", "between", "into",
-        "through", "during", "before", "after", "above", "below", "to", "from", "up", "down", "in",
-        "out", "on", "off", "over", "under", "again", "further", "then", "once",
-        "here", "there", "when", "where", "why", "how", "all", "both", "each", "few", "more", "most",
-        "other", "some", "such", "no", "nor", "not", "only", "own", "same", "so", "than", "too",
-        "very", "s", "t", "can", "will", "just", "don", "should", "now",
-        ".", ",", "!", "?", ";", ":", "-", "'", "\"",
-        // Add common words that aren't meaningful as entities
-        "never", "always", "anything", "something", "nothing", "everything",
-        // Contractions the fallback extractor let through as names ("i'm", 2026-11-12)
-        "i'm", "i've", "i'd", "i'll", "it's", "that's", "there's", "what's", "let's", "don't", "can't",
-        "didn't", "won't", "isn't", "wasn't", "you're", "we're", "they're", "im", "ive", "dont",
-    ].into_iter().collect();
+    // Stop words are dropped: they dilute the entity overlap score in hybrid search
+    let query_entities: Vec<String> = crate::memory::meaningful_names(all_entities);
 
-    let query_entities: Vec<String> = all_entities
-        .into_iter()
-        .filter(|e| !stop_words.contains(e.as_str()) && e.len() > 1)  // Keep entities longer than 1 char
-        .collect();
+    // A short follow-up that names nobody and points back ("When is her birthday?") is
+    // searched together with the person's message before it (`memory::search_text`). The
+    // names are then those of the two messages together.
+    let said_before: Option<String> = conversation_history.as_ref()
+        .and_then(|h| h.iter().rev().filter(|t| t.role == "user").map(|t| t.content.clone()).find(|said| said.trim() != query.trim()));
+    let search_query: String = if no_recall { None } else { crate::memory::search_text(&query, &query_entities, said_before.as_deref()) }
+        .unwrap_or_else(|| query.clone());
+    let searched_with_the_message_before = search_query != query;
+    let query_entities: Vec<String> = if searched_with_the_message_before {
+        println!("[RUST] A follow-up that points back: searched together with the message before it");
+        let both = search_query.clone();
+        let extracted = tokio::task::spawn_blocking(move || crate::nlp_enhancer::NLPEnhancer::new().extract_entities(&both))
+            .await
+            .map_err(|e| format!("Failed to run entity extraction: {}", e))?;
+        crate::memory::meaningful_names(extracted.into_iter().map(|e| e.word.to_lowercase()).collect())
+    } else {
+        query_entities
+    };
 
     println!("[RUST] ✅ Extracted {} meaningful entities from query: {}",
         query_entities.len(),
@@ -1100,7 +1162,7 @@ pub async fn generate_reply(
     // on the phone and were thrown away (code review, 2026-11-26).
     let step_start = std::time::Instant::now();
     let query_embeddings: Vec<Vec<f32>> = if no_recall { Vec::new() } else {
-        let query_text_for_embedding = query.clone();
+        let query_text_for_embedding = search_query.clone();
         let query_embedding = tokio::task::spawn_blocking(move || {
             crate::llm::local_embeddings::generate_local_embedding(&query_text_for_embedding)
         })
@@ -1108,8 +1170,11 @@ pub async fn generate_reply(
         .map_err(|e| format!("Failed to run embedding task: {}", e))?
         .map_err(|e| format!("Failed to generate embedding: {}", e))?;
         // The kits' routing compares this same vector with its sentences; it does not compute it again.
-        crate::kits::remember_vector(&query, &query_embedding);
-        embed_with_parts(query_embedding, &query).await
+        // A follow-up's vector is that of two messages, so the kits make their own for it.
+        if !searched_with_the_message_before {
+            crate::kits::remember_vector(&query, &query_embedding);
+        }
+        embed_with_parts(query_embedding, &search_query).await
     };
 
     // HYBRID SEARCH: Use hybrid_search for weighted entity + semantic scoring
@@ -1130,7 +1195,7 @@ pub async fn generate_reply(
         (user_id.as_str(), None)  // Search user's memories, filter system memories manually below
     };
 
-    let query_hints = crate::memory::query_hints(&query);
+    let query_hints = crate::memory::query_hints(&search_query);
     println!("[RUST] Query hints: namespaces {:?}, words {}", query_hints.namespaces, crate::containment::for_log(&format!("{:?}", query_hints.words)));
     let recalled_memories = if no_recall {
         println!("[Mode] {}: no memory recall", if crate::chat_modes::is_translate(mode.as_deref()) { "translate" } else if lean_editing { "editing" } else if make_request.is_some() { "the Kitchen's own request" } else if wordless { "a picture without words" } else { "quick question" });
@@ -1154,67 +1219,15 @@ pub async fn generate_reply(
     let recalled_memories: Vec<crate::memory::Memory> = if is_zynkbot_query {
         recalled_memories  // Keep all (should only be system memories anyway)
     } else {
-        recalled_memories.into_iter()
-            .filter(|m| m.namespace != "_zynkbot")
-            // Food log entries are not recalled as memories: there are several a day, and the
-            // Diet block carries the day and the week when the snap-in is on (2026-12-06).
-            .filter(|m| crate::kits::shown_as_memory(&m.namespace, m.source_type.as_deref()))
-            .collect()
+        crate::memory::the_persons_own(recalled_memories)
     };
 
-    // ONE-HOP GRAPH TRAVERSAL: For each recalled memory, pull in all directly
-    // linked memories regardless of relation type (related, contradicts, updates,
-    // resolves), skipping memories a newer one has replaced. Links are sorted by confidence so the
-    // strongest associations are included first. Capped at 8 hop-memories total to
-    // bound prompt size; build_memory_context enforces the final per-model limit.
-    const MAX_HOP_MEMORIES: usize = 8;
-    let mut linked_memories: Vec<crate::memory::Memory> = Vec::new();
-    if !is_zynkbot_query {
-        let already_included_ids: std::collections::HashSet<i32> = recalled_memories.iter()
-            .map(|m| m.id)
-            .collect();
-        let mut already_included_content: std::collections::HashSet<String> = recalled_memories.iter()
-            .map(|m| m.content.clone())
-            .collect();
-
-        'outer: for mem in &recalled_memories {
-            if let Ok(mut links) = crate::memory::get_memory_links(&db_pool, mem.id).await {
-                // Strongest links first so the cap preserves the most meaningful ones
-                links.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
-                for link in links {
-                    if linked_memories.len() >= MAX_HOP_MEMORIES {
-                        break 'outer;
-                    }
-                    let linked_id = if link.source_memory_id == mem.id {
-                        link.target_memory_id
-                    } else {
-                        link.source_memory_id
-                    };
-                    if already_included_ids.contains(&linked_id)
-                        || linked_memories.iter().any(|m| m.id == linked_id)
-                    {
-                        continue;
-                    }
-                    if let Ok(Some(linked_mem)) = crate::memory::get_memory(&db_pool, linked_id).await {
-                        if matches!(linked_mem.temporal_status.as_deref(), Some("superseded") | Some("completed")) {
-                            continue;
-                        }
-                        if already_included_content.contains(&linked_mem.content) {
-                            continue;
-                        }
-                        println!("[RUST] 🔗 Graph traversal: memory #{} → linked #{} ({:?}) via '{}' (conf {:.2})",
-                            mem.id, linked_id, linked_mem.title, link.relation_type, link.confidence);
-                        already_included_content.insert(linked_mem.content.clone());
-                        linked_memories.push(linked_mem);
-                    }
-                }
-            }
-        }
-
-        if !linked_memories.is_empty() {
-            println!("[RUST] ✅ Graph traversal added {} linked memories", linked_memories.len());
-        }
-    }
+    // ONE-HOP GRAPH TRAVERSAL: the memories linked to the recalled ones (`memory::linked_to`).
+    let linked_memories: Vec<crate::memory::Memory> = if is_zynkbot_query {
+        Vec::new()
+    } else {
+        crate::memory::linked_to(&db_pool, &recalled_memories).await
+    };
 
     let total_memories = recalled_memories.len() + linked_memories.len();
     println!("[RUST] ✅ Found {} relevant memories ({} hybrid search + {} linked)",
@@ -1360,12 +1373,25 @@ pub async fn generate_reply(
         }
     };
     let kit_fitted = |id: &str| kit_routed.iter().any(|k| k == id);
+    // Is the Kitchen kit on for this message, whether or not any of its text goes along?
+    let kitchen_on = !lean_editing && !kits_off && !wordless && crate::kits::is_enabled(&db_pool, "kitchen").await;
+    // With kits by plain sentences set aside, a model that answers a conversation message is
+    // told that what the kits keep is the app's, so that it does not answer "Added coffee to
+    // your grocery list" when nothing was added (kits::guard, with what was measured). Not
+    // with a sentence of a kit's own window, which carries that kit's text, and not with the
+    // Kitchen's own request. A model on the device is told nothing: in the same made-up
+    // conversation it claimed no change in 8 replies of 8 without this text, and with it
+    // claimed one in 1 of 8 and answered two more beside the point (2026-12-25).
+    let kits_told: Option<String> = if lean_editing || kits_off || kit_block.is_some() || make_request.is_some() || crate::kits::by_sentence_on() || is_local_backend(&forced_backend) { None }
+        else { crate::kits::guard(&crate::kits::enabled_kits(&db_pool).await) };
+    if let Some(t) = &kits_told { println!("[Kits] no kit's text with this message; the model is told what the kits keep ({} characters)", t.chars().count()); }
     // Close database connection
     db_pool.close().await;
 
     // STEP 5: Build prompt using conversation engine
     let engine = ConversationEngine::new()
-        .with_on_device(is_local_backend(&forced_backend));
+        .with_on_device(is_local_backend(&forced_backend))
+        .with_kit_guard(kits_told);
 
     // Convert conversation history to conversation engine format
     let engine_history: Option<Vec<crate::conversation_engine::ConversationTurn>> = conversation_history.as_ref().map(|hist| {
@@ -1409,13 +1435,16 @@ pub async fn generate_reply(
     // reply's MEMORY line says, and the reply is told so (memory_prompts::PICTURE_KEEP_LINE).
     // Not where nothing is learned from a message anyway: memory switched off for it, HIPAA
     // mode, a mode that keeps nothing, a request to translate or rewrite.
+    // The same for a picture sent alone when the person's message before it asked to keep
+    // something (request_before, 2026-12-23): the photo that follows "Please remember my
+    // library card number. I'll send a photo." is read with that request's words.
     let picture_to_keep = vision_images.as_ref().map_or(false, |v| !v.is_empty())
-        && crate::memory_prompts::asks_to_keep(&query)
+        && (crate::memory_prompts::asks_to_keep(&query) || request_before.is_some())
         && !lean_editing
         && !skip_memory_storage.unwrap_or(false)
         && containment_mode.to_lowercase() != "hipaa"
         && crate::chat_modes::records_memory(mode.as_deref())
-        && !crate::memory_extras::is_rewrite_request(&query);
+        && !crate::memory_extras::is_rewrite_request(request_before.as_deref().unwrap_or(&query));
 
     // Convert recalled memories to conversation engine format
     // Include semantic results AND one-hop graph-linked memories only.
@@ -1434,6 +1463,13 @@ pub async fn generate_reply(
             event_date: mem.event_date,
         })
         .collect();
+    // Which of them the model is handed: the first 30 for a cloud model, 7 for a computer's
+    // own model, 4 for the phone's (`ConversationEngine::within_budget`, the same call the
+    // prompt writer makes). The line under the reply is made from this list.
+    let handed_ids: std::collections::HashSet<i32> = engine.within_budget(&engine_memories, &message, is_api_model).iter().map(|m| m.id).collect();
+    if handed_ids.len() < engine_memories.len() {
+        println!("[RUST] {} memories found and linked, {} of them handed to the model and listed under the reply", engine_memories.len(), handed_ids.len());
+    }
 
     // Build full prompt (user_display_name was fetched before the pool was closed)
     let mut full_prompt = if let Some(r) = &make_request {
@@ -1473,7 +1509,7 @@ pub async fn generate_reply(
         // With the marks where a cloud prompt may be cut for a provider's cache; they are
         // taken out again below, before the call (conversation_engine::CACHE_CUT).
         engine.build_prompt_marked(
-            if wordless { wordless_picture_line(conversation_history.as_deref()) } else { message.as_str() },
+            if wordless { wordless_picture_line(picture_to_keep) } else { message.as_str() },
             engine_history.as_deref(),
             Some(&engine_memories),
             is_api_model,
@@ -1677,9 +1713,13 @@ pub async fn generate_reply(
 
         if let Some(ref imgs) = vision_images {
             println!("[⏱️ PERF] Calling OpenAI API ({}) with vision streaming...", model_name);
-            let response = crate::llm::openai::send_vision_streaming(
+            // Child Mode's rules go with a picture as they go with words alone.
+            let instructions = picture_call_instructions(&containment_mode);
+            if instructions.is_some() { println!("[RUST] 🧒 Child mode - the picture call carries the child safety system prompt"); }
+            let response = crate::llm::openai::send_vision_streaming_under(
                 &api_key,
                 model_name,
+                instructions,
                 &full_prompt,
                 imgs,
                 "https://api.openai.com/v1/chat/completions",
@@ -2110,10 +2150,9 @@ pub async fn generate_reply(
     if legacy_fact_line { println!("[RUST] Reply carried a MEMORY_EXTRACT line (older prompt habit); treated as MEMORY: yes"); }
 
     // STEP 8: Convert memory::Memory to lib.rs Memory for response
-    // Include linked memories in UI display so user can see what was pulled in via graph traversal
-    let response_memories: Vec<Memory> = recalled_memories
-        .iter()
-        .chain(linked_memories.iter())
+    // The found and the linked memories the model was handed (`listed_under_the_reply`).
+    let response_memories: Vec<Memory> = listed_under_the_reply(recalled_memories.iter().chain(linked_memories.iter()), &handed_ids)
+        .into_iter()
         .map(|mem| Memory {
             id: mem.id,
             title: mem.title.clone(),
@@ -2358,7 +2397,9 @@ pub async fn generate_reply(
     // kept with the Save recipe button under it. The app says so, whatever the model wrote
     // (Matt, 2026-12-09: it said two recipes were saved, and nothing was), unless the reply
     // names the button itself.
-    if kit_fitted("kitchen") && !final_reply_text.trim().starts_with("NO_QUERY")
+    // With kits by plain sentences set aside no kit's text goes with that sentence, and the
+    // app says it all the same while the Kitchen kit is on.
+    if (kit_fitted("kitchen") || (kitchen_on && !crate::kits::by_sentence_on())) && !final_reply_text.trim().starts_with("NO_QUERY")
         && crate::recipes::save_meant(&query) && !crate::recipes::already_said(&final_reply_text) {
         println!("[Kits] kitchen: asked in a sentence to save a recipe; the app names the button");
         let add = if final_reply_text.trim().is_empty() { crate::recipes::NOT_KEPT.to_string() } else { format!("\n\n{}", crate::recipes::NOT_KEPT) };
@@ -2369,7 +2410,7 @@ pub async fn generate_reply(
     // "We're out of chicken" with the Grocery kit on is an add whether or not the model wrote
     // the line (kits::add_missed_out_of). When it wrote none at all, its remark ("No chicken
     // in the kitchen. You can add it to the list if you want") is replaced by what was done.
-    if kit_fitted("grocery") {
+    if kit_fitted("grocery") && crate::kits::by_sentence_on() {
         let had_lines = !kit_actions.is_empty();
         let missed = crate::kits::add_missed_out_of(&query, &mut kit_actions);
         if !missed.is_empty() {
@@ -2631,8 +2672,17 @@ pub async fn generate_reply(
 
     // HIPAA Mode: Disable memory extraction and storage entirely for compliance
     let hipaa_ephemeral_enforcement = containment_mode.to_lowercase() == "hipaa";
-    let explicit_remember_content = explicit_remember(&query);
+    // "Remember this ..." is the command only where a message is a request to the app. In
+    // the Editing and Translate modes what is sent is text to work on, often someone else's
+    // ("Remember this, the customer is always right."): it is corrected or translated and
+    // nothing of it is stored (2026-12-24). The same holds there for "remember:" with words
+    // in front of it. "Remember:" as the message's first word stores in every mode.
+    let explicit_remember_content = if lean_editing { remember_colon(&query) } else { explicit_remember(&query) };
     let is_explicit_remember = explicit_remember_content.is_some();
+    if is_explicit_remember {
+        // None of the message's words: only that the command was seen, for reading a device's log.
+        println!("[RUST] Remember command seen ({} characters to store)", explicit_remember_content.as_deref().map_or(0, |t| t.chars().count()));
+    }
     // A KB-button answer that the search could not ground (nothing found, or
     // weak matches only) is not trusted enough to learn from: a tester's
     // invented answer was stored as a memory and then "confirmed" by a later
@@ -2683,7 +2733,10 @@ pub async fn generate_reply(
         println!("[RUST] Reply carried no MEMORY line; nothing stored (call 1 of the memory pipeline)");
     }
     if !effective_skip_memory && memory_gate_passed && call1_yes {
-        let bg_message = query.clone();  // Store clean question in memories, not file dump
+        // Store clean question in memories, not file dump. For a picture sent alone after a
+        // request to keep, the request's words: call 2 reads the picture with them, and the
+        // memory records them as where it came from.
+        let bg_message = request_before.clone().filter(|_| picture_to_keep).unwrap_or_else(|| query.clone());
         let bg_user_id = user_id.clone();
         let bg_session_id = session_id.clone();
         let bg_forced_backend = forced_backend.clone();
@@ -2703,7 +2756,10 @@ pub async fn generate_reply(
         // always were (memory_prompts::asks_to_keep).
         if let Some(seen) = vision_images.as_ref().filter(|v| !v.is_empty()) {
             if picture_to_keep {
-                crate::memory_jobs::hold_pictures(&bg_session_id, &bg_message, seen.clone());
+                // After a request in the message before, only the pictures sent now are read:
+                // the thread's earlier pictures travelled along for the reply, unasked about.
+                if wordless { crate::memory_jobs::hold_pictures_after_request(&bg_session_id, &bg_message, image_data.clone().unwrap_or_default()); }
+                else { crate::memory_jobs::hold_pictures(&bg_session_id, &bg_message, seen.clone()); }
             } else {
                 println!("[Picture] not read for memory: the message does not ask to keep anything");
             }
@@ -2914,11 +2970,15 @@ pub async fn run_ensemble(
         println!("[Ensemble] Memory search failed: {}", e);
         Vec::new()
     });
-    // Apply a higher similarity threshold for ensemble to reduce noise
+    // Ensemble mode keeps a bar of its own above the search's, to reduce noise: 0.50 until
+    // 2026-12-26, on vectors made by the sentence model's earlier call. With the call
+    // corrected, 0.30 keeps as many memories for a message as 0.50 did (3.7 on the made-up
+    // person of labs/memory_check, and 79 of the 110 needed memories where it was 76).
+    const ENSEMBLE_BAR: f64 = 0.30;
     let recalled_memories: Vec<_> = recalled_memories.into_iter()
-        .filter(|m| m.similarity.unwrap_or(0.0) >= 0.50)
+        .filter(|m| m.similarity.unwrap_or(0.0) >= ENSEMBLE_BAR)
         .collect();
-    println!("[Ensemble] {} memories above 0.50 threshold", recalled_memories.len());
+    println!("[Ensemble] {} memories above the {} bar", recalled_memories.len(), ENSEMBLE_BAR);
 
     // Build context string from memories
     let mut context = String::new();
@@ -3426,7 +3486,18 @@ pub async fn run_ensemble(
 ///   the ones seen or phonetically adjacent; each must be followed by a space
 ///   or end of text so "remember colonial history" is not a command.
 /// - punctuation right after the keyword is ignored ("Remember colon, the...").
+/// - `Remember this ...`, typed or spoken, since 2026-12-24 (`remember_this` below).
+/// - `Gate code remember: 4471`: the colon form with a few words in front of it, since
+///   2026-12-24 (`remember_after_words` below).
 pub fn explicit_remember(query: &str) -> Option<String> {
+    remember_colon(query).or_else(|| remember_after_words(query)).or_else(|| remember_this(query))
+}
+
+/// The command in its first form only: the message begins with it, the colon typed or said.
+/// It is the form that stores in every conversation mode. "Remember this ..." and the colon
+/// form with words in front of it do not in the Editing and Translate modes, where a message
+/// is text to work on and may well hold those words.
+pub(crate) fn remember_colon(query: &str) -> Option<String> {
     const SPOKEN_COLON: [&str; 8] = [
         "colon", "colin", "collin", "cohen", "colan", "call and", "call in", "call on",
     ];
@@ -3470,6 +3541,77 @@ pub fn explicit_remember(query: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// "Remember:" with a few words in front of it (Matt, 2026-12-24: "anything where there's a
+/// remember colon is put in the memory system should override any response of the AI").
+/// "Gate code remember: 4471" was an ordinary message, since the command had to be the
+/// message's first word. Whether anything was kept was then the reply model's decision, and
+/// a cloud model that declined kept nothing (known issue 258).
+///
+/// Up to six words may stand in front, and something must follow the colon. The colon is
+/// typed, or the word "colon" itself is said; its misheard spellings count only at the start
+/// of a message, where no ordinary sentence begins with them. Returns the text to store:
+/// the whole message as it was sent, since the words in front say what the words behind
+/// are ("4471" alone would be a bare number). When the words in front are only polite or
+/// filler words ("Please remember: ...", "Okay, remember: ..."), the words after the colon,
+/// as in the first form.
+///
+/// Not the command when the word before "remember" makes a sentence of it: "I can't
+/// remember: was it 4471 or 4417?", "Do you remember: ...". Those go on as ordinary
+/// messages, which the memory step reads as before.
+pub(crate) fn remember_after_words(query: &str) -> Option<String> {
+    static FORM: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let form = FORM.get_or_init(|| regex::Regex::new(
+        r"(?is)^((?:\S+\s+){1,6}?)remember(?:\s*:|[\s,]+colon\b[\s,:;.]*)\s*(\S.*)$"
+    ).expect("the form of Remember: after a few words"));
+    let whole = query.trim();
+    let found = form.captures(whole)?;
+    let text = found.get(2).map_or("", |m| m.as_str()).trim();
+    let bare = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().replace('\u{2019}', "'");
+    let front: Vec<String> = found.get(1).map_or("", |m| m.as_str()).split_whitespace().map(bare).filter(|w| !w.is_empty()).collect();
+    const A_SENTENCE: [&str; 24] = ["i", "you", "we", "they", "he", "she", "do", "did", "does", "don't", "dont", "didn't", "didnt",
+        "doesn't", "doesnt", "can", "can't", "cant", "cannot", "could", "couldn't", "couldnt", "not", "never"];
+    if front.last().map_or(false, |w| A_SENTENCE.contains(&w.as_str())) { return None; }
+    const FILLER: [&str; 15] = ["please", "ok", "okay", "hey", "hi", "zynk", "zynkbot", "so", "and", "also", "now", "well", "alright", "yes", "oh"];
+    if front.iter().all(|w| FILLER.contains(&w.as_str())) { return Some(text.to_string()); }
+    Some(whole.to_string())
+}
+
+/// "Remember this" as a second way to give the Remember command (Matt, 2026-12-24: "Maybe
+/// we should also extend its functionality to simply remember this"). By voice the word
+/// "colon" is the part that is misheard, and "remember this" is what people say anyway.
+/// Returns the words to store, as said, or None when the message is no such command.
+///
+/// With a colon after "this", whatever follows is the text, as after "Remember:". Without
+/// one ("Remember this, the gate code is 4417", and dictation, which has no punctuation:
+/// "remember this the gate code is four four one seven") the words that follow must open
+/// like a statement that stands by itself: with "the", "a", "an", "my", "our", "I", "we" or
+/// "there", none of which can be the thing that "this" points at. "Remember this number",
+/// "remember this for later", "remember this, it matters" and "remember this the next
+/// time I ask" point somewhere else and stay ordinary messages, which the memory step
+/// reads as before. So does a sentence that only announces what is coming ("Remember
+/// this. I'll send a photo."): the photo that follows is read with that request.
+pub(crate) fn remember_this(query: &str) -> Option<String> {
+    static FORM: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let form = FORM.get_or_init(|| regex::Regex::new(
+        r"(?is)^(?:please[\s,]+)?remember\s+this\b(?:\s+(?:for\s+me|please))?\s*([:,;.\-\x{2013}\x{2014}]*)\s*(.*)$"
+    ).expect("the form of Remember this"));
+    let found = form.captures(query.trim())?;
+    let marks = found.get(1).map_or("", |m| m.as_str());
+    let text = found.get(2).map_or("", |m| m.as_str()).trim();
+    if text.is_empty() { return None; }
+    if marks.contains(':') { return Some(text.to_string()); }
+    let bare = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+    let words: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase().replace('\u{2019}', "'")).collect();
+    if words.len() < 3 { return None; }
+    // "I'll" and "there's" open like "I" and "there".
+    let opener = bare(words[0].split('\'').next().unwrap_or(""));
+    if !["the", "a", "an", "my", "our", "i", "we", "there"].contains(&opener.as_str()) { return None; }
+    if opener == "the" && words[1] == "next" && bare(&words[2]) == "time" { return None; }
+    const COMING: [&str; 16] = ["send", "sending", "attach", "attaching", "upload", "uploading", "show", "showing", "share", "sharing", "paste", "pasting", "tell", "telling", "ask", "asking"];
+    if (opener == "i" || opener == "we") && words.iter().take(5).any(|w| COMING.contains(&bare(w).as_str())) { return None; }
+    Some(text.to_string())
 }
 
 /// "…enjoy the game. MEMORY: no" → (false, "…enjoy the game."). The marker must be the
@@ -3548,7 +3690,7 @@ mod tests {
         assert!(!super::is_search_announcement(""));
     }
 
-    use super::explicit_remember;
+    use super::{explicit_remember, remember_colon};
 
     #[test]
     fn a_dictated_comma_after_remember_still_makes_it_a_command() {
@@ -3601,6 +3743,87 @@ mod tests {
     #[test]
     fn remember_with_nothing_after_it_is_empty_not_none() {
         assert_eq!(explicit_remember("Remember:").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn remember_with_a_few_words_in_front_is_the_command_too() {
+        use super::remember_after_words;
+        // The whole message is the text: the words in front say what the words behind are.
+        for said in [
+            "Gate code remember: 4471",
+            "For the cabin remember: the Wi-Fi name is Pinecone",
+            "Locker at the gym, remember: 24-7-31",
+            "Things to remember: oat milk, eggs, coffee",
+            "I want you to remember: the plumber's number is 555-0142",
+            "Gate code remember colon 4471",
+            "Gate code\nremember: 4471",
+            "one two three four five six remember: seven",
+        ] {
+            assert_eq!(explicit_remember(said).as_deref(), Some(said), "{said}");
+        }
+        assert_eq!(explicit_remember("  Gate code remember: 4471  ").as_deref(), Some("Gate code remember: 4471"));
+        // Polite and filler words in front are not part of the fact.
+        assert_eq!(explicit_remember("Please remember: the gate code is 4471").as_deref(), Some("the gate code is 4471"));
+        assert_eq!(explicit_remember("Okay, remember: Ruth's birthday is May 3").as_deref(), Some("Ruth's birthday is May 3"));
+        assert_eq!(explicit_remember("ok so remember colon the furnace filter is 16 by 25").as_deref(), Some("the furnace filter is 16 by 25"));
+        // Not the command: a sentence about remembering, more than six words in front,
+        // nothing after the colon, a misheard "colon" away from the start, another word.
+        for said in [
+            "I can't remember: was it 4471 or 4417?",
+            "I can\u{2019}t remember: was it 4471 or 4417?",
+            "Do you remember: the gate code?",
+            "I don't remember: tell me again",
+            "one two three four five six seven remember: eight",
+            "For the cabin remember:",
+            "Gate code remember cohen 4471",
+            "We should remember colonial history",
+            "Gate code remembered: 4471",
+            "Gate code remember 4471",
+        ] {
+            assert!(explicit_remember(said).is_none(), "{said}");
+        }
+        // The first form is unchanged, and so is "Remember this".
+        assert_eq!(explicit_remember("Remember: Gate code remember: 4471").as_deref(), Some("Gate code remember: 4471"));
+        assert_eq!(explicit_remember("Please remember this: the gate code is 4471").as_deref(), Some("the gate code is 4471"));
+        // In the Editing and Translate modes chat.rs asks remember_colon alone: the first form.
+        assert!(remember_colon("Gate code remember: 4471").is_none());
+        assert!(remember_after_words("Remember: the gate code is 4471").is_none());
+    }
+
+    #[test]
+    fn remember_this_is_a_second_form_of_the_command() {
+        // With a colon after "this", whatever follows is the text.
+        assert_eq!(explicit_remember("Remember this: the gate code is 4417").as_deref(), Some("the gate code is 4417"));
+        assert_eq!(explicit_remember("remember this: number 4417").as_deref(), Some("number 4417"));
+        assert_eq!(explicit_remember("Please remember this for me: my locker is 12").as_deref(), Some("my locker is 12"));
+        // Without a colon: typed with a comma, a dash or a period ...
+        assert_eq!(explicit_remember("Remember this, the gate code is 4417.").as_deref(), Some("the gate code is 4417."));
+        assert_eq!(explicit_remember("Remember this - my locker combination is 24-7-31").as_deref(), Some("my locker combination is 24-7-31"));
+        assert_eq!(explicit_remember("Remember this. The spare key is under the blue flowerpot.").as_deref(), Some("The spare key is under the blue flowerpot."));
+        assert_eq!(explicit_remember("Remember this please, our anniversary is June 5").as_deref(), Some("our anniversary is June 5"));
+        // ... and dictated, which has no punctuation at all.
+        assert_eq!(explicit_remember("remember this the gate code is four four one seven").as_deref(), Some("the gate code is four four one seven"));
+        assert_eq!(explicit_remember("remember this i parked on level three").as_deref(), Some("i parked on level three"));
+        assert_eq!(explicit_remember("remember this there's a spare key under the flowerpot").as_deref(), Some("there's a spare key under the flowerpot"));
+        // "This" that points at something else leaves an ordinary message.
+        for said in ["Remember this", "Remember this.", "Remember this!", "Remember this: ", "remember this number 4417", "Remember this for later",
+            "remember this conversation for me please", "Remember this is a test", "Remember this, it is very important",
+            "remember this the next time I ask about recipes", "Remember this place we went to?", "Remember this, please", "Remember this, ok?",
+            "Do you remember this: the cat?", "remember thistle seed is for the finches"] {
+            assert!(explicit_remember(said).is_none(), "{said}");
+        }
+        // A sentence that only announces what is coming (a picture, a file, a question) is not the thing to keep.
+        for said in ["Remember this. I'll send a photo.", "Remember this, I'm sending you a picture of the card", "remember this i will attach the file next",
+            "Remember this, I will ask you about it later"] {
+            assert!(explicit_remember(said).is_none(), "{said}");
+        }
+        // The form with the colon, which is the one that stores in the Editing and Translate
+        // modes too, does not know "Remember this" without a colon of its own.
+        assert!(remember_colon("Remember this, the customer is always right.").is_none());
+        assert_eq!(remember_colon("Remember: this, the customer is always right.").as_deref(), Some("this, the customer is always right."));
+        // The first form is as it was.
+        assert_eq!(explicit_remember("Remember: I park on level 3").as_deref(), Some("I park on level 3"));
+        assert_eq!(explicit_remember("remember colon the library card expires in march").as_deref(), Some("the library card expires in march"));
     }
 }
 
@@ -3707,29 +3930,46 @@ mod carry_tests {
 }
 
 #[cfg(test)]
+mod picture_call_tests {
+    #[test]
+    fn child_mode_gives_its_rules_to_a_picture_call_and_no_other_mode_does() {
+        use super::picture_call_instructions as rules;
+        assert_eq!(rules("child"), Some(crate::containment::CHILD_MODE_SYSTEM_PROMPT));
+        assert_eq!(rules("Child"), Some(crate::containment::CHILD_MODE_SYSTEM_PROMPT));
+        for mode in ["sovereign", "guardian", "default", "hipaa", "witness", ""] { assert_eq!(rules(mode), None, "{mode}"); }
+    }
+}
+
+#[cfg(test)]
 mod wordless_picture_tests {
-    use super::{is_wordless_picture, stored_user_turn, wordless_picture_line, WORDLESS_PICTURE_LINE, WORDLESS_PICTURE_LINE_AFTER_KEEP};
+    use super::{is_wordless_picture, request_to_keep_before, stored_user_turn, wordless_picture_line, WORDLESS_PICTURE_LINE, WORDLESS_PICTURE_LINE_AFTER_KEEP};
 
     fn turn(role: &str, content: &str) -> crate::ConversationTurn {
         crate::ConversationTurn { role: role.to_string(), content: content.to_string(), images: None }
     }
 
     #[test]
-    fn the_model_is_told_a_picture_alone_is_not_saved_only_after_a_request_to_keep() {
-        assert_eq!(wordless_picture_line(None), WORDLESS_PICTURE_LINE);
+    fn a_picture_alone_belongs_to_a_request_to_keep_only_when_that_was_the_persons_last_message() {
+        assert_eq!(request_to_keep_before(None), None);
         let asked = [turn("user", "Which lunch is the cheapest? I'll send the photo."), turn("assistant", "Send it over.")];
-        assert_eq!(wordless_picture_line(Some(&asked)), WORDLESS_PICTURE_LINE);
+        assert_eq!(request_to_keep_before(Some(&asked)), None);
         let keep = [turn("user", "Please remember my library card number. I'll send a photo."), turn("assistant", "Sure, send the photo over.")];
-        assert_eq!(wordless_picture_line(Some(&keep)), WORDLESS_PICTURE_LINE_AFTER_KEEP);
+        assert_eq!(request_to_keep_before(Some(&keep)).as_deref(), Some("Please remember my library card number. I'll send a photo."));
         // Only the person's last message counts: an older request is not about this picture.
         let older = [turn("user", "Remember that the gate code is 4417."), turn("assistant", "Noted."), turn("user", "What is on at the cinema?"), turn("assistant", "I can't see listings.")];
-        assert_eq!(wordless_picture_line(Some(&older)), WORDLESS_PICTURE_LINE);
+        assert_eq!(request_to_keep_before(Some(&older)), None);
         // The record of a picture sent with the last message is the app's text.
         let record = [turn("user", "What does this say?\n[Picture: A handwritten note on a fridge door.]"), turn("assistant", "It says the milk is finished.")];
-        assert_eq!(wordless_picture_line(Some(&record)), WORDLESS_PICTURE_LINE);
+        assert_eq!(request_to_keep_before(Some(&record)), None);
+        let with_record = [turn("user", "Save this card.\n[Picture: The front of a library card.]"), turn("assistant", "Saved.")];
+        assert_eq!(request_to_keep_before(Some(&with_record)).as_deref(), Some("Save this card."), "the back of the card, sent next without words, belongs to the same request");
         // What the reply says about remembering is not the person asking.
         let said = [turn("user", "Here comes my new card."), turn("assistant", "Shall I remember it for you?")];
-        assert_eq!(wordless_picture_line(Some(&said)), WORDLESS_PICTURE_LINE);
+        assert_eq!(request_to_keep_before(Some(&said)), None);
+        // The line follows what the app will do, not the words alone: where nothing is stored, the first line.
+        assert_eq!(wordless_picture_line(true), WORDLESS_PICTURE_LINE_AFTER_KEEP);
+        assert_eq!(wordless_picture_line(false), WORDLESS_PICTURE_LINE);
+        assert!(!WORDLESS_PICTURE_LINE.contains("remember") && WORDLESS_PICTURE_LINE_AFTER_KEEP.contains("remember or save"));
     }
 
     #[test]
@@ -3855,12 +4095,25 @@ pub(crate) struct MemoryBg {
     /// The pictures the reply's model saw with this message, for call 2 (2026-12-10,
     /// memory_jobs::hold_pictures). Empty for a message with none.
     pub(crate) bg_pictures: std::sync::Arc<Vec<crate::llm::ImageAttachment>>,
+    /// The pictures came alone, in the message after `bg_message` (memory_jobs::hold_pictures_after_request).
+    pub(crate) bg_picture_follows_request: bool,
+}
+
+/// The memories the line under a reply lists ("View 12 recalled memories"): of the found
+/// and the linked ones, those the model was handed, so that the line names no memory the
+/// model never read. Until 2026-12-23 it listed all that was found and linked: a computer's
+/// own model is handed 7 and the phone's own model 4, while the search returns up to 10 and
+/// the links add up to 8, so up to 18 were listed (labs/memory_check, finding 5; Matt,
+/// 2026-12-23: "go ahead and implement only what was handed"). The memory check counts by
+/// this function too.
+pub(crate) fn listed_under_the_reply<'a>(found_and_linked: impl Iterator<Item = &'a crate::memory::Memory>, handed: &std::collections::HashSet<i32>) -> Vec<&'a crate::memory::Memory> {
+    found_and_linked.filter(|m| handed.contains(&m.id)).collect()
 }
 
 /// The message's embedding and, for a long message, one per part of it
 /// (memory::recall_chunks, 2026-11-12), so recall is not lost on a 114-word question.
 /// A part that cannot be embedded is logged and left out; the message's own always stays.
-async fn embed_with_parts(whole: Vec<f32>, message: &str) -> Vec<Vec<f32>> {
+pub(crate) async fn embed_with_parts(whole: Vec<f32>, message: &str) -> Vec<Vec<f32>> {
     let mut out = vec![whole];
     let parts = crate::memory::recall_chunks(message);
     if parts.is_empty() { return out; }
@@ -3895,7 +4148,7 @@ fn recent_turns_text(history: Option<&[ConversationTurn]>) -> Option<String> {
 /// next message took the model, so the job queue can wait instead of giving up.
 pub(crate) async fn extract_facts(bg: &MemoryBg) -> Result<Vec<crate::memory_prompts::ExtractedFact>, String> {
     let subject = bg.bg_user_name.clone().unwrap_or_else(|| "User".to_string());
-    let today = chrono::Local::now().date_naive();
+    let today = crate::memory_extras::today();
     let on_device = is_local_backend(&bg.bg_forced_backend);
     // A message that came with pictures (2026-12-10): call 2 is handed the pictures the
     // reply's model saw, or a fact that is only in a picture can never be stored. Only a
@@ -3911,7 +4164,14 @@ pub(crate) async fn extract_facts(bg: &MemoryBg) -> Result<Vec<crate::memory_pro
         crate::call_backend_with_schema(&prompt, &bg.bg_forced_backend, schema).await
     };
     let text = answer.map_err(|e| { println!("[RUST BACKGROUND] Call 2 failed: {}", e); e })?;
-    let facts = crate::memory_prompts::parse_extraction_from(&text, &bg.bg_message, with_pictures, crate::memory_prompts::max_facts(on_device));
+    let mut facts = crate::memory_prompts::parse_extraction_from(&text, &bg.bg_message, with_pictures, crate::memory_prompts::max_facts(on_device));
+    // A picture that came alone after the request it belongs to: that request's own facts
+    // were listed when it was sent, so only what the picture adds is listed now.
+    if bg.bg_picture_follows_request {
+        let before = facts.len();
+        facts.retain(|f| !crate::memory_prompts::says_no_more_than(&f.fact, &bg.bg_message, &subject));
+        if facts.len() < before { println!("[Memory] call 2: left out {} fact(s) the request's own words had already given", before - facts.len()); }
+    }
     let facts = drop_near_duplicates(facts);
     println!("[RUST BACKGROUND] Call 2: {} fact(s)", facts.len());
     Ok(facts)
@@ -3921,6 +4181,10 @@ pub(crate) async fn extract_facts(bg: &MemoryBg) -> Result<Vec<crate::memory_pro
 /// in the parser catches restatements, this catches rewordings ("I'm at 0.4" / "the reading
 /// came back point four") by embedding similarity. The threshold sits under the storage
 /// path's cross-memory duplicate check, which these pairs slipped past on 2026-10-24.
+// Measured again on 2026-12-26, when the sentence model's call was corrected
+// (`memory_check::scale_bench`, a private copy of a real store): 0.86 marks nearly the same
+// pairs of texts with the corrected vectors as it did with the earlier ones (126 pairs
+// before, 111 now, 97 of them the same), so the number stays.
 pub(crate) const SAME_MESSAGE_DUPLICATE_SIMILARITY: f32 = 0.86;
 fn drop_near_duplicates(facts: Vec<crate::memory_prompts::ExtractedFact>) -> Vec<crate::memory_prompts::ExtractedFact> {
     if facts.len() < 2 { return facts; }
@@ -3957,7 +4221,7 @@ fn merge_extras(a: crate::memory_extras::MemoryExtras, b: crate::memory_extras::
 /// contradiction card, or an error), so the caller can link the facts of one message.
 pub(crate) async fn run_memory_background(bg: MemoryBg, fact: crate::memory_prompts::ExtractedFact) -> Option<i32> {
     let MemoryBg { bg_message, bg_user_id, bg_session_id, bg_forced_backend, bg_source_type, bg_containment_mode,
-        bg_sink, bg_is_explicit_remember, bg_user_name: _, bg_recent_turns: _, query_entities, bg_sibling_ids, bg_correction, bg_pictures: _ } = bg;
+        bg_sink, bg_is_explicit_remember, bg_user_name: _, bg_recent_turns: _, query_entities, bg_sibling_ids, bg_correction, bg_pictures: _, bg_picture_follows_request: _ } = bg;
             // The stored text is the fact from call 2 (or the words after "Remember:"), never
             // the raw message: until 2026-10-24 a cloud reply with no fact line stored the
             // user's message verbatim (219 of them in September).
@@ -4041,12 +4305,13 @@ pub(crate) async fn run_memory_background(bg: MemoryBg, fact: crate::memory_prom
                 }
             };
 
-            // Filter to >35% similarity — matches the hybrid search floor. The LLM handles
-            // false candidates correctly (returns NONE), so a conservative pre-filter here
-            // only causes missed relationships like niece/nephews at the same event (41%).
+            // Only what reaches the search's own bar (`memory::RECALL_BAR`); a memory that came
+            // back for a shared name alone is left out. The LLM handles false candidates
+            // correctly (returns NONE), so a stricter pre-filter here only causes missed
+            // relationships like niece/nephews at the same event.
             let mut similar_memories: Vec<(i32, String, Option<String>, f32)> = relationship_search_results
                 .into_iter()
-                .filter(|m| m.similarity.unwrap_or(0.0) >= 0.35)
+                .filter(|m| m.similarity.unwrap_or(0.0) >= crate::memory::RECALL_BAR)
                 .map(|m| (m.id, m.content.clone(), m.title.clone(), m.similarity.unwrap_or(0.0) as f32))
                 .collect();
 
@@ -4096,7 +4361,11 @@ pub(crate) async fn run_memory_background(bg: MemoryBg, fact: crate::memory_prom
                     break;
                 }
 
-                // Check 2: Pure cosine similarity (lowered threshold to 0.93 to catch near-duplicates)
+                // Check 2: Pure cosine similarity (lowered threshold to 0.93 to catch near-duplicates).
+                // Measured again on 2026-12-26 with the sentence model's call corrected
+                // (`memory_check::scale_bench`): 63 pairs of texts reached 0.93 before and 49
+                // do now, 46 of them the same pairs, and no other number matches the earlier
+                // pairs better, so it stays.
                 if let Ok(Some(candidate_mem)) = crate::memory::get_memory(&db_pool, *mem_id).await {
                     if let Some(ref candidate_embedding_vec) = candidate_mem.embedding {
                         let pure_similarity = crate::llm::local_embeddings::cosine_similarity(
@@ -4323,9 +4592,12 @@ pub(crate) async fn run_memory_background(bg: MemoryBg, fact: crate::memory_prom
             // The decision call's own fields win over the NLP guesses when present and
             // valid (2026-09-07): a real event date, a namespace from the known list,
             // tags, tone, and named entities. NLP stays as the fallback.
-            let today = chrono::Local::now().date_naive();
+            let today = crate::memory_extras::today();
             let namespace = crate::memory_extras::resolve_namespace(llm_extras.namespace.as_deref(), &namespace);
-            let event_date = crate::memory_extras::validate_event_date(llm_extras.event_date.as_deref(), &bg_message, today)
+            let model_day = crate::memory_extras::validate_event_date(llm_extras.event_date.as_deref(), &bg_message, today);
+            // Before the two are joined: only the model's own day is a real day (known issue 261).
+            let already_happened = crate::memory_extras::already_happened(model_day, event_date, today);
+            let event_date = model_day
                 .map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc())
                 .or(event_date);
             let tags = crate::memory_extras::clean_tags(llm_extras.tags.as_deref());
@@ -4356,8 +4628,11 @@ pub(crate) async fn run_memory_background(bg: MemoryBg, fact: crate::memory_prom
                     // A passing fact (an errand, a parking level, this week's trip) leaves recall
                     // two weeks after its day and stays in Memory Manager with a Keep button
                     // (Matt, 2026-10-26). Lasting facts are untouched.
-                    if llm_extras.passing == Some(true) {
-                        let until = crate::memory_extras::passing_expiry(event_date, chrono::Utc::now());
+                    // Not for a day that has already passed (known issue 261, 2026-12-26).
+                    if llm_extras.passing == Some(true) && already_happened {
+                        println!("[RUST BACKGROUND] Not a passing fact: memory #{} is about a day that has passed, and stays", id);
+                    } else if llm_extras.passing == Some(true) {
+                        let until = crate::memory_extras::passing_expiry(event_date, crate::memory_extras::now());
                         match sqlx::query("UPDATE memories SET is_ephemeral = 1, expires_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(until).bind(id).execute(&db_pool).await {
                             Ok(_) => println!("[RUST BACKGROUND] Passing fact: memory #{} leaves recall after {}", id, until.format("%Y-%m-%d")),
                             Err(e) => println!("[RUST BACKGROUND] ⚠️ Could not mark memory #{} as passing: {}", id, e),

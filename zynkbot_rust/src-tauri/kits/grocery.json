@@ -6,9 +6,9 @@
   "lucide": "grocery",
   "tagline": "A shopping list you add to by voice, grouped the way you walk the store.",
   "intro": [
-    "Just say it, typed or with \"Hey Zynk\": \"we're out of coffee\", \"add eggs and bread\", \"two pounds of ground beef\". It goes on the list in the right part of the store.",
-    "In the store, open the list from the button above the message box and check off each thing as it goes in your cart. Tap Done shopping when you have paid, or just say \"got the eggs\".",
-    "Changed your mind? \"Take bread off the list.\" Zynkbot says back what it took off, and \"put bread back\" undoes it.",
+    "Say it, typed or with \"Hey Zynk\": \"add coffee to the grocery list\", \"add eggs and bread to the grocery list\". The words \"add ... to the grocery list\" activate the kit. It goes on the list in the right part of the store.",
+    "In the store, open the list from the button above the message box and check off each thing as it goes in your cart. Tap Done shopping when you have paid.",
+    "Changed your mind? Tap the ✕ beside a thing in the list. \"Taken off the list\" keeps it for a week, and \"Put back\" undoes it.",
     "The list is the same on every device you have paired."
   ],
   "namespace": "grocery",
@@ -499,10 +499,11 @@
     ]
   },
   "how": [
-    "A shopping list that lives in Zynkbot's memory. Say or type what you need and it goes on the list, grouped by the part of the store it is in; say you got it and it is checked off.",
-    "Zynkbot reads the list back, tells you what you usually buy and when you last bought it, and takes things off or puts them back when you ask.",
+    "A shopping list that lives in Zynkbot's memory. Say or type \"add ... to the grocery list\" and it goes on the list, grouped by the part of the store it is in; check it off in the list when it is in your cart.",
+    "Ask \"what's on my grocery list?\" and Zynkbot reads the list back. The list's window shows what you bought before and when, and there you take things off or put them back.",
     "The list is on every device you have paired and nowhere else. No account, no server, nothing leaves your devices."
   ],
+  "commands": { "keeps": "grocery list", "say": ["add ... to the grocery list"] },
   "route": {
     "words": [
       "grocer",

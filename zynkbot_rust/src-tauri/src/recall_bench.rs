@@ -23,15 +23,10 @@ struct Set { user_id: String, cases: Vec<Case> }
 
 struct Row { id: i32, title: Option<String>, content: String, original_text: Option<String>, entities: Option<String>, stored: Option<Vec<f32>> }
 
+/// The app's own rule for a question's names against a memory's names. Until 2026-12-23
+/// this file kept a copy of it, which would have stayed behind when the rule changed.
 fn entity_overlap(entities_json: &Option<String>, query_entities: &[String]) -> f64 {
-    if query_entities.is_empty() { return 0.0; }
-    let stored: Vec<String> = entities_json.as_ref()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-        .and_then(|v| v.as_array().cloned())
-        .map(|arr| arr.iter().filter_map(|e| e.get("word").and_then(|w| w.as_str()).map(|s| s.to_lowercase())).collect())
-        .unwrap_or_default();
-    let matches = query_entities.iter().filter(|qe| stored.iter().any(|se| se.contains(qe.as_str()) || qe.contains(se.as_str()))).count();
-    matches as f64 / query_entities.len() as f64
+    crate::memory::entity_overlap_score_pub(entities_json, query_entities)
 }
 
 fn rank_of(scores: &[(i32, f64)], expect: &[i32]) -> Option<usize> {
@@ -564,6 +559,119 @@ async fn cut_bench() {
     let path = out_dir.join(format!("CUT_{}{}.md", chrono::Local::now().format("%Y-%m-%d"), tag));
     std::fs::write(&path, &report).unwrap();
     println!("written {}", path.display());
+}
+
+/// Where should the bar sit once the embedding model is called with its inputs in their
+/// places? (Matt, 2026-12-23: "proceed with doing the testing to determine where the bar
+/// should be for the number of memories that are being sent to the cloud model".) Same
+/// database copy and questions as `cut_bench`. Nothing here depends on the vectors stored
+/// in the copy: every memory is embedded again, from the text the app embeds
+/// (`memory::embedding_text`), with the model called as this run calls it
+/// (MEMORY_CHECK_OLD_CALL=1 for the call as it stood until 2026-12-26). Each question is prepared as a
+/// reply prepares it (`memory_check::search_inputs`) and scored with the app's own parts.
+/// Then the bar is moved: at each height, what a cloud model, a computer's own model and
+/// the phone's own model would be handed, by count (the best 30 of 30, 7 of 10, 4 of 10).
+/// Linked memories are left out, as in `cut_bench`. Numbers only: the result file holds
+/// no question, no memory and no count of the memories in the copy. Beside it a second
+/// file, `BAR_parts_...json`, keeps every memory's score parts for every question (ids and
+/// numbers, no text), so that another rule can be counted without a new run. Both files
+/// stay in the private results folder.
+///
+///   RECALL_BENCH_DB=/path/copy.db [MEMORY_CHECK_OLD_CALL=1] [RECALL_BENCH_TAG=_name] LD_LIBRARY_PATH=lib/vosk \
+///   cargo test --features cuda --lib bar_bench -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn bar_bench() {
+    let db = std::env::var("RECALL_BENCH_DB").expect("RECALL_BENCH_DB");
+    let set_path = std::env::var("RECALL_BENCH_SET").unwrap_or_else(|_| "../../labs/recall_bench/cases.json".into());
+    let out_dir = std::env::var("RECALL_BENCH_OUT").map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| dirs::home_dir().unwrap().join("Documents/Zynk_related/recall_bench"));
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let set: Set = serde_json::from_str(&std::fs::read_to_string(&set_path).expect("case file")).expect("case json");
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}?mode=ro", db)).await.expect("db");
+    // What `memory::hybrid_search_multi` may return for this person, less Zynkbot's own texts
+    // (`memory::the_persons_own`). The copy is older than the kits, so it holds no list rows.
+    let rows: Vec<(i32, Option<String>, String, Option<String>, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, content, entities_detected, namespace, tags FROM memories \
+         WHERE user_id = ? AND user_id != 'system' AND namespace != '_zynkbot' \
+         AND (temporal_status IS NULL OR temporal_status NOT IN ('superseded', 'completed')) \
+         AND (expires_at IS NULL OR substr(expires_at, 1, 10) >= date('now'))")
+        .bind(&set.user_id).fetch_all(&pool).await.expect("rows");
+    let texts: Vec<String> = rows.iter().map(|r| crate::memory::embedding_text(r.1.as_deref(), &r.2)).collect();
+    let vectors = crate::llm::local_embeddings::generate_local_embeddings_batch(texts, Some(16)).expect("embed");
+    let here: std::collections::HashSet<i32> = rows.iter().map(|r| r.0).collect();
+
+    const BARS: [f64; 11] = [0.15, 0.20, 0.225, 0.25, 0.275, 0.30, 0.325, 0.35, 0.40, 0.45, 0.50];
+    // (name, how many the search returns, how many the model is handed)
+    const MODELS: [(&str, usize, usize); 3] = [("a cloud model", 30, 30), ("a computer's own model", 10, 7), ("the phone's own model", 10, 4)];
+    #[derive(Default, Clone)]
+    struct Tally { handed: usize, expected_handed: usize, with_one: usize, with_all: usize, unlabeled_handed: usize, unlabeled_with_some: usize }
+    let mut tallies = vec![vec![Tally::default(); MODELS.len()]; BARS.len()];
+    let (mut asked, mut labeled, mut unlabeled, mut expected_total) = (0usize, 0usize, 0usize, 0usize);
+    // Where the expected memories stand when nothing is cut: within the first 4, 7, 10, 30.
+    let mut places = [0usize; 4];
+    let mut parts_out: Vec<serde_json::Value> = Vec::new();
+    for case in &set.cases {
+        asked += 1;
+        let (names, queries, hints) = crate::memory_check::search_inputs(&case.q).await;
+        let names_lower: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        let mut every: Vec<serde_json::Value> = Vec::with_capacity(rows.len());
+        let mut scored: Vec<(i32, f64, f64)> = rows.iter().zip(&vectors).map(|((id, _, _, ents, ns, tags), v)| {
+            let semantic = crate::memory::best_similarity(&queries, v);
+            let entity = entity_overlap(ents, &names_lower);
+            let namespace_hit = hints.namespaces.iter().any(|n| n == ns);
+            let tag_share = crate::memory::tag_overlap_score_pub(tags, &hints.words);
+            let score = crate::memory::hybrid_score(semantic, entity, namespace_hit, tag_share, crate::memory::NAMESPACE_BOOST, crate::memory::TAG_WEIGHT);
+            every.push(serde_json::json!([id, semantic, entity, namespace_hit, tag_share]));
+            (*id, score, entity)
+        }).collect();
+        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        let expect: Vec<i32> = case.expect.iter().copied().filter(|id| here.contains(id)).collect();
+        parts_out.push(serde_json::json!({ "expect": expect, "names": names.len(), "words": case.q.split_whitespace().count(), "every": every }));
+        if expect.is_empty() { unlabeled += 1; } else { labeled += 1; expected_total += expect.len(); }
+        for id in &expect {
+            let place = scored.iter().position(|s| s.0 == *id).map(|p| p + 1).unwrap_or(usize::MAX);
+            for (i, p) in [4usize, 7, 10, 30].iter().enumerate() { if place <= *p { places[i] += 1; } }
+        }
+        for (bi, bar) in BARS.iter().enumerate() {
+            let passing: Vec<i32> = scored.iter().filter(|s| s.1 >= *bar || s.2 > 0.0).map(|s| s.0).collect();
+            for (mi, (_, returned, budget)) in MODELS.iter().enumerate() {
+                let handed: Vec<i32> = passing.iter().take((*returned).min(*budget)).copied().collect();
+                let t = &mut tallies[bi][mi];
+                t.handed += handed.len();
+                if expect.is_empty() {
+                    t.unlabeled_handed += handed.len();
+                    if !handed.is_empty() { t.unlabeled_with_some += 1; }
+                } else {
+                    let got = expect.iter().filter(|id| handed.contains(id)).count();
+                    t.expected_handed += got;
+                    if got > 0 { t.with_one += 1; }
+                    if got == expect.len() { t.with_all += 1; }
+                }
+            }
+        }
+    }
+    let call = if crate::llm::local_embeddings::corrected_call() { "with its inputs in their places" } else { "as the app called it until 2026-12-26" };
+    let mut report = format!("# Bar bench {}\n\nThe embedding model {}. {} questions: {} with an expected memory ({} expected memories in all), {} with none named. \
+        With nothing cut, the expected memories within the first 4, 7, 10 and 30 places: {}, {}, {} and {}.\n",
+        chrono::Local::now().format("%Y-%m-%d %H:%M"), call, asked, labeled, expected_total, unlabeled, places[0], places[1], places[2], places[3]);
+    for (mi, (name, returned, budget)) in MODELS.iter().enumerate() {
+        report.push_str(&format!("\n## {}: at most {} handed, the search returns up to {}\n\n| bar | expected memories handed, of {} | questions with at least one of theirs, of {} | questions with all of theirs, of {} | handed for one question, mean | handed for the {} questions with none named | on how many of them |\n|---|---|---|---|---|---|---|\n",
+            name, budget, returned, expected_total, labeled, labeled, unlabeled));
+        for (bi, bar) in BARS.iter().enumerate() {
+            let t = &tallies[bi][mi];
+            report.push_str(&format!("| {}{} | {} | {} | {} | {:.1} | {} | {} |\n", bar, if *bar == 0.35 { " (the app)" } else { "" },
+                t.expected_handed, t.with_one, t.with_all, t.handed as f64 / asked.max(1) as f64, t.unlabeled_handed, t.unlabeled_with_some));
+        }
+    }
+    println!("\n{}", report);
+    let tag = std::env::var("RECALL_BENCH_TAG").unwrap_or_default();
+    let path = out_dir.join(format!("BAR_{}{}.md", chrono::Local::now().format("%Y-%m-%d"), tag));
+    std::fs::write(&path, &report).unwrap();
+    println!("written {}", path.display());
+    let parts = out_dir.join(format!("BAR_parts_{}{}.json", chrono::Local::now().format("%Y-%m-%d"), tag));
+    std::fs::write(&parts, serde_json::json!({ "model_call": call, "questions": parts_out }).to_string()).unwrap();
+    println!("written {}", parts.display());
 }
 
 /// Probe: what the built-in guide search returns for a question, with the same call and

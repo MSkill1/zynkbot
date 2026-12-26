@@ -83,8 +83,11 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
   }, [fetchMemories]);
 
   // Expose imperative methods to parent component via ref
+  // Counts the times the app said the memories changed, so that the Memory Manager's
+  // own window loads its list again when it is open (2026-12-26).
+  const [reloadKey, setReloadKey] = useState(0);
   useImperativeHandle(ref, () => ({
-    refresh: fetchMemories,
+    refresh: () => { fetchMemories(); setReloadKey(k => k + 1); },
     open: () => setShowModal(true),
     close: () => setShowModal(false),
   }));
@@ -266,6 +269,7 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
         userId={user_id}
         onMemoriesChanged={fetchMemories}
         onOpenConversation={onOpenConversation}
+        reloadKey={reloadKey}
       />
     </>
   );

@@ -8,7 +8,7 @@ import { setWeekPlanForTests } from '../utils/weekPlan';
 import { MEAL_PREP_ASK } from '../utils/mealPrep';
 
 // The Tauri bridge, as the app sees it: set_kit_enabled stores the answers, list_kits reads them back.
-const store = { answers: {}, grocery: [], meals: [], week: [], recipes: [], preps: [] };
+const store = { answers: {}, grocery: [], meals: [], week: [], recipes: [], preps: [], since: { on: true, old: [] }, kept: [] };
 const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return localDay(d); };
 // react-scripts resets mocks before each test, so the bridge is given its behaviour in beforeEach.
 const mockInvoke = jest.fn();
@@ -83,6 +83,14 @@ const bridge = async (cmd, args) => {
     store.recipes = store.recipes.map((r) => (r.id === args.memoryId ? { ...r, text: `${r.text}\n\n${line}` } : r));
     return store.recipes.find((r) => r.id === args.memoryId);
   }
+  // "Still there?" (kitchen_since.rs): the things to ask about are those of store.since.old that
+  // are still on their list and were not answered Yes; the switch is store.since.on.
+  if (cmd === 'kitchen_since') {
+    const onList = (t) => String(store.answers[t.list] || '').split(',').map((e) => e.trim().replace(/\s*×\s*\d+$/, '')).includes(t.name);
+    return { on: store.since.on, old: store.since.on ? store.since.old.filter((t) => onList(t) && !store.kept.includes(`${t.list}:${t.name}`)) : [] };
+  }
+  if (cmd === 'kitchen_still_there') { store.kept = [...store.kept, ...args.things.map(([list, name]) => `${list}:${name}`)]; return null; }
+  if (cmd === 'kitchen_since_switch') { store.since = { ...store.since, on: args.on }; return null; }
   if (cmd === 'list_kits') return { kits: [{ ...baseKit, answers: store.answers }], future: [] };
   throw new Error('unexpected ' + cmd);
 };
@@ -93,7 +101,7 @@ let startOpen = ALL_OPEN;
 const mockConfirm = jest.fn();
 const notify = jest.fn();
 beforeEach(() => {
-  mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; store.week = []; store.recipes = []; store.preps = [];
+  mockInvoke.mockImplementation(bridge); store.answers = {}; store.grocery = []; store.meals = []; store.week = []; store.recipes = []; store.preps = []; store.since = { on: true, old: [] }; store.kept = [];
   // The week of dinners is set aside for 1.0 (utils/weekPlan.js): off, as the app ships. The
   // tests of the code that is kept switch it on for themselves.
   setWeekPlanForTests(false);
@@ -951,4 +959,85 @@ test('portions frozen on another device are not asked about here, and a frozen i
   card = await screen.findByRole('group', { name: 'About the Brisket' });
   expect(within(card).getByText(/What is left\?/)).toBeInTheDocument();
   expect(within(card).getByRole('group', { name: 'brisket' })).toBeInTheDocument();
+});
+
+// ── "Still there?" (Matt, 2026-12-18; built 2026-12-23; kitchen_since.rs) ─────────────────────
+// A kitchen with a fridge list, and a host that hands the window its answers as they are stored.
+const fridgeKit = { ...baseKit, questions: [...baseKit.questions, { id: 'fridge', text: 'Fridge?', label: 'Fridge', options: ['milk', 'eggs', 'chicken'] }] };
+function FridgeHost() {
+  const [answers, setAnswers] = useState(store.answers);
+  return <KitchenModal kit={{ ...fridgeKit, answers }} userId="u" onClose={() => {}} onChanged={() => setAnswers(store.answers)} onAsk={onAsk} notify={notify} startOpen={{ ...ALL_OPEN, fridge: true }} />;
+}
+const oldChicken = { list: 'fridge', name: 'chicken', entry: 'chicken', since: '2026-12-02', days: 21 };
+const oldChili = { list: 'freezer', name: 'chili', entry: 'chili ×3', since: '2026-09-01', days: 113 };
+
+test('Still there? asks about what has been in the fridge or the freezer a long time: Yes keeps it, Gone takes it off its list', async () => {
+  store.answers = { fridge: 'milk, chicken', freezer: 'chili ×3, frozen peas' };
+  store.since = { on: true, old: [oldChicken, oldChili] };
+  render(<FridgeHost />);
+  const box = await screen.findByRole('group', { name: 'Still there?' });
+  expect(within(box).getByText('These have been in your kitchen for a while. Until you answer, no meal is suggested from them.')).toBeInTheDocument();
+  // Each thing as its shelf shows it, with where it is and since when; what is not old is not asked about.
+  expect(within(box).getByText('chili ×3')).toBeInTheDocument();
+  expect(within(box).getByText(/^in the fridge since .*2/)).toBeInTheDocument();
+  expect(within(box).getByText(/^in the freezer since .*1/)).toBeInTheDocument();
+  expect(within(box).queryByText('milk')).toBeNull();
+  expect(within(box).queryByText('frozen peas')).toBeNull();
+
+  // Yes: the chicken stays on its list and leaves the box.
+  fireEvent.click(within(box).getByRole('button', { name: 'chicken is still there' }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kitchen_still_there', { things: [['fridge', 'chicken']] }));
+  await waitFor(() => expect(screen.queryByTestId('still-fridge-chicken')).toBeNull());
+  expect(store.answers.fridge).toBe('milk, chicken');
+
+  // Gone: the chili comes off the freezer's list, nothing goes on the Grocery list, and the box goes with its last thing.
+  fireEvent.click(screen.getByRole('button', { name: 'chili is gone' }));
+  await waitFor(() => expect(store.answers.freezer).toBe('frozen peas'));
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Still there?' })).toBeNull());
+  expect(store.answers.fridge).toBe('milk, chicken');
+  expect(mockInvoke).not.toHaveBeenCalledWith('kit_add_item', expect.anything());
+});
+
+test('Gone takes a thing out of the fridge list too, and All still there answers for every thing in the box', async () => {
+  store.answers = { fridge: 'milk, chicken, eggs', freezer: 'chili ×3' };
+  store.since = { on: true, old: [{ ...oldChicken, name: 'milk', entry: 'milk' }, oldChicken, oldChili] };
+  render(<FridgeHost />);
+  const box = await screen.findByRole('group', { name: 'Still there?' });
+  fireEvent.click(within(box).getByRole('button', { name: 'chicken is gone' }));
+  await waitFor(() => expect(store.answers.fridge).toBe('milk, eggs'));
+  await waitFor(() => expect(screen.queryByTestId('still-fridge-chicken')).toBeNull());
+
+  fireEvent.click(screen.getByRole('button', { name: 'All still there' }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kitchen_still_there', { things: [['fridge', 'milk'], ['freezer', 'chili']] }));
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Still there?' })).toBeNull());
+  expect(store.answers).toEqual({ fridge: 'milk, eggs', freezer: 'chili ×3' });
+});
+
+test('the checkbox under the lists turns Still there? off and on, and the lists stay as they are', async () => {
+  store.answers = { fridge: 'chicken' };
+  store.since = { on: true, old: [oldChicken] };
+  render(<FridgeHost />);
+  const box = await screen.findByRole('group', { name: 'Still there?' });
+  // One thing: its own two buttons are enough.
+  expect(within(box).queryByRole('button', { name: 'All still there' })).toBeNull();
+  const sw = screen.getByRole('checkbox', { name: 'Ask whether old things are still there' });
+  expect(sw).toBeChecked();
+
+  fireEvent.click(sw);
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kitchen_since_switch', { on: false }));
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Still there?' })).toBeNull());
+  expect(sw).not.toBeChecked();
+  expect(store.answers.fridge).toBe('chicken');
+
+  fireEvent.click(sw);
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kitchen_since_switch', { on: true }));
+  expect(await screen.findByRole('group', { name: 'Still there?' })).toBeInTheDocument();
+});
+
+test('with nothing old in the kitchen there is no Still there? box', async () => {
+  store.answers = { fridge: 'milk, chicken', freezer: 'chili ×3' };
+  render(<FridgeHost />);
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('kitchen_since', { userId: 'u' }));
+  expect(screen.queryByRole('group', { name: 'Still there?' })).toBeNull();
+  expect(screen.getByRole('checkbox', { name: 'Ask whether old things are still there' })).toBeChecked();
 });

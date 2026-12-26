@@ -502,6 +502,9 @@ fn memory_for_backup(r: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
         "created_at": r.get::<String, _>("created_at"),
         "updated_at": r.get::<Option<String>, _>("updated_at"),
         "embedding_b64": embedding_b64,
+        // Which way the vector was made (0034). A backup without it, or with another
+        // scheme than the restoring version's, has its vectors made again after a restore.
+        "embedding_scheme": r.try_get::<Option<String>, _>("embedding_scheme").unwrap_or(None),
         "tags": r.get::<Option<String>, _>("tags"),
         "expires_at": r.get::<Option<String>, _>("expires_at"),
         "event_date": r.get::<Option<String>, _>("event_date"),
@@ -526,7 +529,7 @@ pub(crate) async fn memories_for_backup(pool: &sqlx::SqlitePool, user_id: &str) 
         "SELECT title, content, source_type, session_id, user_id, namespace,
                 is_syncable, is_shareable, is_ephemeral, entities_detected,
                 event_type, original_text, CAST(created_at AS TEXT) AS created_at,
-                CAST(updated_at AS TEXT) AS updated_at, embedding,
+                CAST(updated_at AS TEXT) AS updated_at, embedding, embedding_scheme,
                 tags, CAST(expires_at AS TEXT) AS expires_at, CAST(event_date AS TEXT) AS event_date,
                 temporal_status, checkin_asked_at, checkin_answer, provenance_json, sync_id,
                 sentiment_score, sentiment_label, chunk_index
@@ -1087,9 +1090,12 @@ pub async fn restore_memories_into(pool: &sqlx::SqlitePool, user_id: &str, memor
 
         // Resolve embedding: use the backup's embedding_b64 if present; otherwise
         // regenerate locally from content so semantic recall works after restore.
-        let embedding_bytes: Option<Vec<u8>> = mem["embedding_b64"]
-            .as_str()
-            .and_then(|s| BASE64.decode(s).ok())
+        let from_backup: Option<Vec<u8>> = mem["embedding_b64"].as_str().and_then(|s| BASE64.decode(s).ok());
+        // The backup's vector keeps the scheme the backup names for it (none in a backup made
+        // before 2026-12-26, so `memory::renew_vectors` makes it again); one made here is
+        // this version's.
+        let made_here = from_backup.is_none();
+        let embedding_bytes: Option<Vec<u8>> = from_backup
             .or_else(|| {
                 match crate::llm::local_embeddings::generate_local_embedding(&crate::memory::embedding_text(mem["title"].as_str(), &content)) {
                     Ok(vec) => Some(vec.iter().flat_map(|f| f.to_le_bytes()).collect()),
@@ -1099,6 +1105,12 @@ pub async fn restore_memories_into(pool: &sqlx::SqlitePool, user_id: &str, memor
                     }
                 }
             });
+
+        let embedding_scheme: Option<String> = match (&embedding_bytes, made_here) {
+            (None, _) => None,
+            (Some(_), true) => Some(crate::memory::EMBEDDING_SCHEME.to_string()),
+            (Some(_), false) => mem["embedding_scheme"].as_str().map(String::from),
+        };
 
         let now = Utc::now().to_rfc3339();
         let created_at = mem["created_at"].as_str().map(String::from).unwrap_or_else(|| now.clone());
@@ -1111,8 +1123,9 @@ pub async fn restore_memories_into(pool: &sqlx::SqlitePool, user_id: &str, memor
                 is_syncable, is_shareable, is_ephemeral, entities_detected,
                 event_type, original_text, created_at, updated_at, embedding,
                 tags, expires_at, event_date, temporal_status, checkin_asked_at, checkin_answer,
-                provenance_json, sync_id, sentiment_score, sentiment_label, chunk_index
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                provenance_json, sync_id, sentiment_score, sentiment_label, chunk_index,
+                embedding_scheme
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(mem["title"].as_str())
         .bind(&content)
@@ -1140,6 +1153,7 @@ pub async fn restore_memories_into(pool: &sqlx::SqlitePool, user_id: &str, memor
         .bind(mem["sentiment_score"].as_f64().unwrap_or(0.0))
         .bind(mem["sentiment_label"].as_str().unwrap_or("neutral"))
         .bind(mem["chunk_index"].as_i64())
+        .bind(&embedding_scheme)
         .execute(pool)
         .await;
 
@@ -1147,6 +1161,14 @@ pub async fn restore_memories_into(pool: &sqlx::SqlitePool, user_id: &str, memor
             Ok(_) => out.inserted += 1,
             Err(e) => eprintln!("[Backup] Insert failed for memory: {}", e),
         }
+    }
+    // Vectors that came out of an older backup are made again in the background.
+    #[cfg(not(test))]
+    if out.inserted > 0 {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::memory::renew_vectors(&pool).await { eprintln!("[Memory] renewal of stored vectors after a restore: {}", e); }
+        });
     }
     out
 }
@@ -1280,6 +1302,33 @@ mod restore_tests {
         milk["source_type"] = serde_json::json!("kit");
         let r = restore_memories_into(&new, "u1", &[milk, backed_up("Sam likes tea")]).await;
         assert_eq!((r.inserted, r.kit_rows_without_details), (1, 1));
+    }
+
+    /// The scheme of a vector travels with it (migration 0034). A backup made before
+    /// 2026-12-26 names none, so its vectors come back unmarked and are made again
+    /// (`memory::renew_vectors`); a backup made since names it, and a memory that had no
+    /// vector in the backup gets one made here, by this version.
+    #[tokio::test]
+    async fn a_restored_vector_keeps_the_scheme_its_backup_names() {
+        let now = crate::memory::EMBEDDING_SCHEME;
+        let new = pool().await;
+        let mut marked = backed_up("Sam parks on level 3");
+        marked["embedding_scheme"] = serde_json::json!(now);
+        let mut without = backed_up("The lumber yard opens at seven");
+        without.as_object_mut().unwrap().remove("embedding_b64");
+        let r = restore_memories_into(&new, "u1", &[backed_up("Sam likes tea"), marked, without]).await;
+        assert_eq!(r.inserted, 3);
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as("SELECT content, embedding_scheme FROM memories ORDER BY content").fetch_all(&new).await.unwrap();
+        assert_eq!(rows, vec![
+            ("Sam likes tea".to_string(), None),
+            ("Sam parks on level 3".to_string(), Some(now.to_string())),
+            ("The lumber yard opens at seven".to_string(), Some(now.to_string())),
+        ]);
+        // A backup made from this device says for each vector how it was made.
+        let bundle = memories_for_backup(&new, "u1").await.unwrap();
+        let named: Vec<Option<&str>> = bundle.iter().map(|m| m["embedding_scheme"].as_str()).collect();
+        assert_eq!(named.iter().filter(|s| **s == Some(now)).count(), 2);
+        assert_eq!(named.iter().filter(|s| s.is_none()).count(), 1);
     }
 
     /// A memory deleted after the backup was taken stays deleted; the rest come back

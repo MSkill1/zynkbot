@@ -113,7 +113,7 @@ tag_overlap    = share of the question's words found in the memory's tags
 
 The namespace and tag hints come from `memory::query_hints(question)`. They nudge the score and never filter. The weights were set on the recall bench; see [../BENCHMARKS.md](../BENCHMARKS.md).
 
-A memory is kept when its score is at least 0.35, or when any name matches, whatever the score. The search returns the top 30 for a cloud backend and the top 10 otherwise. On the web-search answer pass a non-cloud backend gets no recalled memories at all.
+A memory is kept when its score is at least 0.275 (`memory::RECALL_BAR`; 0.35 until 2026-12-26, see KI-260), or when any name matches, whatever the score. A message that says I, me, my or we is also given its eight best memories whatever they score (`memory::RECALL_AT_LEAST`). The search returns the top 30 for a cloud backend and the top 10 otherwise. On the web-search answer pass a non-cloud backend gets no recalled memories at all.
 
 Cosine similarity is plain Rust (`memory.rs` `cosine_similarity`). There is no vector index in SQLite. All candidate embeddings are read and scored in the process.
 
@@ -154,7 +154,8 @@ The on-device prompt has no such block.
 
 Order of the parts:
 
-- Cloud and custom: instructions, history, memories, `USER'S QUESTION:`.
+- Cloud: instructions, history, today's date, memories, `USER'S MESSAGE:`.
+- Custom server: instructions, history, memories, `USER'S QUESTION:`.
 - On device: instructions, memories, history, today's date, `USER'S MESSAGE:`.
 
 `generate_reply` then puts further blocks in front of that prompt when they apply: the conversation-mode block, the knowledge base context, the Zynkbot guide passages, and the text of web pages named in the message. A note about attached pictures is added at the end.
@@ -217,7 +218,7 @@ not skipped   and   gate passed   and   call 1 said yes
 - Cloud and custom: yes only when the reply carried `MEMORY: yes` or an old-style fact line. No marker at all means no.
 - On device: yes unless the model wrote an explicit `MEMORY: no`. Call 2 makes the real decision.
 
-**`Remember:`** `explicit_remember` recognizes a message that starts with `Remember:` (any case) or the dictated form "remember colon" with its common mis-hearings. Such a message passes the gate and call 1 regardless, skips call 2, and its text after the keyword is stored as said. It is still not stored when the message is skipped for `skip_memory_storage` or HIPAA mode.
+**`Remember:`** `explicit_remember` recognizes a message that starts with `Remember:` (any case) or the dictated form "remember colon" with its common mis-hearings. Since 2026-12-24 it also recognizes a message that starts with "Remember this" and goes on with the fact (`remember_this`): with a colon after "this" anything may follow; without one the words that follow must open with "the", "a", "an", "my", "our", "I", "we" or "there", so that "Remember this number" and "Remember this for later" stay ordinary messages. In the Editing and Translate modes only the form with the colon is read (`remember_colon`). Such a message passes the gate and call 1 regardless, skips call 2, and its text after the keyword is stored as said. It is still not stored when the message is skipped for `skip_memory_storage` or HIPAA mode.
 
 When no job is queued, the session's extraction outcome is recorded as `skipped`, `gate_skipped` or `model_declined`.
 
@@ -305,12 +306,12 @@ The extraction prompt was scored on the memory bench (`labs/memory_bench/cases.j
 
 The fact text alone is embedded (`generate_local_embedding(fact)`). The title is not part of the embedded text here. This vector is used for the candidate search, for the duplicate check, and is the embedding stored with the memory.
 
-Other writers build the embedded text with `memory::embedding_text(title, content)`, which joins the title and the fact: the onboarding insert (`lib.rs` `insert_memory`), the memory edit command, backup restore, and the one-time `memory::reembed_if_scheme_changed` that runs at startup when the stored scheme name differs from `EMBEDDING_SCHEME` (`title_fact_v1`). The chat pipeline does not call `embedding_text`.
+Other writers build the embedded text with `memory::embedding_text(title, content)`, which joins the title and the fact: the onboarding insert (`lib.rs` `insert_memory`), the memory edit command, backup restore, and `memory::renew_vectors`, which at startup makes again every vector whose row does not name this version's scheme (`EMBEDDING_SCHEME`, `title_fact_v2` since 2026-12-26; the column `embedding_scheme`, migration 0034). The chat pipeline does not call `embedding_text`.
 
 ### 7.2 Candidates
 
 1. `memory::hybrid_search` runs with the fact's embedding, the names found in the user's message at chat time (not names from the fact), no namespace or tag hints, across all sessions and namespaces, limit 15.
-2. Results with a score below 0.35 are dropped. The rest are sorted by score.
+2. Results with a score below 0.275 (`memory::RECALL_BAR`) are dropped. The rest are sorted by score.
 3. The other facts of the same message are removed (`bg_sibling_ids`).
 4. For a name correction, up to ten live memories whose text contains the wrong name are put first, each with a score of 1.0.
 5. The list is cut to 10 for a cloud backend and 4 otherwise (custom endpoint and on device).
@@ -483,7 +484,7 @@ MESSAGE  (send_message_with_memory -> generate_reply)
    v
 [2] RECALL
    |   names in the message (bert-base-NER) + embedding (all-MiniLM-L6-v2)
-   |   hybrid_search: top 30 cloud / 10 otherwise, floor 0.35
+   |   hybrid_search: top 30 cloud / 10 otherwise, bar 0.275
    |     leaves out superseded, completed and expired memories
    |   Zynkbot question: _zynkbot namespace only, no link traversal
    |   one hop along links: up to 8 linked memories, strongest first
@@ -523,7 +524,7 @@ MESSAGE  (send_message_with_memory -> generate_reply)
 [10] FOR EACH FACT  (run_memory_background)
    |
    |  a. embed the fact text
-   |  b. candidates: hybrid_search (15) -> score >= 0.35 -> sort
+   |  b. candidates: hybrid_search (15) -> score >= 0.275 -> sort
    |       -> remove sibling facts
    |       -> name correction: memories holding the wrong name go first
    |       -> keep 10 cloud / 4 otherwise
@@ -580,7 +581,7 @@ Code that exists but is not part of this pipeline:
 - `commands/memory.rs` `pre_check_memory` is a registered Tauri command for a duplicate check. Nothing in the pipeline or in the window's code calls it. The duplicate check that runs is the one in 7.3.
 - `llm_fact_extractor.rs` (the older cloud-only extractor) was removed on 2026-11-28; it had no callers.
 - `question_extractor.rs` is reached only through on-demand commands (`check_question_worthiness` and those in `commands/nlp.rs`), not from the chat path.
-- `lib.rs` `ask_llm_for_extras` is called only by `commands/memory_report.rs` `enrich_memory_backlog`, which fills in the fields of older memories.
+- `lib.rs` `ask_llm_for_extras` and `commands/memory_report.rs` `enrich_memory_backlog`, the one-time pass that filled in the fields of memories stored before the pipeline of 2026-10-24, were removed on 2026-12-23 (Matt: go ahead). A memory the pass never reached keeps what it had.
 
 ---
 

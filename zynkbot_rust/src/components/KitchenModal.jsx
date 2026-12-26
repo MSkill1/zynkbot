@@ -95,6 +95,10 @@ const PANTRY_DAYS = 14;
  *   first; "Add a recipe" takes one pasted or typed. A reply is saved from the conversation
  *   with the Save recipe button under it (RecipeButtons.jsx). A dish under "Meals you made"
  *   that has a recipe shows a "Recipe" link that opens it in place.
+ * - "Still there?" (Matt, 2026-12-18; built 2026-12-23): the fridge's things after a week and
+ *   the freezer's after three months are asked about once, in a box at the top: Yes or Gone.
+ *   Until a thing is answered for, "What can I make tonight?" and Meal prep propose nothing
+ *   from it. A checkbox under the lists turns the asking off (kitchen_since.rs).
  * - Since 2026-12-20 the window is where the kitchen is changed (Matt: "It's not wrong to
  *   expect users, if they want to use the kitchen app or the snap-in, to open the snap-in").
  *   Until then the app also read sentences for the lists, the freezer, the leftovers and
@@ -120,12 +124,22 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     try { setGrocery(await invoke('kit_items', { kitId: 'grocery', userId })); } catch (_) { setGrocery([]); }
   }, [userId]);
   useEffect(() => { loadGrocery(); }, [loadGrocery]);
+  // "Still there?" (Matt, 2026-12-18; kitchen_since.rs): every thing in the fridge and the
+  // freezer carries the day it came in, and one that has been there a week (the fridge) or
+  // three months (the freezer) is asked about once, in a box at the top. `on` is the switch
+  // under the lists; `old` the things to ask about, each { list, name, entry, since, days }.
+  const [since, setSince] = useState({ on: true, old: [] });
+  const loadSince = useCallback(async () => {
+    try { const r = await invoke('kitchen_since', { userId }); setSince({ on: r?.on !== false, old: Array.isArray(r?.old) ? r.old : [] }); }
+    catch (_) { setSince({ on: true, old: [] }); }
+  }, [userId]);
+  useEffect(() => { loadSince(); }, [loadSince]);
   useEffect(() => {
     const uns = [];
-    listen('kit-items-changed', () => loadGrocery()).then((u) => uns.push(u));
-    listen('zynksync-memories-updated', () => loadGrocery()).then((u) => uns.push(u));
+    listen('kit-items-changed', () => { loadGrocery(); loadSince(); }).then((u) => uns.push(u));
+    listen('zynksync-memories-updated', () => { loadGrocery(); loadSince(); }).then((u) => uns.push(u));
     return () => { uns.forEach((u) => u()); };
-  }, [loadGrocery]);
+  }, [loadGrocery, loadSince]);
 
   // Meals you made: newest first. `saving` is the dish whose recipe question is past its first
   // tap: { id, step: 'note', note } while a note is typed, { id, name, step: 'remove' } while
@@ -281,6 +295,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
     setAnswers(next);
     try { await invoke('set_kit_enabled', { kitId: kit.id, enabled: true, answers: next }); onChanged?.(); }
     catch (e) { notify?.(`Could not save: ${e}`); }
+    loadSince();
   };
   // Usual items keep the list's order; the user's own items follow them.
   const withItem = (ans, q, name, on) => {
@@ -322,6 +337,7 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const run = async (what, name, call) => {
     try { await call(); await loadGrocery(); }
     catch (e) { notify?.(`Could not ${what} ${name}: ${e}`); }
+    loadSince();
   };
   // Checked: on the Grocery list (an existing row keeps its section and history).
   // `left`, when given, says whether some of it is still in the kitchen (the "What is left?" list).
@@ -445,6 +461,31 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
   const keepAll = async () => { for (const p of ideas) { if (!(await keepIdea(p))) break; } };
   const dropIdeas = () => meal('clear those', () => invoke('kitchen_plan_drop_suggested', { userId }));
   const usesOf = (dish) => usedBy(dish, things).map((th) => th.name);
+
+  // "Still there?": Yes keeps the thing, and it is not asked about again until it comes in
+  // anew. Gone takes it off its list, as removing it from the lists below would; nothing goes
+  // on the Grocery list for it. The switch under the lists stops the asking on every device.
+  const stillThere = async (ones) => {
+    try { await invoke('kitchen_still_there', { things: ones.map((t) => [t.list, t.name]) }); }
+    catch (e) { notify?.(`Could not save that: ${e}`); }
+    loadSince();
+  };
+  const goneNow = (t) => {
+    const q = lists.find((l) => l.id === t.list);
+    if (!q) return;
+    if (counted(q)) setCount(q, t.name, 0); else setItem(q, t.name, false);
+  };
+  const switchSince = async (on) => {
+    setSince((was) => ({ ...was, on }));
+    try { await invoke('kitchen_since_switch', { on }); }
+    catch (e) { notify?.(`Could not save that: ${e}`); }
+    loadSince();
+  };
+  const sinceWords = (t) => {
+    const d = new Date(`${t.since}T12:00:00`);
+    const day = Number.isNaN(d.getTime()) ? t.since : d.toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+    return `in the ${t.list} since ${day}`;
+  };
 
   const sec = { color: '#bd93f9', fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '14px 0 4px' };
   const small = { color: '#9aa5c4', fontSize: '0.8rem' };
@@ -599,6 +640,30 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
                 <button type="button" style={pill(true, '#ff5555', true)} onClick={() => removeItsRecipe(asking)}>Remove the recipe</button>
               </div>
             </>
+          )}
+        </div>
+      )}
+
+      {/* "Still there?": until a thing here is answered for, the two buttons at the foot of the
+          window propose nothing from it. */}
+      {since.on && since.old.length > 0 && (
+        <div role="group" aria-label="Still there?" style={{ background: '#282a36', border: '1px solid #ffb86c', borderRadius: '10px', padding: '12px', marginBottom: '14px' }}>
+          <div style={{ fontSize: '0.95rem', marginBottom: '4px' }}><b>Still there?</b></div>
+          <div style={{ ...small, marginBottom: '6px' }}>These have been in your kitchen for a while. Until you answer, no meal is suggested from them.</div>
+          {since.old.map((t) => (
+            <div key={`${t.list}:${t.name}`} data-testid={`still-${t.list}-${t.name}`} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0', borderBottom: '1px solid #2b2d3a', flexWrap: 'wrap' }}>
+              <span style={{ flex: 1, minWidth: '9em', overflowWrap: 'anywhere', fontSize: '0.92rem' }}>
+                {t.entry}
+                <span style={{ ...small, display: 'block' }}>{sinceWords(t)}</span>
+              </span>
+              <button type="button" style={pill(true, '#50fa7b', true)} aria-label={`${t.name} is still there`} onClick={() => stillThere([t])}>Yes</button>
+              <button type="button" style={pill(false, '', true)} aria-label={`${t.name} is gone`} onClick={() => goneNow(t)}>Gone</button>
+            </div>
+          ))}
+          {since.old.length > 1 && (
+            <div style={{ marginTop: '10px' }}>
+              <button type="button" style={linkBtn} onClick={() => stillThere(since.old)}>All still there</button>
+            </div>
           )}
         </div>
       )}
@@ -805,6 +870,12 @@ export default function KitchenModal({ kit, userId, onClose, onAsk, onChanged, n
           </div>
         </div>
       )}
+
+      {/* The switch for "Still there?" (Matt, 2026-12-18: "We should be able to turn it off though"). */}
+      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '14px', fontSize: '0.88rem', cursor: 'pointer' }}>
+        <input type="checkbox" style={box} checked={since.on} onChange={(e) => switchSince(e.target.checked)} aria-label="Ask whether old things are still there" />
+        <span>Ask &quot;Still there?&quot; about things that have been in the fridge for a week or in the freezer for three months</span>
+      </label>
 
       <button type="button" onClick={() => { onClose(); onAsk?.(ask); }}
         style={{ width: '100%', marginTop: '18px', padding: '14px', borderRadius: '10px', border: 'none', background: '#50fa7b', color: '#282a36', fontSize: '1rem', fontWeight: 'bold', cursor: 'pointer' }}>

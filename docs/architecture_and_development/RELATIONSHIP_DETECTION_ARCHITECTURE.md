@@ -33,7 +33,7 @@ Call 2: the facts in the message, at most three
     ↓
 For each fact (commands/chat.rs run_memory_background()):
     1. Embed the fact text
-    2. Hybrid search: up to 15 memories; keep those at 35% similarity or more
+    2. Hybrid search: up to 15 memories; keep those that score 0.275 or more
     3. Sort by similarity, highest first
     4. Drop the facts already stored from this same message
     5. Name correction only: memories that hold the wrong name go to the front
@@ -154,7 +154,7 @@ The code comment on `filter_local_links()` gives the reason: on the memory bench
 **File:** `commands/chat.rs`, `run_memory_background()`
 
 1. `hybrid_search()` in `memory.rs` returns up to 15 of the user's memories, across all sessions and namespaces. It leaves out superseded, completed and expired memories.
-2. Results under 35% similarity are dropped.
+2. Results that score under 0.275 are dropped.
 3. The rest are sorted by similarity, highest first.
 4. Facts already stored from the same message are removed, so call 3 does not compare a message with itself.
 5. **Name correction.** When the message corrects a name ("it's Marta, not Maria"; `detect_name_correction()` in `memory_prompts.rs`), up to 10 current memories whose text contains the wrong name are put at the front of the list, with a similarity of 1.0. `process()` in `memory_jobs.rs` also adds a fact of its own for the correction if call 2 did not produce one.

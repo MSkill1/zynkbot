@@ -149,7 +149,23 @@ Every block opens with `=== KNOWLEDGE BASE SEARCH (user pressed the KB button) =
 
 ## Final Assembly
 
-What `build_prompt` returns for the full and slim variants:
+What `build_prompt` returns for a cloud model (the full variant; this order since 2026-12-09, KI-170, and this label since 2026-12-24, KI-256):
+
+```
+[instructions, no date; MEMORY LINE block last]
+
+RECENT CONVERSATION: ...            (if any)
+
+Today's date is <date and time>.
+
+USER'S STORED MEMORIES: ...         (if any)
+
+USER'S MESSAGE: [user input]
+
+YOUR RESPONSE:
+```
+
+What it returns for a custom server (the slim variant):
 
 ```
 [instructions, starting with the date; MEMORY LINE block last]
@@ -179,7 +195,7 @@ USER'S MESSAGE: [user input]
 YOUR RESPONSE:
 ```
 
-On-device, memories come before the conversation, so the thread is the last thing the model reads before the message. The label is `USER'S MESSAGE`, not `USER'S QUESTION`.
+On-device, memories come before the conversation, so the thread is the last thing the model reads before the message. The label is `USER'S MESSAGE`, not `USER'S QUESTION`; a cloud model has the same label since 2026-12-24 (KI-256), and a custom server keeps `USER'S QUESTION`.
 
 `generate_reply` then adds blocks around that text. The final order is:
 

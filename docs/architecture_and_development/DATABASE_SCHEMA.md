@@ -3,10 +3,10 @@
 *Checked against the code on 2026-11-10 (`v1`, a7599eb). The column tables below were
 generated from a database built by running the migrations, not written by hand: all 28 at
 that date, and the tables and columns of `0029` to `0033` from a database built with all
-33 on 2026-12-21.*
+33 on 2026-12-21. The two columns of `0034` (2026-12-26) were added by hand.*
 
 **Database:** `zynkbot.db`, SQLite, embedded in the app. There is no database server.
-**Schema source:** `zynkbot_rust/src-tauri/migrations/` (`0001` to `0033`), applied in
+**Schema source:** `zynkbot_rust/src-tauri/migrations/` (`0001` to `0034`), applied in
 order by sqlx when the app starts. sqlx records what it has applied in its own table,
 `_sqlx_migrations`.
 
@@ -75,7 +75,7 @@ the third person, with the user's own message kept beside it in `original_text`.
 | `namespace` | TEXT | required; default `'personal'` | One of 15 topics (`memory_extras::CANONICAL_NAMESPACES`), or `_zynkbot` |
 | `is_syncable` | INTEGER | required; default `1` | Not read by the outbox sync; every memory travels |
 | `is_shareable` | INTEGER | required; default `0` | Reserved for sharing between users |
-| `embedding` | BLOB |  | 384 floats. The declared scheme is title plus fact (`EMBEDDING_SCHEME` in `memory.rs`), used by onboarding, edits, restore, the demo and the one-time re-embed; a memory stored by the chat pipeline is embedded from the fact alone (`run_memory_background`), a known mismatch |
+| `embedding` | BLOB |  | 384 floats. The declared scheme is title plus fact (`EMBEDDING_SCHEME` in `memory.rs`), used by onboarding, edits, restore, the demo and the renewal (`memory::renew_vectors`); a memory stored by the chat pipeline is embedded from the fact alone (`run_memory_background`), a known mismatch |
 | `link_count` | INTEGER | required; default `0` | Kept by the `trg_memory_links_ai` / `_ad` triggers |
 | `is_ephemeral` | INTEGER | required; default `0` | 1 for a passing fact (a plan, an errand) that should lapse |
 | `expires_at` | TEXT |  | When a passing fact lapses: 14 days after the event, or after it was said. Recall leaves out a memory past this date |
@@ -93,6 +93,7 @@ the third person, with the user's own message kept beside it in `original_text`.
 | `provenance_json` | TEXT |  | Which backend wrote the memory and whether the user asked for it |
 | `tags` | TEXT | required; default `'[]'` | JSON list of 1 to 3 topic words; cloud backends only |
 | `sync_id` | TEXT |  | The row's name on every device |
+| `embedding_scheme` | TEXT |  | How the row's vector was made (`memory::EMBEDDING_SCHEME`, 0034). Empty for a vector made before 2026-12-26 or received from a device on an older version; `memory::renew_vectors` makes those again |
 | `checkin_asked_at` | TEXT |  | When a check-in question about this memory went out (0027) |
 | `checkin_answer` | TEXT |  | `done`, `later`, `never` or `other` |
 
@@ -316,6 +317,7 @@ A document cut into passages, each with an embedding.
 | `content` | TEXT | required |  |
 | `embedding` | BLOB |  | 384 floats, as in `memories` |
 | `token_count` | INTEGER | required |  |
+| `embedding_scheme` | TEXT |  | As in `memories` (0034) |
 
 **Unique:** `(document_id, chunk_index)`
 
@@ -891,8 +893,8 @@ Messages sent directly between paired devices. They are stored on the two device
 ### app_settings
 
 Small values the app keeps for itself, by key. Keys in use include
-`memory_embedding_scheme` (which text the embeddings were made from, so a change re-embeds
-once), `system_docs_version` (which built-in guides are indexed), `checkin_enabled`,
+`memory_embedding_scheme` (read until 2026-12-26; each row now names the scheme of its own
+vector in `embedding_scheme`), `system_docs_version` (which built-in guides are indexed), `checkin_enabled`,
 `containment_mode` (the mode chosen on this device, since 2026-11-10; see
 [Containment Architecture](CONTAINMENT_ARCHITECTURE.md)), `last_backup_at` and
 `backup_reminder_snoozed_until` (the backup reminder), and each kit's own settings

@@ -1,0 +1,261 @@
+# The made-up person's 250 facts as he would say them to Zynkbot, one message for each
+# line of person.txt. Nobody real.
+#
+# key | message
+#
+# The second half of the memory check (`written_by_a_model` in memory_check.rs) sends
+# these through the app's own memory-making step, in the order of the days the facts were
+# told, with the model under test. A message says what its line of person.txt says and no
+# more: where that line gives no sign that an older fact is replaced, neither does the
+# message.
+
+sam_name | My full name is Samuel Rivers, and I go by Sam.
+sam_birthday | I was born on June 3, 1980.
+sam_lefty | I'm left-handed.
+sam_height | I'm six feet one inch tall.
+sam_glasses | I wear +1.5 reading glasses for close work.
+sam_morning | I get up at 5:30 most days and do my best work before noon.
+sam_dover_home | I live in a rented apartment on Pine Street in Dover.
+sam_salem_home | I moved to a house on Alder Lane in Salem in September 2025.
+sam_grew_up | I grew up in Dover and went to Dover High School.
+sam_divorce | My former wife Carla and I divorced in 2018, and we are on friendly terms.
+carla_ex | My former wife Carla lives in Boston and works in publishing.
+sam_spanish | I'm learning Spanish with a phone app, fifteen minutes each morning.
+sam_phone | My phone is a Pixel 9a.
+ruth_sister | I have one sibling, my older sister Ruth.
+ruth_birthday | My sister Ruth has her birthday on May 9.
+ruth_dover | Ruth lives in Dover with her husband Theo and their daughter Ana.
+ruth_nurse_old | Ruth works as a nurse on the surgical ward at Dover General Hospital.
+ruth_job_new | Ruth left Dover General in June 2026 and now runs the nurse's office at Dover Middle School.
+ruth_knee | Ruth had surgery on her left knee on February 17, 2026, and was on crutches for three weeks.
+ruth_tea | Ruth likes loose-leaf Earl Grey tea. I buy it for her as a gift.
+ruth_call | Ruth and I talk on the phone every Sunday evening around 7.
+ruth_loan | Ruth lent me $2,000 toward the down payment on the Salem house.
+ruth_loan_paid | I paid Ruth back the $2,000 I owed her in March 2026.
+ruth_anniv | Ruth and Theo were married on June 21, 2008.
+ruth_cake | Ruth's lemon cake uses the zest of three lemons and a cup of buttermilk. I ask for it every Thanksgiving.
+ruth_visit | Ruth, Theo and Ana are coming to stay with me from December 27 to December 29.
+ruth_book | Ruth gave me a book on Shaker furniture for Christmas 2025.
+ruth_garden | Ruth grows dahlias and enters them in the Dover flower show.
+theo_teacher | Ruth's husband Theo teaches math at Dover High School and coaches the chess club.
+theo_birthday | Theo's birthday is November 30.
+theo_brisket | Theo smokes a brisket for the family every Fourth of July.
+theo_run | Theo ran the Dover half marathon in May 2026 in just under two hours.
+theo_gift | I still need a Christmas gift for Theo, and I'm thinking of a chess clock.
+ana_niece | My niece Ana is Ruth and Theo's only child.
+ana_birthday | Ana was born on October 12, 2014.
+ana_cello | Ana plays the cello in her school orchestra.
+ana_telescope | Ana has asked for a telescope for Christmas.
+ana_telescope_order | The telescope I ordered for Ana arrives on December 20.
+ana_treehouse | I built Ana a cedar treehouse in Ruth's backyard in the summer of 2024.
+ana_recital | Ana's cello recital is on December 12 at 6 pm at Dover Middle School.
+ana_school | Ana started seventh grade at Dover Middle School in September 2026.
+ana_chess | Ana beat her father at chess for the first time in March 2026.
+ana_stars | I want to show Ana the Perseid meteor shower next August.
+june_mother | My mother June is 78 and lives at Maple Court, an assisted-living home in Dover.
+june_room | My mother's room at Maple Court is number 14, on the ground floor.
+june_visit | I visit my mother every Saturday morning and bring her a crossword book.
+june_birthday | My mother June's birthday is August 22.
+june_hearing | My mother got hearing aids in May 2025, and she often forgets to charge them.
+june_doctor | My mother's doctor at Maple Court is Dr. Gomez.
+june_crosswords | My mother does the newspaper crossword every day and likes large-print crossword books.
+june_fall | My mother fell in the dining room in August 2026 and bruised her hip, with no fracture.
+june_piano | My mother taught piano lessons at home for thirty years.
+june_gift | I bought my mother slippers and a large-print crossword book for Christmas.
+june_church | I'm not religious, but I take my mother to St. Anne's on Christmas Eve.
+walt_father | My father Walt died in March 2019.
+walt_machinist | My father Walt worked as a machinist at the Dover tool works for forty years.
+walt_lathe | I keep my father's 1950s wood lathe in the shop and still use it.
+walt_taught | I learned woodworking from my father in the family garage.
+biscuit_dog | I have a beagle named Biscuit.
+biscuit_adopted | I adopted Biscuit from the Dover animal shelter in 2020, when he was about a year old.
+biscuit_vet | Biscuit's vet is Dr. Patel at the Salem Animal Clinic.
+biscuit_food | Biscuit eats one cup of Field & Farm salmon kibble twice a day.
+biscuit_thunder | Biscuit is afraid of thunder and hides in the bathtub during storms.
+biscuit_walk | I walk Biscuit around Mill Pond before work and again after supper.
+biscuit_tooth | Biscuit had a cracked molar pulled on March 10, 2026.
+biscuit_vaccine | Biscuit is due for his rabies and distemper shots on January 20 at 9 am.
+biscuit_kennel | When I travel, Biscuit stays at the Happy Tails kennel in Salem.
+biscuit_weight | Biscuit weighed 31 pounds at his March 2026 visit, and Dr. Patel wants him at 28.
+biscuit_juno | Biscuit's friend at the dog park is a collie named Juno.
+health_doctor | My primary care doctor is Dr. Lee at Salem Family Practice.
+health_bp_old | I take lisinopril, 10 mg each morning, for high blood pressure.
+health_bp_new | Dr. Lee raised my lisinopril to 20 mg each morning in May 2026.
+health_bp_reading | My blood pressure was 128 over 82 at my November 2026 check.
+health_back | I have lower-back pain that flares up after long days of installing cabinets.
+health_pt | A physical therapist gave me three back exercises to do every morning: bird dog, cat-cow and a hamstring stretch.
+health_physical | I have my yearly physical with Dr. Lee on November 3 at 8:30 am.
+health_dentist | I have a cleaning with my dentist, Dr. Shah, on January 8 at 2 pm.
+health_sugar | I'm cutting back on sugar after Dr. Lee said my blood sugar was at the high end of normal.
+health_steps | I aim for 8,000 steps a day, most of them on walks with Biscuit.
+health_sleep | I sleep about six hours a night and wake around 5:30 without an alarm.
+health_smoking | I quit smoking in 2015 after twenty years.
+health_wrist | I broke my right wrist falling off a ladder in 2021, and it still aches in cold weather.
+health_eye | My eye exam in September 2026 showed no change, so I'm keeping the +1.5 readers.
+health_flu | I got my flu shot at the pharmacy on October 10, 2026.
+health_cold | I have a head cold this week and I'm taking it easy.
+house_built | My house on Alder Lane was built in 1962.
+house_bought | I bought the Salem house in September 2025 for $238,000.
+house_mortgage | My mortgage is with Harbor Bank, a 30-year loan with a payment of $1,410 a month.
+house_roof | The previous owner replaced the roof of my house in 2024.
+house_filter | The furnace in my house takes a 16x25x1 filter, and I change it every three months.
+house_heater | The water heater in my house is a 40-gallon gas unit installed in 2016.
+house_paint_kitchen | I painted my kitchen walls in a pale green called Sea Salt in April 2026.
+house_paint_bedroom | I painted my bedroom a warm gray called Driftwood.
+house_plumber | My plumber is Dale of Dale's Plumbing. He fixed the kitchen drain in January 2026.
+house_basement | The basement of my house leaked in the October 2025 storm, and I sealed the wall and added a sump pump.
+house_trash | Trash pickup on Alder Lane is Thursday morning, with recycling every other week.
+house_garden | I grow tomatoes and hot peppers in two raised beds behind the house.
+house_shed | I plan to build an 8 by 12 foot garden shed in the spring of 2027.
+house_gutters | I need to clean the gutters before the first snow.
+house_smoke | I changed the smoke detector batteries on November 1, 2026.
+house_windows | The original single-pane windows in my house need replacing. I have priced that at about $9,000.
+house_tree | A large maple stands on the line between my yard and Nell's, and we split the cost of trimming it.
+house_snowblower | My snow blower needs a new drive belt before winter.
+house_porch | I rebuilt the front porch steps of my house in June 2026.
+truck_model | I drive a blue 2015 Ford F-150 with a ladder rack.
+truck_miles | My truck has 148,000 miles on it as of November 2026.
+truck_oil | My truck had its last oil change at 146,500 miles, and I change the oil every 5,000.
+truck_mechanic | I take my truck to Vic's Garage on Mill Street in Salem.
+truck_tires | I put four new all-terrain tires on the truck in January 2026, size 275/65R18.
+truck_registration | My truck's registration renews every March.
+truck_insurance | My truck is insured with Granite Mutual for $96 a month.
+truck_dent | I backed into a post in August 2026 and dented the truck's tailgate.
+truck_shop | My truck is at Vic's Garage for a brake job until Friday.
+truck_van_plan | I want to replace the truck with an electric work van in 2027, and I'm saving $12,000 toward it.
+truck_first | My first vehicle was a 1989 Chevy pickup I bought for $900.
+work_business | I run my own business, Rivers Carpentry, which I started in 2012.
+work_first_job | My first job was sweeping floors and then building drawers at Hartwell Cabinets in Dover.
+work_marco | My helper Marco has worked with me four days a week since 2024.
+work_marco_pay | I pay Marco $28 an hour as of January 2026.
+work_marco_off | Marco is off this week for his brother's wedding.
+work_marco_baby | Marco and his wife are expecting a baby in February.
+work_priya | My accountant Priya does the books for Rivers Carpentry and files my taxes.
+work_priya_meeting | I'm meeting my accountant Priya on January 22 at 10 am to go over the year's books.
+work_rate_old | I charge $75 an hour for carpentry work.
+work_rate_new | I raised my rate to $85 an hour on July 1, 2026.
+work_shop_old | I run my shop out of a rented garage behind my apartment in Dover.
+work_shop_new | I rent a 900-square-foot shop on Mill Street in Salem for $650 a month.
+work_shop_lease | The lease on the Mill Street shop runs to September 2027.
+work_shop_stove | My shop is heated by a wood stove that burns offcuts.
+work_ortiz_deck | I'm building a 12 by 16 foot cedar deck for Mr. Ortiz.
+work_ortiz_paid | I finished Mr. Ortiz's cedar deck in May 2026, and Mr. Ortiz paid the $6,400 bill in full.
+work_ortiz_referral | Mr. Ortiz recommended me to his neighbors, the Gomez family.
+work_patel_kitchen | I'm building white oak kitchen cabinets for Mrs. Patel, 14 boxes with shaker doors.
+work_patel_deadline | The cabinets for Mrs. Patel's kitchen are due to be installed by January 15.
+work_patel_deposit | Mrs. Patel paid a $4,500 deposit on the kitchen cabinets.
+work_patel_hinges | Mrs. Patel wants soft-close hinges and brushed brass pulls on her cabinets.
+work_patel_finish | Mrs. Patel is choosing between a clear oil finish and a white wash for her cabinets.
+work_gomez_shelves | I sent the Gomez family a quote of $3,200 for built-in walnut bookshelves, and I'm waiting to hear back.
+work_church | I'm repairing twelve oak pews for St. Anne's church at a reduced rate.
+work_church_due | The pews for St. Anne's have to be back in the church before Easter.
+work_bench_gift | I built a garden bench and donated it to Maple Court, where my mother lives.
+work_lumber | I buy most of my hardwood from Dover Lumber, where I have a trade account.
+work_hardware | I order hinges and drawer slides from Hartwell Hardware online.
+work_lumber_order | The white oak order from Dover Lumber is being delivered on Thursday.
+work_slides_order | A box of drawer slides from Hartwell Hardware arrives tomorrow.
+work_saw | My table saw is a SawStop cabinet saw I bought used in 2019.
+work_planer | I bought a 15-inch planer in November 2026 for $1,900.
+work_dust | I upgraded the shop's dust collector to a two-horsepower cyclone in August 2026.
+work_blade | I need to order a new 10-inch rip blade for the table saw.
+work_router_lent | I lent my plunge router to Hank in October 2026 and have not got it back.
+work_oak | My favorite wood to work with is quarter-sawn white oak.
+work_finish | I prefer a hardwax oil finish over polyurethane on furniture.
+work_invoice | My invoices are due within 15 days, with half of a job paid up front.
+work_taxes | My next quarterly estimated tax payment is due January 15.
+work_insurance | Rivers Carpentry's liability insurance renews every April with Granite Mutual.
+work_bad_client | A client in Dover never paid the last $1,800 on a porch job in 2023, which is why I now take half up front.
+work_class | I taught a six-week hand-tool joinery class at the Salem community center in early 2026.
+work_ribbon | I won a blue ribbon for a cherry rocking chair at the 2022 county fair.
+work_chair | The cherry rocking chair that won at the fair now sits in my mother's room.
+work_hours | I work Monday to Friday, 7 to 4, and keep Saturdays for my mother and Sundays free.
+work_website | The Rivers Carpentry website needs new photos of finished jobs.
+work_laptop | I write my invoices on an old ThinkPad laptop in the shop office.
+work_printer | The shop office has a Brother laser printer that jams on thick paper.
+work_internet | The internet at the Mill Street shop is slow, and I mean to switch providers.
+work_radio | I keep the shop radio on the classic country station.
+work_apprentice | I apprenticed for four years under a cabinetmaker named Mr. Hartwell.
+work_tape | I prefer a 16-foot tape measure with the fractions printed on the blade.
+work_boots | I wear size 11 Ironwood work boots.
+work_coffee_stop | I stop at the Daily Grind near the shop most mornings for a black coffee and a plain bagel.
+food_mushrooms | I don't eat mushrooms.
+food_chili | My favorite meal is a beef and bean chili with plenty of cumin.
+food_coffee | I drink two cups of black coffee in the morning and none after noon.
+food_lunas | My favorite restaurant is Luna's, a Mexican place in Dover.
+food_pizza | I order a sausage and onion pizza from Tony's most Friday nights.
+food_stew | I make a pot of beef stew most Sundays in the cold months and eat it through the week.
+food_spicy | I like spicy food and grow my own hot peppers for it.
+food_grill | I cook on a charcoal kettle grill and will not use gas.
+food_sourdough | I tried baking sourdough in January 2026 and gave up after three flat loaves.
+food_oatmeal | I eat oatmeal with walnuts for breakfast since cutting back on sugar.
+food_lowcarb | I keep supper low in carbs on weekdays and eat what I like on weekends.
+food_beer | I rarely drink, a beer at a ballgame at most.
+food_cilantro | I ask for extra cilantro on my tacos.
+food_june_soup | My mother's chicken soup has dill and egg noodles, and I make it when someone is sick.
+food_lunch | I pack a lunch for the shop, usually leftover stew or a turkey sandwich.
+food_ice_cream | My weakness is pistachio ice cream.
+food_thanksgiving | I hosted Thanksgiving in the new house for the first time in 2026 and roasted a 14-pound turkey.
+food_christmas | Christmas dinner this year is at Ruth's house in Dover at 3 pm.
+hobby_fishing | I spend free weekends fly fishing on Bear Creek with my friend Hank.
+hobby_rod | I bought a 9-foot 5-weight fly rod in April 2026.
+hobby_flies | I tie my own flies in winter, mostly elk hair caddis.
+hobby_trout | My biggest catch is a 19-inch brown trout from Bear Creek in June 2026.
+hobby_derby | I won the Bear Creek fishing derby in 2019.
+hobby_derby_next | I signed up for the April 2027 Bear Creek derby with Hank's son Cole.
+hobby_harmonica | I play blues harmonica, mostly on the porch in the evening.
+hobby_westerns | I read paperback westerns before bed.
+hobby_birdhouses | I build birdhouses from shop offcuts and give them away.
+hobby_pilots | I follow the Salem Pilots, the local minor-league baseball team, and go to a few games each summer.
+hobby_bowls | I turn wooden bowls on my father's lathe.
+hobby_podcasts | I listen to history podcasts while I sand.
+hobby_camping | I camp at Lake Arden for a week every July with Hank and Hank's sons.
+hobby_welding | I want to take a welding class at the community college.
+hobby_poker | I play nickel-ante poker with four friends on the first Thursday of each month.
+hobby_crossword | I do the Saturday crossword together with my mother when I visit.
+hobby_canoe | I have started building a 15-foot cedar-strip canoe in the shop.
+hobby_scotia | I drove to Nova Scotia for two weeks in August 2023 and want to go back.
+hobby_music | I like old country music and Delta blues.
+hobby_library | I have a Salem library card and borrow audiobooks for long drives.
+hobby_boat | I sold my aluminum jon boat in 2024 because I never used it.
+hobby_run | I ran a 10K in 2017 and have not run since.
+hank_friend | My closest friend Hank is a retired firefighter I met at a fishing derby in 2016.
+hank_birthday | Hank's birthday is January 9.
+hank_sons | Hank has two grown sons, Cole and Wes.
+hank_surgery | Hank had rotator cuff surgery in September 2026 and cannot cast until spring.
+hank_lunch | I'm having lunch with Hank at Tony's on Tuesday at noon.
+nell_neighbor | My next-door neighbor Nell is a retired librarian with a cat named Pickle.
+nell_gate | I promised to rehang Nell's sagging garden gate.
+nell_plants | Nell waters my tomatoes when I'm away, and I bring her trout.
+dana_friend | My old friend Dana moved to Portland, Oregon, in 2024, and we talk every month or so.
+lou_barber | I get a haircut every six weeks from a barber named Lou.
+money_bank | My checking and business accounts are at Harbor Bank.
+money_van_fund | I have saved $7,500 of the $12,000 I want for the work van.
+money_tools | I budget $300 a month for tools and blades.
+money_property_tax | Property tax on the Salem house is $1,900, due in June and December.
+money_phone | My phone plan costs $35 a month.
+money_streaming | I pay for one streaming service, for baseball.
+money_will | I don't have a will yet and mean to see a lawyer about one.
+money_life_ins | My life insurance policy names Ruth as the beneficiary.
+money_retirement | I put $500 a month into a retirement account.
+pref_name | Call me Sam, never Samuel.
+pref_brief | I want short answers without preamble.
+pref_units | I want measurements in feet and inches and temperatures in Fahrenheit.
+pref_fractions | When I ask for a cut list, I want lengths as fractions of an inch, to the nearest sixteenth.
+pref_spanish | When I say "en español", I want the answer in simple Spanish first and then in English.
+pref_no_emoji | I don't want emoji in replies.
+pref_recipes | When I ask for a recipe, I want it sized for one person with leftovers for two lunches.
+pref_rundown | When I say "morning rundown", I want the day's appointments first and then the weather.
+misc_weather | I dislike humid summers and like working in the cold.
+misc_vote | I vote in every town election and care most about the Mill Pond dam repair.
+misc_jacket | I lost my brown canvas jacket, probably at the lumber yard.
+misc_snow | Eight inches of snow are expected in Salem tonight.
+misc_tv | I watch woodworking videos and baseball and little else.
+misc_highschool | I graduated from Dover High School in 1998.
+misc_flood | The storm of October 2025 flooded several basements on Alder Lane.
+misc_knots | I'm teaching Ana to tie fishing knots.
+misc_dam | The town meeting about the Mill Pond dam was put off until the fall.
+misc_stars | I like to look at Orion from the back porch on clear winter nights.
+misc_spanish_word | I learned that the Spanish word for sawdust is serrín.
+misc_cold_shop | I keep the shop above 55 degrees when glue is curing.
+misc_song | I'm learning "Shenandoah" on the harmonica.
+misc_gift_ruth | I bought Ruth a tin of Earl Grey and a stoneware teapot for Christmas.

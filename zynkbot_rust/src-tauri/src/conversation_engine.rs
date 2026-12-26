@@ -36,6 +36,10 @@ pub struct ConversationEngine {
     /// and for a "custom" endpoint, which is another machine's model and keeps the
     /// MEMORY_EXTRACT flow.
     on_device: bool,
+    /// What the model is told of the kits that are on while none of their text goes with the
+    /// message (kits::guard, 2026-12-25). Placed after the base instructions, where it was
+    /// measured.
+    kit_guard: Option<String>,
 }
 
 /// What the model is shown for one memory: the stored fact, then "(you said: …)" when
@@ -223,11 +227,14 @@ pub fn cut_chars(text: &str, max: usize) -> String {
 
 impl ConversationEngine {
     pub fn new() -> Self {
-        Self { on_device: false }
+        Self { on_device: false, kit_guard: None }
     }
 
     /// Mark this engine as building prompts for the on-phone GGUF model.
     pub fn with_on_device(mut self, on_device: bool) -> Self { self.on_device = on_device; self }
+
+    /// Tell the model what the kits that are on keep, and that it cannot change it (kits::guard).
+    pub fn with_kit_guard(mut self, guard: Option<String>) -> Self { self.kit_guard = guard.filter(|g| !g.trim().is_empty()); self }
 
     /// Determine if user input is memory-worthy
     /// Filters out conversational filler and acknowledgments
@@ -351,18 +358,16 @@ impl ConversationEngine {
         context
     }
 
-    /// Build memory context with adaptive limits
-    /// API models: 20 memories, Local models: 7 memories
-    pub fn build_memory_context(
+    /// The recalled memories the model is handed: all but one that only repeats the
+    /// message, and of those the first 30 for a cloud model, 7 for a computer's own model
+    /// and 4 for the phone's. `build_memory_context` writes its text from this list, and
+    /// the memory check (`memory_check.rs`) counts by it, so the two cannot drift apart.
+    pub fn within_budget<'a>(
         &self,
-        recalled_memories: &[Memory],
+        recalled_memories: &'a [Memory],
         user_input: &str,
         is_api_model: bool,
-    ) -> String {
-        if recalled_memories.is_empty() {
-            return String::new();
-        }
-
+    ) -> Vec<&'a Memory> {
         // Filter out memories that are identical to user input
         let useful_memories: Vec<&Memory> = recalled_memories
             .iter()
@@ -379,7 +384,7 @@ impl ConversationEngine {
         let max_memories = if is_api_model { 30 } else if self.on_device { 4 } else { 7 };
 
         // Limit based on model type
-        let limited_memories: Vec<&Memory> = if useful_memories.len() > max_memories {
+        if useful_memories.len() > max_memories {
             println!(
                 "[Engine] Limiting memories from {} to {}",
                 useful_memories.len(),
@@ -388,7 +393,22 @@ impl ConversationEngine {
             useful_memories.into_iter().take(max_memories).collect()
         } else {
             useful_memories
-        };
+        }
+    }
+
+    /// Build memory context with adaptive limits
+    /// API models: 30 memories, a computer's own model: 7, the phone's: 4
+    pub fn build_memory_context(
+        &self,
+        recalled_memories: &[Memory],
+        user_input: &str,
+        is_api_model: bool,
+    ) -> String {
+        if recalled_memories.is_empty() {
+            return String::new();
+        }
+
+        let limited_memories: Vec<&Memory> = self.within_budget(recalled_memories, user_input, is_api_model);
 
         if limited_memories.is_empty() {
             println!("[Engine] No useful memories after filtering");
@@ -559,6 +579,9 @@ After you indicate a web search is needed, the user will be shown your suggested
             format!("{opening}As Zynkbot, be warm, calm, direct and genuinely present. Never claim to be human or to replace people in the user's life. Be honest when uncertain. Don't flatter or validate automatically; no cheering on, no therapy language. Don't encourage dependency; reserve professional-help suggestions for real clinical/legal stakes. When someone shares grief or frustration, acknowledge it before solutions. Keep responses proportionate. If one or two missing details would change your answer, ask for them first, briefly; otherwise answer and say what you assumed. The user's data belongs to them.\n\nStored memories below are the user's own personal history — treat them as facts about their life and experiences. Reference them when relevant; answer general questions from training otherwise. When listing plans or things coming up, give the date in front of each memory. You cannot change a memory yourself: when the user corrects one, say the correction will be checked against the stored memories and that they can edit any memory in Memory Manager; never say you have updated it.\n\nThe current date and time are stated above — answer those directly, never search for them. For other real-time info (news, weather, prices, recent events) output: WEB_SEARCH_NEEDED: [query]. Questions using words like 'latest', 'recent', or 'news' require WEB_SEARCH_NEEDED — do not answer those from training data. Do NOT use WEB_SEARCH_NEEDED for questions about the user's personal history or memories.\n\n")
         };
 
+        // The kits that are on, when none of their text goes with this message (kits::guard).
+        if let Some(guard) = &self.kit_guard { system_prompt.push_str(guard.trim()); system_prompt.push_str("\n\n"); }
+
         // If we know the user's name, tell the LLM so it can use it instead of "User"
         // in MEMORY_EXTRACT lines and in conversational replies. Same line in both modes.
         if let Some(name) = user_name {
@@ -628,8 +651,21 @@ Do not write the fact in your reply; the line is only yes or no.
             // only then what changes with every question, the clock, the recalled memories
             // and the question itself. Everything up to the newest messages is then the same
             // text as the time before, which a provider's cache needs to bill it cheaply.
+            //
+            // The label says "MESSAGE" since 2026-12-24 (KI-256), as the phone's has since
+            // 2026-11-09. Until then it said "USER'S QUESTION:" in front of whatever was
+            // sent. Matt met it on his phone that morning, in a long thread on a cloud
+            // model: "Yes" to the assistant's own offer was answered with a question about
+            // what the yes was for, and a date given right after the reply that had asked
+            // for it was called "just a date statement, not a question". Measured with a
+            // made-up conversation (labs/reply_bench/cases_thread.json; numbers in
+            // docs/KNOWN_ISSUES.md). Tried the same morning and dropped: placing the
+            // thread's last two messages after the memories and the kits' instructions,
+            // directly in front of the new message. It helped the "Yes" no more than the
+            // label did, and with the kits' instructions that far from the message a model
+            // wrote a Grocery line for a to-do task in 15 of 15 replies.
             format!(
-                "{}{}{}Today's date is {today}.\n\n{}USER'S QUESTION: {}\n\nYOUR RESPONSE:",
+                "{}{}{}Today's date is {today}.\n\n{}USER'S MESSAGE: {}\n\nYOUR RESPONSE:",
                 system_prompt, CACHE_CUT, history_context, memory_context, user_input
             )
         } else if !self.on_device {
@@ -1057,7 +1093,13 @@ mod on_device_prompt_tests {
         assert!(on.ends_with("YOUR RESPONSE:"));
         let cloud = ConversationEngine::new().build_prompt("I live at 12 Oak St.", None, None, true, Some("Joe"));
         assert!(!cloud.contains("saved for them on its own"), "the cloud prompt has the MEMORY line instead");
-        assert!(cloud.contains("USER'S QUESTION: I live at 12 Oak St."), "the cloud label is unchanged");
+        // 2026-12-24 (KI-256): a cloud model's label says "message" too. To a date given in
+        // answer to its own question, a cloud model had replied that it was "not a question".
+        assert!(cloud.contains("USER'S MESSAGE: I live at 12 Oak St.") && !cloud.contains("USER'S QUESTION"));
+        assert!(cloud.ends_with("USER'S MESSAGE: I live at 12 Oak St.\n\nYOUR RESPONSE:"));
+        // A custom server keeps its label.
+        let custom = ConversationEngine::new().build_prompt("I live at 12 Oak St.", None, None, false, Some("Joe"));
+        assert!(custom.contains("USER'S QUESTION: I live at 12 Oak St."));
     }
     /// KI-170 (2026-12-09): a cloud model gets the whole thread while it is within the size
     /// limit, where it got its last 40 messages before.
@@ -1126,7 +1168,7 @@ mod on_device_prompt_tests {
         assert!(a[2].starts_with("USER: message 10\n") && a[2].ends_with("ASSISTANT: message 19\n"));
         assert!(a[3].starts_with("USER: message 20\n"));
         let tail = &a[3];
-        let (date, question) = (tail.find("Today's date is").unwrap(), tail.find("USER'S QUESTION: next question").unwrap());
+        let (date, question) = (tail.find("Today's date is").unwrap(), tail.find("USER'S MESSAGE: next question").unwrap());
         assert!(tail.find("message 23").unwrap() < date && date < question, "the clock stands between the thread and the question");
         // The plain form is the same text without the marks.
         let plain = e.build_prompt("next question", Some(&turns(24)), None, true, Some("Joe"));

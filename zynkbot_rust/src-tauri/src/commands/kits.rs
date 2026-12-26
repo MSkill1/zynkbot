@@ -319,6 +319,45 @@ pub async fn kitchen_prep_frozen(user_id: String, prep_id: i32, memory_id: i32, 
     r
 }
 
+/// What the Kitchen window shows of the days its fridge and freezer things came in
+/// (kitchen_since.rs): whether the asking is on, and the things to ask "Still there?" about.
+#[derive(serde::Serialize)]
+pub struct SinceView {
+    pub on: bool,
+    pub old: Vec<crate::kitchen_since::Old>,
+}
+
+/// Read when the Kitchen window opens and after each change in it. The days are first brought
+/// in step with the lists, so a thing a paired device put on a list has a day from here on.
+#[tauri::command]
+pub async fn kitchen_since(user_id: String) -> Result<SinceView, String> {
+    let pool = pool().await?;
+    let since = crate::kitchen_since::stamp(&pool).await;
+    let answers = crate::kits::answers(&pool, "kitchen").await;
+    let grocery = crate::kits::list_items(&pool, &user_id, "grocery").await;
+    let old = crate::kitchen_since::old(&since, &answers, &grocery, crate::kitchen_since::today());
+    pool.close().await;
+    Ok(SinceView { on: !since.off, old })
+}
+
+/// "Yes" to "Still there?": `things` are (list, name) as kitchen_since gave them.
+#[tauri::command]
+pub async fn kitchen_still_there(things: Vec<(String, String)>) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::kitchen_since::keep(&pool, &things).await;
+    pool.close().await;
+    r
+}
+
+/// The switch under the Kitchen window's lists: whether old things are asked about.
+#[tauri::command]
+pub async fn kitchen_since_switch(on: bool) -> Result<(), String> {
+    let pool = pool().await?;
+    let r = crate::kitchen_since::set_off(&pool, !on).await;
+    pool.close().await;
+    r
+}
+
 #[tauri::command]
 pub async fn kitchen_meal_forget(memory_id: i32) -> Result<(), String> {
     let pool = pool().await?;
@@ -459,43 +498,105 @@ pub async fn diet_view(user_id: String, day: Option<String>, week_end: Option<St
     Ok(DietView { goals, day: DietDay { day: fmt(d), total: crate::diet::total(&entries), entries }, week })
 }
 
-/// A line typed into the food log: "2 eggs", "6 oz ribeye", "protein bar 200 kcal 20 g protein".
+/// A line typed or dictated into the food log: "2 eggs", "6 oz ribeye", "protein bar 200 kcal
+/// 20 g protein", or a sentence, "I had two eggs and toast for lunch".
 #[tauri::command]
 pub async fn diet_log(app: tauri::AppHandle, user_id: String, text: String, meal: Option<String>, day: Option<String>, backend: Option<String>) -> Result<Vec<crate::diet::Entry>, String> {
     use tauri::Emitter;
     let pool = pool().await?;
-    // The number under a barcode is not a food: the window looks it up before it comes here
-    // (Matt typed one into the box, 2026-12-06, and got an entry named after the number).
-    if crate::diet_online::barcode_in(&text).is_some() { return Err("That is a barcode number. With \"Look up packaged foods online\" checked, the food log looks it up.".into()); }
-    let stated = crate::diet::stated_numbers(&text);
-    // With stated numbers the food is what comes before the first of them.
-    let food_part = if stated.is_some() { crate::diet::before_numbers(&text) } else { text.clone() };
-    // Several foods in one line are split first, so each keeps its own amount ("2 eggs and 3 slices of bacon").
-    let parts = if stated.is_some() { vec![food_part.clone()] } else { crate::diet::split_foods(&food_part) };
-    if parts.len() > 1 {
-        let mut out = Vec::new();
-        for part in &parts {
-            let (amount, food) = crate::diet::split_amount(part);
-            match crate::diet::log(&pool, &user_id, &food, &amount, meal.as_deref().unwrap_or(""), day.as_deref().unwrap_or(""), None).await {
-                Ok(es) => out.extend(es),
-                Err(e) => { pool.close().await; return Err(e); }
-            }
-        }
-        estimate_unsure(&pool, backend.as_deref().unwrap_or("local"), &mut out).await;
-        pool.close().await;
-        let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] }));
-        for e in out.iter().filter(|e| e.source == "none") { let _ = app.emit("diet-estimate-wanted", serde_json::json!({ "id": e.id, "food": e.food, "amount": e.amount })); }
-        return Ok(out);
-    }
-    let (amount, food) = crate::diet::split_amount(&food_part);
-    let mut r = crate::diet::log(&pool, &user_id, &food, &amount, meal.as_deref().unwrap_or(""), day.as_deref().unwrap_or(""), stated).await;
-    if let Ok(es) = &mut r { estimate_unsure(&pool, backend.as_deref().unwrap_or("local"), es).await; }
+    let r = log_line(&pool, &user_id, &text, meal.as_deref(), day.as_deref(), backend.as_deref()).await;
     pool.close().await;
     if let Ok(es) = &r {
         let _ = app.emit("kit-items-changed", serde_json::json!({ "kits": ["diet"] }));
         for e in es.iter().filter(|e| e.source == "none") { let _ = app.emit("diet-estimate-wanted", serde_json::json!({ "id": e.id, "food": e.food, "amount": e.amount })); }
     }
     r
+}
+
+/// What `diet_log` does with the line: the entries it made, numbers and estimates included.
+/// `backend`: the model the person has chosen, as the page names it.
+pub(crate) async fn log_line(pool: &sqlx::SqlitePool, user_id: &str, text: &str, meal: Option<&str>, day: Option<&str>, backend: Option<&str>) -> Result<Vec<crate::diet::Entry>, String> {
+    // The number under a barcode is not a food: the window looks it up before it comes here
+    // (Matt typed one into the box, 2026-12-06, and got an entry named after the number).
+    if crate::diet_online::barcode_in(text).is_some() { return Err("That is a barcode number. With \"Look up packaged foods online\" checked, the food log looks it up.".into()); }
+    let chosen = backend.unwrap_or("local");
+    let (meal, day) = (meal.unwrap_or(""), day.unwrap_or(""));
+    let stated = crate::diet::stated_numbers(text);
+    // Said as a sentence ("I had two eggs and toast for lunch"): the chosen model lists the
+    // foods, the app checks the list against what was said, and each line is read as if it
+    // had been typed (diet.rs, "a sentence said in the food log"). The meal the sentence
+    // names goes before the one picked in the window. With nobody to ask, or a list that
+    // does not hold, the line is read as it stands, as before.
+    if stated.is_none() && crate::diet::said_as_sentence(text) {
+        match foods_of_a_sentence(text, chosen).await {
+            Some(crate::diet::Listed::Foods(foods)) => {
+                let meal = crate::diet::meal_said(text).unwrap_or(meal);
+                let mut out = Vec::new();
+                for line in &foods {
+                    let (amount, food) = crate::diet::split_amount(line);
+                    out.extend(crate::diet::log(pool, user_id, &food, &amount, meal, day, None).await?);
+                }
+                estimate_unsure(pool, chosen, &mut out).await;
+                return Ok(out);
+            }
+            // No food in it, by the model and by the table: nothing is logged, and the page says so.
+            Some(crate::diet::Listed::Nothing) => return Err(NO_FOOD_SAID.into()),
+            Some(crate::diet::Listed::Untrusted) | None => {}
+        }
+    }
+    // With stated numbers the food is what comes before the first of them.
+    let food_part = if stated.is_some() { crate::diet::before_numbers(text) } else { text.to_string() };
+    // Several foods in one line are split first, so each keeps its own amount ("2 eggs and 3 slices of bacon").
+    let parts = if stated.is_some() { vec![food_part.clone()] } else { crate::diet::split_foods(&food_part) };
+    if parts.len() > 1 {
+        let mut out = Vec::new();
+        for part in &parts {
+            let (amount, food) = crate::diet::split_amount(part);
+            out.extend(crate::diet::log(pool, user_id, &food, &amount, meal, day, None).await?);
+        }
+        estimate_unsure(pool, chosen, &mut out).await;
+        return Ok(out);
+    }
+    let (amount, food) = crate::diet::split_amount(&food_part);
+    let mut es = crate::diet::log(pool, user_id, &food, &amount, meal, day, stated).await?;
+    estimate_unsure(pool, chosen, &mut es).await;
+    Ok(es)
+}
+
+/// Who lists the foods of a sentence said in the food log: the model the person has chosen,
+/// when it is one of the four cloud providers with a key or their own server. The sentence
+/// would go to that model in the conversation too. A model on the device is not asked
+/// (SENTENCE_BY_DEVICE_MODEL, with what was tried).
+fn sentence_backend(chosen: &str) -> Option<&str> {
+    if crate::commands::chat::is_local_backend(chosen) { return SENTENCE_BY_DEVICE_MODEL.then_some(chosen); }
+    if chosen == "custom" { return Some(chosen); }
+    estimate_backend(chosen, false).filter(|(b, _)| chosen.to_lowercase().contains(b)).map(|(b, _)| b)
+}
+
+/// Is a model on the device asked to list the foods of a sentence?
+const SENTENCE_BY_DEVICE_MODEL: bool = false;
+
+/// What the food log says when a sentence said to it names no food or drink.
+pub const NO_FOOD_SAID: &str = "No food or drink was found in that.";
+
+/// What a sentence said in the food log comes to, as the chosen model lists its foods and
+/// the app judges the list (diet::listed_foods). None when there is nobody to ask or no
+/// answer came in time. The log gets counts, never the words.
+async fn foods_of_a_sentence(said: &str, chosen: &str) -> Option<crate::diet::Listed> {
+    let backend = sentence_backend(chosen)?;
+    let prompt = crate::diet::sentence_prompt(said);
+    let reply = match tokio::time::timeout(std::time::Duration::from_secs(20), crate::call_backend_with_prompt(&prompt, backend)).await {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(_)) => { println!("[Diet] a sentence in the food log: the model gave no list; read as it stands"); return None; }
+        Err(_) => { println!("[Diet] a sentence in the food log: no list within 20 seconds; read as it stands"); return None; }
+    };
+    let listed = crate::diet::listed_foods(&reply, said);
+    match &listed {
+        crate::diet::Listed::Foods(foods) => println!("[Diet] a sentence in the food log: {} food(s) listed by the chosen model", foods.len()),
+        crate::diet::Listed::Nothing => println!("[Diet] a sentence in the food log: no food or drink in it; nothing logged"),
+        crate::diet::Listed::Untrusted => println!("[Diet] a sentence in the food log: the model's list held something that was not said, or left a food out; read as it stands"),
+    }
+    Some(listed)
 }
 
 /// The cloud model to ask for an estimate, as (backend, name to show). The chosen backend

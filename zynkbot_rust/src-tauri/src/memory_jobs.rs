@@ -42,7 +42,10 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// row keeps no picture (pictures are this device's alone and never in the database), so
 /// they wait here under the thread and the message's words. A job that outlives the app,
 /// or one of more than `PICTURES_HELD` waiting at once, runs on the words alone as before.
-static PICTURES: once_cell::sync::Lazy<std::sync::Mutex<Vec<(String, Arc<Vec<crate::llm::ImageAttachment>>)>>> =
+/// The third part of an entry (2026-12-23): the pictures came alone, in the message after
+/// the one whose words they wait under ("Please remember my library card number. I'll send
+/// a photo." and then the photo with nothing typed).
+static PICTURES: once_cell::sync::Lazy<std::sync::Mutex<Vec<(String, Arc<Vec<crate::llm::ImageAttachment>>, bool)>>> =
     once_cell::sync::Lazy::new(|| std::sync::Mutex::new(Vec::new()));
 /// Messages whose pictures wait at one time. A phone's picture is a few hundred kilobytes.
 const PICTURES_HELD: usize = 6;
@@ -54,12 +57,29 @@ fn picture_key(session_id: &str, message: &str) -> String {
 
 /// Hold the pictures of a message until its job has run. Call before `enqueue`.
 pub fn hold_pictures(session_id: &str, message: &str, images: Vec<crate::llm::ImageAttachment>) {
+    hold(session_id, message, images, false)
+}
+
+/// Hold pictures that came alone under the words of the request before them (2026-12-23).
+/// That request's own facts were listed when it was sent, so its job lists only what the
+/// pictures add (`pictures_follow_a_request`).
+pub fn hold_pictures_after_request(session_id: &str, request: &str, images: Vec<crate::llm::ImageAttachment>) {
+    hold(session_id, request, images, true)
+}
+
+fn hold(session_id: &str, message: &str, images: Vec<crate::llm::ImageAttachment>, after_request: bool) {
     if images.is_empty() { return; }
     let key = picture_key(session_id, message);
     let mut held = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
-    held.retain(|(k, _)| *k != key);
-    held.push((key, Arc::new(images)));
+    held.retain(|(k, _, _)| *k != key);
+    held.push((key, Arc::new(images), after_request));
     while held.len() > PICTURES_HELD { held.remove(0); }
+}
+
+/// Did the pictures held under these words come alone, in the message after them?
+pub fn pictures_follow_a_request(session_id: &str, message: &str) -> bool {
+    let key = picture_key(session_id, message);
+    PICTURES.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(k, _, after)| *k == key && *after)
 }
 
 /// The pictures held for a message; empty when there are none. They stay held, so a job
@@ -67,13 +87,13 @@ pub fn hold_pictures(session_id: &str, message: &str, images: Vec<crate::llm::Im
 pub fn pictures_of(session_id: &str, message: &str) -> Arc<Vec<crate::llm::ImageAttachment>> {
     let key = picture_key(session_id, message);
     let held = PICTURES.lock().unwrap_or_else(|e| e.into_inner());
-    held.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+    held.iter().find(|(k, _, _)| *k == key).map(|(_, v, _)| v.clone()).unwrap_or_default()
 }
 
 /// Let go of a message's pictures: its job is done, or has failed for good.
 pub fn release_pictures(session_id: &str, message: &str) {
     let key = picture_key(session_id, message);
-    PICTURES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _)| *k != key);
+    PICTURES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _, _)| *k != key);
 }
 
 /// Queue the memory work for one message. Returns the row id.
@@ -165,8 +185,20 @@ async fn run_worker(sink: Arc<dyn crate::response_sink::ResponseSink>) {
             Ok(Some(job)) => {
                 let id = job.id;
                 let (of_session, of_message) = (job.session_id.clone(), job.message.clone());
+                let (user, name, backend, mode) = (job.user_id.clone(), job.user_name.clone(), job.backend.clone(), job.containment_mode.clone());
                 match process(&pool, job, sink.clone()).await {
-                    Ok(()) => { mark(&pool, id, "done", None, true).await; release_pictures(&of_session, &of_message); }
+                    Ok(()) => {
+                        mark(&pool, id, "done", None, true).await;
+                        release_pictures(&of_session, &of_message);
+                        // Old memories that still carry the passing mark: one batch goes to the
+                        // model that just wrote this message's memories (Matt, 2026-12-26).
+                        // Not in HIPAA mode, whose model is not shown the other memories.
+                        if mode != "hipaa" {
+                            if let Err(e) = crate::passing_again::one_batch(&pool, &user, name.as_deref().unwrap_or("User"), &backend).await {
+                                println!("[Memory] Old passing marks wait for the next message: {}", crate::conversation_engine::cut_chars(&e, 120));
+                            }
+                        }
+                    }
                     Err(e) if e.contains("interrupted") => {
                         // The user is talking to the model; the row waits its turn.
                         println!("[Memory jobs] job {} waits for the model (user message in progress)", id);
@@ -217,6 +249,7 @@ async fn process(pool: &SqlitePool, job: Job, sink: Arc<dyn crate::response_sink
         bg_correction: crate::memory_prompts::detect_name_correction(&job.message),
         bg_sibling_ids: Vec::new(),
         bg_pictures: pictures_of(&job.session_id, &job.message),
+        bg_picture_follows_request: pictures_follow_a_request(&job.session_id, &job.message),
     };
     let mut stored: Vec<i32> = Vec::new();
     if let Some(text) = job.remember_text.clone().filter(|t| !t.trim().is_empty()) {
@@ -339,8 +372,15 @@ mod tests {
         assert!(pictures_of("held-s1", "save that").is_empty() && pictures_of("held-s1", "nothing here").is_empty());
         hold_pictures("held-s1", "save this", vec![pic("c")]);
         assert_eq!(pictures_of("held-s1", "save this")[0].base64, "c", "sent again: the newer pictures");
+        assert!(!pictures_follow_a_request("held-s1", "save this"), "sent with its words");
         release_pictures("held-s1", "save this");
         assert!(pictures_of("held-s1", "save this").is_empty());
+        // 2026-12-23: pictures that came alone wait under the request before them, and say so.
+        hold_pictures_after_request("held-s4", "remember my card, photo follows", vec![pic("d")]);
+        assert_eq!(pictures_of("held-s4", "remember my card, photo follows").len(), 1);
+        assert!(pictures_follow_a_request("held-s4", "remember my card, photo follows"));
+        release_pictures("held-s4", "remember my card, photo follows");
+        assert!(!pictures_follow_a_request("held-s4", "remember my card, photo follows"));
         // No more than PICTURES_HELD messages wait at once; the oldest goes first.
         for n in 0..(PICTURES_HELD + 2) { hold_pictures("held-s3", &format!("m{n}"), vec![pic("x")]); }
         assert!(pictures_of("held-s3", "m0").is_empty() && pictures_of("held-s3", "m1").is_empty());

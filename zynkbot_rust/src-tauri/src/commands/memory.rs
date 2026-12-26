@@ -142,6 +142,7 @@ pub async fn update_memory(
                 original_text = COALESCE(?, original_text),
                 namespace = COALESCE(?, namespace),
                 embedding = ?,
+                embedding_scheme = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?"
         )
@@ -150,6 +151,7 @@ pub async fn update_memory(
         .bind(content.as_deref())
         .bind(namespace.as_deref())
         .bind(&emb)
+        .bind(crate::memory::EMBEDDING_SCHEME)
         .bind(memory_id)
         .execute(&pool)
         .await
@@ -869,8 +871,9 @@ pub async fn get_full_memory_graph(
         for id in &memory_ids { q = q.bind(id); }
         q.fetch_all(&pool).await.map_err(|e| format!("Failed to query memory entities: {}", e))?
     };
-    // Memories the enrich job has not reached carry only the name-finder's raw output in
-    // entities_detected, a column that syncs and is backed up (memory_entities is neither).
+    // A memory with no rows in memory_entities (one stored before the pipeline of 2026-10-24
+    // wrote them, or one that came by sync or from a backup) carries only the name-finder's raw
+    // output in entities_detected, a column that syncs and is backed up (memory_entities is neither).
     let covered: std::collections::HashSet<i32> = entity_rows.iter().map(|r| r.0).collect();
     let mut entity_rows = entity_rows;
     for m in &memories {
@@ -1212,10 +1215,10 @@ pub async fn pre_check_memory(
 
     let candidates: Vec<crate::memory::Memory> = similar_memories
         .into_iter()
-        .filter(|m| m.similarity.unwrap_or(0.0) > 0.35 && m.id != exclude_memory_id)
+        .filter(|m| m.similarity.unwrap_or(0.0) > memory::RECALL_BAR && m.id != exclude_memory_id)
         .collect();
 
-    println!("[Rust] Found {} candidates (>35%) for duplicate check", candidates.len());
+    println!("[Rust] Found {} candidates (above the search bar) for duplicate check", candidates.len());
 
     if candidates.is_empty() {
         return Ok(serde_json::json!({

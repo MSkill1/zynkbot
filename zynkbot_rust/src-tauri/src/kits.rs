@@ -99,6 +99,8 @@ pub struct Kit {
     /// When the kit's instructions are sent (route_kits, 2026-12-07). A kit without one is
     /// sent with every message, as all were before.
     #[serde(default, skip_serializing)] pub route: Option<Route>,
+    /// What the kit keeps and the request the app carries out for it (Commands, 2026-12-25).
+    #[serde(default, skip_serializing)] pub commands: Option<Commands>,
 }
 
 /// What a message has to do to get a kit's instructions (Matt, 2026-12-07: "Is it possible
@@ -117,6 +119,22 @@ pub struct Route {
     /// Kits that come along whenever this one is sent: the Kitchen kit's instructions
     /// speak of the Grocery kit's change lines.
     #[serde(default)] pub with: Vec<String>,
+}
+
+/// What a kit brings to the conversation while kits by plain sentences are set aside
+/// (by_sentence_on, 2026-12-25): what it keeps, by the name a model is told (guard), and the
+/// request the app itself carries out for it, in a person's words. Data, like the rest of a
+/// kit (Matt, 2026-12-24: "as you purchase a new kit or snap-in, you gain access to new
+/// commands"). The reading of each request is code: todo_asked and asks_about_todo for the
+/// To-do list, grocery_asked and asks_about_grocery for the Grocery list.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Commands {
+    /// What the kit keeps: "grocery list", "food log".
+    #[serde(default)] pub keeps: String,
+    /// The request a model is told of, as the way to change what the kit keeps from the
+    /// conversation: "add ... to the grocery list". Empty for a kit whose changes are all
+    /// made in its window.
+    #[serde(default)] pub say: Vec<String>,
 }
 
 const KIT_FILES: &[&str] = &[
@@ -213,7 +231,7 @@ pub async fn example_recipe_once(pool: &SqlitePool, user_id: &str) -> bool {
 /// because the kit was off there). They ride the outbox's key channel: the row goes
 /// into sync_secrets, whose trigger queues it, and the receiver's apply_secret writes
 /// a `kit_` name to app_settings instead of the .env file.
-async fn put_shared_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), String> {
+pub(crate) async fn put_shared_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), String> {
     put_setting(pool, key, value).await?;
     crate::sync_outbox::record_secret(pool, key, value).await
 }
@@ -234,9 +252,12 @@ pub async fn seed_shared_settings(pool: &SqlitePool) -> Result<usize, String> {
 }
 
 /// True for the settings a kit shares with the user's other devices: `kit_<id>_enabled`,
-/// `kit_<id>_answers`, `kit_<id>_unlocked` and `kit_<id>_trial`.
+/// `kit_<id>_answers`, `kit_<id>_unlocked` and `kit_<id>_trial`; the Kitchen kit's mark that
+/// its example recipe was added, and the days its fridge and freezer things came in
+/// (`kit_kitchen_since`, kitchen_since.rs). A build that does not know an ending leaves such
+/// a setting alone when a paired device sends it.
 pub fn is_kit_setting(name: &str) -> bool {
-    name.starts_with("kit_") && ["_enabled", "_answers", "_unlocked", "_trial", "_example"].iter().any(|s| name.ends_with(s))
+    name.starts_with("kit_") && ["_enabled", "_answers", "_unlocked", "_trial", "_example", "_since"].iter().any(|s| name.ends_with(s))
 }
 
 // ── paid kits ────────────────────────────────────────────────────────────────
@@ -377,13 +398,133 @@ pub async fn answers(pool: &SqlitePool, id: &str) -> serde_json::Map<String, ser
 }
 
 pub async fn set_answers(pool: &SqlitePool, id: &str, answers: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
-    put_shared_setting(pool, &answers_key(id), &serde_json::Value::Object(answers.clone()).to_string()).await
+    put_shared_setting(pool, &answers_key(id), &serde_json::Value::Object(answers.clone()).to_string()).await?;
+    // The Kitchen kit's fridge and freezer: a thing new to its list gets today as the day it
+    // came in, whoever wrote the list (kitchen_since.rs).
+    if id == "kitchen" { crate::kitchen_since::stamp(pool).await; }
+    Ok(())
 }
 
 pub async fn enabled_kits(pool: &SqlitePool) -> Vec<&'static Kit> {
     let mut out = Vec::new();
     for k in all() { if is_enabled(pool, &k.id).await { out.push(k); } }
     out
+}
+
+// ── kits by plain sentences, set aside ───────────────────────────────────────
+// Until 2026-12-24 a kit worked by plain sentences in the conversation: the app judged which
+// kits a message could be for (route_kits, below), put their instructions and lists in front
+// of the message, and applied the lines the model wrote back. Matt, 2026-12-24: "what you're
+// doing is adding kits and instructions to the prompt and then telling the large language
+// model to ignore them if they're not relevant. Obviously, especially as we add more kits,
+// this is not going to work", and: "we need to ... separate regular usage of your Zynkbot
+// for your day-to-day activities and memories of you from when maybe kit-specific actions
+// are required." His phone's log of that evening: the To-do, Grocery and Kitchen kits went
+// with each of his eight messages between 7:17 and 10:30 PM, a general-knowledge question
+// among them, with 8,653 characters where the size was read. What let them in was built
+// never to miss a request: a word of the message was a word of a task on his list (19 times
+// that day for the To-do kit), one of his two messages before had been a kit's (14 times for
+// the To-do kit, 11 for the Grocery kit), or the message was a little like a kit's example
+// sentences. Each of these lets in more the longer the lists and the more kits there are.
+//
+// So, on his word ("Build commands only", 2026-12-25): in the conversation a kit acts only on
+// the fixed requests the app reads itself, typed as they stand or spoken after the wake word
+// ("the voice commands are the secondary functionality ... The primary thing is that the app
+// works through typed instructions"). Everything else is done in the kit's own window. No
+// kit's text goes to a model with a conversation message, except with a sentence that the
+// kit's own window sends by a button (own_window_kits); a model that answers is told instead
+// that what the kits keep is the app's (guard).
+//
+// Nothing of the path by plain sentences is taken out. It stands behind this one switch and
+// its tests run with the switch on (Matt, 2026-12-25: "We did a lot of good work on trying to
+// get the kits and snap-ins to work with voice. I don't necessarily want to just throw all of
+// that out because we almost had it working ... keep that work as a potential path forward
+// after version 1"). Switched on, the app picks kits and applies a model's lines as it did up
+// to commit 2a89b56.
+
+/// Do kits work by plain sentences in the conversation? Not in the app, since 2026-12-25.
+pub const BY_SENTENCE_IN_APP: bool = false;
+
+#[cfg(test)]
+thread_local! { static BY_SENTENCE_IN_THIS_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
+
+/// Whether kits work by plain sentences: BY_SENTENCE_IN_APP, or in a test what the test chose.
+pub fn by_sentence_on() -> bool {
+    #[cfg(test)]
+    { if let Some(on) = BY_SENTENCE_IN_THIS_TEST.with(|c| c.get()) { return on; } }
+    BY_SENTENCE_IN_APP
+}
+
+/// What `by_sentence_in_this_test` gives back: the choice lasts until this is dropped.
+#[cfg(test)]
+pub struct BySentence(Option<bool>);
+#[cfg(test)]
+impl Drop for BySentence { fn drop(&mut self) { BY_SENTENCE_IN_THIS_TEST.with(|c| c.set(self.0)); } }
+
+/// For a test of the path that is set aside (or of the app without it): kits by plain
+/// sentences on or off on this test's thread, for as long as the value returned is held.
+#[cfg(test)]
+pub fn by_sentence_in_this_test(on: bool) -> BySentence { BySentence(BY_SENTENCE_IN_THIS_TEST.with(|c| c.replace(Some(on)))) }
+
+/// Why a kit goes with a sentence of its own window.
+pub const OWN_WINDOW: &str = "a sentence its own window sends";
+
+/// Is this a sentence that the kit's own window sends by a button? The Kitchen's question
+/// what to make and "Something else" after it (dinner_ideas.rs), its Meal prep sentence and
+/// the short choice that follows it (prep.rs), and its plan for the week while that is in
+/// the app (meals.rs). The app knows these sentences as its own: nothing is judged.
+fn own_sentence(kit: &Kit, message: &str, earlier: &[String]) -> bool {
+    kit.id == "kitchen" && (crate::dinner_ideas::asks_what_to_make(message) || crate::dinner_ideas::follows_a_dinner_question(message, earlier)
+        || crate::prep::note(message, earlier).is_some() || (crate::meals::week_plan_on() && crate::meals::plan_asked(message)))
+}
+
+/// The kits whose text goes with a message while kits by plain sentences are set aside: the
+/// kit whose own window sent the sentence, and the kits that come along with it.
+pub fn own_window_kits(kits: &[&Kit], message: &str, earlier: &[String]) -> Vec<(String, String)> {
+    with_those_brought(kits, kits.iter().map(|k| own_sentence(k, message, earlier).then(|| OWN_WINDOW.to_string())).collect())
+}
+
+/// The order in which a model is told what the kits keep: the order of the measured wording.
+const TOLD_IN: [&str; 4] = ["grocery", "todo", "kitchen", "diet"];
+
+fn in_words(things: &[String]) -> String {
+    match things.len() { 0 => String::new(), 1 => things[0].clone(), n => format!("{} and {}", things[..n - 1].join(", "), things[n - 1]) }
+}
+
+/// What a model is told while kits are on and none of their text goes with the message: what
+/// the kits keep is the app's, so it must not say that it changed any of it, and it says how
+/// the change is made instead. `on`: the kits that are switched on. None when none of them
+/// keeps anything.
+///
+/// Measured 2026-12-24 and 25 with a made-up conversation that shows earlier list replies
+/// ("Added milk to your grocery list.") and with no kit's text (labs/reply_bench/
+/// cases_guard.json, two replies a case). Without this text the Claude model of Matt's phone
+/// said it had added, checked off or logged something that it had not in 8 replies of 8; with
+/// it, in none of 8, and in none of 24 on the models of the three other companies. An ordinary
+/// question was answered as before in 8 replies of 8. The wording measured is the one below
+/// with all four kits on (labs/reply_bench/swaps_guard.json; a test keeps the two the same).
+/// Not right yet: two replies of one model put the kitchen and the food log in one window,
+/// one reply of another made up a request that does not exist ("log ... for lunch"), and the
+/// food log's window is called Diet, which the text does not say.
+pub fn guard(on: &[&Kit]) -> Option<String> {
+    let mut held: Vec<(usize, &Commands)> = on.iter().filter_map(|k| {
+        let c = k.commands.as_ref().filter(|c| !c.keeps.trim().is_empty())?;
+        Some((TOLD_IN.iter().position(|id| *id == k.id).unwrap_or(TOLD_IN.len()), c))
+    }).collect();
+    // A kit that is not among the four measured keeps its place after them.
+    held.sort_by_key(|(place, _)| *place);
+    let held: Vec<&Commands> = held.into_iter().map(|(_, c)| c).collect();
+    if held.is_empty() { return None; }
+    let one = held.len() == 1;
+    let keeps = in_words(&held.iter().map(|c| c.keeps.trim().to_string()).collect::<Vec<_>>());
+    let say: Vec<String> = held.iter().flat_map(|c| c.say.iter().map(|s| format!("\"{}\"", s.trim()))).collect();
+    let how = match say.len() {
+        0 => "in its own window under Kits & snap-ins".to_string(),
+        1 => format!("{} works as a typed or spoken request, and everything else is done in that list's own window under Kits & snap-ins", say[0]),
+        _ => format!("{} work as typed or spoken requests, and everything else is done in that list's own window under Kits & snap-ins", in_words(&say)),
+    };
+    Some(format!("The user's {keeps} {are} kept by the app. You cannot see or change {them} in this conversation, so never say that you added, removed, checked off or logged something, whatever earlier replies in the conversation look like. When a message asks for such a change, or tells you something that belongs on {one_of}, say in one short sentence that you cannot do that from here and how it is done: {how}.",
+        are = if one { "is" } else { "are" }, them = if one { "it" } else { "them" }, one_of = if one { "it" } else { "one of them" }))
 }
 
 // ── the prompt block ─────────────────────────────────────────────────────────
@@ -458,10 +599,15 @@ pub async fn route_for(pool: &SqlitePool, user_id: &str, message: &str, earlier:
     if on.is_empty() { return None; }
     let started = std::time::Instant::now();
     let mut names: HashMap<String, Vec<String>> = HashMap::new();
-    for kit in &on { if kit.route.is_some() { names.insert(kit.id.clone(), route_names(pool, user_id, kit, message, earlier).await); } }
-    let sent = route_kits(&on, message, earlier, &names, &|kit, m| if m == message { like_score(kit, m) } else { like_score_if_held(kit, m) });
+    // Set aside (by_sentence_on): a kit goes only with a sentence its own window sends, and
+    // what the kits hold is not read for a message that is none.
+    let by_sentence = by_sentence_on();
+    let sent = if by_sentence {
+        for kit in &on { if kit.route.is_some() { names.insert(kit.id.clone(), route_names(pool, user_id, kit, message, earlier).await); } }
+        route_kits(&on, message, earlier, &names, &|kit, m| if m == message { like_score(kit, m) } else { like_score_if_held(kit, m) })
+    } else { own_window_kits(&on, message, earlier) };
     let mut standing: HashMap<String, &'static str> = HashMap::new();
-    if on.iter().any(|k| k.id == "grocery") {
+    if (by_sentence || !sent.is_empty()) && on.iter().any(|k| k.id == "grocery") {
         for i in list_items(pool, user_id, "grocery").await { if let Some(how) = grocery_standing(&i.state, i.low, i.last_bought.as_deref()) { standing.insert(i.name.to_lowercase(), how); } }
     }
     Some(Routed { on, sent, names, standing, ms: started.elapsed().as_millis(), narrowed: None })
@@ -495,6 +641,14 @@ pub async fn block_of(pool: &SqlitePool, user_id: &str, message: &str, earlier: 
         }
         let items = if kit.actions.is_some() { list_items(pool, user_id, &kit.id).await }
             else if kit.id == "kitchen" { list_items(pool, user_id, "grocery").await } else { Vec::new() };
+        // The Meal prep button's message asks for dishes from what the kitchen holds: a thing in
+        // the fridge or the freezer that waits for "Still there?" is not among it
+        // (kitchen_since.rs). Any other message for the Kitchen kit is told the lists as they stand.
+        let (answers, items) = if kit.id == "kitchen" && crate::prep::asked(message) {
+            let (a, g, waiting) = crate::kitchen_since::for_suggesting(pool, &answers, &items).await;
+            if waiting > 0 { println!("[Kits] kitchen: {} thing(s) wait for \"Still there?\" and are left out of the meal prep request", waiting); }
+            (a, g)
+        } else { (answers, items) };
         let mut block = kit_block(kit, &answers, &items);
         // The Kitchen kit's leftovers (meals.rs). Until 2026-12-20 the last eight dishes and
         // how each went were told here too.
@@ -617,9 +771,9 @@ pub fn kit_block_with(kit: &Kit, answers: &serde_json::Map<String, serde_json::V
     s
 }
 
-/// The block goes just before the question label the engine ends its prompt with
-/// ("USER'S QUESTION:" on the desktop, "USER'S MESSAGE:" on the phone), so it is the last
-/// instruction before the question and stays on the system side of the split that
+/// The block goes just before the label the engine ends its prompt with ("USER'S MESSAGE:";
+/// "USER'S QUESTION:" for a custom server and for the Kitchen's own questions), so it is the
+/// last instruction before the message and stays on the system side of the split that
 /// local_models.rs makes. A prompt without the label gets it at the end.
 pub fn place_block(prompt: &str, block: &str) -> String {
     let at = ["USER'S QUESTION:", "USER'S MESSAGE:"].iter().filter_map(|l| prompt.rfind(l)).max();
@@ -1113,14 +1267,19 @@ fn routed_by(kit: &Kit, route: &Route, message: &str, names: &[String], like: &d
 /// count). `names`: what each kit holds, by kit id. `like`: like_score, or a stand-in in tests.
 pub fn route_kits(kits: &[&Kit], message: &str, earlier: &[String], names: &HashMap<String, Vec<String>>, like: &dyn Fn(&Kit, &str) -> Option<f32>) -> Vec<(String, String)> {
     let none: Vec<String> = Vec::new();
-    let mut why: Vec<Option<String>> = kits.iter().map(|kit| {
+    let why: Vec<Option<String>> = kits.iter().map(|kit| {
         let Some(route) = kit.route.as_ref() else { return Some("always".to_string()); };
         let names = names.get(&kit.id).unwrap_or(&none);
         if let Some(w) = routed_by(kit, route, message, names, like) { return Some(w); }
         let from = earlier.len().saturating_sub(2);
         earlier[from..].iter().rev().find_map(|e| routed_by(kit, route, e, names, like)).map(|_| "the conversation is in it".to_string())
     }).collect();
-    // The kits that come along with one that is sent.
+    with_those_brought(kits, why)
+}
+
+/// The kits to send, each with why, and with them the kits that come along with one that is
+/// sent (`route.with`).
+fn with_those_brought(kits: &[&Kit], mut why: Vec<Option<String>>) -> Vec<(String, String)> {
     loop {
         let mut more = false;
         for i in 0..kits.len() {
@@ -1481,6 +1640,85 @@ pub fn drop_grocery_lines_on_a_question(message: &str, actions: &mut Vec<KitActi
     actions.retain(|a| a.kit != "grocery");
     actions.len() != before
 }
+
+// ── the Grocery list: the request the app reads itself ──────────────────────
+// "Add ketchup to the grocery list" (Matt's own example, 2026-12-24: "Hey Zynk," wait for
+// the tone, "add ketchup to the grocery list"). Until kits by plain sentences were set aside
+// a model wrote the line for it; now the app reads the sentence, as it reads "add ... to my
+// to-do list" (plainly_asked), and each thing goes on the list as a line typed into the
+// Grocery window does (add_grocery): "2 Powerade" is two of them, "one pound of rice" is rice
+// with its amount.
+
+/// How a message names the Grocery list after the things.
+static GROCERY_ENDS: Lazy<Vec<String>> = Lazy::new(|| {
+    let mut ends: Vec<String> = Vec::new();
+    // "to my grocery list", "on the shopping list", and as people type it, "to grocery list".
+    for to in ["to", "on", "onto", "in"] { for whose in ["my ", "the ", "our ", ""] { for name in ["grocery list", "groceries list", "shopping list", "list of groceries", "groceries"] {
+        ends.push(format!(" {to} {whose}{name}"));
+    } } }
+    ends
+});
+
+/// The plain way of asking for things on the Grocery list, read by the app: "add ketchup to
+/// the grocery list", "put milk and eggs on my shopping list", "please add 2 Powerade and a
+/// dozen eggs to the grocery list". The things in the person's words, one each; None for
+/// anything less plain (a model answers it, and is told it cannot change the list: guard).
+pub fn grocery_asked(message: &str) -> Option<Vec<String>> {
+    let m = message.trim().replace(['\u{2019}', '\u{2018}'], "'");
+    let m = m.trim_end_matches(|c: char| c == '.' || c == '!' || c == '?' || c.is_whitespace());
+    let low = m.to_lowercase();
+    // The words are cut out of the message by where they stand in its small letters.
+    if low.len() != m.len() { return None; }
+    let mut at = 0;
+    for lead in ["hey zynk, ", "hey zynk ", "please ", "can you ", "could you ", "will you ", "would you ", "please "] { if low[at..].starts_with(lead) { at += lead.len(); } }
+    let mut end = low.len();
+    for tail in [", please", " please", " for me"] { if low[at..end].ends_with(tail) { end -= tail.len(); } }
+    let lead = ["add ", "put "].iter().find(|p| low[at..end].starts_with(**p))?;
+    let list = GROCERY_ENDS.iter().find(|e| low[at..end].ends_with(e.as_str()))?;
+    let said = m.get(at + lead.len()..end - list.len())?;
+    let things = grocery_things(said);
+    (!things.is_empty()).then_some(things)
+}
+
+/// The things named in what stands between "add" and the list: "milk, eggs and bread" is
+/// three, "macaroni and cheese" is one (diet::one_food). Empty when any of them names nothing
+/// the app could put on a list ("that", "the ingredients for the chili", "everything we
+/// talked about"): then the app adds nothing, and a model answers.
+fn grocery_things(said: &str) -> Vec<String> {
+    // Words that point at something said elsewhere, as a thing's first word.
+    const POINTS: &[&str] = &["that", "this", "it", "them", "these", "those", "everything", "something", "anything", "whatever", "what", "all", "both", "each", "every", "ingredients", "items", "things", "stuff"];
+    // Words that name no thing, as the whole of it or as its last word.
+    const NO_THING: &[&str] = &["one", "some", "more", "groceries", "food", "list", "ingredients", "items", "things", "stuff"];
+    let mut out: Vec<String> = Vec::new();
+    for part in said.split(|c: char| c == ',' || c == ';') {
+        // Cut at each "and"; two neighbours that are one food by name stay together.
+        let mut runs: Vec<Vec<&str>> = vec![Vec::new()];
+        for w in part.split_whitespace() { if w.eq_ignore_ascii_case("and") || w == "&" { runs.push(Vec::new()); } else { runs.last_mut().unwrap().push(w); } }
+        let runs: Vec<String> = runs.into_iter().map(|r| r.join(" ")).filter(|r| !r.is_empty()).collect();
+        let mut i = 0;
+        while i < runs.len() {
+            let pair = runs.get(i + 1).map(|next| format!("{} and {}", runs[i], next));
+            match pair { Some(p) if crate::diet::one_food(&p) => { out.push(p); i += 2; } _ => { out.push(runs[i].clone()); i += 1; } }
+        }
+    }
+    let things: Vec<String> = out.into_iter().map(|t| {
+        let mut t = t.trim().trim_matches(|c: char| c == '"' || c == '\'' || c == ':').trim().to_string();
+        for lead in ["some more ", "some ", "the ", "more "] { if t.to_lowercase().starts_with(lead) { t = t[lead.len()..].trim().to_string(); break; } }
+        // "an onion" is "onion"; "a dozen eggs" and "a bag of ice" keep their amount (split_count).
+        for article in ["a ", "an "] { if t.to_lowercase().starts_with(article) && split_count(&t).1.is_none() { t = t[article.len()..].trim().to_string(); break; } }
+        t
+    }).filter(|t| !t.is_empty()).collect();
+    let names_a_thing = |t: &String| {
+        let low = t.to_lowercase();
+        let words: Vec<&str> = low.split_whitespace().collect();
+        t.chars().filter(|c| c.is_alphabetic()).count() >= 2 && words.len() <= 7
+            && !POINTS.contains(&words[0]) && !NO_THING.contains(&words[words.len() - 1])
+    };
+    if things.iter().all(names_a_thing) { things } else { Vec::new() }
+}
+
+/// "milk, eggs and bread": the things as the reply says them.
+pub fn things_in_words(things: &[String]) -> String { in_words(things) }
 
 // ── a reply that copied the kit's example ────────────────────────────────────
 // Measured 2026-12-07 (labs/reply_bench, cases_todo r03 and x07): with two kits' blocks in
@@ -2505,6 +2743,12 @@ pub fn split_count(name: &str) -> (String, Option<String>) {
     // At the start: "a dozen eggs", "2 pounds of chicken", "2 powerade zero".
     let first = words[0].to_lowercase();
     if (first == "a" || first == "one") && words[1].eq_ignore_ascii_case("dozen") && thing_ok(&words[2..]) { return (words[2..].join(" "), Some("a dozen".into())); }
+    // "one pound of rice", "a bag of ice" (2026-12-24, KI-257): one of a unit, and only with
+    // "of" after it. Without the "of" the unit may be part of the name ("a can opener", "a
+    // pound cake"), and "one" alone is no number ("one a day vitamins").
+    if matches!(first.as_str(), "one" | "a" | "an") && words.len() >= 4 && UNITS.contains(&words[1].to_lowercase().as_str()) && words[2].eq_ignore_ascii_case("of") && thing_ok(&words[3..]) {
+        return (words[3..].join(" "), Some(format!("{} {}", first, words[1].to_lowercase())));
+    }
     let Some(n) = number(&first) else { return (name.to_string(), None) };
     if UNITS.contains(&words[1].to_lowercase().as_str()) && words.len() >= 3 {
         let rest = if words[2].eq_ignore_ascii_case("of") { &words[3..] } else { &words[2..] };
@@ -2580,9 +2824,16 @@ pub async fn add_item(pool: &SqlitePool, user_id: &str, kit: &Kit, item: &str, s
     // The kit's own table first; the section the caller gave (the model's, usually) for a name it does not know.
     let section = filed_section(kit, &name).unwrap_or_else(|| normalise_section(kit, section));
     if let Some((id, mut tags)) = find_item(pool, user_id, kit, &name).await {
+        let on_the_list = tags.iter().any(|t| t == "needed");
         set_state_tags(&mut tags, "needed");
         if section != "other" || tag_value(&tags, "section:").is_none() { replace_tag(&mut tags, "section:", Some(&section)); }
-        if quantity.is_some() { replace_tag(&mut tags, "qty:", quantity); }
+        // An amount says how much to get this time (2026-12-24, KI-257). Matt added an item he
+        // had bought before and it came back with the "two pounds" of an earlier trip; in the
+        // window an amount in words has no plus or minus, "I can only remove it", and taken
+        // off and added again it still said two pounds. So an item that comes back on the
+        // list starts without an amount unless one is given; said again while it is on the
+        // list, it keeps the amount it has.
+        if quantity.is_some() { replace_tag(&mut tags, "qty:", quantity); } else if kit.counts && !on_the_list { replace_tag(&mut tags, "qty:", None); }
         if price.is_some() { replace_tag(&mut tags, "price:", price); }
         write_tags(pool, id, &tags).await?;
         return Ok(id);
@@ -2608,6 +2859,12 @@ pub async fn set_state(pool: &SqlitePool, memory_id: i32, state: &str) -> Result
     let was = tags.clone();
     set_state_tags(&mut tags, state);
     roll_repeat(&mut tags, state, &was);
+    // Put back on the list from "Bought before": without the amount of the earlier trip
+    // (KI-257, see add_item). "Put back" after taking it off, and unticking it in the store,
+    // keep the amount: those undo a tap.
+    if state == "needed" && was.iter().any(|t| t == "bought") && was.iter().find_map(|t| t.strip_prefix("kit:")).and_then(get).map_or(false, |k| k.counts) {
+        replace_tag(&mut tags, "qty:", None);
+    }
     write_tags(pool, memory_id, &tags).await
 }
 
@@ -2751,6 +3008,8 @@ pub async fn forget(pool: &SqlitePool, user_id: &str, kit_id: &str) -> Result<us
     // The answers go too, on every device: a local write left this device with no tick
     // lists while the others, and its own sync row, kept them (desktop, 2026-12-04).
     put_shared_setting(pool, &answers_key(kit_id), "{}").await?;
+    // With the Kitchen kit's lists empty, the days of what was on them go too.
+    if kit_id == "kitchen" { crate::kitchen_since::stamp(pool).await; }
     println!("[Kits] {}: forgot {} memories", kit.id, n);
     Ok(n)
 }
@@ -2908,6 +3167,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_to_do_list_is_on_from_the_start_and_tasks_are_found_by_their_words() {
+        let _by_sentence = by_sentence_in_this_test(true);   // a test of kits by plain sentences, set aside in the app
         let pool = pool().await;
         // Nobody has touched a switch: To-do is on, nothing else is; off stays off.
         assert_eq!(enabled_kits(&pool).await.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), vec!["todo"]);
@@ -3198,6 +3458,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_task_with_a_time_keeps_it_apart_from_its_words_and_reminds() {
+        let _by_sentence = by_sentence_in_this_test(true);   // a test of kits by plain sentences, set aside in the app
         let pool = pool().await;
         let kit = get("todo").unwrap();
         let soon = |secs: i64| { let now = chrono::Utc::now().timestamp(); move |at: i64| (at - now - secs).abs() <= 2 };
@@ -4056,6 +4317,7 @@ mod tests {
     /// the model named, and the kits that fitted are still known for the app's own checks.
     #[tokio::test]
     async fn the_block_for_a_model_on_the_device_holds_the_one_kit_named() {
+        let _by_sentence = by_sentence_in_this_test(true);   // a test of kits by plain sentences, set aside in the app
         let pool = pool().await;
         for id in ["grocery", "kitchen", "diet"] { set_enabled(&pool, id, true).await.unwrap(); }
         let dinner = "What should I eat for dinner?";
@@ -4090,6 +4352,7 @@ mod tests {
     /// with no question asked.
     #[tokio::test]
     async fn meal_prep_is_told_with_the_ask_and_the_choice_and_with_nothing_else() {
+        let _by_sentence = by_sentence_in_this_test(true);   // a test of kits by plain sentences, set aside in the app
         let pool = pool().await;
         for id in ["grocery", "kitchen", "diet"] { set_enabled(&pool, id, true).await.unwrap(); }
         let plain = prompt_block_for(&pool, "u", "what can I make tonight?", &[], true).await.unwrap();
@@ -4117,6 +4380,7 @@ mod tests {
     /// around this one run with it on, so that the code that is kept stays working.
     #[tokio::test]
     async fn with_the_week_of_dinners_set_aside_no_plan_is_told_asked_for_or_saved() {
+        let _by_sentence = by_sentence_in_this_test(true);   // a test of kits by plain sentences, set aside in the app
         assert!(!crate::meals::WEEK_PLAN_IN_APP, "the app ships with the week of dinners set aside");
         let pool = pool().await;
         set_enabled(&pool, "kitchen", true).await.unwrap();
@@ -4160,6 +4424,8 @@ mod tests {
         let out = place_block(p, "KIT");
         assert_eq!(out, "System text.\n\nKIT\n\nUSER'S QUESTION: hi\n\nYOUR RESPONSE:");
         assert_eq!(place_block("no label", "KIT"), "no label\n\nKIT");
+        // The label a cloud model and the phone's own model get (KI-256).
+        assert_eq!(place_block("System text.\n\nUSER'S MESSAGE: Yes\n\nYOUR RESPONSE:", "KIT"), "System text.\n\nKIT\n\nUSER'S MESSAGE: Yes\n\nYOUR RESPONSE:");
     }
 
     #[test]
@@ -4210,6 +4476,62 @@ mod tests {
         let t = get("todo").unwrap();
         add_item(&pool, "u", t, "2 loads of laundry", None, None, None).await.unwrap();
         assert!(list_items(&pool, "u", "todo").await.iter().any(|i| i.name == "2 loads of laundry" && i.quantity.is_none()));
+    }
+
+    /// KI-257 (2026-12-24): an amount says how much to get this time. An item bought with
+    /// "two pounds" came back on the list a week later still saying two pounds, and an amount
+    /// in words has no plus or minus in the window, so it could only be taken off.
+    #[tokio::test]
+    async fn an_amount_ends_when_the_item_is_bought() {
+        let pool = pool().await;
+        let g = get("grocery").unwrap();
+        let amount = |items: Vec<KitItem>| items.into_iter().find(|i| i.name.eq_ignore_ascii_case("rice")).unwrap().quantity;
+        let id = add_item(&pool, "u", g, "rice", None, Some("two pounds"), None).await.unwrap();
+        // Said again while it is on the list, with no amount: the amount stays.
+        assert_eq!(add_item(&pool, "u", g, "rice", None, None, None).await.unwrap(), id);
+        assert_eq!(amount(list_items(&pool, "u", "grocery").await).as_deref(), Some("two pounds"));
+        // Ticked in the store and unticked, taken off and put back: each undoes a tap, the amount stays.
+        for other in ["cart", "removed"] {
+            set_state(&pool, id, other).await.unwrap();
+            set_state(&pool, id, "needed").await.unwrap();
+            assert_eq!(amount(list_items(&pool, "u", "grocery").await).as_deref(), Some("two pounds"), "after {other}");
+        }
+        // Bought: what was bought keeps its amount, and the plus beside it under "Bought
+        // before" puts the item back without it.
+        set_state(&pool, id, "bought").await.unwrap();
+        assert_eq!(amount(list_items(&pool, "u", "grocery").await).as_deref(), Some("two pounds"));
+        set_state(&pool, id, "needed").await.unwrap();
+        assert_eq!(amount(list_items(&pool, "u", "grocery").await), None);
+        // The same when it is typed or said again after it was bought, also for a plain count ...
+        set_quantity(&pool, id, Some("3")).await.unwrap();
+        set_state(&pool, id, "bought").await.unwrap();
+        assert_eq!(add_item(&pool, "u", g, "rice", None, None, None).await.unwrap(), id);
+        assert_eq!(amount(list_items(&pool, "u", "grocery").await), None);
+        // ... unless an amount comes with it, in its own field or in the name.
+        set_state(&pool, id, "bought").await.unwrap();
+        add_item(&pool, "u", g, "1 lb rice", None, None, None).await.unwrap();
+        assert_eq!(amount(list_items(&pool, "u", "grocery").await).as_deref(), Some("1 lb"));
+        // Typed with another amount while it is on the list: the new amount, the same entry.
+        assert_eq!(add_item(&pool, "u", g, "one pound of rice", None, None, None).await.unwrap(), id);
+        assert_eq!(amount(list_items(&pool, "u", "grocery").await).as_deref(), Some("one pound"));
+        // Taken off and typed again: it starts without an amount.
+        set_state(&pool, id, "removed").await.unwrap();
+        add_item(&pool, "u", g, "rice", None, None, None).await.unwrap();
+        assert_eq!(amount(list_items(&pool, "u", "grocery").await), None);
+        // One of a unit is read with "of" after it, and only then.
+        let c = |n: &str| { let (name, q) = split_count(n); (name, q.unwrap_or_else(|| "-".into())) };
+        for (said, name, q) in [("one pound of rice", "rice", "one pound"), ("a bag of ice", "ice", "a bag"), ("An ounce of saffron", "saffron", "an ounce"), ("One can of black beans", "black beans", "one can")] {
+            assert_eq!(c(said), (name.to_string(), q.to_string()), "{said}");
+        }
+        for same in ["a can opener", "a pound cake", "one pound cake", "one bar", "a roll", "an apple", "one a day vitamins", "a bag of"] {
+            assert_eq!(c(same), (same.to_string(), "-".to_string()), "{same}");
+        }
+        // A to-do task is not counted: what it carries in that place is left alone.
+        let t = get("todo").unwrap();
+        let task = add_item(&pool, "u", t, "call the lumber yard", None, Some("x"), None).await.unwrap();
+        set_state(&pool, task, "bought").await.unwrap();
+        set_state(&pool, task, "needed").await.unwrap();
+        assert!(list_items(&pool, "u", "todo").await.iter().any(|i| i.id == task && i.quantity.as_deref() == Some("x")));
     }
 
     #[test]
@@ -4346,6 +4668,7 @@ mod tests {
     /// neither. With no recipe saved the kit's lines are what they were.
     #[tokio::test]
     async fn saved_recipes_reach_the_model_by_name_and_the_named_one_by_its_text() {
+        let _by_sentence = by_sentence_in_this_test(true);   // a test of kits by plain sentences, set aside in the app
         let pool = pool().await;
         set_enabled(&pool, "kitchen", true).await.unwrap();
         let before = prompt_block(&pool, "u", "what can I make tonight?", &[]).await.unwrap();
@@ -4384,5 +4707,121 @@ mod tests {
         for cloud in [false, true] {
             assert!(!prompt_block_for(&pool, "u", "save both recipes", &[], cloud).await.unwrap().contains("[kit:kitchen recipe"));
         }
+    }
+
+    // ── kits by plain sentences, set aside (2026-12-25) ─────────────────────────
+
+    #[test]
+    fn the_app_ships_with_kits_by_plain_sentences_set_aside() {
+        assert!(!BY_SENTENCE_IN_APP, "the app ships with kits by plain sentences set aside");
+        assert!(!by_sentence_on());
+        {
+            let _on = by_sentence_in_this_test(true);
+            assert!(by_sentence_on());
+            { let _off = by_sentence_in_this_test(false); assert!(!by_sentence_on()); }
+            assert!(by_sentence_on());
+        }
+        assert!(!by_sentence_on(), "a test's choice ends with its hold on it");
+    }
+
+    #[test]
+    fn a_plain_request_for_the_grocery_list_is_read_by_the_app() {
+        let things = |m: &str| grocery_asked(m).unwrap_or_default();
+        assert_eq!(things("Add ketchup to the grocery list."), vec!["ketchup"]);
+        assert_eq!(things("add milk and eggs to my grocery list"), vec!["milk", "eggs"]);
+        assert_eq!(things("Put milk, eggs and bread on the shopping list"), vec!["milk", "eggs", "bread"]);
+        assert_eq!(things("put milk, eggs, and bread on our shopping list!"), vec!["milk", "eggs", "bread"]);
+        assert_eq!(things("Hey Zynk, add coffee filters to the grocery list"), vec!["coffee filters"]);
+        assert_eq!(things("Please add 2 Powerade and a dozen eggs to our grocery list, please"), vec!["2 Powerade", "a dozen eggs"]);
+        assert_eq!(things("can you put some oat milk on my groceries list?"), vec!["oat milk"]);
+        assert_eq!(things("Could you add the dish soap to the list of groceries for me?"), vec!["dish soap"]);
+        assert_eq!(things("add bananas to grocery list"), vec!["bananas"]);
+        assert_eq!(things("Add an onion and a bag of ice to my groceries"), vec!["onion", "a bag of ice"]);
+        assert_eq!(things("Add one pound of rice to the grocery list"), vec!["one pound of rice"]);
+        // One food with "and" in its name is one thing to buy.
+        assert_eq!(things("add macaroni and cheese to the grocery list"), vec!["macaroni and cheese"]);
+        assert_eq!(things("add half and half and bananas to the grocery list"), vec!["half and half", "bananas"]);
+        // Not this request: a statement, a question, another list, no list, or nothing the
+        // app could write down. A model answers these, and is told it cannot change the list.
+        for no in ["We're out of coffee.", "add ketchup", "what's on my grocery list?", "add that to the grocery list", "Put it on my shopping list.",
+            "add everything we talked about to the grocery list", "Add the ingredients to the grocery list", "add the ingredients for the chili to the grocery list",
+            "add those things to my grocery list", "add some to the grocery list", "add call the dentist to my to-do list", "should I add ketchup to the grocery list?",
+            "I need to add ketchup to the grocery list", "add to the grocery list", "remind me to add ketchup to the grocery list", "add 2 to the grocery list", "add ketchup to the list"] {
+            assert_eq!(grocery_asked(no), None, "{no}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_things_of_a_plain_grocery_request_go_on_the_list_as_typed_in_its_window() {
+        let pool = pool().await;
+        let g = get("grocery").unwrap();
+        set_enabled(&pool, "grocery", true).await.unwrap();
+        for thing in grocery_asked("Add 2 Powerade, a dozen eggs, one pound of rice and ketchup to the grocery list.").unwrap() {
+            add_grocery(&pool, "u", g, &thing, None, None, None, None, true).await.unwrap();
+        }
+        let mut on_list: Vec<(String, Option<String>)> = list_items(&pool, "u", "grocery").await.into_iter().filter(|i| i.state == "needed").map(|i| (i.name, i.quantity)).collect();
+        on_list.sort();
+        assert_eq!(on_list, vec![("Eggs".to_string(), Some("a dozen".to_string())), ("Ketchup".to_string(), None), ("Powerade".to_string(), Some("2".to_string())), ("Rice".to_string(), Some("one pound".to_string()))]);
+        assert_eq!(added_to(&things_in_words(&["milk".to_string(), "eggs".to_string(), "bread".to_string()]), "grocery list"), "Added milk, eggs and bread to your grocery list.");
+        assert_eq!(added_to(&things_in_words(&["ketchup".to_string()]), "grocery list"), "Added ketchup to your grocery list.");
+    }
+
+    #[test]
+    fn a_model_is_told_what_the_kits_keep_in_the_words_that_were_measured() {
+        let kit = |id: &str| get(id).unwrap();
+        // All four on: the wording that was measured, to the letter (labs/reply_bench/swaps_guard.json).
+        let swaps: serde_json::Value = serde_json::from_str(include_str!("../../../labs/reply_bench/swaps_guard.json")).unwrap();
+        let (before, after) = (swaps["guard"][0].as_str().unwrap(), swaps["guard"][1].as_str().unwrap());
+        let measured = after.strip_prefix(before).expect("the swap adds to the text it replaces").trim();
+        assert!(measured.starts_with("The user's grocery list, to-do list, kitchen and food log are kept by the app."), "{measured}");
+        // In whatever order the kits come; a kit that keeps nothing (Scanner) changes nothing.
+        assert_eq!(guard(&[kit("todo"), kit("grocery"), kit("kitchen"), kit("diet"), kit("scanner")]).unwrap(), measured);
+        assert_eq!(guard(&[kit("diet"), kit("kitchen"), kit("grocery"), kit("todo")]).unwrap(), measured);
+        // Fewer kits on: the same sentences, naming what is on and nothing else.
+        let todo = guard(&[kit("todo")]).unwrap();
+        assert_eq!(todo, "The user's to-do list is kept by the app. You cannot see or change it in this conversation, so never say that you added, removed, checked off or logged something, whatever earlier replies in the conversation look like. When a message asks for such a change, or tells you something that belongs on it, say in one short sentence that you cannot do that from here and how it is done: \"remind me to ...\" works as a typed or spoken request, and everything else is done in that list's own window under Kits & snap-ins.");
+        let two = guard(&[kit("diet"), kit("grocery")]).unwrap();
+        assert!(two.starts_with("The user's grocery list and food log are kept by the app. You cannot see or change them in this conversation,"), "{two}");
+        assert!(two.contains("belongs on one of them,") && two.contains("how it is done: \"add ... to the grocery list\" works as a typed or spoken request, and") && !two.contains("remind me") && !two.contains("kitchen"), "{two}");
+        let diet = guard(&[kit("diet")]).unwrap();
+        assert!(diet.starts_with("The user's food log is kept by the app.") && diet.ends_with("and how it is done: in its own window under Kits & snap-ins."), "{diet}");
+        // Nothing on that keeps anything: nothing is said.
+        assert_eq!(guard(&[kit("scanner")]), None);
+        assert_eq!(guard(&[]), None);
+        // Each kit that takes a request in the conversation or keeps a list says so in its file.
+        for id in ["todo", "grocery", "kitchen", "diet"] { assert!(!kit(id).commands.as_ref().unwrap().keeps.is_empty(), "{id}"); }
+        assert!(kit("scanner").commands.is_none());
+    }
+
+    #[tokio::test]
+    async fn with_plain_sentences_set_aside_a_kit_goes_only_with_a_sentence_of_its_own_window() {
+        let pool = pool().await;
+        for id in ["grocery", "kitchen", "diet"] { set_enabled(&pool, id, true).await.unwrap(); }
+        // Things on the lists, which the way by plain sentences would have found in a message.
+        add_item(&pool, "u", get("grocery").unwrap(), "coffee", None, None, None).await.unwrap();
+        add_task(&pool, "u", get("todo").unwrap(), "call the dentist", &[], None).await.unwrap();
+        for m in ["We're out of coffee.", "I called the dentist.", "add ketchup to the grocery list", "what is in my freezer?", "I had two eggs for breakfast",
+            "what can I make tonight?", "help me meal prep this weekend", "save that as a recipe", "How long should the glue cure before I sand?"] {
+            let routed = route_for(&pool, "u", m, &["Add coffee to the grocery list.".to_string()]).await.unwrap();
+            assert!(routed.sent.is_empty(), "{m}: {:?}", routed.sent);
+            assert_eq!(prompt_block_for(&pool, "u", m, &[], true).await, None, "{m}");
+            assert_eq!(prompt_block_for(&pool, "u", m, &[], false).await, None, "{m}");
+        }
+        // The sentences the Kitchen window's buttons send: the Kitchen kit, and the Grocery kit with it.
+        let (dinner, other, prep) = (crate::dinner_ideas::ASK_MESSAGE.to_string(), crate::dinner_ideas::ELSE_MESSAGE.to_string(), crate::prep::ASK.to_string());
+        for (m, earlier) in [(dinner.as_str(), vec![]), (other.as_str(), vec![dinner.clone()]), (prep.as_str(), vec![]), ("The chili.", vec![prep.clone()])] {
+            let routed = route_for(&pool, "u", m, &earlier).await.unwrap();
+            assert_eq!(routed.sent, vec![("grocery".to_string(), "with kitchen".to_string()), ("kitchen".to_string(), OWN_WINDOW.to_string())], "{m}");
+        }
+        let block = prompt_block_for(&pool, "u", &prep, &[], true).await.unwrap();
+        assert!(block.contains("Kitchen kit is on.") && block.contains("Grocery kit is on.") && block.ends_with(crate::prep::SUGGEST_NOTE) && !block.contains("To-do kit is on.") && !block.contains("Diet"), "{block}");
+        // "Something else" with no question before it is an ordinary message.
+        assert!(route_for(&pool, "u", &other, &[]).await.unwrap().sent.is_empty());
+        // With the Kitchen kit off, its sentences are ordinary messages too.
+        set_enabled(&pool, "kitchen", false).await.unwrap();
+        assert!(route_for(&pool, "u", &prep, &[]).await.unwrap().sent.is_empty());
+        // Switched on, the way by plain sentences picks as it did.
+        let _on = by_sentence_in_this_test(true);
+        assert!(route_for(&pool, "u", "We're out of coffee.", &[]).await.unwrap().ids().contains(&"grocery".to_string()));
     }
 }

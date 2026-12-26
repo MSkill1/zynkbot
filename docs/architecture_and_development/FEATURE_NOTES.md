@@ -40,6 +40,8 @@ Zynkbot uses a local SQLite database for persistent, semantic memory that learns
 
 ### 🧰 Kits (first build 2026-11-27: Grocery and Kitchen)
 
+**Since 2026-12-26 the kits act by a short list of fixed commands and in their own windows.** No kit's instructions go with an ordinary message, and the app itself carries out six sentences (CHANGELOG.md, the entry of that day). What follows describes the kits as they were built, by plain sentences in the conversation; that path is kept whole behind `kits::BY_SENTENCE_IN_APP`, which is off. The guide for users, [FEATURES.md](../FEATURES.md), describes the app as it is.
+
 A kit is a packaged, opt-in use of the memory system built around one everyday job. It is data, not code: a block of standing instructions added to the prompt while the kit is on, a memory namespace of its own, a few opening questions, and a window of its own, opened from the **Kits & snap-ins** button by the message box (until 2026-12-07 a kit had two or three ready-made buttons in a row above the message box). A kit has no permissions and nothing leaves the device; what it tells Zynkbot is shown in full on the Kits page.
 
 **Some kits and snap-ins are paid, and none of them is needed to use Zynkbot.** Memory, sync, voice, the knowledge base and everything else in this guide are free, and so are the To-do list and the Grocery kit. A paid kit or snap-in is an extra: the app says what it is for and what it costs before you switch it on, and the money pays for the work on Zynkbot.
@@ -423,7 +425,7 @@ Tap **About me** in Memory Manager for a report of what Zynkbot knows about you.
 
 The call that lists the facts in a message (call 2 of the memory pipeline, since 2026-10-24; before that, the single decision call) also returns, with no extra request: the **event date** (when the thing happened, only if the message states or implies it; the value is kept only if it parses, is not before 1900, is not in the future (a future date is never a day something happened; KI-066), and is not a January 1 placeholder), a **category** from the fixed namespace list above, up to five lowercase **tags**, the user's **tone** (positive, neutral, negative, frustrated, anxious or excited, stored as a sentiment label and score) and the **named entities** mentioned, each as a person, place, organization or thing. Values the model omits or gets wrong fall back to the local NLP guess. Memories from hands-free turns are marked with source type `hands_free`. <!-- added by Claude 2026-09-09, review -->
 
-**Older memories** stored before these fields existed are filled in by a background pass that starts automatically after launch: one memory every 1.5 seconds, up to 2000 per run, content and title untouched, each stamped so it is never revisited. If the model backend is unusable it stops after a run of failures and tries again on a later launch. About me shows how many are still pending. <!-- added by Claude 2026-09-09, review -->
+**Older memories** stored before these fields existed were filled in by a background pass after launch until 2026-12-23, when the pass was removed (Matt: go ahead): every memory written since 2026-10-24 has the fields from the start. A memory from before that day which the pass never reached keeps what it had. <!-- changed by Claude 2026-12-23 -->
 
 ---
 

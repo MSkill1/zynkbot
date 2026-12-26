@@ -38,6 +38,8 @@ Start a message with `Remember:` and everything after it is saved word for word.
 - **The model has no veto.** The text goes straight to storage. If a model declines the request in its reply, the memory is stored anyway. The model can advise and warn; your data is governed by you.
 - **It works in every conversation mode.** Capitals do not matter: `remember:` and `REMEMBER:` work.
 - **By voice,** say "remember colon" and then the fact, in the app or after "Hey Zynk". Dictation often mishears "colon", so close sounds such as "remember colin" are accepted too.
+- **A few words may stand in front.** "Gate code remember: 4471" is the command too: up to six words may come before `remember:`, typed, or said as "remember colon". The whole message is then saved word for word, so the words in front stay with the fact. With only a polite word in front, as in "Please remember: ...", the words after the colon are saved, as with the plain command. A sentence about remembering, such as "I can't remember: ..." or "Do you remember: ...", is an ordinary message. In the Editing and Translate modes the command has to be the first word of the message.
+- **"Remember this" works too,** typed or spoken, and no colon has to be said. Start with "Remember this" and go on with the fact: "Remember this, the gate code is 4471", or as dictation writes it, "remember this the gate code is 4471". The words after "Remember this" are saved word for word. With a colon ("Remember this: ...") anything may follow. Without one, the fact has to start like a sentence of its own, with "the", "a", "an", "my", "our", "I", "we" or "there". "Remember this number" and "Remember this for later" are ordinary messages. In the Editing and Translate modes, where what you send is text to work on, "Remember this" is not a command; `Remember:` with its colon is.
 - **Finding them later.** The Memory Manager has a **Remembered on request** checkbox, and the About me report opens with **You asked me to remember**.
 
 **Do not store passwords or API keys this way.** A memory can be recalled into a prompt and sent to whichever model you are using, so a secret saved as a memory can leave the device. An encrypted vault for secrets, walled off from memory, is on the roadmap.
@@ -73,7 +75,7 @@ A kit has no permissions of its own, and what it tells Zynkbot is shown in full 
 
 **What a kit holds is not a memory.** List items, tasks, dishes, recipes and food log entries live in their kit's own window. They stay out of the Memory Manager and out of recall. They sync between your devices and are part of the backup.
 
-**The plain ways of asking are done by the app itself.** "Add milk to my list", "remind me to call the plumber" and "what's on my to-do list?" are carried out by Zynkbot's own code, not by the model, so they work the same with a small model on a phone as with a cloud model.
+**A few short commands are done by the app itself.** "Add milk to the grocery list", "remind me to call the plumber" and "what's on my to-do list?" are carried out by Zynkbot's own code, not by the model, so they work the same with a small model on a phone as with a cloud model. Everything else a kit does is done in its own window. An ordinary sentence in the conversation, such as "we're out of milk", is a message like any other and changes no list.
 
 #### The To-do list
 
@@ -82,8 +84,7 @@ The To-do list is on from the first day.
 **What to say:**
 - "Add call the dentist to my to-do list" or "remind me to renew my passport" adds a task.
 - "Don't let me forget to call the plumber" adds one too.
-- "I called the dentist" or "the passport is done" checks it off.
-- "Take the water bill off my to-do list" removes it. The reply tells you how to undo that.
+- Checking a task off and taking one off the list are done in the To-do window.
 - "What's on my to-do list?" reads the list.
 
 **The To-do window** has a checkbox for each task, **Done** with Put back and Clear done, and **Taken off the list**, which keeps a removed task for a week. The list is the same on your paired devices. You can switch this kit off on the Kits page like any other.
@@ -96,7 +97,7 @@ A task with a time reminds you.
 - **On a phone** it rings like an alarm, with "Reminder: Walk" over the lock screen, and leaves a notice. It rings when the app is closed.
 - **On a computer** the reminder shows while the app is open.
 - **To cancel it,** check the task, take it off the list, or press **Clear time**.
-- "Remind me in 2 minutes" counts from the moment you asked, not from the end of the reply.
+- "Remind me to check the oven in 2 minutes" counts from the moment you asked, not from the end of the reply.
 
 **Repeating reminders.** Say how often, with a clock time:
 - every day, every morning, every night
@@ -121,11 +122,9 @@ A repeating task that you check waits under **Comes back** until its next time. 
 The Grocery kit keeps a shopping list. It is free.
 
 **What to say:**
-- "We're out of milk" or "add bananas and dish soap" adds items.
-- "The chicken went bad" or "I threw out the lettuce" adds that food too.
-- "Got the eggs" checks one off.
+- "Add milk to the grocery list" or "add bananas and dish soap to the grocery list" adds items. The words "add ... to the grocery list" activate the kit, so the list has to be named.
 - "What's on my grocery list?" reads it back, in the order of the store's sections.
-- "Put milk back" undoes a removal.
+- Checking an item off, taking one off and putting one back are done in the list window.
 
 **The list window.** Tap **Kits & snap-ins**, then **Grocery**, to open it:
 - Items still needed are grouped by store section, with a checkbox each.
@@ -135,7 +134,7 @@ The Grocery kit keeps a shopping list. It is free.
 - **Bought before** shows what you bought and when, with a + to put it back on the list.
 - **Taken off the list** keeps a removed item for a week, with Put back.
 
-**Amounts.** "2 Powerade zero", "a dozen eggs" and "2 pounds of chicken" are read as an item and an amount. In the window each item has a plus, and a minus once there are two. A name that only begins with a number, such as "7 up" or "2% milk", is left alone.
+**Amounts.** "2 Powerade zero", "a dozen eggs", "2 pounds of chicken" and "one pound of chicken" are read as an item and an amount. In the window each item has a plus, and a minus once there are two. An amount with a unit, such as "2 pounds", is shown beside the item and has no plus: to change it, type the item again with the new amount. An amount holds for one trip to the store: an item you bought comes back on the list without it. A name that only begins with a number, such as "7 up" or "2% milk", is left alone.
 
 **Sections.** The app knows the store section of about 430 common items and files them by itself.
 
@@ -143,23 +142,24 @@ The Grocery kit keeps a shopping list. It is free.
 
 The Kitchen kit knows what is in your kitchen and helps you decide what to cook. It is a paid kit, bought once.
 
-- **Setting up.** When it goes on you fill in four checklists: cupboard, fridge, freezer and spices. After that it follows what you buy on the Grocery list and what you say you are out of.
+- **Setting up.** When it goes on you fill in four checklists: cupboard, fridge, freezer and spices. After that it follows what you buy on the Grocery list and the boxes you check in the Kitchen window when you run out of something.
 - **The Kitchen window** lists everything in your kitchen. Check a box when you run out of something and it goes on the Grocery list. The box unchecks by itself when you buy the item and tap Done shopping. The ✕ removes an item from the kitchen for good.
 - **What can I make tonight?** This is the green button at the foot of the Kitchen window. Tap it and Zynkbot proposes three meals from what you have, within your way of eating, allergies and refusals. Where a meal needs one or two more things, it names them. You can also give it a recipe and ask for it keto, or for two.
-- **Running low.** "Running low on eggs" or "almost out of milk" puts the item on the Grocery list marked "running low", and the kitchen still counts it as there. "We're out of eggs" says it is gone.
+- **Running low.** An item you add to the Grocery list while the kitchen still holds it is marked "running low", and the kitchen still counts it as there. To say it is gone, check its box in the Kitchen window.
 
-**Meals you made.** Type a dish into the Kitchen after you cook it, or tap I made it under a recipe. When the dish has a saved recipe, the Kitchen asks "Save this to your recipes?" Answer No and the dish is not kept once its leftovers are gone. Or save it as it was, or with a note on what to do differently. The note becomes the last line of the recipe, and Zynkbot uses it when you make the dish again. A dish you only typed has no recipe and is not asked about.
+**Meals you made.** Type a dish into the Kitchen after you cook it, or tap I made it under a recipe. When the dish has a saved recipe, the Kitchen asks "Save this to your recipes?" Answer No and the dish is not kept once its leftovers are gone. Or save it as it was, or with a note on what to do differently. The note becomes the last line of the recipe, where you read it the next time you cook the dish. A dish you only typed has no recipe and is not asked about.
 
 **Leftovers.** A dish you made counts as food in the fridge for four days. Tap "Leftovers, clears Thursday" under the dish to keep it ten more days, keep it until told, or mark it finished. **Froze it** moves the leftovers into the freezer.
 
-**The freezer** keeps a count of each thing, with − and + beside it. Tap + when one goes in and − when one comes out. To add something new, type it in the box under the list, with the number first for more than one: "3 chilis". "We're out of chili" takes it out of the freezer too.
+**The freezer** keeps a count of each thing, with − and + beside it. Tap + when one goes in and − when one comes out. To add something new, type it in the box under the list, with the number first for more than one: "3 chilis".
+
+**Still there?** Every thing in the fridge and the freezer carries the day it came in. After a week in the fridge or three months in the freezer, a box headed "Still there?" stands near the top of the Kitchen window, with a line for each such thing, for example "eggs" and under it "in the fridge since December 14". Tap **Yes** and the thing stays, and it is not asked about again until it comes in anew. Tap **Gone** and it comes off its list; nothing goes on the Grocery list. **All still there** answers Yes for every line at once. Until a thing is answered, What can I make tonight? and Meal prep suggest nothing from it. The checkbox under the lists turns the asking off. The cupboard and the spices are never asked about.
 
 **Meal prep.** At the foot of the Kitchen window, **Meal prep** asks Zynkbot for two or three dishes worth cooking in a large batch from what is in your kitchen. For each it says what it uses, what you would have to buy, and about how many portions it makes. Nothing goes on the Grocery list for a suggestion. Say or type which one you want, "the chili", and you get its recipe for the large batch, with what is missing. With a cloud model and the Grocery kit on, the missing things go on your Grocery list then; the model on your device names them and leaves the list to you. After you cook the dish, add it under Meals you made. The Kitchen lists what the dish is named for, such as the ground beef, and you set what is left of each: lower the freezer's number, check Used up, or check Buy more to put it on your Grocery list. Then it asks how many portions went in the freezer. That many go into the freezer's list under the dish's name, and each one is a dinner with no cooking.
 
 **Recipes:**
 - The Save recipe button under a recipe keeps the recipe from the conversation, word for word. The I made it button beside it puts the dish under Meals you made, keeps the recipe as well if it is not saved yet, and opens the Kitchen, which asks "Save this to your recipes?" The dish there has a Recipe link, so you can cook it again.
 - Asking in a sentence does not save a recipe. The app says so under the reply and names the button.
-- Name a recipe in a question, "how long does the chili simmer?", and Zynkbot answers from the saved text. Ask about your recipes by that word, "which of my recipes uses salmon?", and it is told their names.
 - The kit comes with one recipe, one-pan chicken and potatoes, made from things on its own starting lists. It shows how a saved recipe looks, and you can remove it.
 - The Recipes section of the Kitchen window lists them, with Change, Remove, and **Add a recipe** for one you paste or type. Tap a name to read the recipe as it was saved.
 - Saving the same recipe twice keeps one copy. A name already taken is never overwritten: the new one becomes "Chili 2".
@@ -178,22 +178,20 @@ The Scanner kit reads a barcode and tells you what the product is. It is a paid 
 
 #### The Diet snap-in
 
-The Diet snap-in is a food log you keep by talking. It is a paid snap-in, switched on from Snap-ins in System Controls.
+The Diet snap-in is a food log with your own daily goals. It is a paid snap-in, switched on from Snap-ins in System Controls.
 
 **Logging:**
-- Say what you ate: "I had two eggs and three slices of bacon for breakfast." Each food goes into the day's log with its calories, carbohydrate, protein and fat.
+- Open the Food log: tap **Kits & snap-ins**, then **Diet**. In the box that reads "What did you eat?", type or dictate what you ate: "2 eggs, 3 slices of bacon". Each food goes into the day's log with its calories, carbohydrate, protein and fat.
+- With a cloud model chosen, a whole sentence works in that box too: "I had two eggs and three slices of bacon for breakfast." The sentence goes alone to that model, which lists the foods. A list typed as a list asks no model.
 - The numbers come from the USDA food table inside the app, 7,793 foods. The model names the foods and the app does the arithmetic.
-- The reply says what was logged and the day so far against your goals, for example "Today so far: 342 of 2,500 kcal".
-- Say the amount when it matters ("a cup of hash browns"). Without one, a usual serving is counted.
-- Numbers you state yourself ("a protein bar, 200 calories") are used as said.
-- "Yesterday I had..." goes on yesterday.
-- Only your own food is counted. "My son ate three hot dogs" is not logged.
+- Give the amount when it matters ("1 cup hash browns"). Without one, a usual serving is counted.
+- To log for another day, go to that day with the arrows at the top of the Food log first.
+- Nothing about Diet is done in the conversation.
 
 **Your goals** are yours to set: a way of eating if you follow one, and daily numbers for calories, carbs, protein and fat. For a keto or low-carb way of eating, or with **Count net carbs** checked, carbs are counted net of fiber.
 
 **Correcting the log:**
-- By voice: "I didn't have the hash browns", "actually it was half a cup".
-- By hand: tap an entry to change the amount, pick a different food, type the numbers from a package, or remove it.
+- Tap an entry to change the amount, pick a different food, type the numbers from a package, or remove it.
 - A correction is kept. The numbers you typed are used the next time you log that food, until you press "Forget my numbers for this food".
 
 **The Food log window.** Tap **Kits & snap-ins**, then **Diet**, to open it:
@@ -529,7 +527,6 @@ What goes to ContainAI: the once-a-day check for a new version, which has a swit
 **What gets an answer:**
 - A question or a request, always.
 - With a cloud model, also words that follow on from the last reply: a correction, a comment, or an answer to what it asked.
-- With the phone's own model, also a sentence that a kit acts on, such as "we're out of milk".
 - Other statements, television and words said to someone else get no answer.
 
 To talk something over with the phone's own model, open the app and use the microphone button. The full account is in the [Android guide](ANDROID_USER_GUIDE.md), sections 3 and 5.
@@ -645,6 +642,12 @@ Attach a picture to a message when you are using a cloud model. Models on the de
 
 **Saving what a picture shows.** Say "save this" or "remember this for me" with a picture, and Zynkbot stores what the picture shows about you as ordinary memories, with the names, dates and numbers as written. Without such words, nothing a picture shows goes into memory.
 
+**Getting the text out of a picture.** A cloud model can read the words in a photo, a screenshot or a scanned page and give them back as text you can copy.
+1. Attach the picture, type "Give me the text in this picture" and send.
+2. The reply is the picture's text. Tap **Copy** under the reply and paste it where you need it.
+
+Two conversation modes do this without a question. In **Editing** mode a picture sent with nothing typed comes back as its text with the spelling and grammar corrected, and in **Translate** mode it comes back as its text in the language you chose. Check names and numbers against the picture, because a model can misread small or blurred print. The picture goes to the company whose model you use, like any picture you send.
+
 **A file too long for the model.** A text file, PDF or Word document attached to a message is sent as text. If it is longer than the model can read, the message is not sent: the app says about how long the file is and points you to the Knowledge Base, where a long document is searched instead of read whole.
 
 ---
@@ -677,8 +680,6 @@ Personal facts are taken from your messages by a separate step after the reply, 
 **What each memory holds:** the fact in the third person, your own message, a title, the date it happened when you said one, a category, tags, your tone, and the people, places and things it names.
 
 **Guards for small models.** A fact that shares no word with your message is dropped, and so is a repeat of a fact already taken. One message makes at most three memories with the model on the device, and at most eight with a cloud model. A cloud model given room writes one memory for each fact; held to three, it squeezed several facts into one long sentence.
-
-**Older memories.** Memories stored before some of these details existed are filled in by a background pass after the app starts. About me shows how many are still waiting.
 
 ---
 

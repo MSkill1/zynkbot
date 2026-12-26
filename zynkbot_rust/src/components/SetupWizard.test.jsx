@@ -118,3 +118,20 @@ test('the sizes the setup screens name are the smallest and largest model in the
   fireEvent.click(screen.getByText('Continue'));
   expect(await screen.findByText(new RegExp(`${SIZE_RANGE.replace('.', '\\.')} each\\.`))).toBeInTheDocument();
 });
+
+// Matt, 2026-12-26: "go ahead and tick the Zynkbot model from the start". On a computer the
+// choice of models opens with the Zynkbot model's box ticked, so the main button downloads
+// it and Skip stands beside it.
+test('the choice of models opens with the Zynkbot model ticked', async () => {
+  render(<SetupWizard onComplete={jest.fn()} />);
+  fireEvent.click(screen.getByText('Continue'));
+  await screen.findByText('Choose a local model (optional)');
+  const boxes = screen.getAllByRole('checkbox');
+  expect(boxes[0].checked).toBe(true);
+  expect(boxes.slice(1).every((b) => !b.checked)).toBe(true);
+  expect(screen.getByText('Download 1 model')).toBeTruthy();
+  expect(screen.getByText('Skip')).toBeTruthy();
+  fireEvent.click(boxes[0]);
+  expect(screen.getByText('Skip — use API key instead')).toBeTruthy();
+});
+

@@ -448,3 +448,52 @@ async fn migration_0022_collapses_relationship_types() {
     let incoming: Vec<(String,)> = sqlx::query_as("SELECT relation_type FROM memory_relationships WHERE memory_id = 3 AND direction = 'incoming' ORDER BY relation_type").fetch_all(&pool).await.unwrap();
     assert_eq!(incoming, vec![("contradicted_by".to_string(),), ("updated_by".to_string(),)]);
 }
+
+// ---------------------------------------------------------------- vectors of another scheme (0034)
+
+async fn add_memory_with_vector(pool: &SqlitePool, content: &str, vector: [f32; 2], scheme: Option<&str>) -> i64 {
+    let blob: Vec<u8> = vector.iter().flat_map(|f| f.to_le_bytes()).collect();
+    sqlx::query("INSERT INTO memories (content, namespace, user_id, embedding, embedding_scheme) VALUES (?, 'personal', 'u1', ?, ?)")
+        .bind(content).bind(blob).bind(scheme).execute(pool).await.unwrap().last_insert_rowid()
+}
+
+async fn vector_and_scheme(pool: &SqlitePool, content: &str) -> (Vec<f32>, Option<String>) {
+    let (blob, scheme): (Vec<u8>, Option<String>) = sqlx::query_as("SELECT embedding, embedding_scheme FROM memories WHERE content = ?")
+        .bind(content).fetch_one(pool).await.unwrap();
+    (crate::memory::blob_to_f32_pub(&blob), scheme)
+}
+
+/// Two devices on different versions (2026-12-26). A vector made by the earlier call of the
+/// sentence model cannot be compared with one made by this version's. A memory that comes
+/// from a device on an older version keeps this device's own vector when this device has
+/// one for the same words; a memory that is new here is stored as it came, with no scheme,
+/// which is what `memory::renew_vectors` looks for. A vector made by the same version is
+/// taken as it comes.
+#[tokio::test]
+async fn o19_a_vector_of_another_scheme_never_replaces_this_devices_own() {
+    let this_version = crate::memory::EMBEDDING_SCHEME;
+    let boiler = "The boiler is serviced in October";
+    let key = "The spare key is with Hank";
+
+    let older = pool().await;
+    add_memory_with_vector(&older, boiler, [1.0, 0.0], None).await;
+    add_memory_with_vector(&older, key, [1.0, 0.0], None).await;
+    let from_the_older = crate::sync_outbox::build_batch(&older, 0).await.unwrap().expect("a batch");
+    assert_eq!(from_the_older.memories.len(), 2);
+    assert!(from_the_older.memories.iter().all(|m| m.embedding.is_some() && m.embedding_scheme.is_none()));
+
+    let here = pool().await;
+    add_memory_with_vector(&here, boiler, [0.0, 1.0], Some(this_version)).await;
+    sqlx::query("UPDATE memories SET updated_at = '2020-01-01 00:00:00'").execute(&here).await.unwrap();
+    crate::sync_outbox::apply_outbox_batch(&here, "u1", &from_the_older).await.unwrap();
+    assert_eq!(vector_and_scheme(&here, boiler).await, (vec![0.0, 1.0], Some(this_version.to_string())), "this device's own vector stays");
+    assert_eq!(vector_and_scheme(&here, key).await, (vec![1.0, 0.0], None), "stored as it came, to be made again");
+
+    let same_version = pool().await;
+    add_memory_with_vector(&same_version, boiler, [0.6, 0.8], Some(this_version)).await;
+    let from_the_same = crate::sync_outbox::build_batch(&same_version, 0).await.unwrap().expect("a batch");
+    assert_eq!(from_the_same.memories[0].embedding_scheme.as_deref(), Some(this_version));
+    sqlx::query("UPDATE memories SET updated_at = '2020-01-01 00:00:00'").execute(&here).await.unwrap();
+    crate::sync_outbox::apply_outbox_batch(&here, "u1", &from_the_same).await.unwrap();
+    assert_eq!(vector_and_scheme(&here, boiler).await, (vec![0.6, 0.8], Some(this_version.to_string())), "a vector of the same scheme is taken");
+}

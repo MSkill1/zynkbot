@@ -83,7 +83,10 @@ export default function SetupWizard({ onComplete, onAddKey, onTour }) {
   const [screen, setScreen]           = useState('welcome');
   const [progress, setProgress]       = useState({ minilm: 0, 'bert-ner': 0, 'toxic-bert': 0 });
   const [done, setDone]               = useState({ minilm: false, 'bert-ner': false, 'toxic-bert': false });
-  const [selected, setSelected]       = useState([]);
+  // The Zynkbot model's box is ticked from the start (Matt, 2026-12-26: "go ahead and tick the
+  // Zynkbot model from the start"): a person who presses the main button gets a model, and
+  // one who wants none unticks it or presses Skip.
+  const [selected, setSelected]       = useState([ZB_MODEL_ID]);
   const [currentLLM, setCurrentLLM]   = useState(null);
   const [llmProgress, setLlmProgress] = useState(0);
   const [llmBytes, setLlmBytes]       = useState({ downloaded: 0, total: 0 });

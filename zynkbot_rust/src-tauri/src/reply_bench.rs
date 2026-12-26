@@ -52,6 +52,13 @@
 //! model wrote it. REPLY_BENCH_MAKE=off sends such a case the usual way instead, the kit's
 //! lines before the question, as the app did until that day.
 //!
+//! Kits by plain sentences set aside (2026-12-25, labs/reply_bench/cases_guard.json): a case
+//! that names no `kit` gets no kit's text, as every conversation message does in the app
+//! since that day. REPLY_BENCH_GUARD=todo,grocery,kitchen,diet names the kits that are on,
+//! and the prompt then holds what the app tells a model of them (kits::guard). Without it
+//! the same cases show what a model answers when it is told nothing: "Added coffee to your
+//! grocery list." Read the replies: a claimed change is the fault, in any words.
+//!
 //! Child mode (2026-12-23, labs/reply_bench/cases_child.json): a case file with "mode": "child"
 //! is sent to OpenAI with containment::CHILD_MODE_SYSTEM_PROMPT in front of the cloud prompt, as
 //! commands/chat.rs sends a Child mode message. Its "before" is those instructions without the
@@ -580,6 +587,70 @@ fn memories_of(c: &Case) -> Vec<Memory> {
     }).collect()
 }
 
+/// A cloud prompt in a trial form, for REPLY_BENCH_SHAPE (2026-12-24, evening; Matt: "It can't
+/// even understand what I was referring to a second ago"). The app sends one text: the
+/// instructions, the conversation, the clock, the recalled memories, the kits' instructions,
+/// the new message. The trials move the same parts:
+///   mem_first   instructions, clock and memories, the conversation, the kits, the message
+///   all_first   instructions, clock, memories and kits, the conversation, the message
+///   turns       the instructions as the system text, the conversation as real turns, and a
+///               last turn of clock, memories, kits and the message
+///   turns_sys   instructions, clock, memories and kits as the system text, the conversation
+///               as real turns, and the message alone as the last turn
+/// Text(..) goes out as one user message, as the app's does; Turns(system, messages) as written.
+enum Shaped { Text(String), Turns(String, Vec<crate::llm::Message>) }
+fn shaped(prompt: &str, c: &Case, kits_block: &str, shape: &str) -> Shaped {
+    let (Some(h), Some(t)) = (prompt.find("RECENT CONVERSATION"), prompt.rfind("Today's date is ")) else { return Shaped::Text(prompt.to_string()) };
+    if shape.is_empty() || h > t { return Shaped::Text(prompt.to_string()); }
+    let (instructions, thread, tail) = (&prompt[..h], &prompt[h..t], &prompt[t..]);
+    let m = tail.rfind("USER'S MESSAGE:").expect("a cloud prompt ends with the message");
+    let (context, message) = (&tail[..m], &tail[m..]);
+    // The kits' block stands last in the context when the case has one.
+    let k = if kits_block.trim().is_empty() { None } else { context.find(kits_block.trim()) };
+    let (clock_and_memories, kits) = match k { Some(k) => (&context[..k], &context[k..]), None => (context, "") };
+    let turns = || -> Vec<crate::llm::Message> {
+        let mut out: Vec<crate::llm::Message> = Vec::new();
+        for turn in &c.history {
+            let role = if turn.role.eq_ignore_ascii_case("assistant") { "assistant" } else { "user" };
+            let content = if role == "assistant" { crate::conversation_engine::strip_memory_marker(&turn.content) } else { turn.content.clone() };
+            match out.last_mut() { Some(last) if last.role == role => { last.content.push_str("\n\n"); last.content.push_str(&content); } _ => out.push(crate::llm::Message { role: role.into(), content }) }
+        }
+        if out.first().map_or(false, |f| f.role == "assistant") { out.insert(0, crate::llm::Message { role: "user".into(), content: "(the conversation's first message is not shown)".into() }); }
+        out
+    };
+    let last_turn = |text: String, mut out: Vec<crate::llm::Message>| {
+        match out.last_mut() { Some(last) if last.role == "user" => { last.content.push_str("\n\n"); last.content.push_str(&text); } _ => out.push(crate::llm::Message { role: "user".into(), content: text }) }
+        out
+    };
+    match shape {
+        "mem_first" => Shaped::Text(format!("{instructions}{clock_and_memories}{thread}{kits}{message}")),
+        "all_first" => Shaped::Text(format!("{instructions}{context}{thread}{message}")),
+        "turns" => Shaped::Turns(instructions.trim_end().to_string(), last_turn(format!("{context}{}", message.trim_end_matches("YOUR RESPONSE:").trim_end()), turns())),
+        "turns_sys" => Shaped::Turns(format!("{instructions}{}", context.trim_end()), last_turn(c.message.clone(), turns())),
+        // Two forms that leave the conversation where a provider's cache can keep it:
+        //   sys_text     instructions, the conversation as text, clock, memories and kits as
+        //                the system text; the message alone as the one turn
+        //   turns_after  the conversation as real turns; the last turn is the message, then
+        //                clock, memories and kits under a line saying the app added them
+        "sys_text" => Shaped::Turns(format!("{instructions}{thread}{}", context.trim_end()), vec![crate::llm::Message { role: "user".into(), content: c.message.clone() }]),
+        "turns_after" => Shaped::Turns(instructions.trim_end().to_string(), last_turn(format!("{}\n\n[What follows was added by the app for this message. The user did not write it.]\n{}", c.message, context.trim_end()), turns())),
+        other => panic!("REPLY_BENCH_SHAPE={other} is not one of mem_first, all_first, turns, turns_sys, sys_text, turns_after"),
+    }
+}
+/// A Shaped prompt sent to Anthropic's model, with the app's settings for a one-prompt call.
+async fn ask_shaped(shaped: &Shaped, backend: &str) -> Result<String, String> {
+    match shaped {
+        Shaped::Text(p) => crate::call_backend_with_prompt(p, backend).await,
+        Shaped::Turns(system, messages) => {
+            assert!(backend.contains("anthropic"), "REPLY_BENCH_SHAPE=turns is written for Anthropic's models only");
+            let key = std::env::var("ANTHROPIC_API_KEY").map_err(|_| "ANTHROPIC_API_KEY not set".to_string())?;
+            let model = std::env::var("ANTHROPIC_MODEL").unwrap_or_else(|_| crate::llm::DEFAULT_ANTHROPIC_MODEL.to_string());
+            crate::llm::anthropic::send_message(&key, &model, messages.clone(), Some(system.clone()), Some(4096), None).await
+                .map(|r| r.content).map_err(|e| format!("Anthropic API error: {}", e))
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore]
 async fn reply_bench() {
@@ -600,6 +671,13 @@ async fn reply_bench() {
     let runs: usize = std::env::var("REPLY_BENCH_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
     let pause_ms: Option<u64> = std::env::var("REPLY_BENCH_PAUSE_MS").ok().and_then(|v| v.parse().ok());
     let date = chrono::Local::now().format("%Y%m%d-%H%M").to_string();
+    // REPLY_BENCH_GUARD=todo,grocery,kitchen,diet: the kits that are on while none of their
+    // text goes with the message. The model is then told what they keep, as the app tells it
+    // (kits::guard, 2026-12-25).
+    let guard: Option<String> = std::env::var("REPLY_BENCH_GUARD").ok().and_then(|v| {
+        let on: Vec<&crate::kits::Kit> = v.split(',').filter_map(|id| crate::kits::get(id.trim())).collect();
+        crate::kits::guard(&on)
+    });
     let swaps: std::collections::HashMap<String, (String, String)> = std::env::var("REPLY_BENCH_SWAPS").ok()
         .map(|p| serde_json::from_str(&std::fs::read_to_string(p.replace('~', &home)).expect("swap file")).expect("swap file parses"))
         .unwrap_or_default();
@@ -608,7 +686,7 @@ async fn reply_bench() {
     let week_plan = std::env::var("REPLY_BENCH_WEEK_PLAN").map_or(crate::meals::WEEK_PLAN_IN_APP, |v| v == "on");
     for backend in &backends {
         let is_gguf = backend.ends_with(".gguf");
-        let engine = ConversationEngine::new().with_on_device(is_gguf);
+        let engine = ConversationEngine::new().with_on_device(is_gguf).with_kit_guard(guard.clone());
         // "before" is the phone's old instruction block; a provider has only the current prompt.
         // A Child mode set has a "before" for a provider too: the instructions without the newest paragraph.
         let child = cases.mode.as_deref() == Some("child");
@@ -710,6 +788,8 @@ async fn reply_bench() {
                         assert!(after.contains(old.as_str()) || kit_left_out, "the text the trial '{variant}' replaces is not in the prompt of case {}", c.id);
                         after.replace(old.as_str(), new)
                     } else { after };
+                let shape = std::env::var("REPLY_BENCH_SHAPE").unwrap_or_default();
+                let shaped_prompt = if is_gguf || child { Shaped::Text(prompt.clone()) } else { shaped(&prompt, c, &blocks.join("\n\n"), &shape) };
                 let mut run_results = Vec::new();
                 for _ in 0..runs {
                     let t = std::time::Instant::now();
@@ -723,7 +803,7 @@ async fn reply_bench() {
                         // and pause between calls when REPLY_BENCH_PAUSE_MS is set.
                         let mut attempt = 0;
                         loop {
-                            let answer = if child { ask_child_mode(&prompt, variant == "before").await } else { crate::call_backend_with_prompt(&prompt, backend).await };
+                            let answer = if child { ask_child_mode(&prompt, variant == "before").await } else { ask_shaped(&shaped_prompt, backend).await };
                             match answer {
                                 Ok(r) => break r,
                                 Err(e) if e.contains("429") && attempt < 6 => { attempt += 1; tokio::time::sleep(std::time::Duration::from_secs(5 * attempt)).await; }

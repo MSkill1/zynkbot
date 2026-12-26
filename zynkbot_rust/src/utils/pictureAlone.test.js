@@ -5,32 +5,27 @@ const notes = { isImage: false, name: 'notes.txt', text: 'hello' };
 
 describe('a picture sent by itself', () => {
   test('one or more pictures and nothing typed is sent', () => {
-    expect(pictureAlone('', [picture], undefined, 'sovereign')).toBe(true);
-    expect(pictureAlone('   \n', [picture, picture], undefined, 'guardian')).toBe(true);
+    expect(pictureAlone('', [picture], undefined)).toBe(true);
+    expect(pictureAlone('   \n', [picture, picture], undefined)).toBe(true);
   });
 
   test('nothing typed and nothing attached is still nothing to send', () => {
-    expect(pictureAlone('', [], undefined, 'sovereign')).toBe(false);
-    expect(pictureAlone('', undefined, undefined, 'sovereign')).toBe(false);
+    expect(pictureAlone('', [], undefined)).toBe(false);
+    expect(pictureAlone('', undefined, undefined)).toBe(false);
   });
 
   test('words make it an ordinary message', () => {
-    expect(pictureAlone('What is this?', [picture], undefined, 'sovereign')).toBe(false);
+    expect(pictureAlone('What is this?', [picture], undefined)).toBe(false);
   });
 
   test('a document with no words is not sent, with or without a picture beside it', () => {
-    expect(pictureAlone('', [notes], undefined, 'sovereign')).toBe(false);
-    expect(pictureAlone('', [picture, notes], undefined, 'sovereign')).toBe(false);
-  });
-
-  test('not in Child Mode, which checks the words of a message', () => {
-    expect(pictureAlone('', [picture], undefined, 'child')).toBe(false);
-    expect(pictureAlone('', [picture], undefined, 'Child')).toBe(false);
+    expect(pictureAlone('', [notes], undefined)).toBe(false);
+    expect(pictureAlone('', [picture, notes], undefined)).toBe(false);
   });
 
   test('a message sent again brings its pictures', () => {
-    expect(pictureAlone('', [], [picture], 'sovereign')).toBe(true);
-    expect(pictureAlone('', [], [], 'sovereign')).toBe(false);
+    expect(pictureAlone('', [], [picture])).toBe(true);
+    expect(pictureAlone('', [], [])).toBe(false);
   });
 });
 

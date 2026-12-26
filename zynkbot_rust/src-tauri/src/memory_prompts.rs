@@ -74,6 +74,34 @@ pub fn asks_to_keep(message: &str) -> bool {
 /// picture ("how do I keep this plant alive?" also has the word).
 pub const PICTURE_KEEP_LINE: &str = "\nIf the user is asking you to save, keep or remember what a picture shows: the app does that itself after your reply. It reads the picture and stores what it shows about the user in memory, as short facts with the names and numbers as written there. So do not refuse, do not offer to leave parts out and do not ask them to type it: say in a few words that it is being saved, and end with MEMORY: yes.";
 
+/// What the fact-listing call is told about the "passing" mark, which takes a memory out of
+/// recall two weeks later. The first wording (2026-10-26) named "an errand, where something
+/// is parked, an appointment, a trip", and the models put the mark on far more: a flu shot
+/// of two months before, kitchen cabinets being built for a customer, a trip of three years
+/// ago. In the second half of the memory check (2026-12-26, known issue 261) three models
+/// marked 38, 46 and 23 of a made-up person's lasting facts. The wording now ties the mark
+/// to what is still ahead or going on, and says what never gets it (Matt, 2026-12-26: "Go
+/// ahead and fix the passing mark.").
+pub(crate) fn passing_rule(subject: &str, slim: bool) -> String {
+    if slim && !new_passing_rule_on_device() {
+        return format!("true when the fact is over in days or weeks (an errand, where something is parked, an appointment, a trip, how {subject} feels this week); false when it stays true about {subject} (who they are, what they own, the people in their life, habits, health, likes)");
+    }
+    format!("true only for something still ahead or going on right now that will be over within days or weeks and is of no use after that (an appointment or an errand not yet done, where something is parked today, a delivery on its way, a trip this week, how {subject} feels this week); false for everything else: who they are, what they own, the people in their life, habits, health, likes, their work and the jobs they are doing, plans and wishes with no day set, and anything that has already happened, however small, because it stays true that it happened")
+}
+
+/// Does the model on the device get the new wording too? It was tuned on the first one.
+/// Measured on 2026-12-26 with the made-up person (`labs/memory_check`); a test run can ask
+/// for either with MEMORY_PASSING_RULE_ON_DEVICE=old or new.
+const NEW_PASSING_RULE_ON_DEVICE: bool = true;
+
+fn new_passing_rule_on_device() -> bool {
+    #[cfg(test)]
+    if let Ok(which) = std::env::var("MEMORY_PASSING_RULE_ON_DEVICE") {
+        return which == "new";
+    }
+    NEW_PASSING_RULE_ON_DEVICE
+}
+
 /// `slim` (the phone, 2026-10-24): fact, title and date only. The 4B writes JSON at about
 /// three tokens a second under the grammar, and tags, tone and named things cost it sixty
 /// tokens a fact; the on-device name finder (nlp_enhancer) fills those instead.
@@ -88,13 +116,13 @@ pub fn extraction_prompt_with(message: &str, subject: &str, recent_turns: Option
 
 {context}Read {subject}'s message below. List the personal facts about {subject} in it, up to {max}, one sentence per fact, keeping the message's own words and every detail (names, places, dates, numbers): the people in their life, where they live and go, their work and past work, health, how they are feeling, what they own and the services they use, routines and habits, plans and events, likes and dislikes, the beliefs, opinions and values they state as their own (what they hold to be true or right; not a question or an idea they are only weighing), names and numbers they ask to keep.
 
-Rules: only what the message states, nothing guessed. A fact must say what it is about: a thing the message calls only 'that serum thing' or 'the stuff', with no name for it in the conversation before, is not identified and gives no fact, even when the rest of the message does. A thing {subject} only mentions, that is not theirs (a neighbor's new gadget), is not a fact about {subject}. {max} is a ceiling, not a target; most messages hold one fact or none. One thing with its details is one fact: 'I'm flying to Denver Thursday for my nephew's wedding' is one fact (where, when, why together), not three. What {subject} asks is not a fact, but what {subject} states while asking is: 'Raspberry pie is my favorite. What's a good recipe?' holds one fact, that raspberry pie is {subject}'s favorite, because {subject} states it. 'Could I put salt in my coffee?' holds none, because {subject} only asks; a question says nothing about what {subject} does or has. Nothing from text {subject} quotes, pastes or asks to translate. Greetings and thanks are not facts. If the message holds no fact about {subject}, write NONE.
+Rules: only what the message states, nothing guessed. A fact must say what it is about: a thing the message calls only 'that serum thing' or 'the stuff', with no name for it in the conversation before, is not identified and gives no fact, even when the rest of the message does. A thing {subject} only mentions, that is not theirs (a neighbor's new gadget), is not a fact about {subject}. {max} is a ceiling, not a target; most messages hold one fact or none. One thing with its details is one fact: 'I'm flying to Denver Thursday for my nephew's wedding' is one fact (where, when, why together), not three. What {subject} asks is not a fact, but what {subject} states while asking is: 'Raspberry pie is my favorite. What's a good recipe?' holds one fact, that raspberry pie is {subject}'s favorite, because {subject} states it. 'Could I put salt in my coffee?' holds none, because {subject} only asks; a question says nothing about what {subject} does or has. Nothing from text {subject} quotes, pastes or asks to translate. Greetings and thanks are not facts.{keep_rule} If the message holds no fact about {subject}, write NONE.
 
 For each fact give:
 - \"fact\": one sentence in the third person, starting with \"{subject}\"
 - \"title\": up to 50 characters
 - \"event_date\": when it happened, as \"YYYY-MM-DD\", only if the message says or clearly implies it (\"yesterday\", \"last Tuesday\", \"in 2019\"), resolved against today's date; otherwise null. Never guess a year.
-- \"passing\": true when the fact is over in days or weeks (an errand, where something is parked, an appointment, a trip, how {subject} feels this week); false when it stays true about {subject} (who they are, what they own, the people in their life, habits, health, likes)
+- \"passing\": {passing_rule}
 {extra_fields}
 Answer with JSON only, in this shape:
 {shape}
@@ -102,7 +130,12 @@ Answer with JSON only, in this shape:
 {subject}'s message: \"{message}\"",
         today = today.format("%Y-%m-%d"),
         max = max_facts(slim),
+        passing_rule = passing_rule(subject, slim),
         message = message.replace('"', "'"),
+        // 2026-12-23: after "Please note that the dentist's office moved to 12 Mill Road" one
+        // model in three listed nothing, because the office is not a fact about the person.
+        // The phone's model was tuned on the prompt without this sentence and keeps it so.
+        keep_rule = if slim { String::new() } else { format!(" What {subject} asks to have remembered, noted, saved or written down is a fact to list even when it is not about {subject}; write it as it was said, and such a fact need not start with {subject}: 'Remember that the gate code is 4417' gives 'The gate code is 4417.'") },
         extra_fields = if slim { String::new() } else { format!("- \"namespace\": one of {namespaces}; \"personal\" only when nothing more specific fits\n- \"tags\": 1 to 3 short lowercase topic words\n- \"tone\": {subject}'s tone in the message, one of \"positive\", \"neutral\", \"negative\", \"frustrated\", \"anxious\", \"excited\"\n- \"entities\": the people, places, organisations and named things in the fact, each as {{\"name\": \"...\", \"kind\": \"person|place|org|thing\"}}; [] if none\n") },
         shape = if slim { "{\"facts\": [{\"fact\": \"...\", \"title\": \"...\", \"event_date\": null, \"passing\": false}]}" } else { "{\"facts\": [{\"fact\": \"...\", \"title\": \"...\", \"event_date\": null, \"passing\": false, \"namespace\": \"personal\", \"tags\": [\"...\"], \"tone\": \"neutral\", \"entities\": []}]}" },
     )
@@ -226,6 +259,11 @@ pub fn parse_extraction_from(text: &str, message: &str, with_pictures: bool, max
     let mut out: Vec<ExtractedFact> = Vec::new();
     for mut f in parsed {
         let fact = f.fact.trim().trim_end_matches('.').trim().to_string();
+        // "Sam asks to remember that the gate code is 4417": what was asked to be kept is the fact.
+        let fact = match asked_to_keep(&fact) {
+            Some(kept) => { println!("[Memory] call 2: a request to keep, taken as its fact"); kept }
+            None => fact,
+        };
         if fact.split_whitespace().count() < 3 { continue; }
         if restated_question(&fact) {
             println!("[Memory] call 2: dropped a restated question: {}", fact);
@@ -265,6 +303,30 @@ pub fn restated_question(fact: &str) -> bool {
     let rest = rest.strip_prefix("is ").or_else(|| rest.strip_prefix("was ")).unwrap_or(rest);
     ["asking", "asks", "asked", "wants to know", "wanted to know", "wondering", "wonders", "wondered", "requests", "requesting", "requested", "curious", "inquires", "inquiring", "questions whether", "wants an example", "wants examples", "wants to be told", "wants suggestions", "wants a suggestion", "wants advice", "wants help", "wants to find", "wants recommendations", "wants a recommendation"]
         .iter().any(|v| rest.starts_with(v))
+}
+
+/// A request to keep something that call 2 wrote as a sentence about the asking ("Sam asks to
+/// remember that the gate code is 4417"): what is to be kept, without that frame ("The gate
+/// code is 4417"). None when the fact is no such sentence, or holds nothing but a pointer
+/// ("asks to keep this for later").
+///
+/// Found on 2026-12-23 with twelve made-up requests (labs/memory_bench/cases_remember.json):
+/// the prompt has every fact start with the person's name, a gate code is not said about the
+/// person, and so the newest models of two companies wrote such a request in this form.
+/// `restated_question` then dropped it as a question: nothing was stored, though a reply had
+/// said "I'll remember the gate code." A question about keeping ("asks whether to keep the
+/// old sofa") has no "to" right after the asking and stays a question.
+pub fn asked_to_keep(fact: &str) -> Option<String> {
+    static FRAME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let frame = FRAME.get_or_init(|| regex::Regex::new(
+        r"(?i)^\S+\s+(?:(?:is|was|has|had)\s+)?(?:asks?|asked|asking|requests?|requested|requesting)\s+(?:(?:zynkbot|the assistant|the ai|the app|it|you|me)\s+)?to\s+(?:please\s+)?(?:remember|memori[sz]e|save|store|keep in mind|keep|note down|note|record|write down|jot down|not forget|hold on to|hang on to|retain|make a note of|make a note)\b\s*[:,]?\s*(?:that\s+)?(.+)$"
+    ).expect("the frame of a request to keep"));
+    let kept = frame.captures(fact.trim())?.get(1)?.as_str().trim().trim_end_matches('.').trim();
+    let first = kept.split_whitespace().next()?.to_lowercase();
+    if kept.split_whitespace().count() < 3 || ["this", "that", "it", "these", "those", "them"].contains(&first.as_str()) { return None; }
+    let mut letters = kept.chars();
+    let head = letters.next()?;
+    Some(head.to_uppercase().collect::<String>() + letters.as_str())
 }
 
 /// "You have a spelling error. Maria is Marta." / "it's Marta, not Maria" / "the correct
@@ -308,6 +370,20 @@ pub fn restates(later: &str, earlier: &str) -> bool {
     shared * 5 >= l.len() * 4
 }
 
+/// Does `fact` say no more than `words` already do? True when every content word of the
+/// fact, apart from the person's name and a verb of saying, is in the words. For a picture
+/// that came alone after a request (2026-12-23): "Please remember that the gate code is
+/// 4417." and then an unrelated menu gave "User states that the gate code is 4417" a second
+/// time in one run of twelve, beside the memory the request itself had made. What a picture
+/// adds holds words the request does not: a name, a number, what the note says.
+pub fn says_no_more_than(fact: &str, words: &str, subject: &str) -> bool {
+    const SAYING: &[&str] = &["states", "stated", "says", "said", "asks", "asked", "wants", "wanted", "notes", "noted", "told", "tells", "mentions", "mentioned", "knows", "requests", "requested"];
+    let split = |t: &str| -> Vec<String> { t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| is_content_word(w)).map(str::to_string).collect() };
+    let said: std::collections::HashSet<String> = split(words).into_iter().collect();
+    let name = split(subject);
+    split(fact).iter().all(|w| said.contains(w) || name.contains(w) || SAYING.contains(&w.as_str()))
+}
+
 /// A title of at most 50 characters: the model's if it gave one, else the fact's opening.
 pub fn clean_title(title: Option<&str>, fact: &str) -> String {
     let t = title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or_else(|| fact.trim().trim_end_matches('.'));
@@ -325,6 +401,45 @@ mod tests {
         assert_eq!(d("Marta is Alexandra's friend."), None, "no correction cue");
         assert_eq!(d("I should be home by Thursday."), None);
     }
+    #[test]
+    fn a_request_to_keep_is_taken_as_its_fact() {
+        use super::asked_to_keep as k;
+        // The forms two companies' models wrote on 2026-12-23.
+        assert_eq!(k("Sam asks to remember that the gate code is 4417").as_deref(), Some("The gate code is 4417"));
+        assert_eq!(k("Sam asks to keep the plumber's number, which is 555-0142").as_deref(), Some("The plumber's number, which is 555-0142"));
+        assert_eq!(k("Sam asks to save that the Wi-Fi name at the cabin is Pinecone").as_deref(), Some("The Wi-Fi name at the cabin is Pinecone"));
+        assert_eq!(k("Sam asked to record that the truck's tires were rotated at 48,200 miles.").as_deref(), Some("The truck's tires were rotated at 48,200 miles"));
+        assert_eq!(k("Sam asks to write down that Ruth's birthday is May 3").as_deref(), Some("Ruth's birthday is May 3"));
+        assert_eq!(k("User is asking Zynkbot to note that the dentist's office moved to 12 Mill Road").as_deref(), Some("The dentist's office moved to 12 Mill Road"));
+        // Nothing but a pointer, or too little, is no fact.
+        assert_eq!(k("Sam asks to keep this for later"), None);
+        assert_eq!(k("Sam asks to remember that number"), None);
+        // A question stays a question, also one about keeping.
+        assert_eq!(k("Sam asks whether to keep the old sofa or sell it"), None);
+        assert_eq!(k("Sam asks what to make for dinner"), None);
+        assert_eq!(k("Sam is asking for examples of the greatest accomplishments of France"), None);
+        // A statement that only holds such a verb is left as it is.
+        assert_eq!(k("Sam wants to keep the old truck running"), None);
+        assert_eq!(k("Sam parked on level 3"), None);
+        // Through the whole guard: the request comes out as one fact, where it used to be dropped.
+        let out = parse_extraction(r#"{"facts": [{"fact": "Sam asks to remember that the gate code is 4417.", "title": "Gate code 4417"}]}"#, "Please remember that the gate code is 4417.");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].fact, "The gate code is 4417.");
+        assert_eq!(out[0].title.as_deref(), Some("Gate code 4417"));
+        assert!(parse_extraction(r#"{"facts": [{"fact": "Sam asks whether to keep the old sofa or sell it.", "title": "Old sofa"}]}"#, "Should I keep the old sofa or sell it?").is_empty());
+    }
+
+    #[test]
+    fn a_fact_that_says_no_more_than_the_words_is_told_from_one_a_picture_adds() {
+        use super::says_no_more_than as again;
+        let request = "Please remember that the gate code is 4417.";
+        assert!(again("User states that the gate code is 4417", request, "User"));
+        assert!(again("Sam's gate code is 4417.", request, "Sam"));
+        let card = "Please remember my library card number. I'll send a photo of the card.";
+        assert!(!again("Sam has a library card, number D-0098-7654, which expires 08/2029.", card, "Sam"));
+        assert!(!again("Sam's note says to buy milk and call Ruth.", "Keep this note for me, photo coming.", "Sam"));
+    }
+
     #[test]
     fn a_restated_question_is_not_a_fact() {
         use super::restated_question as q;
@@ -360,7 +475,8 @@ mod tests {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 26).unwrap();
         for slim in [true, false] {
             let p = extraction_prompt_with("hi", "Matt", None, today, slim);
-            assert!(p.contains("\"passing\": true when"), "slim={slim}: {p}");
+            assert!(p.contains("\"passing\": true only for something still ahead"), "slim={slim}: {p}");
+            assert!(p.contains("anything that has already happened"), "slim={slim}: {p}");
             assert!(p.contains("\"passing\": false"), "the shape carries it, slim={slim}");
         }
         assert!(EXTRACTION_SCHEMA_SLIM.contains("\"passing\"") && EXTRACTION_SCHEMA.contains("\"passing\""));

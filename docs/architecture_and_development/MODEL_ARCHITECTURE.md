@@ -174,9 +174,7 @@ How the calls differ by backend:
 
 Call 3 is skipped when call 2 gave a title and no stored memory is similar. "Remember:"
 skips call 2 and stores the text as given. Facts from one message are linked `related` to
-each other without a model call. One more structured call, `ask_llm_for_extras()`
-(`EXTRAS_SCHEMA`), adds date, tags and named things to a memory stored before those fields
-existed; the `enrich_memory_backlog` command (`commands/memory_report.rs`) runs it.
+each other without a model call.
 
 The full pipeline is in [Memory Processing Pipeline](MEMORY_PROCESSING_PIPELINE.md); the
 link types and the classifier prompt are in

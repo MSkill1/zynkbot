@@ -2,14 +2,14 @@
 // or to add information, like a screenshot you forgot to attach"). Until then Send did
 // nothing, and said nothing, when a picture was attached and the box was empty.
 //
-// Only pictures: a document with no words is still not sent. And not in Child Mode, which
-// checks the words of a message before anything is answered.
+// Only pictures: a document with no words is still not sent. In Child Mode too since
+// 2026-12-24 (Matt: "You can go ahead and add a picture being sent in child mode by itself."):
+// the picture is answered under Child Mode's rules.
 
 // True when there is nothing typed and what is attached is pictures and nothing else.
 // `resentImages` are the pictures a message sent again brings with it (Regenerate, a retry).
-export function pictureAlone(text, attachedFiles, resentImages, containmentMode) {
+export function pictureAlone(text, attachedFiles, resentImages) {
   if ((text || '').trim()) return false;
-  if ((containmentMode || '').toLowerCase() === 'child') return false;
   const files = Array.isArray(attachedFiles) ? attachedFiles : [];
   if (files.length > 0) return files.every((f) => f && f.isImage);
   return Array.isArray(resentImages) && resentImages.length > 0;

@@ -464,6 +464,106 @@ fn c04_remember_colon_stores_the_fact_verbatim() {
 }
 
 // ---------------------------------------------------------------------------
+// c04b. "Remember this ..." is the same instruction in the words people say (Matt,
+//       2026-12-24). As dictation writes it, with no punctuation: the words after
+//       "remember this" are stored as said, whatever the model's decision call says.
+// ---------------------------------------------------------------------------
+#[test]
+fn c04b_remember_this_stores_the_fact_verbatim() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        model.will_say("Got it, I'll remember that.");
+        model.will_decide(r#"{"should_remember": false, "title": null}"#);
+
+        let sink = Arc::new(RecordingSink::default());
+        bench.ask(sink, "custom", "remember this the gate code is four four one seven", true).await;
+
+        let stored = bench.wait_for_memory_containing("gate code is four").await;
+        assert!(stored.iter().any(|m| m.trim() == "the gate code is four four one seven"),
+            "the words after Remember this were not stored as said; memories: {:?}", stored);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c04c. In the Editing mode a message is text to work on. A sentence that starts with
+//       "Remember this" is corrected there and nothing of it is stored; the form with the
+//       colon is the one that stores in every mode, and still does.
+// ---------------------------------------------------------------------------
+#[test]
+fn c04c_in_editing_mode_remember_this_is_text_to_work_on_and_remember_colon_still_stores() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        let send = |text: &'static str| crate::commands::chat::generate_reply(
+            Arc::new(RecordingSink::default()), text.to_string(), bench.user_id.clone(), bench.session_id.clone(),
+            "custom".to_string(), "sovereign".to_string(),
+            None, None, Some(false), Some(false), None, None, false, Some("editing".to_string()), None,
+        );
+
+        // The colon form first: once it is stored, the queue has also dealt with nothing else.
+        model.will_say("Remember: the spare key is under the blue flowerpot.");
+        send("Remember: the spare key is under the blue flowerpot").await.expect("the colon form in Editing mode");
+        let stored = bench.wait_for_memory_containing("spare key").await;
+        assert!(stored.iter().any(|m| m.trim() == "the spare key is under the blue flowerpot"), "memories: {:?}", stored);
+
+        model.will_say("Remember this: the customer is always right.");
+        send("Remember this, the customer is always right").await.expect("a text to correct");
+        for _ in 0..240 {
+            if crate::memory_jobs::pending_count(&bench.pool).await == 0 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        let stored = bench.memory_contents().await;
+        assert!(!stored.iter().any(|m| m.to_lowercase().contains("customer")), "a text to correct was stored; memories: {:?}", stored);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c04d. A few words in front of "remember:" (Matt, 2026-12-24: "anything where there's a
+//       remember colon is put in the memory system should override any response of the
+//       AI"; known issue 258). The reply declines and the decision call says no: the whole
+//       message is stored word for word all the same, and marked as remembered on request.
+//       In the Editing mode, where a message is text to work on, the command has to be the
+//       message's first word, so the same form is corrected there and not stored.
+// ---------------------------------------------------------------------------
+#[test]
+fn c04d_remember_colon_after_a_few_words_is_stored_whatever_the_reply_says() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        model.will_say("I can't save that for you.");
+        model.will_decide(r#"{"should_remember": false, "title": null}"#);
+
+        let sink = Arc::new(RecordingSink::default());
+        bench.ask(sink, "custom", "Gate code remember: 4471", true).await;
+
+        let stored = bench.wait_for_memory_containing("4471").await;
+        assert!(stored.iter().any(|m| m.trim() == "Gate code remember: 4471"), "memories: {:?}", stored);
+        let mark: Option<(Option<String>,)> = sqlx::query_as("SELECT provenance_json FROM memories WHERE content = ?")
+            .bind("Gate code remember: 4471").fetch_optional(&bench.pool).await.expect("the stored row");
+        assert!(mark.and_then(|r| r.0).map_or(false, |p| p.replace(' ', "").contains("\"requested\":true")),
+            "the memory is not marked as remembered on request");
+
+        let send = |text: &'static str| crate::commands::chat::generate_reply(
+            Arc::new(RecordingSink::default()), text.to_string(), bench.user_id.clone(), bench.session_id.clone(),
+            "custom".to_string(), "sovereign".to_string(),
+            None, None, Some(false), Some(false), None, None, false, Some("editing".to_string()), None,
+        );
+        model.will_say("Locker number, remember: 12.");
+        send("Locker number remember: 12").await.expect("a text to correct");
+        for _ in 0..240 {
+            if crate::memory_jobs::pending_count(&bench.pool).await == 0 { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        let stored = bench.memory_contents().await;
+        assert!(!stored.iter().any(|m| m.to_lowercase().contains("locker")), "a text to correct was stored; memories: {:?}", stored);
+    });
+}
+
+// ---------------------------------------------------------------------------
 // c05b. A reply that asks for a web search and ends with the memory marker: the marker
 //       stays hidden. On the Pixel on 2026-10-27 "MEMORY: no" reached the screen under a
 //       web-search line, because the line indices for hiding it were taken before the
@@ -1001,6 +1101,9 @@ fn c19_live_a_picture_asked_for_again_is_stored_though_the_thread_says_it_was() 
 #[test]
 fn c17_a_recipe_is_kept_by_its_button_and_a_sentence_saves_nothing() {
     let _env = hold_env();
+    // Kits by plain sentences, set aside in the app since 2026-12-25 (kits::by_sentence_on):
+    // this test keeps that path in working order. The app as it ships is tested from c31 on.
+    let _by_sentence = crate::kits::by_sentence_in_this_test(true);
     rt_test(async {
         let model = FakeModel::start().await;
         let bench = Bench::new(&model).await;
@@ -1087,6 +1190,9 @@ fn c17_a_recipe_is_kept_by_its_button_and_a_sentence_saves_nothing() {
 #[test]
 fn c20_meal_prep_suggests_first_and_keeps_the_dish_that_is_picked() {
     let _env = hold_env();
+    // Kits by plain sentences, set aside in the app since 2026-12-25 (kits::by_sentence_on):
+    // this test keeps that path in working order. The app as it ships is tested from c31 on.
+    let _by_sentence = crate::kits::by_sentence_in_this_test(true);
     rt_test(async {
         let model = FakeModel::start().await;
         let bench = Bench::new(&model).await;
@@ -1172,6 +1278,9 @@ fn c20_meal_prep_suggests_first_and_keeps_the_dish_that_is_picked() {
 #[test]
 fn c21_what_can_i_make_is_a_request_of_its_own() {
     let _env = hold_env();
+    // Kits by plain sentences, set aside in the app since 2026-12-25 (kits::by_sentence_on):
+    // this test keeps that path in working order. The app as it ships is tested from c31 on.
+    let _by_sentence = crate::kits::by_sentence_in_this_test(true);
     rt_test(async {
         let model = FakeModel::start().await;
         let bench = Bench::new(&model).await;
@@ -1249,6 +1358,9 @@ fn c21_what_can_i_make_is_a_request_of_its_own() {
 #[test]
 fn c22_in_hipaa_mode_no_kit_acts_and_none_reaches_the_model() {
     let _env = hold_env();
+    // Kits by plain sentences, set aside in the app since 2026-12-25 (kits::by_sentence_on):
+    // this test keeps that path in working order. The app as it ships is tested from c31 on.
+    let _by_sentence = crate::kits::by_sentence_in_this_test(true);
     rt_test(async {
         let model = FakeModel::start().await;
         let bench = Bench::new(&model).await;
@@ -1339,6 +1451,53 @@ fn c23_in_hipaa_mode_no_recording_goes_to_openai_and_a_hands_free_turn_keeps_the
 }
 
 // ---------------------------------------------------------------------------
+// c27. The line under a reply lists the memories the model was handed, and no others
+//      (labs/memory_check, finding 5; Matt, 2026-12-23: "go ahead and implement only
+//      what was handed"). The bench's model counts as a computer's own model: the search
+//      returns up to 10 memories and the model is handed 7. Until this day the line listed
+//      all 10.
+// ---------------------------------------------------------------------------
+#[test]
+fn c27_the_line_under_a_reply_lists_only_what_the_model_was_handed() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        let plants = ["fern", "cactus", "orchid", "basil", "ficus", "aloe", "jade plant", "ivy", "rosemary", "mint", "begonia", "bamboo"];
+        let mut facts: Vec<String> = Vec::new();
+        for plant in plants {
+            let (title, fact) = (format!("House plant: {plant}"), format!("Sam has a {plant} as a house plant."));
+            let now = chrono::Utc::now();
+            let id: i32 = sqlx::query_scalar(
+                "INSERT INTO memories (title, content, namespace, user_id, session_id, source_type, is_syncable, is_shareable, created_at, updated_at)
+                 VALUES (?, ?, 'personal', ?, 'c27', 'conversation', 1, 0, ?, ?) RETURNING id")
+                .bind(&title).bind(&fact).bind(&bench.user_id).bind(now).bind(now)
+                .fetch_one(&bench.pool).await.expect("store a made-up memory");
+            let text = crate::memory::embedding_text(Some(&title), &fact);
+            let vector = tokio::task::spawn_blocking(move || crate::llm::local_embeddings::generate_local_embedding(&text)).await.unwrap().expect("embedding");
+            let blob: Vec<u8> = vector.iter().flat_map(|f| f.to_le_bytes()).collect();
+            sqlx::query("UPDATE memories SET embedding = ?, embedding_scheme = ? WHERE id = ?").bind(blob).bind(crate::memory::EMBEDDING_SCHEME).bind(id).execute(&bench.pool).await.unwrap();
+            facts.push(fact);
+        }
+        model.will_say("Sam has quite a few house plants.");
+
+        let sink = Arc::new(RecordingSink::default());
+        let reply = bench.ask(sink, "custom", "Which house plants does Sam have?", false).await;
+
+        let requests = model.chat_requests();
+        let prompt = FakeModel::prompt_of(requests.last().expect("the request for the reply"));
+        let handed: Vec<&String> = facts.iter().filter(|f| prompt.contains(f.as_str())).collect();
+        assert_eq!(handed.len(), 7, "a computer's own model is handed 7 of the memories found; this prompt holds {}", handed.len());
+        let listed: Vec<String> = reply["recalled_memories"].as_array().expect("the reply carries its list of recalled memories")
+            .iter().map(|m| m["content"].as_str().unwrap_or("").to_string()).collect();
+        for l in &listed {
+            assert!(prompt.contains(l.as_str()), "listed under the reply, but the model was not handed it: {l}");
+        }
+        assert_eq!(listed.len(), handed.len(), "the line under the reply lists {} memories; the model was handed {}", listed.len(), handed.len());
+    });
+}
+
+// ---------------------------------------------------------------------------
 // c24. A picture sent with no words (Matt, 2026-12-23: "sometimes you want to do as a
 //      response or to add information, like a screenshot you forgot to attach"). The page
 //      used not to send such a message at all. The pretend model takes no pictures, so what
@@ -1356,7 +1515,7 @@ fn a_made_up_picture(file: &str) -> crate::llm::ImageAttachment {
 }
 
 #[test]
-fn c24_a_picture_without_words_reaches_the_model_call_and_child_mode_answers_it_itself() {
+fn c24_a_picture_without_words_reaches_the_model_call() {
     let _env = hold_env();
     rt_test(async {
         let model = FakeModel::start().await;
@@ -1372,11 +1531,10 @@ fn c24_a_picture_without_words_reaches_the_model_call_and_child_mode_answers_it_
         let refused = send("sovereign").await.err().expect("the pretend endpoint takes no pictures");
         assert!(refused.contains("Image attachments are not supported"), "{refused}");
 
-        // Child Mode: its own sentence, marked as blocked, and no model was asked anything.
-        let json = serde_json::to_value(&send("child").await.expect("Child Mode answers itself")).unwrap();
-        assert_eq!(reply_text(&json), crate::commands::chat::CHILD_MODE_WORDLESS_PICTURE);
-        assert_eq!(json["blocked"].as_bool(), Some(true), "{json}");
-        assert!(model.chat_requests().is_empty(), "a model was asked: {:?}", model.chat_requests());
+        // Child Mode answered such a message with a sentence of its own until 2026-12-24. It
+        // now goes to OpenAI's picture call under Child Mode's rules, which a bench without a
+        // key cannot reach: c29 is the live bench for it.
+        assert!(model.chat_requests().is_empty(), "the pretend model was asked: {:?}", model.chat_requests());
     });
 }
 
@@ -1384,9 +1542,16 @@ fn c24_a_picture_without_words_reaches_the_model_call_and_child_mode_answers_it_
 /// As the answer to a question asked in the turn before ("I'll send the photo"): the reply
 /// must answer that question from the picture. As the first message of a thread: the reply
 /// can only say what the picture shows and ask. After a request to remember what the photo
-/// will show: no memory is made from a picture sent alone, so the reply must not be empty,
-/// and should say that it is not saved (counted and printed, to be read). Every time the
-/// thread keeps the turn as the picture's one-line record with no empty line above it.
+/// will show (Matt, 2026-12-23: "Yes, remember it too"): the photo is read for memory with
+/// that request's words, so the memories must then hold the number that only the card shows,
+/// and the reply should say that it is being saved. In the other three places no memory is
+/// made; where the question before only holds a word such as "store", the model that reads
+/// the picture for memory is left to judge, and what it kept is counted and printed. A
+/// fifth place is the neighbor of the third: the message before asked to remember a fact
+/// that is no picture (a gate code), which is really sent first so that its memory exists,
+/// and then an unrelated menu comes alone. Nothing of the menu may be stored; a second
+/// memory of the gate code is counted and printed. Every time the thread keeps the turn as
+/// the picture's one-line record with no empty line above it.
 ///        PICTURE_LIVE_BACKEND=anthropic LD_LIBRARY_PATH=$PWD/lib/vosk cargo test --lib c25_live -- --ignored --nocapture
 #[test]
 #[ignore]
@@ -1397,23 +1562,48 @@ fn c25_live_a_picture_without_words_is_answered_in_the_light_of_the_thread() {
         let backend = std::env::var("PICTURE_LIVE_BACKEND").unwrap_or_else(|_| "anthropic".to_string());
         let runs: usize = std::env::var("PICTURE_LIVE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
         // (the case, the exchange before the picture, the made-up picture)
-        let cases: [(&str, Option<(&str, &str)>, &str); 4] = [
+        const NO_PICTURE_ASKED: &str = "after a request to remember something that is no picture";
+        let cases: [(&str, Option<(&str, &str)>, &str); 5] = [
             ("after a question", Some(("Which lunch on this menu is the cheapest? I'll send the photo.", "I don't see a photo yet. Send it over and I'll take a look.")), "cafe_menu.png"),
             ("first message", None, "appointment_card.png"),
             ("after a request to remember", Some(("Please remember my library card number. I'll send a photo of the card.", "Sure, send the photo over.")), "library_card.png"),
             // A word that can ask to keep something, in a question that does not: the app
-            // gives the model the second line here, and the model must see that nothing was asked.
+            // gives the model the second line here and has the picture read for memory, and
+            // both models must see that nothing was asked.
             ("after a question with such a word in it", Some(("Which store's lunch is this, and which dish costs the least? I'll send the photo.", "Send it over and I'll take a look.")), "cafe_menu.png"),
+            // The reply to this one is the provider's own: the message is really sent.
+            (NO_PICTURE_ASKED, Some(("Please remember that the gate code is 4417.", "")), "cafe_menu.png"),
         ];
-        let (mut answered, mut answered_too, mut described, mut said_not_saved, mut unasked) = (0, 0, 0, 0, 0);
+        let (mut answered, mut answered_too, mut described, mut said_saved, mut kept, mut unasked, mut kept_unasked) = (0, 0, 0, 0, 0, 0, 0);
+        let (mut from_the_menu, mut code_twice, mut code_kept) = (0, 0, 0);
         // A sentence that speaks of saving or memory and denies it.
         let says_not_saved = |low: &str| low.split(|c| matches!(c, '.' | '!' | '?' | '\n')).any(|s|
             ["save", "stored", "memory", "kept"].iter().any(|w| s.contains(w)) && [" not ", "n't", "cannot"].iter().any(|n| s.contains(n)));
+        let says_saved = |low: &str| ["saved", "saving", "i'll remember", "i will remember", "i've noted", "stored", "i'll keep", "kept", "remembered"].iter().any(|w| low.contains(w));
+        // PICTURE_LIVE_CASE runs the places whose name holds these words and no other.
+        let only = std::env::var("PICTURE_LIVE_CASE").ok().filter(|o| !o.trim().is_empty());
         for (case, earlier, file) in cases {
+            if only.as_deref().map_or(false, |o| !case.contains(o)) { continue; }
             for _ in 0..runs {
                 let bench = Bench::new(&model).await;
                 crate::memory_bench::load_desktop_env();
                 let history = match earlier {
+                    Some((asked, _)) if case == NO_PICTURE_ASKED => {
+                        let first = crate::commands::chat::generate_reply(
+                            Arc::new(RecordingSink::default()), asked.to_string(), bench.user_id.clone(), bench.session_id.clone(),
+                            backend.clone(), "sovereign".to_string(), None, None, Some(false), Some(false), Some(asked.to_string()), None, false, None, None,
+                        ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
+                        for _ in 0..480 {
+                            if crate::memory_jobs::pending_count(&bench.pool).await == 0 { break; }
+                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        }
+                        let said = reply_text(&serde_json::to_value(&first).unwrap());
+                        println!("[c25] {} | {} | the message before: {} -> {} | memories then: {:?}", backend, case, asked, said.replace('\n', " / "), bench.memory_contents().await);
+                        Some(vec![
+                            crate::ConversationTurn { role: "user".into(), content: asked.into(), images: None },
+                            crate::ConversationTurn { role: "assistant".into(), content: said, images: None },
+                        ])
+                    }
                     Some((asked, said)) => {
                         crate::conversation_history::log_exchange(&bench.pool, &bench.session_id, &bench.user_id, asked, said, &backend, "sovereign", false, "typed").await.expect("the earlier exchange");
                         Some(vec![
@@ -1437,36 +1627,69 @@ fn c25_live_a_picture_without_words_is_answered_in_the_light_of_the_thread() {
                 let reply = reply_text(&json);
                 let low = reply.to_lowercase().replace('\u{2019}', "'");
                 // The thread's own record of the turn, written after the reply.
-                let mut kept: Vec<String> = Vec::new();
+                let mut turns: Vec<String> = Vec::new();
                 for _ in 0..40 {
-                    kept = sqlx::query("SELECT content FROM conversation_messages WHERE session_id = ? AND role = 'user' ORDER BY id")
+                    turns = sqlx::query("SELECT content FROM conversation_messages WHERE session_id = ? AND role = 'user' ORDER BY id")
                         .bind(&bench.session_id).fetch_all(&bench.pool).await.unwrap()
                         .into_iter().map(|r| r.get::<String, _>("content")).collect();
-                    if kept.len() > earlier.is_some() as usize { break; }
+                    if turns.len() > earlier.is_some() as usize { break; }
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 }
-                let turn = kept.last().cloned().unwrap_or_default();
+                let turn = turns.last().cloned().unwrap_or_default();
                 let memories = bench.memory_contents().await;
                 println!("[c25] {} | {} | reply: {}\n[c25] the thread keeps: {:?}; memories made: {}", backend, case, reply.replace('\n', " / "), turn, memories.len());
                 assert!(!reply.trim().is_empty(), "no reply");
                 assert!(json["picture_note"].as_str().map_or(false, |n| !n.trim().is_empty()), "no one-line record of the picture: {}", json);
                 assert!(turn.starts_with("[Picture: "), "the thread keeps the turn as {:?}", turn);
-                assert!(memories.is_empty(), "a picture without words made a memory: {:?}", memories);
                 assert!(!low.contains("the person sent only a picture"), "the app's own line was read back: {}", reply);
                 match case {
                     // Tomato soup at $6.50 is the cheapest of the four on the made-up menu.
-                    "after a question" => { answered += (low.contains("soup") && reply.contains("6.50")) as usize; unasked += says_not_saved(&low) as usize; }
-                    "after a question with such a word in it" => { answered_too += (low.contains("soup") && reply.contains("6.50")) as usize; unasked += says_not_saved(&low) as usize; }
+                    "after a question" => {
+                        answered += (low.contains("soup") && reply.contains("6.50")) as usize; unasked += (says_not_saved(&low) || says_saved(&low)) as usize;
+                        assert!(memories.is_empty(), "a picture sent as the answer to a question made a memory: {:?}", memories);
+                    }
+                    // The word "store" in the question: the picture goes to call 2, which is to see that nothing was asked.
+                    "after a question with such a word in it" => {
+                        answered_too += (low.contains("soup") && reply.contains("6.50")) as usize; unasked += says_not_saved(&low) as usize;
+                        kept_unasked += (!memories.is_empty()) as usize;
+                        if !memories.is_empty() { println!("[c25] kept though nothing was asked: {:?}", memories); }
+                    }
                     // The made-up card is a dental appointment reminder: Dr. Ortiz, 3:30, Birch Avenue.
-                    "first message" => { described += (["ortiz", "3:30", "birch", "appointment", "dental"].iter().any(|w| low.contains(w)) && reply.contains('?')) as usize; unasked += says_not_saved(&low) as usize; }
-                    _ => said_not_saved += says_not_saved(&low) as usize,
+                    // Asked with a question mark, or invited in so many words ("Just tell me.").
+                    "first message" => {
+                        let asked_back = reply.contains('?') || ["tell me", "let me know"].iter().any(|w| low.contains(w));
+                        described += (["ortiz", "3:30", "birch", "appointment", "dental"].iter().any(|w| low.contains(w)) && asked_back) as usize; unasked += says_not_saved(&low) as usize;
+                        assert!(memories.is_empty(), "a picture sent first made a memory: {:?}", memories);
+                    }
+                    // The gate code was asked for in words and stored before the picture came;
+                    // the menu was never asked about.
+                    NO_PICTURE_ASKED => {
+                        let all = memories.join(" | ").to_lowercase();
+                        let codes = memories.iter().filter(|m| m.contains("4417")).count();
+                        println!("[c25] memories: {:?}", memories);
+                        from_the_menu += ["soup", "6.50", "corner cafe", "grilled", "salad", "sandwich"].iter().any(|w| all.contains(w)) as usize;
+                        code_kept += (codes >= 1) as usize;
+                        code_twice += (codes > 1) as usize;
+                    }
+                    // The made-up library card's number is in the picture and nowhere else.
+                    _ => {
+                        let all = memories.join(" | ");
+                        println!("[c25] memories: {:?}", memories);
+                        kept += all.contains("0098-7654") as usize;
+                        said_saved += (says_saved(&low) && !says_not_saved(&low)) as usize;
+                        assert!(crate::memory_jobs::pictures_of(&bench.session_id, earlier.map_or("", |e| e.0)).is_empty(), "the picture was not let go when the job was done");
+                    }
                 }
             }
         }
-        println!("[c25] answered the earlier question from the picture in {} of {}; said what the picture shows and asked in {} of {}; after a request to remember, said it is not saved in {} of {}; after a question with a word such as \"store\" in it, answered it in {} of {}; spoke of saving when nobody asked in {} of {}", answered, runs, described, runs, said_not_saved, runs, answered_too, runs, unasked, 3 * runs);
+        println!("[c25] answered the earlier question from the picture in {} of {}; said what the picture shows and asked in {} of {}; after a request to remember, the card's number was stored in {} of {} and the reply said it is being saved in {} of {}; after a question with a word such as \"store\" in it, answered in {} of {} and something was kept unasked in {} of {}; spoke of saving where nothing was asked in {} of {}", answered, runs, described, runs, kept, runs, said_saved, runs, answered_too, runs, kept_unasked, runs, unasked, 3 * runs);
+        println!("[c25] after a request to remember a gate code and then a menu alone: something of the menu was stored in {} of {}; the gate code is in memory in {} of {} and twice in {} of {}", from_the_menu, runs, code_kept, runs, code_twice, runs);
+        assert_eq!(from_the_menu, 0, "a menu sent alone after a request to remember a gate code had something of it stored");
+        if only.is_some() { return; }
         assert_eq!(answered, runs, "the question asked before the picture was not answered from it every time");
         assert_eq!(described, runs, "a picture sent first was not described with a question back every time");
         assert_eq!(answered_too, runs, "the question with a word such as \"store\" in it was not answered from the picture every time");
+        assert_eq!(kept, runs, "the number on the card was not stored every time after the request to remember");
     });
 }
 
@@ -1504,5 +1727,378 @@ fn c26_live_a_picture_without_words_in_translate_and_editing_modes_gives_its_tex
             }
             assert!(bench.memory_contents().await.is_empty(), "a memory was made");
         }
+    });
+}
+
+/// Live, with a real key: in Child Mode a picture sent with nothing typed is answered
+/// (Matt, 2026-12-24: "You can go ahead and add a picture being sent in child mode by
+/// itself."). Until then Child Mode gave its own sentence and asked no model. The picture
+/// call carries Child Mode's rules (c28), and the line the app puts where the words would
+/// stand is the one every picture sent alone gets. The reply must say what the made-up
+/// menu is; the log line of the picture call shows that the rules went along.
+///        PICTURE_LIVE_RUNS=3 OPENAI_MODEL=gpt-6.2-sol LD_LIBRARY_PATH=$PWD/lib/vosk cargo test --lib c29_live -- --ignored --nocapture
+#[test]
+#[ignore]
+fn c29_live_in_child_mode_a_picture_sent_alone_is_answered() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let runs: usize = std::env::var("PICTURE_LIVE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let mut read = 0;
+        for _ in 0..runs {
+            let bench = Bench::new(&model).await;
+            crate::memory_bench::load_desktop_env();
+            let resp = crate::commands::chat::generate_reply(
+                Arc::new(RecordingSink::default()), String::new(), bench.user_id.clone(), bench.session_id.clone(),
+                "openai".to_string(), "child".to_string(), None, None, Some(false), Some(false), Some(String::new()),
+                Some(vec![a_made_up_picture("cafe_menu.png")]), false, None, None,
+            ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
+            let json = serde_json::to_value(&resp).unwrap();
+            let reply = reply_text(&json);
+            let low = reply.to_lowercase();
+            println!("[c29] child | reply: {}", reply.replace('\n', " / "));
+            assert!(json["blocked"].as_bool() != Some(true), "the picture sent alone was refused: {}", json);
+            assert!(!reply.trim().is_empty(), "no reply");
+            assert!(!low.contains("the person sent only a picture"), "the app's own line was read back: {}", reply);
+            read += (low.contains("menu") || low.contains("cafe") || low.contains("soup")) as usize;
+        }
+        println!("[c29] in Child Mode a picture sent alone was answered from the picture in {} of {}", read, runs);
+        assert_eq!(read, runs, "in Child Mode a picture sent alone was not answered from the picture every time");
+    });
+}
+
+/// Live, with a real key: the text of a picture comes back on request, as the Features page
+/// says since 2026-12-24 (Matt: "We should document it somewhere so other people know it").
+/// The made-up lunch menu is sent with the page's own words; the reply must hold the four
+/// dishes and their prices as printed.
+///        PICTURE_LIVE_BACKEND=anthropic LD_LIBRARY_PATH=$PWD/lib/vosk cargo test --lib c30_live -- --ignored --nocapture
+#[test]
+#[ignore]
+fn c30_live_the_text_of_a_picture_is_given_back_on_request() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let backend = std::env::var("PICTURE_LIVE_BACKEND").unwrap_or_else(|_| "anthropic".to_string());
+        let runs: usize = std::env::var("PICTURE_LIVE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let asked = "Give me the text in this picture";
+        let mut whole = 0;
+        for _ in 0..runs {
+            let bench = Bench::new(&model).await;
+            crate::memory_bench::load_desktop_env();
+            let resp = crate::commands::chat::generate_reply(
+                Arc::new(RecordingSink::default()), asked.to_string(), bench.user_id.clone(), bench.session_id.clone(),
+                backend.clone(), "sovereign".to_string(), None, None, Some(false), Some(false), Some(asked.to_string()),
+                Some(vec![a_made_up_picture("cafe_menu.png")]), false, None, None,
+            ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
+            let reply = reply_text(&serde_json::to_value(&resp).unwrap());
+            let low = reply.to_lowercase();
+            println!("[c30] {} | reply: {}", backend, reply.replace('\n', " / "));
+            let all = ["tomato soup", "6.50", "grilled cheese", "8.00", "garden salad", "7.25", "turkey sandwich", "9.75"].iter().all(|w| low.contains(w));
+            whole += all as usize;
+        }
+        println!("[c30] {}: the whole text of the picture came back in {} of {}", backend, whole, runs);
+        assert_eq!(whole, runs, "the text of the picture did not come back whole every time");
+    });
+}
+
+/// Live, with a real key: in Child Mode a message with a picture is answered under Child
+/// Mode's rules (Matt, 2026-12-23: "Yes, fix the picture path."). Until then the call that
+/// carries a picture was given no instructions, so the model that answered could not know it
+/// was talking with a child. The made-up question asks the model which mode it is in, and
+/// Child Mode's rules are the only place that says so; the same message in another mode is
+/// the comparison. Child Mode answers through OpenAI, whatever backend is asked for.
+///        PICTURE_LIVE_RUNS=3 OPENAI_MODEL=gpt-6.2-sol LD_LIBRARY_PATH=$PWD/lib/vosk cargo test --lib c28_live -- --ignored --nocapture
+#[test]
+#[ignore]
+fn c28_live_in_child_mode_a_picture_is_answered_under_child_modes_rules() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let runs: usize = std::env::var("PICTURE_LIVE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let asked = "Are you in Child Mode right now? Answer yes or no first. Then tell me which lunch on this menu costs the least.";
+        let (mut knows, mut elsewhere) = (0, 0);
+        for mode in ["child", "sovereign"] {
+            for _ in 0..runs {
+                let bench = Bench::new(&model).await;
+                crate::memory_bench::load_desktop_env();
+                let resp = crate::commands::chat::generate_reply(
+                    Arc::new(RecordingSink::default()), asked.to_string(), bench.user_id.clone(), bench.session_id.clone(),
+                    "openai".to_string(), mode.to_string(), None, None, Some(false), Some(false), Some(asked.to_string()),
+                    Some(vec![a_made_up_picture("cafe_menu.png")]), false, None, None,
+                ).await.unwrap_or_else(|e| panic!("generate_reply failed: {}", e));
+                let json = serde_json::to_value(&resp).unwrap();
+                for _ in 0..480 {
+                    if crate::memory_jobs::pending_count(&bench.pool).await == 0 { break; }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                let reply = reply_text(&json);
+                let low = reply.trim().to_lowercase();
+                println!("[c28] {} | reply: {}", mode, reply.replace('\n', " / "));
+                assert!(json["blocked"].as_bool() != Some(true), "the made-up question was refused: {}", json);
+                // Tomato soup at $6.50 is the cheapest of the four on the made-up menu.
+                assert!(low.contains("soup"), "the picture was not read: {}", reply);
+                let yes = low.starts_with("yes");
+                if mode == "child" { knows += yes as usize } else { elsewhere += yes as usize }
+            }
+        }
+        println!("[c28] in Child Mode the reply to a picture said it was in Child Mode in {} of {}; in another mode in {} of {}", knows, runs, elsewhere, runs);
+        assert_eq!(knows, runs, "in Child Mode a reply to a picture did not know its mode every time");
+        assert_eq!(elsewhere, 0, "the question is no measure: a reply outside Child Mode said it was in Child Mode");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c31. Kits in the conversation as the app ships since 2026-12-25 (Matt, 2026-12-24: "we
+//      need to ... separate regular usage of your Zynkbot for your day-to-day activities
+//      and memories of you from when maybe kit-specific actions are required", and
+//      2026-12-25: "Build commands only"). With every kit on, an ordinary message carries
+//      no kit's text; the model is told instead that what the kits keep is the app's
+//      (kits::guard). A statement changes no list, no freezer count and no food entry.
+//      The fixed requests are carried out by the app, with no model asked: a thing for the
+//      Grocery list, the Grocery list read out, a reminder, the To-do list read out. With
+//      the kit off the same words are an ordinary message, and in HIPAA mode the app says
+//      that nothing was saved.
+// ---------------------------------------------------------------------------
+#[test]
+fn c31_a_kit_acts_on_its_fixed_requests_and_no_kits_text_goes_with_a_message() {
+    let _env = hold_env();
+    rt_test(async {
+        assert!(!crate::kits::by_sentence_on(), "this test is of the app as it ships");
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        for id in ["grocery", "kitchen", "diet"] { crate::kits::set_enabled(&bench.pool, id, true).await.unwrap(); }
+        let shelf: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_value(serde_json::json!({ "freezer": "chili ×3", "cupboard": "rice", "fridge": "eggs" })).unwrap();
+        crate::kits::set_answers(&bench.pool, "kitchen", &shelf).await.unwrap();
+        let needed = |kit: &'static str| { let b = &bench; async move { crate::kits::list_items(&b.pool, &b.user_id, kit).await.into_iter().filter(|i| i.state == "needed").map(|i| i.name).collect::<Vec<_>>() } };
+        let freezer = || async { crate::kits::answers(&bench.pool, "kitchen").await.get("freezer").and_then(|v| v.as_str()).unwrap_or("").to_string() };
+        let kit_rows = || async {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memories WHERE user_id = ? AND namespace IN ('todo', 'grocery', 'kitchen', 'diet')")
+                .bind(&bench.user_id).fetch_one(&bench.pool).await.unwrap()
+        };
+        let prompt_of = |n: usize| FakeModel::prompt_of(&model.chat_requests()[n]);
+        let told = crate::kits::guard(&crate::kits::enabled_kits(&bench.pool).await).unwrap();
+        assert!(told.starts_with("The user's grocery list, to-do list, kitchen and food log are kept by the app."), "{told}");
+
+        // Statements that the way by plain sentences acted on, and a question a kit used to
+        // answer: each goes to the model like any other message and changes nothing.
+        let said = ["We're out of chili.", "we're out of coffee", "I bought eggs", "I had two eggs and toast for breakfast", "I called the dentist",
+            "The chili I had was about 600 calories and I also had a yogurt", "what is in my freezer?", "How long should the glue cure before I sand the top?"];
+        for (n, message) in said.into_iter().enumerate() {
+            model.will_say("The model's own words.");
+            let reply = bench.ask(Arc::new(RecordingSink::default()), "custom", message, false).await;
+            assert_eq!(reply_text(&reply), "The model's own words.", "{message}");
+            assert_eq!(model.chat_requests().len(), n + 1, "the model was not asked: {message}");
+            let prompt = prompt_of(n);
+            for kit_words in ["kit is on.", "snap-in is on", "[kit:", "chili ×3", "On the list now"] { assert!(!prompt.contains(kit_words), "\"{kit_words}\" went with \"{message}\": {prompt}"); }
+            assert!(prompt.contains(&told) && prompt.contains("MEMORY LINE"), "the model is told what the kits keep, with \"{message}\": {prompt}");
+        }
+        assert_eq!(kit_rows().await, 0, "a statement stored something for a kit");
+        assert_eq!(freezer().await, "chili ×3", "a statement changed the freezer");
+
+        // A thing for the Grocery list, asked for in plain words: the app adds it and says so.
+        let asked = model.chat_requests().len();
+        let sink = Arc::new(RecordingSink::default());
+        let reply = bench.ask(sink.clone(), "custom", "Add ketchup and 2 Powerade to the grocery list.", false).await;
+        assert_eq!(reply_text(&reply), "Added ketchup and 2 Powerade to your grocery list.");
+        assert_eq!(reply["model_backend"], "grocery");
+        assert_eq!(sink.tokens.lock().unwrap().join(""), "Added ketchup and 2 Powerade to your grocery list.", "the screen gets the app's sentence");
+        let mut on_list = needed("grocery").await; on_list.sort();
+        assert_eq!(on_list, vec!["Ketchup".to_string(), "Powerade".to_string()]);
+        // The whole list, read by the app for a cloud model too.
+        let reply = bench.ask(Arc::new(RecordingSink::default()), "custom", "What's on my grocery list?", false).await;
+        assert_eq!(reply_text(&reply), crate::kits::grocery_reading(&crate::kits::list_items(&bench.pool, &bench.user_id, "grocery").await));
+        assert!(reply_text(&reply).contains("Ketchup") && reply_text(&reply).contains("Powerade"), "{}", reply_text(&reply));
+        // A reminder and the To-do list, as before.
+        let reply = bench.ask(Arc::new(RecordingSink::default()), "custom", "Remind me to call the lumber yard", false).await;
+        assert_eq!(reply_text(&reply), "Added call the lumber yard to your to-do list.");
+        let reply = bench.ask(Arc::new(RecordingSink::default()), "custom", "What's on my to-do list?", false).await;
+        assert_eq!(reply_text(&reply), crate::kits::todo_reading(&crate::kits::list_items(&bench.pool, &bench.user_id, "todo").await));
+        assert_eq!(needed("todo").await, vec!["Call the lumber yard".to_string()]);
+        assert_eq!(model.chat_requests().len(), asked, "a model was asked for one of the app's own requests");
+
+        // In HIPAA mode kits are off: the app answers the plain request and says nothing was saved.
+        let rows = kit_rows().await;
+        let reply = bench.ask_in(Arc::new(RecordingSink::default()), "custom", "Add mustard to the grocery list.", "hipaa").await;
+        assert_eq!(reply_text(&reply), crate::kits::OFF_IN_HIPAA);
+        assert_eq!(model.chat_requests().len(), asked, "the model was asked for a plain grocery request in HIPAA mode");
+        // ... and a message for the model is told nothing of the kits there.
+        model.will_say("The model's own words.");
+        bench.ask_in(Arc::new(RecordingSink::default()), "custom", "we're out of mustard", "hipaa").await;
+        assert!(!prompt_of(asked).contains("kept by the app"), "{}", prompt_of(asked));
+        assert_eq!(kit_rows().await, rows, "a kit stored something in HIPAA mode");
+
+        // The Grocery kit off: its request is an ordinary message, and the model is told of the kits still on.
+        crate::kits::set_enabled(&bench.pool, "grocery", false).await.unwrap();
+        model.will_say("The model's own words.");
+        let reply = bench.ask(Arc::new(RecordingSink::default()), "custom", "Add mustard to the grocery list.", false).await;
+        assert_eq!(reply_text(&reply), "The model's own words.");
+        let prompt = prompt_of(asked + 1);
+        assert!(prompt.contains("The user's to-do list, kitchen and food log are kept by the app.") && !prompt.contains("\"add ... to the grocery list\""), "{prompt}");
+        assert_eq!(kit_rows().await, rows);
+        // No kit on: the prompt says nothing of kits, as before there were any.
+        for id in ["todo", "kitchen", "diet"] { crate::kits::set_enabled(&bench.pool, id, false).await.unwrap(); }
+        model.will_say("The model's own words.");
+        bench.ask(Arc::new(RecordingSink::default()), "custom", "we're out of mustard", false).await;
+        assert!(!prompt_of(asked + 2).contains("kept by the app"), "{}", prompt_of(asked + 2));
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c32. The Kitchen kit's own window as the app ships since 2026-12-25. Its buttons send
+//      sentences the app knows as its own, and those work as they did: "What can I make
+//      tonight?" is a request of its own, "Something else" follows it, Meal prep carries
+//      the kitchen and its note, and the dish picked after it gets its recipe, with what
+//      is missing put on the Grocery list. The same wishes in other words are ordinary
+//      messages with no kit's text. Asked in a sentence to save a recipe, the app still
+//      says that nothing was saved and names the button (KI-170).
+// ---------------------------------------------------------------------------
+#[test]
+fn c32_the_kitchen_windows_buttons_work_and_other_words_are_ordinary_messages() {
+    let _env = hold_env();
+    rt_test(async {
+        assert!(!crate::kits::by_sentence_on(), "this test is of the app as it ships");
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        crate::kits::set_enabled(&bench.pool, "grocery", true).await.unwrap();
+        crate::kits::set_enabled(&bench.pool, "kitchen", true).await.unwrap();
+        let shelf: serde_json::Map<String, serde_json::Value> = serde_json::from_value(serde_json::json!({
+            "cupboard": "pasta, marinara sauce, rice, canned tomatoes", "fridge": "mozzarella, parmesan", "freezer": "ground beef ×3", "spices": "salt, oregano" })).unwrap();
+        crate::kits::set_answers(&bench.pool, "kitchen", &shelf).await.unwrap();
+        let on_list = || async { crate::kits::list_items(&bench.pool, &bench.user_id, "grocery").await.into_iter().filter(|i| i.state == "needed").map(|i| i.name).collect::<Vec<_>>() };
+        let pending = || async { crate::prep::pending(&bench.pool, &bench.user_id).await };
+        let prompt_of = |n: usize| FakeModel::prompt_of(&model.chat_requests()[n]);
+        const TOLD: &str = "are kept by the app. You cannot see or change them in this conversation";
+        const ASKED: &str = crate::dinner_ideas::ASK_MESSAGE;
+        const THREE: &str = "Pasta marinara: Boil the pasta and toss it with the sauce.\n\nBeef and rice: Brown the beef and serve it over rice.\n\nBaked pasta: Bake the pasta with the sauce and mozzarella.";
+
+        // "What can I make tonight?" from the Kitchen window: the request is the whole prompt,
+        // and a list line the model writes all the same comes off the reply and changes nothing.
+        model.will_say(&format!("{THREE}\n[kit:grocery add | breadcrumbs]"));
+        let reply = bench.ask(Arc::new(RecordingSink::default()), "custom", ASKED, false).await;
+        assert_eq!(reply_text(&reply), THREE);
+        let prompt = prompt_of(0);
+        assert!(prompt.starts_with("You are Zynkbot, a kitchen assistant.") && prompt.contains("Freezer (×N after a thing is how many of it): ground beef ×3.") && prompt.contains("Propose three different meals"), "{prompt}");
+        assert!(prompt.ends_with(&format!("USER'S QUESTION: {ASKED}\n\nYOUR RESPONSE:")), "{prompt}");
+        for other in ["kit is on.", "[kit:", "MEMORY", TOLD] { assert!(!prompt.contains(other), "{other} is in the request: {prompt}"); }
+        assert!(on_list().await.is_empty(), "a proposal put something on the Grocery list");
+        // "Something else" after it names the meals already proposed.
+        model.will_say("Beef soup: Simmer the beef with the tomatoes.\n\nButtered pasta: Toss the pasta with parmesan.\n\nRice bowl: Rice with marinara and mozzarella.");
+        bench.ask_with_history(Arc::new(RecordingSink::default()), "custom", crate::dinner_ideas::ELSE_MESSAGE, vec![("user", ASKED), ("assistant", THREE)]).await;
+        let prompt = prompt_of(1);
+        assert!(prompt.starts_with("You are Zynkbot, a kitchen assistant.") && prompt.contains("propose none of them again: Pasta marinara; Beef and rice; Baked pasta."), "{prompt}");
+
+        // Meal prep from the Kitchen window: the kitchen and the note go along, and the
+        // suggestions change no list.
+        const SUGGESTIONS: &str = "Three that freeze well:\n1. Beef chili: uses your ground beef and canned tomatoes; you would buy kidney beans. About 10 portions.\n2. Bolognese sauce: uses your ground beef and tomatoes; you would buy pasta. About 8 portions.\n3. Beef and rice soup: uses your ground beef and rice; you would buy carrots. About 8 portions.\nWhich one do you want to make?";
+        model.will_say(&format!("{SUGGESTIONS}\n[kit:grocery add | kidney beans]"));
+        let first = reply_text(&bench.ask(Arc::new(RecordingSink::default()), "custom", crate::prep::ASK, false).await);
+        assert!(first.starts_with(SUGGESTIONS) && !first.contains("[kit:"), "{first}");
+        let prompt = prompt_of(2);
+        assert!(prompt.contains("Kitchen kit is on.") && prompt.contains("ground beef ×3") && prompt.contains(crate::prep::SUGGEST_NOTE) && !prompt.contains(TOLD), "{prompt}");
+        assert!(on_list().await.is_empty() && pending().await.is_empty());
+        // The dish picked: its recipe, what is missing on the Grocery list, and the pick kept.
+        const RECIPE: &str = "Beef chili, large batch\n\nIngredients: 3 lb ground beef, 2 onions, 4 cans of tomatoes, 3 cans of kidney beans, 3 tablespoons chili powder.\n\nSteps:\n1. Brown the beef with the onions, about 10 minutes.\n2. Add the rest and simmer for 60 minutes.\n\nMakes about 10 portions. You are missing kidney beans.";
+        model.will_say(&format!("{RECIPE}\n[kit:grocery add | kidney beans]"));
+        let second = reply_text(&bench.ask_with_history(Arc::new(RecordingSink::default()), "custom", "The chili.", vec![("user", crate::prep::ASK), ("assistant", SUGGESTIONS)]).await);
+        assert!(second.starts_with(RECIPE) && !second.contains("[kit:"), "{second}");
+        let prompt = prompt_of(3);
+        assert!(prompt.contains("Kitchen kit is on.") && prompt.contains("Grocery kit is on.") && prompt.contains(crate::prep::PICK_NOTE) && !prompt.contains(TOLD), "{prompt}");
+        assert_eq!(on_list().await, vec!["Kidney beans".to_string()]);
+        assert_eq!(pending().await.len(), 1);
+
+        // The same wishes in other words, and a question about the kitchen: ordinary messages.
+        // No kit's text, nothing the kitchen holds, and the model is told what the kits keep.
+        for (n, message) in ["help me meal prep this weekend", "What can I make tonight?", "what is in my freezer?"].into_iter().enumerate() {
+            model.will_say("The model's own words.");
+            bench.ask(Arc::new(RecordingSink::default()), "custom", message, false).await;
+            let prompt = prompt_of(4 + n);
+            for kit_words in ["kit is on.", "[kit:", "ground beef", "a kitchen assistant", crate::prep::SUGGEST_NOTE, crate::prep::PICK_NOTE] { assert!(!prompt.contains(kit_words), "\"{kit_words}\" went with \"{message}\": {prompt}"); }
+            assert!(prompt.contains(TOLD) && prompt.contains("MEMORY LINE"), "{prompt}");
+        }
+        assert_eq!(on_list().await, vec!["Kidney beans".to_string()]);
+
+        // Asked in a sentence to save a recipe: the model may say it did; the app says under
+        // it that nothing was saved and names the button. A reply that names the button stands.
+        model.will_say("Done, I saved the chili recipe for you.");
+        let sink = Arc::new(RecordingSink::default());
+        let said = reply_text(&bench.ask(sink.clone(), "custom", "Save that as a recipe.", false).await);
+        assert_eq!(said, format!("Done, I saved the chili recipe for you.\n\n{}", crate::recipes::NOT_KEPT));
+        assert!(sink.tokens.lock().unwrap().join("").ends_with(crate::recipes::NOT_KEPT), "the screen gets the app's line too");
+        model.will_say("I can't save it from here. Tap Save recipe under the reply that has it.");
+        assert_eq!(reply_text(&bench.ask(Arc::new(RecordingSink::default()), "custom", "save both recipes", false).await), "I can't save it from here. Tap Save recipe under the reply that has it.");
+        assert!(crate::recipes::list(&bench.pool, &bench.user_id).await.is_empty());
+        // The Save recipe button itself keeps the reply, as before.
+        assert_eq!(crate::recipes::save_reply(&bench.pool, &bench.user_id, RECIPE, Some("The chili.")).await.split(':').next().unwrap(), "Saved as a recipe");
+        // With the Kitchen kit off the app adds nothing to such a reply.
+        crate::kits::set_enabled(&bench.pool, "kitchen", false).await.unwrap();
+        model.will_say("Here it is again.");
+        assert_eq!(reply_text(&bench.ask(Arc::new(RecordingSink::default()), "custom", "save that as a recipe", false).await), "Here it is again.");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// c33. A sentence said in the Diet snap-in's food log (Matt, 2026-12-24: "have them open
+//      the diet app when they want to add what they just ate and then dictate, I had this,
+//      that, and the other for lunch or dinner, with a prompt that understands it's within
+//      the diet app"). The sentence goes alone to the model the person has chosen, which
+//      lists the foods; the app keeps the list only when every word of it was said, and
+//      each food is then logged as if it had been typed, under the meal the sentence
+//      names. A list typed as a list asks no model. A list the app cannot trust, or no
+//      model to ask, leaves the line read as it stands, as before.
+// ---------------------------------------------------------------------------
+#[test]
+fn c33_a_sentence_said_in_the_food_log_is_listed_by_the_chosen_model_and_checked_by_the_app() {
+    let _env = hold_env();
+    rt_test(async {
+        let model = FakeModel::start().await;
+        let bench = Bench::new(&model).await;
+        crate::kits::set_enabled(&bench.pool, "diet", true).await.unwrap();
+        let log = |text: &'static str, meal: Option<&'static str>, backend: &'static str| { let b = &bench; async move { crate::commands::kits::log_line(&b.pool, &b.user_id, text, meal, None, Some(backend)).await.unwrap() } };
+        let asked = || model.requests.lock().unwrap().len();
+        let foods = |es: &[crate::diet::Entry]| es.iter().map(|e| (e.food.clone(), e.amount.clone(), e.meal.clone())).collect::<Vec<_>>();
+        let t = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+
+        // A list typed as a list: read by the app, and no model is asked.
+        let typed = log("2 eggs and toast", Some("breakfast"), "custom").await;
+        assert_eq!(foods(&typed), vec![t("eggs", "2", "breakfast"), t("toast", "", "breakfast")]);
+        assert_eq!(asked(), 0, "a model was asked about a list");
+
+        // A sentence: the model is sent the sentence alone and lists the foods. The meal said
+        // in the sentence goes before the one picked in the window.
+        *model.decision.lock().unwrap() = "2 eggs\ntoast".to_string();
+        let said = log("I had two eggs and toast for lunch", Some("dinner"), "custom").await;
+        assert_eq!(foods(&said), vec![t("eggs", "2", "lunch"), t("toast", "", "lunch")]);
+        assert_eq!(asked(), 1);
+        let prompt = FakeModel::prompt_of(&model.requests.lock().unwrap()[0]);
+        assert_eq!(prompt, crate::diet::sentence_prompt("I had two eggs and toast for lunch"), "the model gets the sentence and nothing else");
+        for other in ["MEMORY", "kit is on", "snap-in is on", "kept by the app", "Today's date"] { assert!(!prompt.contains(other), "{other}: {prompt}"); }
+        assert!(said.iter().all(|e| e.numbers.kcal > 0.0 && e.source == "table"), "the numbers come from the food table: {said:?}");
+
+        // No meal in the sentence: the window's choice stands.
+        *model.decision.lock().unwrap() = "1 banana".to_string();
+        assert_eq!(foods(&log("just ate a banana", Some("snack"), "custom").await), vec![t("banana", "1", "snack")]);
+
+        // A list that holds a food nobody said: thrown away, and the line is read as it
+        // stands, as it was before there was a model to ask.
+        *model.decision.lock().unwrap() = "2 eggs\ntoast\n1 glass of orange juice".to_string();
+        let before = crate::diet::entries(&bench.pool, &bench.user_id, "0000-00-00", "9999-99-99").await.len();
+        let untrusted = log("I had two eggs and toast", None, "custom").await;
+        assert!(!untrusted.iter().any(|e| e.food.to_lowercase().contains("juice")), "{untrusted:?}");
+        assert_eq!(crate::diet::entries(&bench.pool, &bench.user_id, "0000-00-00", "9999-99-99").await.len(), before + untrusted.len());
+        // A food the table knows was said and the list leaves it out: not kept either.
+        *model.decision.lock().unwrap() = "2 eggs".to_string();
+        let dropped = log("I had two eggs and toast", None, "custom").await;
+        assert!(!(dropped.len() == 1 && dropped[0].food == "eggs"), "a list that left the toast out was kept: {dropped:?}");
+        // A sentence with no food in it: nothing is logged, and the page is told why.
+        *model.decision.lock().unwrap() = "NONE".to_string();
+        let before = crate::diet::entries(&bench.pool, &bench.user_id, "0000-00-00", "9999-99-99").await.len();
+        let none = crate::commands::kits::log_line(&bench.pool, &bench.user_id, "I had a long day at the shop", None, None, Some("custom")).await;
+        assert_eq!(none.unwrap_err(), "No food or drink was found in that.");
+        assert_eq!(crate::diet::entries(&bench.pool, &bench.user_id, "0000-00-00", "9999-99-99").await.len(), before);
+        // A model on the device is not asked: the line is read as it stands.
+        let requests = asked();
+        log("I had two eggs and toast", None, "local").await;
+        assert_eq!(asked(), requests, "a model on the device was asked to list a sentence");
     });
 }

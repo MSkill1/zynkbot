@@ -59,13 +59,15 @@ function oneLine(text, max) {
   return t.length > max ? t.substring(0, max).trimEnd() + '…' : t;
 }
 
-export default function MemoryManagerModal({ isOpen, onClose, userId, onMemoriesChanged, onOpenConversation }) {
+export default function MemoryManagerModal({ isOpen, onClose, userId, onMemoriesChanged, onOpenConversation, reloadKey = 0 }) {
   // On the on-device model, memories arrive minutes after the reply (the phone's queue,
   // 2026-10-24); the header says so. Read when the window opens.
   const onDeviceModel = (() => { try { return (localStorage.getItem('zynkbot_preferred_model') || '').endsWith('.gguf'); } catch (_) { return false; } })();
   const onDeviceNote = 'With the on-device model, new memories can take a few minutes to appear.';
   const [memories, setMemories] = useState([]);
   const [selectedMemory, setSelectedMemory] = useState(null);
+  // Whether the conversation the opened memory came from still exists (see below).
+  const [hasConversation, setHasConversation] = useState(false);
   const [relationships, setRelationships] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -338,8 +340,9 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   }, []);
 
   // Fetch all memories for this user
-  const fetchMemories = useCallback(async () => {
-    setIsLoading(true);
+  const fetchMemories = useCallback(async (quiet) => {
+    // `quiet`: the list is already on the screen and is loaded again in place.
+    if (quiet !== true) setIsLoading(true);
     try {
       const result = await invoke('list_memories', {
         userId: userId,
@@ -354,7 +357,10 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       // fetch never set (only the sidebar list asked for the ids), so it matched nothing.
       let requestedIds = new Set();
       try { requestedIds = new Set(await invoke('list_requested_memory_ids', { userId })); } catch (_) {}
-      setMemories((result || []).map(m => ({ ...m, requested: requestedIds.has(m.id) })));
+      const fresh = (result || []).map(m => ({ ...m, requested: requestedIds.has(m.id) }));
+      setMemories(fresh);
+      // The opened memory shows its new state too, for example "replaced".
+      if (quiet === true) setSelectedMemory(prev => (prev && fresh.find(m => m.id === prev.id)) || prev);
     } catch (error) {
       console.error('Failed to fetch memories:', error);
       alert(`Error fetching memories: ${error}`);
@@ -428,6 +434,31 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       loadKeyStatus();
     }
   }, [isOpen, fetchMemories, fetchNamespaces]);
+
+  // The app says the memories changed while this window is open: a card about two
+  // memories that contradict each other was answered, or memories arrived from a paired
+  // device. Until 2026-12-26 the list stayed as it was until the window was closed and
+  // opened again (Matt that day: "I agree with number 4").
+  useEffect(() => {
+    if (isOpen && reloadKey > 0) fetchMemories(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadKey]);
+
+  // "Open conversation" is offered only for a memory whose conversation still exists. A
+  // memory of the Einstein demo never had one, and the button answered "That conversation
+  // has been deleted" (Matt, 2026-12-26: "No such button on a memory that has no
+  // conversation.").
+  useEffect(() => {
+    let current = true;
+    setHasConversation(false);
+    if (selectedMemory?.id != null && selectedMemory.session_id) {
+      invoke('find_memory_source', { memoryId: selectedMemory.id })
+        .then((src) => { if (current) setHasConversation(!!(src && src.session_id && src.session_exists)); })
+        .catch(() => {});
+    }
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMemory?.id]);
 
   // Keys pushed from a paired device land while the app is running: the backend
   // installs them and emits these events. Without listening, this modal kept the
@@ -1375,7 +1406,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                         </div>
                       </div>
                     )}
-                    {selectedMemory.session_id && onOpenConversation && (
+                    {hasConversation && onOpenConversation && (
                       <div className="detail-row">
                         <button
                           type="button"
@@ -1823,7 +1854,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                         </button>
                       </div>
                     )}
-                    {selectedMemory.session_id && onOpenConversation && (
+                    {hasConversation && onOpenConversation && (
                       <div className="detail-row">
                         <button
                           type="button"

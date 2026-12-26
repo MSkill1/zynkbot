@@ -291,7 +291,7 @@ async fn load_memories(pool: &SqlitePool, sync_ids: &[String]) -> Result<Vec<Syn
                 embedding, link_count, is_ephemeral, expires_at, sentiment_score, sentiment_label,
                 event_type, event_date, entities_detected, original_text,
                 collection_id, memory_placement, external_id, temporal_status, provenance_json,
-                tags, sync_id, checkin_asked_at, checkin_answer
+                tags, sync_id, checkin_asked_at, checkin_answer, embedding_scheme
          FROM memories WHERE sync_id IN ({})", in_clause);
     let mut q = sqlx::query(&sql);
     for s in sync_ids { q = q.bind(s); }
@@ -334,6 +334,7 @@ async fn load_memories(pool: &SqlitePool, sync_ids: &[String]) -> Result<Vec<Syn
             sync_id: row.get("sync_id"),
             checkin_asked_at: row.get("checkin_asked_at"),
             checkin_answer: row.get("checkin_answer"),
+            embedding_scheme: row.try_get("embedding_scheme").unwrap_or(None),
         }
     }).collect())
 }
@@ -873,6 +874,16 @@ pub async fn apply_outbox_batch_from(pool: &SqlitePool, local_user_id: &str, sen
         .execute(&mut *tx).await.map_err(|e| format!("outbox: unsuppress: {}", e))?;
     tx.commit().await.map_err(|e| format!("outbox: commit: {}", e))?;
 
+    // A memory from a device on another version came with a vector this device cannot
+    // compare with its own (0034): they are made again in the background.
+    #[cfg(not(test))]
+    if batch.memories.iter().any(|m| m.embedding.is_some() && m.embedding_scheme.as_deref() != Some(crate::memory::EMBEDDING_SCHEME)) {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::memory::renew_vectors(&pool).await { eprintln!("[Memory] renewal of stored vectors after sync: {}", e); }
+        });
+    }
+
     if keys_changed {
         if let Ok(guard) = crate::APP_HANDLE.lock() {
             if let Some(app) = guard.as_ref() {
@@ -918,6 +929,8 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
         return Err("outbox: memory without a sync_id".into());
     };
     let embedding: Option<Vec<u8>> = m.embedding.as_ref().map(|v| v.iter().flat_map(|f| f.to_le_bytes()).collect());
+    // The scheme the sender's vector was made with (0034); none from a version before 2026-12-26.
+    let scheme: Option<&str> = embedding.as_ref().and(m.embedding_scheme.as_deref());
     let tags = m.tags.clone().unwrap_or_else(|| "[]".to_string());
 
     let existing: Option<(i32, Option<DateTime<Utc>>)> = sqlx::query_as(
@@ -951,11 +964,23 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
             if let (Some(theirs), Some(ours)) = (m.updated_at, local_updated) {
                 if theirs < ours { return Ok(false); }
             }
+            // Whose vector is kept. One made with this version's scheme is taken as it comes.
+            // One of another scheme cannot be compared with this device's own vectors: when
+            // this device already holds a vector of its own scheme for the same words, it
+            // keeps that; otherwise the row is stored as it came, with the sender's scheme,
+            // and `memory::renew_vectors` makes its vector again after the batch.
+            let keep_ours = scheme != Some(crate::memory::EMBEDDING_SCHEME)
+                && sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM memories WHERE id = ? AND content = ? AND COALESCE(title, '') = COALESCE(?, '') AND embedding IS NOT NULL AND embedding_scheme = ?")
+                    .bind(id).bind(&m.content).bind(&m.title).bind(crate::memory::EMBEDDING_SCHEME)
+                    .fetch_one(&mut **tx).await.map_err(|e| format!("outbox: own vector: {}", e))? > 0;
             sqlx::query(
                 "UPDATE memories SET
                     session_id = ?, content = ?, title = ?, source_type = ?, created_at = ?, updated_at = ?,
                     parent_scroll_id = ?, chunk_index = ?, namespace = ?, is_syncable = ?, is_shareable = ?,
-                    embedding = ?, is_ephemeral = ?, expires_at = ?, sentiment_score = ?, sentiment_label = ?,
+                    embedding = CASE WHEN ? THEN embedding ELSE ? END,
+                    embedding_scheme = CASE WHEN ? THEN embedding_scheme ELSE ? END,
+                    is_ephemeral = ?, expires_at = ?, sentiment_score = ?, sentiment_label = ?,
                     event_type = ?, event_date = ?, entities_detected = ?, original_text = ?,
                     collection_id = ?, memory_placement = ?, external_id = ?, temporal_status = ?,
                     provenance_json = ?, tags = ?, checkin_asked_at = ?, checkin_answer = ?
@@ -964,7 +989,8 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
                 .bind(m.created_at).bind(m.updated_at.unwrap_or(m.created_at))
                 .bind(m.parent_scroll_id).bind(m.chunk_index).bind(&m.namespace).bind(m.is_syncable)
                 .bind(m.is_shareable.unwrap_or(false))
-                .bind(&embedding).bind(m.is_ephemeral.unwrap_or(false)).bind(m.expires_at)
+                .bind(keep_ours).bind(&embedding).bind(keep_ours).bind(scheme)
+                .bind(m.is_ephemeral.unwrap_or(false)).bind(m.expires_at)
                 .bind(m.sentiment_score.unwrap_or(0.0)).bind(m.sentiment_label.clone().unwrap_or_else(|| "neutral".into()))
                 .bind(&m.event_type).bind(m.event_date)
                 .bind(m.entities_detected.as_ref().map(|v| v.to_string()).unwrap_or_else(|| "[]".into()))
@@ -992,8 +1018,8 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
                     embedding, is_ephemeral, expires_at, sentiment_score, sentiment_label,
                     event_type, event_date, entities_detected, original_text,
                     collection_id, memory_placement, external_id, temporal_status, provenance_json,
-                    tags, sync_id, checkin_asked_at, checkin_answer)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                    tags, sync_id, checkin_asked_at, checkin_answer, embedding_scheme)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(local_user_id).bind(&m.session_id).bind(&m.content).bind(&m.title).bind(&m.source_type)
                 .bind(m.created_at).bind(m.updated_at.unwrap_or(m.created_at))
                 .bind(m.parent_scroll_id).bind(m.chunk_index).bind(&m.namespace).bind(m.is_syncable)
@@ -1004,7 +1030,7 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
                 .bind(m.entities_detected.as_ref().map(|v| v.to_string()).unwrap_or_else(|| "[]".into()))
                 .bind(&m.original_text).bind(&m.collection_id).bind(&m.memory_placement).bind(&m.external_id)
                 .bind(&m.temporal_status).bind(&m.provenance_json).bind(&tags).bind(sync_id)
-                .bind(&m.checkin_asked_at).bind(&m.checkin_answer)
+                .bind(&m.checkin_asked_at).bind(&m.checkin_answer).bind(scheme)
                 .execute(&mut **tx).await.map_err(|e| format!("outbox: insert memory: {}", e))?;
             Ok(true)
         }

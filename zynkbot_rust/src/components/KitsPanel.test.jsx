@@ -108,7 +108,10 @@ test('in the beta the page says there is nothing to buy, and a kit that is on ke
   const page = await screen.findByRole('dialog', { name: 'Kitchen' });
   expect(page).toHaveTextContent('Free while Zynkbot is in beta, and there is nothing to buy yet.');
   expect(screen.queryByLabelText('Purchase code')).not.toBeInTheDocument();
-  expect(screen.getByText('Turn it on')).toBeInTheDocument();
+  // The button stands at the top, with the reading under it (Matt, 2026-12-24).
+  const turnOn = screen.getByText('Turn it on');
+  expect(turnOn.compareDocumentPosition(screen.getByText('What it costs')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(turnOn.compareDocumentPosition(screen.getByText('How it works, and where your data is')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByText('Back to the kits'));
   // Scanner is on: it is the kit itself, with its switch, and a link to the same page.
   expect(screen.getAllByRole('checkbox')).toHaveLength(1);

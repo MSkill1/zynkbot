@@ -417,19 +417,29 @@ pub async fn send_vision_streaming<F>(
 where
     F: Fn(String),
 {
-    let client = reqwest::Client::new();
+    send_vision_streaming_under(api_key, model, None, text, images, api_url, on_token).await
+}
 
+/// What a vision request carries: instructions in the system place when there are any, then
+/// one user message with the pictures and the text.
+pub(crate) fn vision_body(model: &str, api_url: &str, instructions: Option<&str>, text: &str, images: &[super::ImageAttachment]) -> serde_json::Value {
     let mut content_blocks: Vec<serde_json::Value> = images.iter().map(|img| serde_json::json!({
         "type": "image_url",
         "image_url": { "url": format!("data:{};base64,{}", img.mime_type, img.base64) }
     })).collect();
     content_blocks.push(serde_json::json!({ "type": "text", "text": text }));
 
+    let mut messages: Vec<serde_json::Value> = Vec::new();
+    if let Some(said) = instructions.filter(|s| !s.trim().is_empty()) {
+        messages.push(serde_json::json!({ "role": "system", "content": said }));
+    }
+    messages.push(serde_json::json!({ "role": "user", "content": content_blocks }));
+
     let mut body = serde_json::json!({
         "model": chat_model_for(model, api_url).as_ref(),
         "stream": true,
         "max_completion_tokens": 8192,
-        "messages": [{ "role": "user", "content": content_blocks }]
+        "messages": messages
     });
     if let Some(level) = reasoning_effort_for(model, api_url) {
         body["reasoning_effort"] = serde_json::json!(level);
@@ -437,6 +447,26 @@ where
     if let Some(options) = stream_options_for(api_url) {
         body["stream_options"] = options;
     }
+    body
+}
+
+/// The same request with instructions in the system place (2026-12-23). A message without a
+/// picture has always carried a mode's instructions there. A message with a picture carried
+/// none, so in Child Mode it was answered without Child Mode's rules.
+pub async fn send_vision_streaming_under<F>(
+    api_key: &str,
+    model: &str,
+    instructions: Option<&str>,
+    text: &str,
+    images: &[super::ImageAttachment],
+    api_url: &str,
+    on_token: F,
+) -> Result<LLMResponse, LLMError>
+where
+    F: Fn(String),
+{
+    let client = reqwest::Client::new();
+    let body = vision_body(model, api_url, instructions, text, images);
 
     println!("[Rust OpenAI] Starting vision streaming request to: {}", model);
 
@@ -520,6 +550,29 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mode's instructions go in front of a picture request as its system message; with
+    /// none, the request is the one user message it always was.
+    #[test]
+    fn a_picture_request_carries_instructions_in_the_system_place() {
+        let oa = OPENAI_API_URL;
+        let pic = [crate::llm::ImageAttachment { base64: "AAAA".to_string(), mime_type: "image/png".to_string() }];
+        let plain = vision_body("gpt-4o", oa, None, "What is this?", &pic);
+        let m = plain["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0]["role"], "user");
+        assert_eq!(m[0]["content"].as_array().unwrap().len(), 2, "one picture and the text");
+        assert_eq!(vision_body("gpt-4o", oa, Some("  "), "What is this?", &pic)["messages"].as_array().unwrap().len(), 1, "empty instructions are none");
+
+        let under = vision_body("gpt-4o", oa, Some("Rules for a child."), "What is this?", &pic);
+        let m = under["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0]["role"], "system");
+        assert_eq!(m[0]["content"], "Rules for a child.");
+        assert_eq!(m[1]["role"], "user");
+        assert_eq!(m[1]["content"][0]["type"], "image_url");
+        assert_eq!(m[1]["content"][1]["text"], "What is this?");
+    }
 
     #[test]
     fn reasoning_effort_goes_to_the_models_that_take_it() {

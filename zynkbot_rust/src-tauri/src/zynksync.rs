@@ -103,6 +103,11 @@ pub struct SyncMemory {
     /// The row's name on every device (0013).
     #[serde(default)]
     pub sync_id: Option<String>,
+    /// The scheme the vector was made with (`memory::EMBEDDING_SCHEME`, 0034). A device on
+    /// a version before 2026-12-26 sends none: its vectors are of the old kind, which this
+    /// device cannot compare with its own, so it makes its own (`sync_outbox::apply_memory`).
+    #[serde(default)]
+    pub embedding_scheme: Option<String>,
 }
 
 fn default_memory_placement() -> String {

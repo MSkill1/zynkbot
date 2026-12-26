@@ -90,6 +90,8 @@ struct HybridRow {
     entities_detected: Option<String>,
     namespace: String,
     tags: Option<String>,
+    source_type: Option<String>,
+    embedding_scheme: Option<String>,
 }
 
 pub(crate) fn blob_to_f32(blob: &[u8]) -> Vec<f32> {
@@ -107,7 +109,13 @@ pub fn blob_to_f32_pub(blob: &[u8]) -> Vec<f32> {
 /// 2026-10-25. The recall bench on a real database found the right memory in the
 /// phone's top four for 21/29 questions this way against 19/29 for the fact alone
 /// (labs/recall_bench). A title the content already starts with is not repeated.
-pub const EMBEDDING_SCHEME: &str = "title_fact_v1";
+///
+/// The scheme also names the way the sentence model is run. "title_fact_v2" (2026-12-26)
+/// is the title and the fact, with the model's inputs in their places
+/// (`llm/local_embeddings.rs`, `run_model`); "title_fact_v1" and no scheme at all are
+/// vectors made by the call as it stood before. Every row carries the scheme of its vector
+/// (`embedding_scheme`, migration 0034), and `renew_vectors` makes the others again.
+pub const EMBEDDING_SCHEME: &str = "title_fact_v2";
 pub fn embedding_text(title: Option<&str>, content: &str) -> String {
     match title.map(str::trim).filter(|t| !t.is_empty()) {
         Some(t) if !content.trim().to_lowercase().starts_with(&t.to_lowercase()) => format!("{}. {}", t.trim_end_matches('.'), content.trim()),
@@ -115,31 +123,120 @@ pub fn embedding_text(title: Option<&str>, content: &str) -> String {
     }
 }
 
-/// Once per database: when the embedding scheme changed, every memory with a title is
-/// re-embedded in the background so recall and the new memories agree. The scheme in
-/// use is kept in app_settings; nothing runs when it already matches.
-pub async fn reembed_if_scheme_changed(pool: &SqlitePool) -> Result<usize, String> {
-    let current: Option<String> = sqlx::query_scalar("SELECT value FROM app_settings WHERE key = 'memory_embedding_scheme'")
-        .fetch_optional(pool).await.map_err(|e| e.to_string())?;
-    if current.as_deref() == Some(EMBEDDING_SCHEME) { return Ok(0); }
-    let rows: Vec<(i32, Option<String>, String)> = sqlx::query_as(
-        "SELECT id, title, content FROM memories WHERE embedding IS NOT NULL AND title IS NOT NULL AND title != ''")
-        .fetch_all(pool).await.map_err(|e| e.to_string())?;
-    println!("[Memory] Embedding scheme {} -> {}: re-embedding {} memories", current.unwrap_or_else(|| "none".into()), EMBEDDING_SCHEME, rows.len());
+/// How many vectors are made in one go. A message's own vector waits for the sentence model
+/// while a batch runs, and on a phone one text takes a third of a second and more.
+#[cfg(target_os = "android")]
+const RENEW_BATCH: usize = 4;
+#[cfg(not(target_os = "android"))]
+const RENEW_BATCH: usize = 16;
+
+/// One renewal at a time; a second call waits and then looks for what is left.
+static RENEWAL: once_cell::sync::Lazy<tokio::sync::Mutex<()>> = once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
+
+/// How often one batch is tried again while another writer holds the database, and the
+/// pause between two tries. With the wait a connection makes by itself that is ten minutes
+/// and more, longer than a phone takes to index the built-in guides anew.
+const RENEW_BUSY_TRIES: usize = 60;
+#[cfg(not(test))]
+const RENEW_BUSY_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(test)]
+const RENEW_BUSY_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Whether an error says no more than that another writer holds the database for now.
+fn database_is_busy(error: &str) -> bool { error.contains("database is locked") || error.contains("database table is locked") }
+
+/// Writes one batch of renewed vectors in one transaction and says how many rows took theirs.
+/// Nothing of it is queued for the other devices.
+async fn write_renewed(pool: &SqlitePool, table: &str, rows: &[(i32, Option<String>, String)], vectors: &[Vec<f32>]) -> Result<u64, String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    sqlx::query("INSERT OR IGNORE INTO sync_suppress (flag) VALUES (1)").execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    let mut written = 0u64;
+    for ((id, _, content), v) in rows.iter().zip(vectors) {
+        let blob: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
+        // The words are checked again: a row edited since it was read keeps the vector its
+        // editor gave it, and is looked at again on the next round.
+        written += sqlx::query(&format!(
+            "UPDATE {table} SET embedding = ?, embedding_scheme = ? WHERE id = ? AND content = ? AND (embedding_scheme IS NULL OR embedding_scheme != ?)"))
+            .bind(blob).bind(EMBEDDING_SCHEME).bind(id).bind(content).bind(EMBEDDING_SCHEME)
+            .execute(&mut *tx).await.map_err(|e| e.to_string())?.rows_affected();
+    }
+    sqlx::query("DELETE FROM sync_suppress").execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(written)
+}
+
+/// Makes again every stored vector that was not made with this version's scheme
+/// (`EMBEDDING_SCHEME`): all of them once after the update that corrected the sentence
+/// model's call (2026-12-26), a memory that arrives by sync from a device on an older
+/// version, and the memories of a restore from an older backup. The Knowledge Base's
+/// passages are renewed the same way.
+///
+/// Each row says which scheme its vector was made with, so the work can stop at any row
+/// (the app is closed, the phone sleeps) and goes on at the next start, and nothing is made
+/// twice. Newest first: what was said lately is found again first. A few at a time with a
+/// pause between, so a message's own vector never waits long for the model. Until a
+/// memory's vector is renewed it is found by its names and tags only.
+/// While another writer holds the database the work waits (`RENEW_BUSY_TRIES`) and does
+/// not end.
+///
+/// A device's vectors are its own. The rewrite is not queued for sync, and a row whose
+/// vector was written by someone else in the meantime is left alone.
+pub async fn renew_vectors(pool: &SqlitePool) -> Result<usize, String> {
+    let _one_at_a_time = RENEWAL.lock().await;
+    let start = std::time::Instant::now();
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM memories WHERE embedding IS NOT NULL AND (embedding_scheme IS NULL OR embedding_scheme != ?1)) \
+              + (SELECT COUNT(*) FROM kb_chunks WHERE embedding IS NOT NULL AND (embedding_scheme IS NULL OR embedding_scheme != ?1))")
+        .bind(EMBEDDING_SCHEME).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    if waiting == 0 { return Ok(0); }
+    println!("[Memory] Renewing {} stored vectors for scheme {}", waiting, EMBEDDING_SCHEME);
     let mut done = 0usize;
-    for chunk in rows.chunks(32) {
-        let texts: Vec<String> = chunk.iter().map(|(_, t, c)| embedding_text(t.as_deref(), c)).collect();
-        let embs = tokio::task::spawn_blocking(move || crate::llm::local_embeddings::generate_local_embeddings_batch(texts, Some(32)))
-            .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-        for ((id, _, _), e) in chunk.iter().zip(embs) {
-            let blob: Vec<u8> = e.iter().flat_map(|f| f.to_le_bytes()).collect();
-            sqlx::query("UPDATE memories SET embedding = ? WHERE id = ?").bind(blob).bind(id).execute(pool).await.map_err(|e| e.to_string())?;
-            done += 1;
+    for (table, text_of) in [("memories", "title, content"), ("kb_chunks", "NULL AS title, content")] {
+        loop {
+            let rows: Vec<(i32, Option<String>, String)> = sqlx::query_as(&format!(
+                "SELECT id, {text_of} FROM {table} WHERE embedding IS NOT NULL AND (embedding_scheme IS NULL OR embedding_scheme != ?) ORDER BY id DESC LIMIT ?"))
+                .bind(EMBEDDING_SCHEME).bind(RENEW_BATCH as i64).fetch_all(pool).await.map_err(|e| e.to_string())?;
+            if rows.is_empty() { break; }
+            let texts: Vec<String> = rows.iter().map(|(_, t, c)| embedding_text(t.as_deref(), c)).collect();
+            let vectors = tokio::task::spawn_blocking(move || crate::llm::local_embeddings::generate_local_embeddings_batch(texts, Some(RENEW_BATCH)))
+                .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+            if vectors.len() != rows.len() { return Err(format!("renewal: {} vectors for {} rows", vectors.len(), rows.len())); }
+            // Another writer may hold the database for a while, and that is waited for. Seen
+            // 2026-12-26 in a practice copy: the built-in guides were indexed anew at the
+            // same start, removing their old index took half a minute, and the renewal ended
+            // on "database is locked" with the rest left until the next start.
+            let mut tries = 0usize;
+            let written = loop {
+                match write_renewed(pool, table, &rows, &vectors).await {
+                    Ok(n) => break n,
+                    Err(e) if database_is_busy(&e) && tries < RENEW_BUSY_TRIES => {
+                        if tries == 0 { println!("[Memory] The renewal waits: the database is busy"); }
+                        tries += 1;
+                        tokio::time::sleep(RENEW_BUSY_PAUSE).await;
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
+            if written == 0 {
+                // None of these rows took its vector. Rows that are gone or renewed since
+                // they were read (the guides' old index being removed) are no trouble: read
+                // on. If every one of them still waits as it was read, the same rows would
+                // come again: stop rather than turn in a circle; the next start tries again.
+                let ids = rows.iter().map(|(id, _, _)| id.to_string()).collect::<Vec<_>>().join(", ");
+                let still: i64 = sqlx::query_scalar(&format!(
+                    "SELECT COUNT(*) FROM {table} WHERE id IN ({ids}) AND embedding IS NOT NULL AND (embedding_scheme IS NULL OR embedding_scheme != ?)"))
+                    .bind(EMBEDDING_SCHEME).fetch_one(pool).await.map_err(|e| e.to_string())?;
+                if still as usize == rows.len() { return Err(format!("renewal: no row of {} could be written in {}", rows.len(), table)); }
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                continue;
+            }
+            let before = done;
+            done += written as usize;
+            if done / 200 != before / 200 { println!("[Memory] Renewed {} of {} vectors", done, waiting); }
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         }
     }
-    sqlx::query("INSERT INTO app_settings (key, value, updated_at) VALUES ('memory_embedding_scheme', ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-        .bind(EMBEDDING_SCHEME).execute(pool).await.map_err(|e| e.to_string())?;
-    println!("[Memory] Re-embedded {} memories", done);
+    println!("[Memory] Renewed {} vectors in {:.1}s", done, start.elapsed().as_secs_f32());
     Ok(done)
 }
 
@@ -215,22 +312,81 @@ pub async fn get_user_display_name(_pool: &SqlitePool, _user_id: &str) -> Option
     }
 }
 
-/// Fraction of query_entities that fuzzy-match any stored entity word.
+/// The words of a name: its runs of letters and digits, in lower case.
+fn name_words(name: &str) -> Vec<String> {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether the words of `part` stand side by side, in their order, among the words of `whole`.
+fn stands_in(part: &[String], whole: &[String]) -> bool {
+    !part.is_empty() && part.len() <= whole.len() && whole.windows(part.len()).any(|w| w == part)
+}
+
+/// Whether a name in the question and a name stored with a memory are the same name, or one
+/// is a part of the other by whole words: "ruth" meets "Ruth Rivers", and "lake arden" meets
+/// "Arden".
+///
+/// Until 2026-12-23 it was enough for the letters of one to stand inside the other. The
+/// memory check (labs/memory_check) counted what that did in a made-up person's 250
+/// memories: of 297 meetings of a question's name with a memory, 41 were letters inside
+/// another word. "dana" met the stored name "Ana", "hank" met "Thanksgiving", "mr" met
+/// "Mrs", and "australia" and "christmas" met the "St" of a church's name, so a question
+/// about the capital of Australia had three church memories on top. A memory that meets a
+/// name comes back whatever its meaning score is, which is why a wrong meeting costs a place.
+fn names_meet(asked: &[String], stored: &[String]) -> bool {
+    stands_in(asked, stored) || stands_in(stored, asked)
+}
+
+/// A message of at most this many words can be a follow-up.
+pub const FOLLOW_UP_WORDS: usize = 8;
+/// The words that point back at someone or something said before.
+const POINTING_WORDS: [&str; 12] = ["he", "she", "him", "her", "his", "hers", "they", "them", "their", "theirs", "it", "its"];
+
+/// What the memory search is given in place of a follow-up, or None for any other message.
+///
+/// The search goes by the message alone. "When is her birthday?" after "Tell me about my
+/// sister." names nobody and says nothing of its subject, so the search found the sister's
+/// memories for the first message and lost them for the second. A message of at most
+/// FOLLOW_UP_WORDS words that holds no name (`names`, from the name finder) and says he, she,
+/// it or they is searched together with the person's message before it.
+///
+/// Measured in the memory check (labs/memory_check, 2026-12-23): of the six needed memories
+/// of six follow-ups, a cloud model was handed 4, a computer's own model 3 and the phone's
+/// model 2; searched this way 6, 5 and 4, and no other of the 94 questions changed. Wider
+/// rules cost more than they found: every message that says "it" searched this way lost a
+/// needed memory of "Where do I take my truck when it needs work?", and every message
+/// searched with the one before it lost 12 of 110 for a cloud model. A long message before
+/// (LONG_MESSAGE_WORDS or more) is left out: none was measured.
+pub fn search_text(message: &str, names: &[String], said_before: Option<&str>) -> Option<String> {
+    let before = said_before?.trim();
+    if before.is_empty() || !names.is_empty() {
+        return None;
+    }
+    if message.split_whitespace().count() > FOLLOW_UP_WORDS || before.split_whitespace().count() >= LONG_MESSAGE_WORDS {
+        return None;
+    }
+    if !name_words(message).iter().any(|w| POINTING_WORDS.contains(&w.as_str())) {
+        return None;
+    }
+    Some(format!("{before} {}", message.trim()))
+}
+
+/// The share of the question's names that meet a name stored with the memory.
 fn entity_overlap_score(entities_json: &Option<String>, query_entities: &[String]) -> f64 {
     if query_entities.is_empty() {
         return 0.0;
     }
-    let stored: Vec<String> = entities_json
+    let stored: Vec<Vec<String>> = entities_json
         .as_ref()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
         .and_then(|v| v.as_array().cloned())
         .map(|arr| {
             arr.iter()
-                .filter_map(|e| {
-                    e.get("word")
-                        .and_then(|w| w.as_str())
-                        .map(|s| s.to_lowercase())
-                })
+                .filter_map(|e| e.get("word").and_then(|w| w.as_str()).map(name_words))
                 .collect()
         })
         .unwrap_or_default();
@@ -238,9 +394,8 @@ fn entity_overlap_score(entities_json: &Option<String>, query_entities: &[String
     let matches = query_entities
         .iter()
         .filter(|qe| {
-            stored
-                .iter()
-                .any(|se| se.contains(qe.as_str()) || qe.contains(se.as_str()))
+            let asked = name_words(qe);
+            stored.iter().any(|se| names_meet(&asked, se))
         })
         .count();
 
@@ -264,6 +419,36 @@ pub struct QueryHints {
     pub namespaces: Vec<String>,
     /// The question's content words, lowercased and stemmed, matched against tags.
     pub words: Vec<String>,
+    /// How many of the best memories the search hands back whatever they score:
+    /// `RECALL_AT_LEAST` for a message that speaks of the person, else none (see `RECALL_BAR`).
+    pub at_least: usize,
+}
+
+/// The score a memory needs to be handed to the model (of 1.00). 0.35 until 2026-12-26,
+/// set when the sentence model was run with two inputs in the wrong places and every score
+/// sat higher; measured anew with the model's inputs in their places, on a made-up person
+/// (labs/memory_check: 250 memories, 94 questions, 110 needed memories) and on a private
+/// copy of a real store (79 expected memories). For a cloud model, needed memories handed
+/// and memories handed for one message: as the app was, 98 of 110 and 71 of 79 at about
+/// 29; 0.35 kept, 87 and 67 at about 8 to 9; 0.275 with `RECALL_AT_LEAST`, 99 and 75 at
+/// about 16.
+pub const RECALL_BAR: f64 = 0.275;
+
+/// A message that speaks of the person (I, me, my, we ...) is handed at least this many of
+/// its best memories, whatever they score. With the sentence model run rightly a bar alone
+/// cannot tell a short question about the person from a message that needs nothing: "Where
+/// do I live?" scores 0.18 to 0.26 against the memory that answers it, and "Good morning."
+/// 0.34 against its best unrelated one. Every other message keeps the bar alone. Counted
+/// on both stores (2026-12-23, labs/memory_check, "The bar and a floor"): the bar alone
+/// handed 96 of 110 and 72 of 79, with this rule 99 and 75. The words are English; another
+/// language needs its own.
+pub const RECALL_AT_LEAST: usize = 8;
+const SPEAKS_OF_THE_PERSON: &[&str] = &["i", "me", "my", "mine", "myself", "we", "us", "our", "ours"];
+
+/// True when the message says I, me, my, we ... as a word of its own ("I'm" counts, "mine"
+/// counts, "time" does not).
+pub fn speaks_of_the_person(message: &str) -> bool {
+    message.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|w| SPEAKS_OF_THE_PERSON.contains(&w))
 }
 
 /// What a namespace hint and a tag match add to the hybrid score. A hint is a nudge, not
@@ -392,7 +577,7 @@ pub fn query_hints(question: &str) -> QueryHints {
             words.push(w);
         }
     }
-    QueryHints { namespaces, words }
+    QueryHints { namespaces, words, at_least: if speaks_of_the_person(question) { RECALL_AT_LEAST } else { 0 } }
 }
 
 /// Fraction of the question's words that appear in a memory's tags (a tag is one or
@@ -433,6 +618,150 @@ pub fn hybrid_score(semantic: f64, entity: f64, namespace_hit: bool, tag_overlap
 #[cfg(test)]
 pub fn tag_overlap_score_pub(tags_json: &Option<String>, words: &[String]) -> f64 {
     tag_overlap_score(tags_json, words)
+}
+
+/// For the memory check: the share of a question's names found among a memory's names.
+#[cfg(test)]
+pub fn entity_overlap_score_pub(entities_json: &Option<String>, query_entities: &[String]) -> f64 {
+    entity_overlap_score(entities_json, query_entities)
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    fn stored(names: &[&str]) -> Option<String> {
+        Some(serde_json::json!(names.iter().map(|n| serde_json::json!({ "word": n })).collect::<Vec<_>>()).to_string())
+    }
+    fn asked(names: &[&str]) -> Vec<String> { names.iter().map(|n| n.to_string()).collect() }
+
+    /// A name meets a stored name by whole words, in either direction.
+    #[test]
+    fn a_name_meets_a_stored_name_by_whole_words() {
+        assert_eq!(entity_overlap_score(&stored(&["Ruth Rivers"]), &asked(&["ruth"])), 1.0);
+        assert_eq!(entity_overlap_score(&stored(&["Arden"]), &asked(&["lake arden"])), 1.0);
+        assert_eq!(entity_overlap_score(&stored(&["Ruth"]), &asked(&["ruth's"])), 1.0);
+        assert_eq!(entity_overlap_score(&stored(&["St. Anne"]), &asked(&["st anne"])), 1.0);
+        assert_eq!(entity_overlap_score(&stored(&["Ruth", "Biscuit"]), &asked(&["ruth", "walt"])), 0.5);
+    }
+
+    /// Letters inside another word are not a meeting (the cases the memory check counted).
+    #[test]
+    fn letters_inside_another_word_are_no_meeting() {
+        assert_eq!(entity_overlap_score(&stored(&["Ana"]), &asked(&["dana"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Thanksgiving"]), &asked(&["hank"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Mrs"]), &asked(&["mr"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["St"]), &asked(&["australia"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Driftwood"]), &asked(&["dr"])), 0.0);
+        // words in another order, or with a word between them, are not the name either
+        assert_eq!(entity_overlap_score(&stored(&["Rivers Ruth"]), &asked(&["ruth rivers"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Ruth Ann Rivers"]), &asked(&["ruth rivers"])), 0.0);
+    }
+
+    #[test]
+    fn no_names_no_score() {
+        assert_eq!(entity_overlap_score(&stored(&["Ruth"]), &[]), 0.0);
+        assert_eq!(entity_overlap_score(&None, &asked(&["ruth"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["..."]), &asked(&["ruth"])), 0.0);
+        assert_eq!(entity_overlap_score(&stored(&["Ruth"]), &asked(&["?"])), 0.0);
+    }
+
+    /// A short follow-up that points back is searched with the message before it; nothing else is.
+    #[test]
+    fn a_short_follow_up_is_searched_with_the_message_before() {
+        let nobody: Vec<String> = Vec::new();
+        assert_eq!(search_text("When is her birthday?", &nobody, Some("Tell me about my sister.")).as_deref(),
+            Some("Tell me about my sister. When is her birthday?"));
+        assert_eq!(search_text("How old is it?", &nobody, Some(" What do I drive? ")).as_deref(), Some("What do I drive? How old is it?"));
+        assert_eq!(search_text("And what's it called?", &nobody, Some("Do I have a dog?")).as_deref(), Some("Do I have a dog? And what's it called?"));
+        // it names someone
+        assert_eq!(search_text("When is Ruth's birthday?", &asked(&["ruth"]), Some("Tell me about my sister.")), None);
+        // it points at nothing
+        assert_eq!(search_text("What's for dinner?", &nobody, Some("Tell me about my sister.")), None);
+        // it is no short message
+        assert_eq!(search_text("Where do I take my truck when it needs work on the brakes?", &nobody, Some("Good morning.")), None);
+        // nothing was said before
+        assert_eq!(search_text("When is her birthday?", &nobody, None), None);
+        assert_eq!(search_text("When is her birthday?", &nobody, Some("  ")), None);
+        // a long message before is left out
+        let long = vec!["word"; LONG_MESSAGE_WORDS].join(" ");
+        assert_eq!(search_text("When is her birthday?", &nobody, Some(&long)), None);
+    }
+
+    /// A linked memory comes along unless it was replaced, is finished, or has run out.
+    #[tokio::test]
+    async fn a_link_does_not_bring_back_a_memory_that_ran_out() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let mut ids = Vec::new();
+        for (title, fact) in [
+            ("Ruth's visit", "Sam's sister Ruth visits in March."),
+            ("Ruth's train", "Ruth arrives by train on Friday."),
+            ("Ruth's dog", "Ruth has a dog named Biscuit."),
+            ("Ruth's old address", "Ruth lives in Dover."),
+            ("The guest room", "Sam painted the guest room for Ruth's visit."),
+        ] {
+            ids.push(insert_memory(&pool, Some(title), fact, Some("conversation"), Some("talk-1"), None, None, None,
+                Some("sam"), "family", true, false, None, None, None, None).await.unwrap());
+        }
+        for other in &ids[1..] {
+            create_memory_link(&pool, ids[0], *other, "related", 0.8, None, "system").await.unwrap();
+        }
+        // the train ran out yesterday, the dog runs out tomorrow, the old address was replaced, the room is finished
+        let now = Utc::now();
+        sqlx::query("UPDATE memories SET is_ephemeral = 1, expires_at = ? WHERE id = ?").bind(now - chrono::Duration::days(1)).bind(ids[1]).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE memories SET is_ephemeral = 1, expires_at = ? WHERE id = ?").bind(now + chrono::Duration::days(1)).bind(ids[2]).execute(&pool).await.unwrap();
+        set_temporal_status(&pool, ids[3], Some("superseded")).await.unwrap();
+        set_temporal_status(&pool, ids[4], Some("completed")).await.unwrap();
+
+        let found = vec![get_memory(&pool, ids[0]).await.unwrap().unwrap()];
+        let linked: Vec<i32> = linked_to(&pool, &found).await.iter().map(|m| m.id).collect();
+        assert_eq!(linked, vec![ids[2]]);
+    }
+
+    /// Migration 0035 on memories that were marked as passing before it: the mark comes off
+    /// where the fact's day lies before the day it was told, and nowhere else, and nothing
+    /// is queued for the paired devices.
+    #[tokio::test]
+    async fn the_passing_mark_comes_off_a_day_that_had_already_passed() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let day = |d: &str| Some(chrono::DateTime::parse_from_rfc3339(&format!("{d}T00:00:00+00:00")).unwrap().with_timezone(&Utc));
+        // Each was told on 20 November 2026: (title, fact, its day, marked before, marked after).
+        let rows = [
+            ("Flu shot", "Sam got his flu shot at the pharmacy on October 10, 2026.", day("2026-10-10"), true, false),
+            ("Parked on level 3", "Sam parked on level 3 of the garage today.", day("2026-11-20"), true, true),
+            ("Dentist", "Sam has a cleaning with Dr. Shah on November 25.", day("2026-11-25"), true, true),
+            ("Head cold", "Sam has a head cold this week.", None, true, true),
+            ("Walt", "Sam's father Walt died in March 2019.", day("2019-03-01"), false, false),
+            // 1 January stands for "some day in the year the fact names".
+            ("Recital", "Ana's cello recital is on November 28, 2026.", day("2026-01-01"), true, true),
+            ("Jon boat", "Sam sold his aluminum jon boat in 2024.", day("2024-01-01"), true, false),
+        ];
+        let mut ids = Vec::new();
+        for (title, fact, event, marked, _) in &rows {
+            let id = insert_memory(&pool, Some(title), fact, Some("conversation"), Some("talk-1"), None, None, None,
+                Some("sam"), "personal", true, false, None, None, *event, None).await.unwrap();
+            sqlx::query("UPDATE memories SET created_at = '2026-11-20 12:00:00' WHERE id = ?").bind(id).execute(&pool).await.unwrap();
+            if *marked {
+                sqlx::query("UPDATE memories SET is_ephemeral = 1, expires_at = '2026-12-04 12:00:00' WHERE id = ?").bind(id).execute(&pool).await.unwrap();
+            }
+            ids.push(id);
+        }
+        let queued_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_outbox").fetch_one(&pool).await.unwrap();
+
+        sqlx::raw_sql(include_str!("../migrations/0035_passing_only_ahead.sql")).execute(&pool).await.unwrap();
+
+        for ((title, _, _, _, still_marked), id) in rows.iter().zip(&ids) {
+            let (marked, expires): (i64, Option<String>) = sqlx::query_as("SELECT is_ephemeral, expires_at FROM memories WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap();
+            assert_eq!(marked != 0, *still_marked, "{title}");
+            assert_eq!(expires.is_some(), *still_marked, "{title}");
+        }
+        let queued_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_outbox").fetch_one(&pool).await.unwrap();
+        assert_eq!(queued_after, queued_before, "the change is each device's own and is not sent");
+        let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_suppress").fetch_one(&pool).await.unwrap();
+        assert_eq!(held, 0, "sync is switched on again");
+    }
 }
 
 /// Fetch full Memory rows for a list of IDs (similarity field left as None, set by caller).
@@ -553,7 +882,7 @@ pub async fn vector_search(
 /// Hybrid search combining entity matching + semantic similarity (Rust-side).
 ///
 /// Scoring: entity_overlap * 0.6 + semantic_similarity * 0.4 when entities match,
-/// pure semantic similarity otherwise.  Threshold: 0.35.
+/// pure semantic similarity otherwise.  Threshold: `RECALL_BAR`.
 ///
 /// Vector search is a linear scan: all candidate rows are fetched from SQLite and
 /// cosine similarity is computed in Rust. This is correct and fast at typical personal
@@ -652,14 +981,12 @@ pub async fn hybrid_search_multi(
     namespace: Option<&str>,
     limit: i32,
 ) -> Result<Vec<Memory>, sqlx::Error> {
-    const MIN_SIMILARITY: f64 = 0.35;
-
     let query_entities_lower: Vec<String> =
         query_entities.iter().map(|e| e.to_lowercase()).collect();
 
     // Step 1: fetch candidates that have an embedding or entity data
     let mut sql = String::from(
-        "SELECT id, embedding, entities_detected, namespace, tags FROM memories \
+        "SELECT id, embedding, entities_detected, namespace, tags, source_type, embedding_scheme FROM memories \
          WHERE (embedding IS NOT NULL OR (entities_detected IS NOT NULL AND entities_detected != '[]')) \
          AND (temporal_status IS NULL OR temporal_status NOT IN ('superseded', 'completed')) \
          AND (expires_at IS NULL OR substr(expires_at, 1, 10) >= date('now'))",
@@ -693,13 +1020,20 @@ pub async fn hybrid_search_multi(
     }
     let rows = q.fetch_all(pool).await?;
 
-    // Step 2: score in Rust
-    let mut scored: Vec<(i32, f64)> = rows
+    // Step 2: score in Rust. A memory passes when it reaches the bar or shares a name with
+    // the message; for a message that speaks of the person the `hints.at_least` best pass
+    // whatever they score (`RECALL_AT_LEAST`). Those places go only to memories recall may
+    // hand over (`the_persons_own`): a row of a kit's list never takes one.
+    //
+    // A vector made with another scheme cannot be compared with the message's own (0034):
+    // until `renew_vectors` has made it again, that memory is found by its names and tags.
+    let mut every: Vec<(i32, f64, bool, bool)> = rows
         .iter()
-        .filter_map(|r| {
+        .map(|r| {
             let semantic = r
                 .embedding
                 .as_ref()
+                .filter(|_| r.embedding_scheme.as_deref() == Some(EMBEDDING_SCHEME))
                 .map(|b| best_similarity(query_embeddings, &blob_to_f32(b)))
                 .unwrap_or(0.0);
 
@@ -708,16 +1042,21 @@ pub async fn hybrid_search_multi(
             let namespace_hit = hints.namespaces.iter().any(|n| *n == r.namespace);
             let tags = tag_overlap_score(&r.tags, &hints.words);
             let score = hybrid_score(semantic, entity, namespace_hit, tags, NAMESPACE_BOOST, TAG_WEIGHT);
-
-            if score >= MIN_SIMILARITY || entity > 0.0 {
-                Some((r.id, score))
-            } else {
-                None
-            }
+            let own = r.namespace != "_zynkbot" && crate::kits::shown_as_memory(&r.namespace, r.source_type.as_deref());
+            (r.id, score, score >= RECALL_BAR || entity > 0.0, own)
         })
         .collect();
-
-    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
+    every.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
+    let mut places_left = hints.at_least;
+    let mut scored: Vec<(i32, f64)> = every
+        .into_iter()
+        .filter(|(_, _, passes, own)| {
+            let among_the_best = *own && places_left > 0;
+            if *own && places_left > 0 { places_left -= 1; }
+            *passes || among_the_best
+        })
+        .map(|(id, score, _, _)| (id, score))
+        .collect();
     scored.truncate(limit as usize);
 
     // Step 3: fetch full rows for top IDs
@@ -748,6 +1087,117 @@ pub async fn hybrid_search_multi(
     }
 
     Ok(memories)
+}
+
+// ============================================================================
+// The steps of recall around the search, shared by the reply path and the memory check
+// ============================================================================
+// Moved here from `commands/chat.rs` as they stood (2026-12-23), so that the memory check
+// (`memory_check.rs`, labs/memory_check) runs the same code a reply runs.
+
+/// The names picked out of a message, without the words that are no names: stop words
+/// dilute the entity overlap score in hybrid search.
+pub fn meaningful_names(all_entities: Vec<String>) -> Vec<String> {
+    let stop_words: std::collections::HashSet<&str> = vec![
+        "i", "me", "my", "myself", "we", "our", "ours", "ourselves", "you", "your", "yours",
+        "yourself", "yourselves", "he", "him", "his", "himself", "she", "her", "hers", "herself",
+        "it", "its", "itself", "they", "them", "their", "theirs", "themselves",
+        "what", "which", "who", "whom", "this", "that", "these", "those",
+        "am", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had", "having",
+        "do", "does", "did", "doing", "a", "an", "the", "and", "but", "if", "or", "because", "as",
+        "until", "while", "of", "at", "by", "for", "with", "about", "against", "between", "into",
+        "through", "during", "before", "after", "above", "below", "to", "from", "up", "down", "in",
+        "out", "on", "off", "over", "under", "again", "further", "then", "once",
+        "here", "there", "when", "where", "why", "how", "all", "both", "each", "few", "more", "most",
+        "other", "some", "such", "no", "nor", "not", "only", "own", "same", "so", "than", "too",
+        "very", "s", "t", "can", "will", "just", "don", "should", "now",
+        ".", ",", "!", "?", ";", ":", "-", "'", "\"",
+        // Add common words that aren't meaningful as entities
+        "never", "always", "anything", "something", "nothing", "everything",
+        // Contractions the fallback extractor let through as names ("i'm", 2026-11-12)
+        "i'm", "i've", "i'd", "i'll", "it's", "that's", "there's", "what's", "let's", "don't", "can't",
+        "didn't", "won't", "isn't", "wasn't", "you're", "we're", "they're", "im", "ive", "dont",
+    ].into_iter().collect();
+
+    all_entities
+        .into_iter()
+        .filter(|e| !stop_words.contains(e.as_str()) && e.len() > 1)  // Keep entities longer than 1 char
+        .collect()
+}
+
+/// What recall may hand over of the search's result for a question that is not about
+/// Zynkbot itself: none of Zynkbot's built-in texts, and no rows of a kit's list.
+pub fn the_persons_own(recalled_memories: Vec<Memory>) -> Vec<Memory> {
+    recalled_memories.into_iter()
+        .filter(|m| m.namespace != "_zynkbot")
+        // Food log entries are not recalled as memories: there are several a day, and the
+        // Diet block carries the day and the week when the snap-in is on (2026-12-06).
+        .filter(|m| crate::kits::shown_as_memory(&m.namespace, m.source_type.as_deref()))
+        .collect()
+}
+
+/// ONE-HOP GRAPH TRAVERSAL: For each recalled memory, pull in all directly
+/// linked memories regardless of relation type (related, contradicts, updates,
+/// resolves), skipping memories a newer one has replaced, ones that are finished, and ones
+/// whose time has run out. Links are sorted by confidence so the
+/// strongest associations are included first. Capped at 8 hop-memories total to
+/// bound prompt size; build_memory_context enforces the final per-model limit.
+pub async fn linked_to(pool: &SqlitePool, recalled_memories: &[Memory]) -> Vec<Memory> {
+    const MAX_HOP_MEMORIES: usize = 8;
+    let mut linked_memories: Vec<Memory> = Vec::new();
+    let already_included_ids: std::collections::HashSet<i32> = recalled_memories.iter()
+        .map(|m| m.id)
+        .collect();
+    let mut already_included_content: std::collections::HashSet<String> = recalled_memories.iter()
+        .map(|m| m.content.clone())
+        .collect();
+
+    'outer: for mem in recalled_memories {
+        if let Ok(mut links) = get_memory_links(pool, mem.id).await {
+            // Strongest links first so the cap preserves the most meaningful ones
+            links.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
+            for link in links {
+                if linked_memories.len() >= MAX_HOP_MEMORIES {
+                    break 'outer;
+                }
+                let linked_id = if link.source_memory_id == mem.id {
+                    link.target_memory_id
+                } else {
+                    link.source_memory_id
+                };
+                if already_included_ids.contains(&linked_id)
+                    || linked_memories.iter().any(|m| m.id == linked_id)
+                {
+                    continue;
+                }
+                if let Ok(Some(linked_mem)) = get_memory(pool, linked_id).await {
+                    if matches!(linked_mem.temporal_status.as_deref(), Some("superseded") | Some("completed")) {
+                        continue;
+                    }
+                    // A passing memory whose day is over is no longer found by the search
+                    // (`hybrid_search_multi`, by the same day). Until 2026-12-23 a link still
+                    // brought it back: in the memory check (labs/memory_check) 93 run-out
+                    // memories stood in the lists under the replies to 94 questions, and 5
+                    // were handed to a cloud model.
+                    if linked_mem.expires_at.map_or(false, |at| at.date_naive() < Utc::now().date_naive()) {
+                        continue;
+                    }
+                    if already_included_content.contains(&linked_mem.content) {
+                        continue;
+                    }
+                    println!("[RUST] 🔗 Graph traversal: memory #{} → linked #{} ({:?}) via '{}' (conf {:.2})",
+                        mem.id, linked_id, linked_mem.title, link.relation_type, link.confidence);
+                    already_included_content.insert(linked_mem.content.clone());
+                    linked_memories.push(linked_mem);
+                }
+            }
+        }
+    }
+
+    if !linked_memories.is_empty() {
+        println!("[RUST] ✅ Graph traversal added {} linked memories", linked_memories.len());
+    }
+    linked_memories
 }
 
 // ============================================================================
@@ -854,14 +1304,16 @@ pub async fn insert_memory(
 ) -> Result<i32, sqlx::Error> {
     let embedding_vec: Option<Vec<u8>> = embedding
         .map(|v| v.iter().flat_map(|f| f.to_le_bytes()).collect());
+    // A vector handed in here was made by this version's call (0034).
+    let embedding_scheme: Option<&str> = embedding_vec.as_ref().map(|_| EMBEDDING_SCHEME);
 
     let result = sqlx::query_scalar::<_, i32>(
         "INSERT INTO memories (
             title, content, source_type, session_id, embedding,
             parent_scroll_id, chunk_index, user_id, namespace,
             is_syncable, is_shareable, entities_detected, event_type, event_date,
-            original_text
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            original_text, embedding_scheme
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id",
     )
     .bind(title)
@@ -882,6 +1334,7 @@ pub async fn insert_memory(
     .bind(event_type)
     .bind(event_date)
     .bind(original_text)
+    .bind(embedding_scheme)
     .fetch_one(pool)
     .await?;
 
@@ -1230,5 +1683,150 @@ mod recall_chunk_tests {
         assert!((best_similarity(&[whole.clone()], &m) - 0.0).abs() < 1e-6, "no parts: the message's own score");
         assert!((best_similarity(&[whole.clone(), far, part.clone()], &m) - 0.5).abs() < 1e-6, "the best part counts, averaged with the message");
         assert!((best_similarity(&[part.clone(), part], &m) - 1.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod recall_bar_tests {
+    use super::*;
+
+    async fn pool() -> SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
+
+    /// A memory whose vector stands at `cosine` to the question's own, which is [1, 0].
+    async fn add(pool: &SqlitePool, content: &str, cosine: f32, namespace: &str, source_type: &str, scheme: Option<&str>) -> i32 {
+        let blob: Vec<u8> = [cosine, (1.0 - cosine * cosine).sqrt()].iter().flat_map(|f| f.to_le_bytes()).collect();
+        sqlx::query_scalar("INSERT INTO memories (user_id, content, namespace, source_type, embedding, embedding_scheme) VALUES ('u1', ?, ?, ?, ?, ?) RETURNING id")
+            .bind(content).bind(namespace).bind(source_type).bind(blob).bind(scheme).fetch_one(pool).await.unwrap()
+    }
+
+    #[test]
+    fn a_message_speaks_of_the_person_by_a_word_of_its_own() {
+        for m in ["Where do I live?", "What's my sister's name?", "I'm cold.", "Is that one mine?", "What did we plant last spring?", "Tell me more."] {
+            assert!(speaks_of_the_person(m), "{m}");
+            assert_eq!(query_hints(m).at_least, RECALL_AT_LEAST, "{m}");
+        }
+        for m in ["Good morning.", "What's the capital of Australia?", "What time is it?", "How tall is the Eiffel Tower?", "Timing matters."] {
+            assert!(!speaks_of_the_person(m), "{m}");
+            assert_eq!(query_hints(m).at_least, 0, "{m}");
+        }
+    }
+
+    /// The bar and the best eight (2026-12-26). A message that does not speak of the person
+    /// is handed what reaches the bar and nothing else. One that does is handed its eight
+    /// best as well, whatever they score. A kit's row takes none of the eight places, and a
+    /// memory whose vector was made with another scheme is not compared at all.
+    #[tokio::test]
+    async fn the_bar_alone_or_the_best_eight_for_a_message_that_speaks_of_the_person() {
+        let pool = pool().await;
+        let mut ids = Vec::new();
+        for (i, cosine) in [0.90f32, 0.50, 0.30, 0.26, 0.22, 0.20, 0.15, 0.10, 0.08, 0.05, 0.02].iter().enumerate() {
+            ids.push(add(&pool, &format!("fact {i}"), *cosine, "personal", "conversation", Some(EMBEDDING_SCHEME)).await);
+        }
+        let on_the_grocery_list = add(&pool, "rice", 0.27, "grocery", "kit", Some(EMBEDDING_SCHEME)).await;
+        let not_renewed_yet = add(&pool, "a fact of last year", 0.95, "personal", "conversation", None).await;
+        let question = vec![vec![1.0f32, 0.0]];
+        let ids_of = |found: Vec<Memory>| found.iter().map(|m| m.id).collect::<Vec<i32>>();
+
+        let about_nothing = hybrid_search_multi(&pool, &question, vec![], &QueryHints::default(), Some("u1"), None, None, 30).await.unwrap();
+        assert_eq!(ids_of(about_nothing), ids[..3], "what reaches the bar of {RECALL_BAR}, and nothing else");
+
+        let hints = QueryHints { at_least: RECALL_AT_LEAST, ..Default::default() };
+        let about_the_person = ids_of(hybrid_search_multi(&pool, &question, vec![], &hints, Some("u1"), None, None, 30).await.unwrap());
+        assert_eq!(about_the_person, ids[..8], "the eight best, though five of them score under the bar");
+        assert!(!about_the_person.contains(&on_the_grocery_list) && !about_the_person.contains(&not_renewed_yet));
+
+        // The phone's own model is handed four: the limit still cuts the list.
+        let four = ids_of(hybrid_search_multi(&pool, &question, vec![], &hints, Some("u1"), None, None, 4).await.unwrap());
+        assert_eq!(four, ids[..4]);
+    }
+
+    /// The renewal (migration 0034). Vectors with no scheme or an earlier one are made again
+    /// from the memory's title and words and marked; one that is already of this version's
+    /// scheme is left as it is; a Knowledge Base passage is renewed the same way; nothing is
+    /// queued for the other devices; and a second run finds nothing to do.
+    #[tokio::test]
+    async fn vectors_of_another_scheme_are_made_again_once_and_nothing_is_queued_for_sync() {
+        let pool = pool().await;
+        let stale: Vec<u8> = [0.6f32, 0.8].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let add = |title: &'static str, content: &'static str, vector: Option<Vec<u8>>, scheme: Option<&'static str>| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i32>("INSERT INTO memories (user_id, title, content, namespace, source_type, embedding, embedding_scheme) VALUES ('u1', ?, ?, 'personal', 'conversation', ?, ?) RETURNING id")
+                    .bind(title).bind(content).bind(vector).bind(scheme).fetch_one(&pool).await.unwrap()
+            }
+        };
+        let unmarked = add("Gate code", "The gate code is 4471.", Some(stale.clone()), None).await;
+        let earlier = add("Parking", "Sam parks on level 3.", Some(stale.clone()), Some("title_fact_v1")).await;
+        let current = add("Sam's dog", "Sam's dog is called Biscuit.", Some(stale.clone()), Some(EMBEDDING_SCHEME)).await;
+        let without = add("A note", "Sam likes oat milk.", None, None).await;
+        crate::kb_rag::index_text_as_document(&pool, "u1", "notes.txt", "The lumber yard opens at seven on weekdays.").await.expect("a passage");
+        sqlx::query("UPDATE kb_chunks SET embedding = ?, embedding_scheme = NULL").bind(stale.clone()).execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM sync_outbox").execute(&pool).await.unwrap();
+
+        assert_eq!(renew_vectors(&pool).await.unwrap(), 3, "two memories and one passage");
+
+        let row = |id: i32| { let pool = pool.clone(); async move {
+            sqlx::query_as::<_, (Option<Vec<u8>>, Option<String>)>("SELECT embedding, embedding_scheme FROM memories WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap()
+        } };
+        let alone = crate::llm::local_embeddings::generate_local_embedding(&embedding_text(Some("Gate code"), "The gate code is 4471.")).unwrap();
+        let (vector, scheme) = row(unmarked).await;
+        assert_eq!(scheme.as_deref(), Some(EMBEDDING_SCHEME));
+        assert!(cosine_similarity(&blob_to_f32(&vector.unwrap()), &alone) > 0.9999, "the vector of the title and the words, as a new memory gets it");
+        assert_eq!(row(earlier).await.1.as_deref(), Some(EMBEDDING_SCHEME));
+        assert_eq!(row(current).await, (Some(stale.clone()), Some(EMBEDDING_SCHEME.to_string())), "a vector of this version's scheme is not touched");
+        assert_eq!(row(without).await, (None, None), "a memory without a vector gets none here");
+        let (passage, scheme): (Vec<u8>, Option<String>) = sqlx::query_as("SELECT embedding, embedding_scheme FROM kb_chunks").fetch_one(&pool).await.unwrap();
+        assert_eq!((passage.len(), scheme.as_deref()), (alone.len() * 4, Some(EMBEDDING_SCHEME)));
+
+        let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_outbox").fetch_one(&pool).await.unwrap();
+        assert_eq!(queued, 0, "a device's vectors are its own: the renewal is not sent to the other devices");
+        assert_eq!(renew_vectors(&pool).await.unwrap(), 0, "nothing is made twice");
+    }
+
+    /// Another writer holds the database for longer than a connection waits by itself. The
+    /// renewal waits and then finishes. Until 2026-12-26 it ended there, and the vectors not
+    /// yet made again stayed so until the app was started the next time: seen in a practice
+    /// copy, where the built-in guides were indexed anew at the same start.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_renewal_waits_while_another_writer_holds_the_database() {
+        let dir = std::env::temp_dir().join(format!("zynkbot-renewal-busy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let options = || sqlx::sqlite::SqliteConnectOptions::new().filename(dir.join("t.db")).create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal).busy_timeout(std::time::Duration::from_millis(100));
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(2).connect_with(options()).await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let stale: Vec<u8> = [0.6f32, 0.8].iter().flat_map(|f| f.to_le_bytes()).collect();
+        for n in 1..=3 {
+            sqlx::query("INSERT INTO memories (user_id, title, content, namespace, source_type, embedding) VALUES ('u1', ?, ?, 'personal', 'conversation', ?)")
+                .bind(format!("Shelf {n}")).bind(format!("Shelf {n} holds the cedar boards.")).bind(stale.clone()).execute(&pool).await.unwrap();
+        }
+        // The sentence model is loaded before the clock starts.
+        crate::llm::local_embeddings::generate_local_embedding("cedar").unwrap();
+
+        // The other writer takes the database and keeps it for a second and a half: fifteen
+        // times as long as this pool's connections wait by themselves.
+        let other = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options()).await.unwrap();
+        let mut held = other.acquire().await.unwrap();
+        sqlx::query("BEGIN IMMEDIATE").execute(&mut *held).await.unwrap();
+        sqlx::query("INSERT INTO app_settings (key, value, updated_at) VALUES ('held', '1', datetime('now'))").execute(&mut *held).await.unwrap();
+        let start = std::time::Instant::now();
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            sqlx::query("COMMIT").execute(&mut *held).await.unwrap();
+        });
+
+        assert_eq!(renew_vectors(&pool).await.unwrap(), 3, "all three, once the other writer is done");
+        assert!(start.elapsed() >= std::time::Duration::from_millis(1400), "nothing could be written before then: {:?}", start.elapsed());
+        release.await.unwrap();
+        let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE embedding_scheme IS NULL OR embedding_scheme != ?")
+            .bind(EMBEDDING_SCHEME).fetch_one(&pool).await.unwrap();
+        assert_eq!(waiting, 0);
+        pool.close().await;
+        other.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

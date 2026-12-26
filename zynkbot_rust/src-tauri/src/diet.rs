@@ -611,6 +611,14 @@ pub fn without_logged_claim(reply: &str) -> String {
     reply.split_inclusive(|c| c == '.' || c == '!' || c == '\n').filter(|s| !s.trim_start().to_lowercase().starts_with("logged")).collect::<String>().trim().to_string()
 }
 
+/// Is this one food with a common name of its own, though it is said in several words with
+/// "and" among them ("half and half", "macaroni and cheese")? The Grocery list asks, so that
+/// "add macaroni and cheese" is one thing to buy and "add milk and eggs" is two.
+pub fn one_food(text: &str) -> bool {
+    let t = toks(text);
+    t.len() > 1 && ALIASES.contains_key(&t.join(" "))
+}
+
 /// "oatmeal with blueberries", "spaghetti and meatballs", "eggs, bacon and toast" are several
 /// foods; "half and half" and "macaroni and cheese" are one when they have a common name.
 pub fn split_foods(food: &str) -> Vec<String> {
@@ -629,6 +637,140 @@ pub fn split_foods(food: &str) -> Vec<String> {
     let parts: Vec<String> = parts.into_iter().map(|p| p.trim().to_string()).filter(|p| !toks(p).is_empty()).collect();
     // Only when every part is a food on its own: "peanut butter and jelly sandwich" stays whole.
     if parts.len() > 1 && parts.iter().all(|p| { let (_, f) = split_amount(p); alias_in(&toks(&f)).map_or(false, |a| a.3) }) { parts } else { vec![whole.to_string()] }
+}
+
+// ── a sentence said in the food log ──────────────────────────────────────────
+// Matt, 2026-12-24, when kits by plain sentences in the conversation were set aside
+// (kits::by_sentence_on): "maybe we need to just have them open the diet app when they want
+// to add what they just ate and then dictate, I had this, that, and the other for lunch or
+// dinner, with a prompt that understands it's within the diet app." The food log's own
+// reader reads a list ("2 eggs and toast"). A sentence it took for one food: "I had two
+// eggs and toast for lunch" became one entry named after the whole sentence, counted as an
+// egg, with the toast lost (tried 2026-12-24). So a line that is said as a sentence goes to
+// the model the person has chosen, alone: no conversation, no memories, nothing of any other
+// kit. The model is asked for one thing, the foods as a plain list (sentence_prompt), and
+// the app keeps the list only when every word of it was said and no food the table knows by
+// name was left out (listed_foods). Each line then goes through the reader as if it had
+// been typed, so the numbers come from the food table as they always do. A list typed as a
+// list never goes to a model, and neither does a sentence when the model is on the device:
+// tried 2026-12-25 on the phone's model with the fourteen made-up sentences of
+// labs/reply_bench/cases_diet_sentences.json, it left out a food that was said in two of
+// them, which nothing on the page would have shown.
+
+fn said_words(text: &str) -> Vec<String> {
+    text.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'").split(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == ':' || c == '(' || c == ')')
+        .map(|w| w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '%')).to_string()).filter(|w| !w.is_empty()).collect()
+}
+
+/// Is the line said as a sentence, and not typed as a list? "I had two eggs and toast",
+/// "just ate a banana", "chicken salad for lunch". A list is read by the app with no model.
+pub fn said_as_sentence(text: &str) -> bool {
+    let words = said_words(text);
+    let low = format!(" {} ", words.join(" "));
+    const SAYS: &[&str] = &["i", "i've", "i'd", "we", "we've", "had", "ate", "eaten", "drank", "having", "have"];
+    const WHEN: &[&str] = &[" for breakfast ", " for lunch ", " for dinner ", " for supper ", " for a snack ", " for my snack ", " as a snack ",
+        " this morning ", " this afternoon ", " this evening ", " tonight ", " last night "];
+    words.iter().any(|w| SAYS.contains(&w.as_str())) || WHEN.iter().any(|w| low.contains(w))
+}
+
+/// The meal a sentence names, when it names one: "for lunch", "as a snack", "lunch was a
+/// turkey sandwich", "this morning". None for "a breakfast burrito": that is a food.
+pub fn meal_said(text: &str) -> Option<&'static str> {
+    let words = said_words(text);
+    let meal = |w: &str| match w { "breakfast" => Some("breakfast"), "lunch" => Some("lunch"), "dinner" | "supper" => Some("dinner"), "snack" => Some("snack"), _ => None };
+    let leads = |w: Option<&String>| w.map_or(false, |w| matches!(w.as_str(), "for" | "at" | "as"));
+    for (i, w) in words.iter().enumerate() {
+        let Some(m) = meal(w) else { continue };
+        let own = i >= 2 && matches!(words[i - 1].as_str(), "my" | "a" | "the") && leads(words.get(i - 2));
+        if (i >= 1 && leads(words.get(i - 1))) || own { return Some(m); }
+        // The line opens with the meal: "lunch was ...", "my breakfast: ...".
+        let opens = i == 0 || (i == 1 && words[0] == "my");
+        if opens && (words.get(i + 1).map_or(true, |n| matches!(n.as_str(), "was" | "is" | "today" | "i" | "we")) || text.to_lowercase().contains(&format!("{}:", w))) { return Some(m); }
+    }
+    if words.iter().any(|w| w == "morning") { return Some("breakfast"); }
+    if words.iter().any(|w| w == "noon") { return Some("lunch"); }
+    if words.iter().any(|w| w == "evening" || w == "tonight") { return Some("dinner"); }
+    None
+}
+
+/// What the chosen model is asked when a sentence is said in the food log: the foods as a
+/// plain list, and nothing else. It is given the sentence alone.
+pub fn sentence_prompt(said: &str) -> String {
+    format!("A person told their food log what they ate or drank. Write it as a plain list and nothing else.\n\
+        One line for each food or drink: the amount first, as they said it, then the food in their own words (\"2 eggs\", \"a cup of white rice\", \"toast\"). With no amount said, write the food alone.\n\
+        Use only words they said. Do not add, drop or change a food, do not guess an amount, and write no calories and no comments. Leave out which meal it was and when they ate.\n\
+        If nothing they said is a food or a drink, reply with the one word NONE.\n\n\
+        They said: \"{}\"", said.trim().replace('"', "'"))
+}
+
+/// What a model's reply to `sentence_prompt` comes to.
+#[derive(Debug, PartialEq)]
+pub enum Listed {
+    /// The foods, one line each, as the app will read them.
+    Foods(Vec<String>),
+    /// The model found no food or drink in what was said, and the table knows none in it.
+    Nothing,
+    /// A list the app does not keep (see `listed_foods`). The line is read as it stands.
+    Untrusted,
+}
+
+/// The foods the table knows by a common name in what was said, each as the table spells
+/// it: "oatmeal", "blueberry", "macaroni cheese". The longest name wins where two overlap.
+fn foods_named(text: &str) -> Vec<String> {
+    let q = toks(text);
+    let (mut out, mut i) = (Vec::new(), 0);
+    'next: while i < q.len() {
+        for len in (1..=4usize.min(q.len() - i)).rev() {
+            let name = q[i..i + len].join(" ");
+            if ALIASES.contains_key(&name) { out.push(name); i += len; continue 'next; }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The foods in a model's reply to `sentence_prompt`. The list is not kept when a line
+/// holds a word, a measure or a number that the person did not say, when a food the table
+/// knows by name was said and is in no line, or when there are more than twelve lines. A
+/// count of one is allowed ("a banana" may come back as "1 banana"), and so is another
+/// spelling of the same measure ("six ounces" as "6 oz").
+pub fn listed_foods(reply: &str, said: &str) -> Listed {
+    let heard = said_words(said);
+    let named = foods_named(said);
+    let heard_numbers: Vec<f32> = heard.iter().filter_map(|w| number(w)).collect();
+    let number_said = |v: f32| (v - 1.0).abs() < 0.001 || heard_numbers.iter().any(|h| (h - v).abs() < 0.001);
+    let same_unit = |a: &str, b: &str| match (weight_unit(a), weight_unit(b)) { (Some(x), Some(y)) => x == y, _ => singular(a) == singular(b) };
+    let same_word = |a: &str, b: &str| { let (a, b) = (singular(a), singular(b)); a == b || (a.len() >= 4 && b.len() >= 4 && (a.starts_with(&b) || b.starts_with(&a))) };
+    let is_unit = |w: &str| weight_unit(w).is_some() || UNIT_WORDS.contains(&w);
+    // "6oz": the number and the measure in one word.
+    let joined = |w: &str| -> Option<(f32, String)> { let k = w.find(|c: char| c.is_alphabetic())?; if k == 0 { return None; } Some((number(&w[..k])?, w[k..].to_string())) };
+    let unit_said = |u: &str| heard.iter().any(|h| same_unit(h, u) || joined(h).map_or(false, |(_, hu)| same_unit(&hu, u)));
+    let mut foods: Vec<String> = Vec::new();
+    for line in reply.lines() {
+        let mut line = line.trim().trim_start_matches(|c: char| c == '-' || c == '*' || c == '\u{2022}').trim();
+        // A numbered list: "1. 2 eggs". ("1.5 cups of rice" has no space after the point.)
+        if let Some((n, rest)) = line.split_once(|c: char| c == '.' || c == ')') {
+            if !n.is_empty() && n.len() <= 2 && n.chars().all(|c| c.is_ascii_digit()) && rest.starts_with(' ') { line = rest.trim(); }
+        }
+        let line = line.trim_matches(|c: char| c == '"' || c == '\'' || c == '`').trim_end_matches(|c: char| c == '.' || c == ',' || c == ';').trim();
+        if line.is_empty() { continue; }
+        if line.eq_ignore_ascii_case("none") { return if foods.is_empty() && named.is_empty() { Listed::Nothing } else { Listed::Untrusted }; }
+        if line.chars().count() > 80 { return Listed::Untrusted; }
+        for w in said_words(line) {
+            if matches!(w.as_str(), "of" | "a" | "an" | "the") { continue; }
+            let from_what_was_said = if let Some(v) = number(&w) { number_said(v) }
+                else if let Some((v, unit)) = joined(&w).filter(|(_, u)| is_unit(u)) { number_said(v) && unit_said(&unit) }
+                else if is_unit(&w) { unit_said(&w) }
+                else { heard.iter().any(|h| same_word(h, &w)) };
+            if !from_what_was_said { return Listed::Untrusted; }
+        }
+        foods.push(line.to_string());
+    }
+    if foods.is_empty() || foods.len() > 12 { return Listed::Untrusted; }
+    // A food the table knows by name was said and is in no line: the model left it out.
+    let listed: Vec<String> = foods.iter().flat_map(|l| toks(l)).collect();
+    if named.iter().any(|name| !name.split(' ').all(|w| listed.iter().any(|l| l == w))) { return Listed::Untrusted; }
+    Listed::Foods(foods)
 }
 
 /// What a reply ends with when it took entries out of the food log.
@@ -1826,6 +1968,123 @@ pub fn read_estimate(reply: &str) -> Option<(Numbers, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── a sentence said in the food log (2026-12-25) ────────────────────────────
+
+    #[test]
+    fn a_line_said_as_a_sentence_is_told_from_a_list() {
+        for sentence in ["I had two eggs and toast for lunch", "just ate a banana", "Had a turkey sandwich and an apple", "We had pizza", "chicken salad for lunch",
+            "For dinner: salmon and rice", "I've had two coffees", "a bowl of oatmeal this morning", "Tonight we're having chili"] {
+            assert!(said_as_sentence(sentence), "{sentence}");
+        }
+        for list in ["2 eggs", "two eggs and toast", "6 oz ribeye", "protein bar 200 kcal 20 g protein", "ham and cheese sandwich", "half and half", "a cup of white rice",
+            "breakfast burrito", "eggs, bacon and toast", "1 cup hash browns"] {
+            assert!(!said_as_sentence(list), "{list}");
+        }
+    }
+
+    #[test]
+    fn the_meal_a_sentence_names_is_read_and_a_food_named_for_a_meal_is_not() {
+        assert_eq!(meal_said("I had two eggs and toast for lunch"), Some("lunch"));
+        assert_eq!(meal_said("For dinner I had a bowl of chili"), Some("dinner"));
+        assert_eq!(meal_said("for my breakfast I had oatmeal"), Some("breakfast"));
+        assert_eq!(meal_said("I had almonds as a snack"), Some("snack"));
+        assert_eq!(meal_said("Lunch was a turkey sandwich"), Some("lunch"));
+        assert_eq!(meal_said("my breakfast: two eggs"), Some("breakfast"));
+        assert_eq!(meal_said("we had fish for supper"), Some("dinner"));
+        assert_eq!(meal_said("This morning I had oatmeal"), Some("breakfast"));
+        assert_eq!(meal_said("we're having chili tonight"), Some("dinner"));
+        // The meal that is said, not the food that is named after one.
+        assert_eq!(meal_said("I had a breakfast burrito for dinner"), Some("dinner"));
+        assert_eq!(meal_said("I had a breakfast burrito"), None);
+        assert_eq!(meal_said("just ate a banana"), None);
+    }
+
+    #[test]
+    fn a_models_list_is_kept_only_when_every_word_of_it_was_said_and_no_food_is_left_out() {
+        let said = "I had two eggs, three slices of bacon and a cup of hash browns for breakfast";
+        let list = |reply: &str| listed_foods(reply, said);
+        let foods = |lines: &[&str]| Listed::Foods(lines.iter().map(|l| l.to_string()).collect());
+        assert_eq!(list("2 eggs\n3 slices of bacon\n1 cup of hash browns"), foods(&["2 eggs", "3 slices of bacon", "1 cup of hash browns"]));
+        // The shapes a model gives a list: bullets, numbers, quotes, a blank line, a full stop.
+        assert_eq!(list("- two eggs\n- three slices of bacon\n\n- a cup of hash browns."), foods(&["two eggs", "three slices of bacon", "a cup of hash browns"]));
+        assert_eq!(list("1. 2 eggs\n2. 3 slices bacon\n3. \"1 cup hash browns\""), foods(&["2 eggs", "3 slices bacon", "1 cup hash browns"]));
+        // A food, a measure or a number that was not said: the whole list is not kept.
+        assert_eq!(list("2 eggs\n3 slices of bacon\n1 cup of hash browns\n1 glass of orange juice"), Listed::Untrusted, "a food was added");
+        assert_eq!(list("4 eggs\n3 slices of bacon\n1 cup of hash browns"), Listed::Untrusted, "a number that was not said");
+        assert_eq!(list("2 eggs\n3 strips of bacon\n1 cup of hash browns"), Listed::Untrusted, "a measure that was not said");
+        assert_eq!(list("2 eggs (about 140 kcal)\n3 slices of bacon\n1 cup of hash browns"), Listed::Untrusted, "calories were added");
+        assert_eq!(list("Here is the list:\n2 eggs\n3 slices of bacon\n1 cup of hash browns"), Listed::Untrusted, "a comment");
+        assert_eq!(list(""), Listed::Untrusted);
+        // A limit: a number that was said of another food passes, since the app cannot tell whose it is.
+        assert_eq!(list("2 eggs\n3 slices of bacon\n2 cups of hash browns"), foods(&["2 eggs", "3 slices of bacon", "2 cups of hash browns"]));
+        // A food the table knows by name was said and is in no line: the model left it out.
+        assert_eq!(list("2 eggs\n1 cup of hash browns"), Listed::Untrusted, "the bacon was left out");
+        assert_eq!(listed_foods("a cup of coffee", "This morning I had oatmeal with blueberries and a cup of coffee"), Listed::Untrusted);
+        assert_eq!(listed_foods("a side salad", "We had macaroni and cheese and a side salad for dinner"), Listed::Untrusted);
+        assert_eq!(listed_foods("macaroni and cheese\na side salad", "We had macaroni and cheese and a side salad for dinner"), foods(&["macaroni and cheese", "a side salad"]));
+        // "NONE": believed when the table knows no food in what was said either.
+        assert_eq!(listed_foods("NONE", "I had a long day at the shop"), Listed::Nothing);
+        assert_eq!(listed_foods("None.", "I have not eaten anything this morning"), Listed::Nothing);
+        assert_eq!(list("NONE"), Listed::Untrusted, "eggs were said");
+        // Another spelling of the same measure, a count of one, and a word in its other number.
+        assert_eq!(listed_foods("6 oz grilled chicken\n1 salad", "I ate six ounces of grilled chicken and a salad for lunch"), foods(&["6 oz grilled chicken", "1 salad"]));
+        assert_eq!(listed_foods("6oz grilled chicken", "I ate 6 ounces of grilled chicken"), foods(&["6oz grilled chicken"]));
+        assert_eq!(listed_foods("1 banana", "just ate a banana"), foods(&["1 banana"]));
+        assert_eq!(listed_foods("1 egg\ntoast", "I had eggs and toast"), foods(&["1 egg", "toast"]));
+        assert_eq!(listed_foods("2 eggs\ntoast", "I had eggs and toast"), Listed::Untrusted, "an amount was guessed");
+        assert_eq!(listed_foods("1 slice of toast", "I had toast"), Listed::Untrusted, "a measure was guessed");
+        // More than a dozen lines is not a meal anybody said in one breath.
+        let many = (0..13).map(|_| "eggs").collect::<Vec<_>>().join("\n");
+        assert_eq!(listed_foods(&many, "I had eggs"), Listed::Untrusted);
+        // The model is given the sentence and nothing else of the person's.
+        let prompt = sentence_prompt("I had two \"eggs\" for lunch");
+        assert!(prompt.ends_with("They said: \"I had two 'eggs' for lunch\"") && prompt.contains("reply with the one word NONE"), "{prompt}");
+    }
+
+    /// What a list comes to once the app has read it: each food with its amount, in a form
+    /// that sets "two eggs" beside "2 eggs" and "6 oz" beside "six ounces".
+    fn read_as_typed(lines: &[String]) -> Vec<(i64, String, Vec<String>)> {
+        let mut out: Vec<(i64, String, Vec<String>)> = lines.iter().flat_map(|l| split_foods(l)).map(|part| {
+            let (amount, food) = split_amount(&part);
+            let a = parse_amount(&amount);
+            let unit = weight_unit(&a.unit).map(|g| format!("{g} g")).unwrap_or(a.unit.clone());
+            let mut words = toks(&food); words.sort();
+            ((a.qty * a.size * 100.0).round() as i64, unit, words)
+        }).collect();
+        out.sort();
+        out
+    }
+
+    /// The sentences of labs/reply_bench/cases_diet_sentences.json, each sent alone to one
+    /// model with `sentence_prompt`; the reply goes through `listed_foods` and is compared
+    /// with the entries wanted. DIET_SENTENCE_MODEL: anthropic, openai, xai, mistral or the
+    /// path of a .gguf; DIET_SENTENCE_RUNS: replies a sentence (default 1). A cloud model
+    /// costs money: say the count first. Not run by `cargo test`.
+    #[tokio::test]
+    #[ignore]
+    async fn sentence_bench() {
+        crate::memory_bench::load_desktop_env();
+        let model = std::env::var("DIET_SENTENCE_MODEL").expect("DIET_SENTENCE_MODEL: anthropic, openai, xai, mistral or the path of a .gguf");
+        let runs: usize = std::env::var("DIET_SENTENCE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../../labs/reply_bench/cases_diet_sentences.json")).unwrap();
+        let (mut right, mut not_kept, mut all) = (0, 0, 0);
+        for c in cases["cases"].as_array().unwrap() {
+            let (id, said) = (c["id"].as_str().unwrap(), c["said"].as_str().unwrap());
+            let wanted: Vec<String> = c["foods"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect();
+            for run in 1..=runs {
+                let started = std::time::Instant::now();
+                let reply = crate::call_backend_with_prompt(&sentence_prompt(said), &model).await.unwrap_or_else(|e| format!("ERROR: {e}"));
+                let outcome = listed_foods(&reply, said);
+                // Right: the entries wanted; for a sentence with no food, "nothing found".
+                // A list the app did not keep is no wrong entry, and is counted apart.
+                let ok = match &outcome { Listed::Foods(f) => !wanted.is_empty() && read_as_typed(f) == read_as_typed(&wanted), Listed::Nothing => wanted.is_empty(), Listed::Untrusted => false };
+                all += 1; if ok { right += 1; } else if outcome == Listed::Untrusted { not_kept += 1; }
+                println!("[sentence] {} {id} #{run} ({:.1} s) reply: {:?} | {:?}", if ok { "ok  " } else if outcome == Listed::Untrusted { "not kept" } else { "WRONG" }, started.elapsed().as_secs_f32(), reply.trim().chars().take(160).collect::<String>(), outcome);
+            }
+        }
+        println!("[sentence] {model}: {right} of {all} right; {not_kept} not kept by the app (read as they stand); {} wrong entries", all - right - not_kept);
+    }
 
     #[test]
     fn the_tables_load_and_every_common_name_points_at_a_food() {

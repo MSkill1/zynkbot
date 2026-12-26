@@ -319,7 +319,7 @@ export default function App() {
   }, []);
   useEffect(() => { if (!isLoading) setLocalProgress(null); }, [isLoading]);
   const TIPS = [
-    <>Tip: start with "<strong>Remember:</strong>" to save exactly what follows into your memories, typed or spoken. Any case works, and by voice just say "remember colon" before the fact.</>,
+    <>Tip: start with "<strong>Remember:</strong>" to save exactly what follows into your memories, typed or spoken. Any case works, and by voice just say "remember colon" or "remember this" before the fact.</>,
     <>Tap <strong>Memory Manager</strong> to see everything Zynkbot knows about you. You can edit, delete, or add memories at any time.</>,
     <>Open <strong>History</strong> to browse past conversations and copy any response.</>,
     <><strong>ZynkSync</strong> keeps your memories in sync across all your devices automatically — no account required.</>,
@@ -347,6 +347,10 @@ export default function App() {
     return localStorage.getItem('zynkbot_preferred_model') || 'local';
   });
   const [availableModels, setAvailableModels] = useState([]);
+  // The list has been read at least once. An empty list then means "no model", not
+  // "still loading": a person who chose Later or Skip for the Zynkbot model in the
+  // first-time setup, and has no key, read "Loading models…" for good (2026-12-26).
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   // The model files on this device, for the Current Model page (2026-10-23).
   const [localModelFiles, setLocalModelFiles] = useState([]);
   // The Zynkbot model download from the Current Model page (2026-10-27): the "Later" of
@@ -964,6 +968,7 @@ export default function App() {
       console.log('✅ Models loaded from RUST:', models);
 
       setAvailableModels(models);
+      setModelsLoaded(true);
 
       // On first run (nothing stored), default to first local GGUF model.
       // After that: always honour whatever the user last selected — never override it.
@@ -1034,6 +1039,7 @@ export default function App() {
       console.error('Failed to fetch models from Rust:', error);
       const fallbackModels = [{ id: "local", name: "Local Model", type: "local" }];
       setAvailableModels(fallbackModels);
+      setModelsLoaded(true);
       console.warn('Using local fallback model list');
       return fallbackModels;
     }
@@ -1120,22 +1126,6 @@ export default function App() {
   // on screen so "Hey Zynk" questions continue it with its history, and pull finished
   // hands-free exchanges into the chat when they complete or when the app comes back
   // to the front (a push to a paused WebView is lost, so resume drains again).
-  // One-time enrichment of memories stored before the extractor returned event
-  // dates, tags, tone and entities (2026-09-08). Runs in the background in Rust,
-  // once per app start, and does nothing once every memory is marked. No button:
-  // there is nothing for a user to decide here.
-  const enrichKickedRef = useRef(false);
-  useEffect(() => {
-    if (!userId || !modelType || enrichKickedRef.current) return;
-    enrichKickedRef.current = true;
-    const t = setTimeout(() => {
-      invoke('enrich_memory_backlog', { userId, backend: modelType })
-        .then((r) => { if (r?.queued) console.log('[Enrich] annotating', r.queued, 'older memories'); })
-        .catch((e) => console.warn('[Enrich] not started:', e));
-    }, 15000); // let startup, sync and the first exchange settle first
-    return () => clearTimeout(t);
-  }, [userId, modelType]);
-
   const sessionIdRef = useRef(sessionId);
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -1700,9 +1690,9 @@ export default function App() {
       }
 
       // Refresh the memory manager to show updated memories
-      if (memoryManagerRef.current && memoryManagerRef.current.refreshMemories) {
-        memoryManagerRef.current.refreshMemories();
-      }
+      // (Until 2026-12-26 this asked for `refreshMemories`, a name the Memory Manager
+      // does not offer, so nothing was refreshed.)
+      memoryManagerRef.current?.refresh();
     } catch (error) {
       console.error('Error resolving conflict:', error);
       notify(`Could not resolve the conflict: ${error}`, 8000);
@@ -1866,7 +1856,7 @@ export default function App() {
     }
     // Nothing typed: there is nothing to send, unless a picture is attached and nothing
     // else (utils/pictureAlone.js; Matt, 2026-12-23).
-    if (!message.trim() && !pictureAlone(message, attachedFiles, options.images, containmentMode)) return;
+    if (!message.trim() && !pictureAlone(message, attachedFiles, options.images)) return;
     // The name is spelled right in what is shown, stored and sent (brandName.js).
     message = fixName(message);
     myAnchorRef.current = Date.now() + 1000; // this device is writing now: no other device's older news moves it
@@ -2273,7 +2263,7 @@ export default function App() {
     const prompt = textToSendAgain(messages[lastUserIdx].content, messages[lastUserIdx].images);
     // Nothing that Send would send: the exchange stays on the page as it is. The same
     // question Send asks, with the same things attached, so the two cannot disagree.
-    if (!prompt.trim() && !pictureAlone(prompt, attachedFiles, messages[lastUserIdx].images, containmentMode)) return;
+    if (!prompt.trim() && !pictureAlone(prompt, attachedFiles, messages[lastUserIdx].images)) return;
     const history = messages.slice(0, lastUserIdx);
     setMessages(history);
     await handleSendMessage(prompt, { history, images: messages[lastUserIdx].images });
@@ -2578,7 +2568,7 @@ export default function App() {
         <ControlsMenuButton
           icon="🤖"
           title="Current Model"
-          subtitle={(availableModels.find(m => m.id === modelType)?.name || 'Loading models…') + (containmentMode === 'child' ? ' · Child mode uses OpenAI' : '')}
+          subtitle={(availableModels.find(m => m.id === modelType)?.name || (modelsLoaded && availableModels.length === 0 ? 'No model' : 'Loading models…')) + (containmentMode === 'child' ? ' · Child mode uses OpenAI' : '')}
           accent="#7aa2f7"
           onClick={() => setControlsPage('model')}
         />
@@ -2726,7 +2716,7 @@ export default function App() {
           {/* ui-redo (2026-10-24): one page for the choice and the keys. Rows instead of a
               drop-down; the keys and servers section that was its own window sits below. */}
           <div className="model-rows">
-            {availableModels.length === 0 && <div style={{ color: '#9aa5c4', marginBottom: '10px' }}>Loading models…</div>}
+            {availableModels.length === 0 && <div style={{ color: '#9aa5c4', marginBottom: '10px' }}>{modelsLoaded ? 'No model yet. Download the Zynkbot model below, or add a key.' : 'Loading models…'}</div>}
             {/* Every model shows at first, and one tap folds the others away (Matt,
                 2026-12-17: "it's confusing trying to switch between them if you don't see
                 that arrow"). From 2026-12-11 the list began folded, with only the model
@@ -3096,7 +3086,7 @@ export default function App() {
                 flexWrap: 'wrap',
               }}>
                 <span style={{ color: '#f1c40f', fontSize: '0.9rem' }}>
-                  <Icon name="warning" /> No AI model configured — add an API key to start chatting.
+                  <Icon name="warning" /> No AI model yet. Download the Zynkbot model, free, or add an API key for better results.
                 </span>
                 <button
                   onClick={() => setControlsPage('model')}

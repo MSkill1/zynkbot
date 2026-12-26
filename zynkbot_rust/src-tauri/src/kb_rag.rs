@@ -390,14 +390,15 @@ pub async fn index_document(
             .collect();
 
         sqlx::query(
-            "INSERT INTO kb_chunks (document_id, chunk_index, content, embedding, token_count)
-             VALUES (?, ?, ?, ?, ?)"
+            "INSERT INTO kb_chunks (document_id, chunk_index, content, embedding, token_count, embedding_scheme)
+             VALUES (?, ?, ?, ?, ?, ?)"
         )
         .bind(doc_id)
         .bind(idx as i32)
         .bind(chunk_text)
         .bind(embedding_blob)
         .bind(token_count)
+        .bind(crate::memory::EMBEDDING_SCHEME)
         .execute(&mut *tx)
         .await
         .map_err(|e| format!("Failed to insert chunk {}: {}", idx, e))?;
@@ -536,14 +537,15 @@ pub async fn index_text_as_document_with_progress(
             .collect();
 
         sqlx::query(
-            "INSERT INTO kb_chunks (document_id, chunk_index, content, embedding, token_count)
-             VALUES (?, ?, ?, ?, ?)"
+            "INSERT INTO kb_chunks (document_id, chunk_index, content, embedding, token_count, embedding_scheme)
+             VALUES (?, ?, ?, ?, ?, ?)"
         )
         .bind(doc_id)
         .bind(idx as i32)
         .bind(chunk_text)
         .bind(embedding_blob)
         .bind(token_count)
+        .bind(crate::memory::EMBEDDING_SCHEME)
         .execute(&mut *tx)
         .await
         .map_err(|e| format!("Failed to insert chunk {}: {}", idx, e))?;
@@ -752,8 +754,11 @@ pub async fn search_kb_chunks(
          FROM kb_chunks c
          JOIN kb_documents d ON c.document_id = d.id
          WHERE {} AND d.status = 'indexed' AND d.file_path NOT LIKE 'snap_ins/%'
-           AND c.embedding IS NOT NULL",
-        user_filter
+           AND c.embedding IS NOT NULL AND c.embedding_scheme = '{}'",
+        user_filter,
+        // A passage whose vector was made with another scheme is found by its words alone
+        // (the keyword search below) until `memory::renew_vectors` has made it again.
+        crate::memory::EMBEDDING_SCHEME
     );
 
     let rows = sqlx::query(&query_sql)

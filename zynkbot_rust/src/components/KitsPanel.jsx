@@ -267,9 +267,18 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
         const head = { fontSize: '0.8rem', color: '#9aa5c4', textTransform: 'uppercase', letterSpacing: '0.04em', margin: '16px 0 6px' };
         const para = { fontSize: '0.9rem', lineHeight: 1.5, marginBottom: '7px' };
         const start = () => { setAbout(null); toggle(kit); };
+        const canStart = !kit.enabled && access !== 'ended';
         return (
           <ControlsPage icon={kit.lucide || kit.id} title={kit.name} subtitle={kit.tagline} accent="#50fa7b" zIndex={1100} closeLabel={`Back to the ${snap ? 'snap-ins' : 'kits'}`} onClose={() => setAbout(null)}>
-            {(kit.intro || []).length > 0 && <div style={{ ...head, marginTop: 0 }}>What you do with it</div>}
+            {/* The button first, the reading under it (Matt, 2026-12-24: "the turn it on button should
+                also be at the top, with the description of what it is and how it works underneath").
+                It stood below the price and "Why it is paid", a screen and a half down on a phone. */}
+            {canStart && (
+              <button type="button" style={{ ...btn, background: '#50fa7b', color: '#282a36', padding: '10px 16px', fontSize: '0.95rem', fontWeight: 600 }} onClick={start}>
+                {access === 'trial' ? `Try it free for ${days} ${days === 1 ? 'day' : 'days'}` : 'Turn it on'}
+              </button>
+            )}
+            {(kit.intro || []).length > 0 && <div style={{ ...head, marginTop: canStart ? '16px' : 0 }}>What you do with it</div>}
             {(kit.intro || []).map((t, i) => <div key={`i${i}`} style={para}>{t}</div>)}
 
             {(kit.bonus || from.length > 0) && (
@@ -295,12 +304,6 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
                   and that money is what pays for the work. Nothing you need is among them: memory, sync, voice and everything else in Zynkbot stay free.
                 </div>
               </>
-            )}
-
-            {!kit.enabled && access !== 'ended' && (
-              <button type="button" style={{ ...btn, background: '#50fa7b', color: '#282a36', padding: '10px 16px', fontSize: '0.95rem', fontWeight: 600 }} onClick={start}>
-                {access === 'trial' ? `Try it free for ${days} ${days === 1 ? 'day' : 'days'}` : 'Turn it on'}
-              </button>
             )}
 
             {access !== 'beta' && (

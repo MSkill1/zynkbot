@@ -45,7 +45,8 @@ pub const POINTS_AT_MOST_WORDS: usize = 15;
 /// Which pattern says the text points at something it does not name, or None. A text of
 /// more than POINTS_AT_MOST_WORDS words is never judged.
 ///   1: a bare "this", "these" or "those", or a clause that ends on "about that" and the like
-///   2: it ends on "it" or "them" and names nothing after its first word
+///   2: it ends on "it" or "them", names nothing after its first word, and does not say
+///      itself what that is (`says_what_it_is`)
 ///   3: "the results", "the above", "the answer" and the like, with nothing saying of what
 pub fn points_at_something(text: &str) -> Option<u8> {
     let t = text.trim();
@@ -57,7 +58,7 @@ pub fn points_at_something(text: &str) -> Option<u8> {
     }
     if ENDS_ON_IT.is_match(t) {
         let after_first_word = t.splitn(2, char::is_whitespace).nth(1).unwrap_or("").trim_start();
-        if !CAPITALIZED.is_match(after_first_word) {
+        if !CAPITALIZED.is_match(after_first_word) && !says_what_it_is(t) {
             return Some(2);
         }
     }
@@ -67,11 +68,50 @@ pub fn points_at_something(text: &str) -> Option<u8> {
     None
 }
 
+/// Words that join two parts of a sentence.
+const JOINING_WORDS: &[&str] = &[
+    "and", "but", "because", "so", "since", "when", "after", "before", "until", "although", "though", "while", "if", "then",
+    "where", "which", "that", "as",
+];
+
+/// Words that point at something themselves.
+const POINTING_WORDS: &[&str] = &["it", "them", "this", "that", "these", "those", "one", "ones"];
+
+/// Does a sentence that ends on "it" or "them" say itself what that is? "Sam sold his
+/// aluminum jon boat in 2024 because he never used it" does: it has two parts, and the
+/// first, before "because", names the boat. "The user wants to try it" does not. Found on
+/// 2026-12-26 by the second half of the memory check: pattern 2 threw out three whole facts
+/// of 250, the boat among them, because a common noun is no capitalized name (Matt that
+/// day: "Why would something ending on it affect whether a memory is created?").
+///
+/// The rule: after the sentence's first word comes a joining word, and the part before
+/// that word holds at least two words that carry something and no word that points
+/// itself. The first word is left out because it is the one the fact is about ("Sam",
+/// "The user"), so "Gravel was ordered and the user paid for it" is still not seen.
+fn says_what_it_is(text: &str) -> bool {
+    let lower = text.to_lowercase().replace('\u{2019}', "'");
+    let after_first_word = lower.trim().splitn(2, char::is_whitespace).nth(1).unwrap_or("");
+    let mut words: Vec<&str> = WORD.find_iter(after_first_word).map(|m| m.as_str()).collect();
+    if matches!(words.last().copied(), Some("it") | Some("them")) {
+        words.pop();
+    }
+    words.iter().enumerate().any(|(at, word)| {
+        if !JOINING_WORDS.contains(word) {
+            return false;
+        }
+        let part = &words[..at];
+        !part.iter().any(|w| POINTING_WORDS.contains(w)) && part.iter().filter(|w| !SMALL_WORDS.contains(*w)).count() >= 2
+    })
+}
+
 // ---------------------------------------------------------------------------
 // 2. Near copy
 // ---------------------------------------------------------------------------
 
-/// How alike the two embeddings have to be, of 1.00.
+/// How alike the two embeddings have to be, of 1.00. Measured again on 2026-12-26, when the
+/// sentence model's call was corrected (`memory_check::scale_bench`, a private copy of a
+/// real store): 116 pairs of texts reached 0.87 before and 99 reach it with the corrected
+/// vectors, 87 of them the same pairs, so the number stays.
 pub const NEAR_COPY_COSINE: f32 = 0.87;
 
 static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+(?:[.,]\d+)?").unwrap());
@@ -216,6 +256,35 @@ mod tests {
         assert_eq!(points_at_something("The user has a dog called Rex and walks it."), None);
         // The first word's own capital is not a name.
         assert_eq!(points_at_something("Gravel was ordered and the user paid for it."), Some(2));
+    }
+
+    /// The three facts the memory check lost on 2026-12-26, and what must still go.
+    #[test]
+    fn a_sentence_that_says_itself_what_it_is_is_kept() {
+        for text in [
+            "Sam keeps his father's 1950s wood lathe in the shop and still uses it.",
+            "Sam likes spicy food and grows his own hot peppers for it.",
+            "Sam sold his aluminum jon boat in 2024 because he never used it.",
+            "Sam sold their aluminum jon boat in 2024 because they never used it.",
+            "The user bought a kayak and loves it.",
+            "The user's doctor looked at the rash and prescribed a cream for it.",
+        ] {
+            assert_eq!(points_at_something(text), None, "{}", text);
+        }
+        for text in [
+            // One part only: nothing says what "it" is.
+            "The user wants to try it.",
+            "Sam told his doctor about it.",
+            "Sam's sister recommended it.",
+            // Two parts, and the first points itself or says too little.
+            "The user liked it and wants more of it.",
+            "Sam tried it and liked it.",
+            "Sam thinks that he will need it.",
+            "Sam was happy and thanked her for it.",
+            "Sam will pick them up tomorrow and store them",
+        ] {
+            assert_eq!(points_at_something(text), Some(2), "{}", text);
+        }
     }
 
     #[test]

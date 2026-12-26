@@ -81,7 +81,7 @@ There is no mDNS crate in `Cargo.toml`. Devices are paired by code, not discover
 ### Database
 
 - **SQLite**, embedded, through sqlx. No server process.
-- 33 migrations in `zynkbot_rust/src-tauri/migrations/`, applied at startup by `db.rs` (`sqlx::migrate!`).
+- 34 migrations in `zynkbot_rust/src-tauri/migrations/`, applied at startup by `db.rs` (`sqlx::migrate!`).
 - Embeddings are stored as BLOBs. There is no vector index. Similarity is a linear scan with cosine similarity written in plain Rust (`memory.rs`, `cosine_similarity`).
 - The Knowledge Base also has an FTS5 keyword index (migration `0004_kb_fts5.sql`).
 - Every table is described in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
@@ -213,7 +213,7 @@ Before a job is queued:
 For each fact, `run_memory_background`:
 
 - makes the embedding of the fact,
-- searches 15 memories and keeps those scoring 0.35 or more,
+- searches 15 memories and keeps those scoring 0.275 or more (`memory::RECALL_BAR`),
 - drops the fact as a duplicate when the hybrid score is above 0.98 or the cosine similarity is above 0.93,
 - asks call 3 how the fact relates to the similar memories,
 - stores the fact and its links.
@@ -247,7 +247,8 @@ pub async fn hybrid_search(
 - The SQL leaves out superseded and completed memories, expired memories, and system memories unless the search is for the `system` user.
 - Every remaining row is scored in Rust. There is no vector index.
 - The score comes from `hybrid_score`. When a name in the question matches a name stored with the memory, the base score is 60% entity match plus 40% embedding similarity. When no name matches, the base score is the embedding similarity alone. A namespace match and shared tags add a small boost.
-- A row is kept when its score is 0.35 or more (`MIN_SIMILARITY`), or when a name matched.
+- A row is kept when its score is 0.275 or more (`memory::RECALL_BAR`), or when a name matched. A message that says I, me, my or we is also given its eight best rows whatever they score (`memory::RECALL_AT_LEAST`, since 2026-12-26).
+- A row whose vector was made with another scheme than this version's (`embedding_scheme`, migration 0034) is scored without its vector until `memory::renew_vectors` has made it again.
 - Results are sorted by score and cut to `limit`.
 
 How search quality is measured: [BENCHMARKS.md](../BENCHMARKS.md) section 2.

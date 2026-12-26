@@ -385,7 +385,7 @@ pub async fn load(pool: &SqlitePool, user_id: &str) -> Result<(usize, usize), St
         Ok(Ok(embs)) => {
             for ((id, _), e) in texts.iter().zip(embs) {
                 let blob: Vec<u8> = e.iter().flat_map(|f| f.to_le_bytes()).collect();
-                sqlx::query("UPDATE memories SET embedding = ? WHERE id = ?").bind(blob).bind(id)
+                sqlx::query("UPDATE memories SET embedding = ?, embedding_scheme = ? WHERE id = ?").bind(blob).bind(crate::memory::EMBEDDING_SCHEME).bind(id)
                     .execute(pool).await.map_err(|e| format!("Could not store an embedding: {e}"))?;
             }
         }

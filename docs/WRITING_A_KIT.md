@@ -1,5 +1,7 @@
 # Writing a kit
 
+**Read this first (2026-12-26).** The app no longer sends a kit's `instructions` with an ordinary message. A kit now works in its own window, and the app itself carries out a short list of fixed commands ("add ... to the grocery list", "remind me to ..."). The kit's instructions go to the model only with a sentence that the kit's own window sends by a button. What this page says about `route`, about instructions reaching the model with a message, and about action lines in a reply describes the earlier path, kits by plain sentences, which is kept whole behind `kits::BY_SENTENCE_IN_APP` (off) and whose tests still run. A new kit today needs a window of its own.
+
 A kit gives Zynkbot's memory one job: a grocery list, a kitchen that knows what is in it,
 a food log. This page is for a developer who wants to write one. It describes the
 mechanism as it is on the `v1` branch in December 2026, and says where its limits are.

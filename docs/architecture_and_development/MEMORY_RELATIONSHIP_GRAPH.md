@@ -37,7 +37,7 @@ Each link carries a **confidence** from 0.0 to 1.0. A link made by the model car
 
 **How links are made.** The graph grows as you talk:
 
-- When a message produces a memory, a hybrid search looks for stored memories that are at least 35% similar. If there are any, the model you are chatting with classifies the link to each one.
+- When a message produces a memory, a hybrid search looks for stored memories that score at least 0.275 of 1.00 against it. If there are any, the model you are chatting with classifies the link to each one.
 - If nothing similar is found, no model is asked and the memory is stored without links.
 - Facts stored from the same message are linked `related` to each other without a model call.
 - With the on-device model, the memory is stored first and the links are worked out afterwards.
