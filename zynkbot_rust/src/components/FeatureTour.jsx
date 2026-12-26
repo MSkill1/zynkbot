@@ -262,7 +262,7 @@ export const TOURS = {
     title: 'The grocery list',
     screens: [
       "The Grocery kit keeps your shopping list.",
-      "The words \"add ... to the grocery list\" activate the kit. Type or say Hey Zynk: add milk to the grocery list. Or: add bananas and dish soap to the grocery list.",
+      "Type or say Hey Zynk: add milk to the grocery list. Or: add bananas and dish soap to the grocery list.",
       "For two of something, say the number with it: add 2 cans of soup to the grocery list.",
       "Ask: what's left on the grocery list? (as opposed to the to-do list) It reads back what you still need.",
       "Tap Kits & snap-ins, then Grocery. A window shows what you need, by section of the store. You can type an item straight into it.",
@@ -297,7 +297,7 @@ export const TOURS = {
     screens: [
       "The To-do list keeps your tasks, and reminds you of them.",
       "Say or type: remind me to call the dentist. It goes on the list at once.",
-      "Tell your Zynkbot to remind at a specific time, and the phone rings then: remind me to walk at 1 pm today. Or: remind me to walk in 20 minutes.",
+      "Tell your Zynkbot to remind you at a specific time, and the phone rings then: remind me to walk at 1 pm today. Or: remind me to walk in 20 minutes.",
       "A task can come back: remind me to take my pills every day at 8 am.",
       "You can tell Zynkbot to repeat a task every day, every week on a day you name, every other week, every month or every year.",
       "Or fill in a form. Open the To-do list and tap New reminder.",

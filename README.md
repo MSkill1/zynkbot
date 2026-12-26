@@ -87,7 +87,7 @@ Once Zynkbot is on both your phone and desktop, open System Controls → ZynkSyn
 ## Key Features
 
 - **Persistent Semantic Memory** - Transparent, editable recall with hybrid entity + semantic search
-- **Kits** *(in the v1.0 betas)* - Opt-in packaged uses of the memory system. A To-do list is on from the first day. Grocery, Kitchen and Scanner are kits you switch on, and Diet is a snap-in: a food log you keep by saying what you ate.
+- **Kits** *(in the v1.0 betas)* - Opt-in packaged uses of the memory system. A To-do list is on from the first day. Grocery, Kitchen and Scanner are kits you switch on, and Diet is a snap-in: a food log with your own daily goals.
 - **Privacy-First** - Local-first architecture, no telemetry, optional API use
 - **Safety Modes** - Guardian, Child, HIPAA, Sovereign, Witness containment modes
 - **Pure Rust ML** - Embeddings, NER, and safety classification run on the Candle framework — no Python runtime. Candle had no named entity recognition, so it was written for Zynkbot and contributed upstream ([candle PR #3212](https://github.com/huggingface/candle/pull/3212/changes/1dd2d2c70a41d2969f13d5aa5c512251dc353773), awaiting merge)
