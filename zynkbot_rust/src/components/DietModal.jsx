@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -6,7 +6,7 @@ import { ASK_EVENT } from './DietEstimate';
 import ControlsPage from './ControlsPage';
 import { KitVoiceButton } from './VoiceCommands';
 import OwnModelNote, { DIET_NOTE, isOwnModel } from './OwnModelNote';
-import KitMic, { withSaid } from './KitMic';
+import KitMic, { withSaid, asItem } from './KitMic';
 import DietProgress from './DietProgress';
 import { localDay } from './GroceryListModal';
 
@@ -71,6 +71,27 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const [day, setDay] = useState(localDay());
   const [view, setView] = useState(null);
   const [text, setText] = useState('');
+  // The box is the size of a conversation's and has its Copy and Clear, and Add ends a
+  // dictation that is still running (Matt, 2026-12-27: "It should be a conversation window
+  // since that's what we're going to be using it for now ... you should be able to see a
+  // whole sentence in it. It should also have the copy and clear buttons ... And if you're
+  // dictating and you hit send, it should automatically send it.").
+  const micRef = useRef(null);
+  const boxRef = useRef(null);
+  const finishing = useRef(false);
+  const [dictating, setDictating] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const on = (e) => setDictating(!!(e.detail && e.detail.active));
+    window.addEventListener('zynkbot:dictation', on);
+    return () => window.removeEventListener('zynkbot:dictation', on);
+  }, []);
+  const copyText = async () => {
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); }
+    catch (_) { const el = boxRef.current; if (el) { el.focus(); el.select(); try { document.execCommand('copy'); } catch (__) {} } }
+    setCopied(true); setTimeout(() => setCopied(false), 1500);
+  };
   const [meal, setMeal] = useState('');
   const [open, setOpen] = useState(null);          // id of the entry being changed
   const [edit, setEdit] = useState({});
@@ -126,7 +147,16 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     } catch (err) { setScanned({ code, error: String(err) }); }
   };
   const add = async () => {
-    const t = text.trim();
+    // Add while the mic is on: the recording ends here and what was said goes in with what
+    // is in the box, the way Send works in the conversation. A second tap while the
+    // transcript is awaited does nothing.
+    let said = '';
+    if (window.__dictationActive && micRef.current?.finishRecording) {
+      if (finishing.current) return;
+      finishing.current = true;
+      try { said = asItem(await micRef.current.finishRecording()); } catch (_) { said = ''; } finally { finishing.current = false; }
+    }
+    const t = (said ? withSaid(text, said) : text).trim();
     if (!t) return;
     const code = barcodeIn(t);
     if (code) {
@@ -257,6 +287,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
   const small = { color: '#9aa5c4', fontSize: '0.8rem' };
   const field = { background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '8px', padding: '8px 10px', fontSize: '0.9rem', minWidth: 0 };
   const linkBtn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', fontSize: '0.8rem', padding: 0 };
+  const boxBtn = { height: '28px', padding: '0 10px', background: 'linear-gradient(135deg, #6272a4 0%, #44475a 100%)', color: '#f8f8f2', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.7rem', display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' };
   const btn = { background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '8px', padding: '8px 12px', fontWeight: 'bold', cursor: 'pointer' };
   const opt = { background: '#282a36', color: '#f8f8f2' };
   const arrow = { background: '#44475a', color: '#f8f8f2', border: 'none', borderRadius: '8px', padding: '6px 14px', fontSize: '1.1rem', cursor: 'pointer' };
@@ -446,16 +477,25 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
       </div>
       {view && !anyGoal && <div style={small}>No goals set yet. <button type="button" style={linkBtn} onClick={() => setGoalsOpen(true)}>Set your goals</button> to see how much of the day is left.</div>}
 
-      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '14px' }}>
-        <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="What did you eat? 2 eggs, 6 oz steak…" aria-label="What did you eat?"
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} style={{ ...field, flex: 1, minWidth: 0 }} />
-        <KitMic onText={(t) => setText((x) => withSaid(x, t))} />
+      <div style={{ position: 'relative', marginTop: '14px' }}>
+        <textarea ref={boxRef} value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="What did you eat? 2 eggs, 6 oz steak…" aria-label="What did you eat?"
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !window.AndroidPaths) { e.preventDefault(); add(); } }}
+          style={{ ...field, display: 'block', width: '100%', boxSizing: 'border-box', minHeight: '124px', maxHeight: '220px', resize: 'vertical', padding: '12px', paddingBottom: '48px', fontSize: '1rem', fontFamily: 'inherit', lineHeight: 1.35 }} />
+        {/* Copy and Clear, as in the conversation's box: only while there is text. */}
+        <div style={{ position: 'absolute', left: '8px', bottom: '8px', display: 'flex', gap: '4px' }}>
+          {text.trim() && <button type="button" onClick={copyText} title="Copy the text in the box" style={{ ...boxBtn, background: copied ? '#50fa7b' : boxBtn.background, color: copied ? '#282a36' : '#f8f8f2' }}>{copied ? '✓ Copied' : '⧉ Copy'}</button>}
+          {text.trim() && <button type="button" onClick={() => { setText(''); boxRef.current?.focus(); }} title="Clear the text in the box" style={boxBtn}><Icon name="close" /> Clear</button>}
+        </div>
+        <KitMic ref={micRef} onText={(t) => setText((x) => withSaid(x, t))}
+          style={{ position: 'absolute', right: '8px', bottom: '8px', width: '36px', height: '36px', minWidth: '36px', minHeight: '36px', borderRadius: '50%', padding: 0 }} />
+      </div>
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', justifyContent: 'flex-end', marginTop: '8px' }}>
         <select className="dark-select" value={meal} onChange={(e) => setMeal(e.target.value)} aria-label="Meal"
           style={{ ...field, padding: '8px 10px', appearance: 'none', WebkitAppearance: 'none', colorScheme: 'dark', cursor: 'pointer' }}>
           <option value="" style={opt}>Meal ▾</option>
           {MEALS.map((m) => <option key={m} value={m} style={opt}>{m}</option>)}
         </select>
-        <button type="button" onClick={add} disabled={!text.trim()} style={{ ...btn, opacity: text.trim() ? 1 : 0.5 }}>Add</button>
+        <button type="button" onClick={add} disabled={!text.trim() && !dictating} style={{ ...btn, padding: '8px 22px', opacity: text.trim() || dictating ? 1 : 0.5 }}>Add</button>
       </div>
 
       {favs.length > 0 && (

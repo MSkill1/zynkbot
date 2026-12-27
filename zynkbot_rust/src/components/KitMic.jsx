@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { forwardRef } from 'react';
 import VoiceButton from './VoiceButton';
 
 /**
@@ -13,9 +13,16 @@ export const asItem = (t) => String(t || '').trim().replace(/[.。!]+$/, '').tri
 /** `current` with the dictated words after it. */
 export const withSaid = (current, t) => { const c = String(current || ''); return (c && !c.endsWith(' ') ? c + ' ' : c) + t; };
 
-export default function KitMic({ onText }) {
+/**
+ * `ref` reaches the mic button itself, so a window's own Add can end a recording that is
+ * still running (`finishRecording`, the way Send does in the conversation). `style` goes on
+ * top of the size above, for a window that places the mic inside its box.
+ */
+const KitMic = forwardRef(function KitMic({ onText, style }, ref) {
   return (
-    <VoiceButton onTranscript={(t) => { const s = asItem(t); if (s) onText(s); }}
-      style={{ width: '44px', height: '42px', minWidth: '44px', minHeight: '42px', flexShrink: 0 }} />
+    <VoiceButton ref={ref} onTranscript={(t) => { const s = asItem(t); if (s) onText(s); }}
+      style={{ width: '44px', height: '42px', minWidth: '44px', minHeight: '42px', flexShrink: 0, ...style }} />
   );
-}
+});
+
+export default KitMic;

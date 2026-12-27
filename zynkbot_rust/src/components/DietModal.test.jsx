@@ -1,6 +1,6 @@
 /* eslint-disable testing-library/no-node-access, testing-library/prefer-find-by */
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import DietModal, { NO_ESTIMATE_NOTE } from './DietModal';
 import { localDay } from './GroceryListModal';
@@ -46,6 +46,9 @@ const bridge = async (cmd, args) => {
 beforeEach(() => { mockInvoke.mockImplementation(bridge); store.entries = []; store.answers = {}; store.calls = []; store.own = []; store.weights = []; store.progress = []; store.favs = []; try { localStorage.clear(); } catch (_) { /* none */ } });
 jest.mock('@tauri-apps/api/core', () => ({ invoke: (...a) => mockInvoke(...a) }));
 jest.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
+// The microphone as the window sees it: off, unless a test says a recording is running.
+const mockVoice = { recording: false, said: '' };
+jest.mock('../hooks/useVoiceInput', () => ({ useVoiceInput: () => ({ isRecording: mockVoice.recording, isTranscribing: false, startRecording: async () => {}, stopRecording: async () => { mockVoice.recording = false; return mockVoice.said; } }) }));
 jest.mock('./ControlsPage', () => ({ children, title, subtitle }) => {
   const R = require('react');
   return R.createElement('div', null, R.createElement('h1', null, title), R.createElement('div', { 'data-testid': 'subtitle' }, subtitle), children);
@@ -514,4 +517,43 @@ test('with a cloud model to ask, the estimate button is live and says nothing mo
   fireEvent.click(button);
   expect(asked).toHaveBeenCalledTimes(1);
   window.removeEventListener('zynk-diet-estimate', asked);
+});
+
+// Matt, 2026-12-27: "It should be a conversation window since that's what we're going to be
+// using it for now ... you should be able to see a whole sentence in it. It should also have
+// the copy and clear buttons a conversation window does."
+test('the add box holds several lines, and has Copy and Clear while there is text in it', async () => {
+  render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+  const box = await screen.findByLabelText('What did you eat?');
+  expect(box.tagName).toBe('TEXTAREA');
+  expect(screen.queryByTitle('Copy the text in the box')).not.toBeInTheDocument();
+  expect(screen.queryByTitle('Clear the text in the box')).not.toBeInTheDocument();
+  fireEvent.change(box, { target: { value: 'I had two eggs and a cup of rice for breakfast' } });
+  const writeText = jest.fn(async () => {});
+  Object.assign(navigator, { clipboard: { writeText } });
+  fireEvent.click(screen.getByTitle('Copy the text in the box'));
+  await screen.findByText('✓ Copied');
+  expect(writeText).toHaveBeenCalledWith('I had two eggs and a cup of rice for breakfast');
+  fireEvent.click(screen.getByTitle('Clear the text in the box'));
+  expect(box.value).toBe('');
+  expect(mockInvoke).not.toHaveBeenCalledWith('diet_log', expect.anything());
+});
+
+// The same message: "And if you're dictating and you hit send, it should automatically send it."
+test('Add while the mic is on ends the recording and logs what was said, after what was typed', async () => {
+  mockVoice.recording = true; mockVoice.said = 'A cup of rice.';
+  window.__dictationActive = true;
+  try {
+    render(<DietModal kit={kit} userId="u" kitchenOn onClose={() => {}} />);
+    const box = await screen.findByLabelText('What did you eat?');
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+    act(() => { window.dispatchEvent(new CustomEvent('zynkbot:dictation', { detail: { active: true } })); });
+    // Nothing is typed yet, and Add can be pressed all the same: the words are still in the recording.
+    expect(screen.getByRole('button', { name: 'Add' })).not.toBeDisabled();
+    fireEvent.change(box, { target: { value: '2 eggs and' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('diet_log', expect.objectContaining({ text: '2 eggs and A cup of rice' })));
+    expect(window.__dictationActive).toBe(false);
+    await waitFor(() => expect(box.value).toBe(''));
+  } finally { mockVoice.recording = false; mockVoice.said = ''; window.__dictationActive = false; }
 });
