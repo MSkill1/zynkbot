@@ -35,7 +35,7 @@ export const COMMAND_SECTIONS = [
   },
   {
     title: 'Your to-do list',
-    intro: 'On from the first day. The plain forms are done by the app with no model call.',
+    intro: 'On from the first day. These are command phrases: the app carries them out itself, with no model call.',
     items: [
       { cmd: '"Remind me to renew my passport"', desc: 'Goes on the list at once. "Add call the dentist to my to-do list" and "don\'t let me forget to call the dentist" do the same.' },
       { cmd: '"Remind me to walk at 1 pm"', desc: 'A task with a time rings at that time, like an alarm, with a Stop button, over the lock screen too, on every device you have paired. "Tomorrow at 9", "on Friday at noon" and "in 20 minutes" work. A day with no clock time sets no reminder.' },
@@ -50,7 +50,7 @@ export const COMMAND_SECTIONS = [
     title: 'Grocery kit',
     intro: 'When the Grocery kit is on. The list is grouped by the part of the store, and it is the same on every device you have paired.',
     items: [
-      { cmd: '"Add milk to the grocery list"', desc: 'Milk goes on the list. The words "add ... to the grocery list" activate the kit: "add bananas and dish soap to the grocery list" works the same. Zynkbot answers with one line: "Added milk to your grocery list."' },
+      { cmd: '"Add milk to the grocery list"', desc: 'Milk goes on the list. This is a command phrase: it starts with "add" and ends with "to the grocery list". "Add bananas and dish soap to the grocery list" works the same. Zynkbot answers with one line: "Added milk to your grocery list."' },
       { cmd: '"Add 2 Powerade zero to the grocery list"', desc: 'Say the number with the item and the list shows "Powerade zero ×2". "A dozen eggs" and "2 pounds of chicken" keep the amount in words.' },
       { cmd: 'In the store', desc: 'Open the list and check off each thing as it goes in your cart. The ✕ beside a thing takes it off the list, and "Put back" under "Taken off the list" undoes that.' },
       { cmd: '"What\'s on my grocery list?"', desc: 'Read back by the app from the list itself. What you bought before, and when, is in the list\'s window under "Bought before".' },
@@ -86,7 +86,7 @@ export const COMMAND_SECTIONS = [
     title: 'How Zynkbot decides who answers',
     intro: '',
     items: [
-      { cmd: 'The app first', desc: 'Timers, alarms, the weather, "Remember:", the to-do and grocery commands above and a saved document are read by the app and never reach a model.' },
+      { cmd: 'The app first', desc: 'Timers, alarms, the weather, "Remember:", the to-do and grocery command phrases above and a saved document are read by the app and never reach a model.' },
       { cmd: 'Everything else', desc: 'Every other message is an ordinary message to the model, and no kit acts on it. For anything the commands above do not cover, use the kit\'s own window.' },
       { cmd: 'A question changes nothing', desc: '"What\'s on my grocery list?" and "What\'s on my to-do list?" read the list; they never change it.' },
       { cmd: 'If it ignores you', desc: 'A command above that is not carried out: tell us the exact words.' },

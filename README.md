@@ -12,7 +12,7 @@ Zynkbot is a private AI assistant for your phone and computer, built in Rust. Th
 
 It runs on its own local model: Sophro, Zynkbot's own 4B model, is downloaded at first run on phones and computers alike and works fully offline. Cloud models are optional: connect Claude, GPT, Grok, or Mistral through your own API keys.
 
-**Current Status**: [![GitHub Release](https://img.shields.io/github/v/release/MSkill1/zynkbot?label=latest)](https://github.com/MSkill1/zynkbot/releases/latest) [![Release](https://img.shields.io/badge/main%20branch-v0.9.6-green)](https://github.com/MSkill1/zynkbot/releases) — desktop (Windows, Linux) + Android. The `main` branch holds the current release (0.9.6, 3 November 2026); releases are tagged. iOS planned.
+**Current Status**: [![GitHub Release](https://img.shields.io/github/v/release/MSkill1/zynkbot?label=latest)](https://github.com/MSkill1/zynkbot/releases/latest) [![Release](https://img.shields.io/badge/main%20branch-v0.9.7-green)](https://github.com/MSkill1/zynkbot/releases) — desktop (Windows, Linux) + Android. The `main` branch holds the current release (0.9.7, 27 December 2026); releases are tagged. iOS planned.
 
 <img src="assets/main.png" alt="Zynkbot main interface" width="800">
 
@@ -87,7 +87,7 @@ Once Zynkbot is on both your phone and desktop, open System Controls → ZynkSyn
 ## Key Features
 
 - **Persistent Semantic Memory** - Transparent, editable recall with hybrid entity + semantic search
-- **Kits** *(in the v1.0 betas)* - Opt-in packaged uses of the memory system. A To-do list is on from the first day. Grocery, Kitchen and Scanner are kits you switch on, and Diet is a snap-in: a food log with your own daily goals.
+- **Kits** - Opt-in packaged uses of the memory system. A To-do list is on from the first day. Grocery, Kitchen and Scanner are kits you switch on, and Diet is a snap-in: a food log with your own daily goals.
 - **Privacy-First** - Local-first architecture, no telemetry, optional API use
 - **Safety Modes** - Guardian, Child, HIPAA, Sovereign, Witness containment modes
 - **Pure Rust ML** - Embeddings, NER, and safety classification run on the Candle framework — no Python runtime. Candle had no named entity recognition, so it was written for Zynkbot and contributed upstream ([candle PR #3212](https://github.com/huggingface/candle/pull/3212/changes/1dd2d2c70a41d2969f13d5aa5c512251dc353773), awaiting merge)
@@ -529,7 +529,7 @@ Zynkbot has been in development since 2024. This public repository was started f
 
 ---
 
-**Status**: v0.9.6 released 3 November 2026; open beta on the road to v1.0
+**Status**: v0.9.7 released 27 December 2026; open beta on the road to v1.0
 **Platform**: Windows 10+, Linux (Ubuntu 24.04 or newer, Linux Mint 22 or newer, Arch, Fedora), Android
 **Mobile**: Android beta available (see Releases); iOS planned
 **Organization**: [ContainAI](https://containai.ai)

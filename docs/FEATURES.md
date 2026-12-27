@@ -122,7 +122,7 @@ A repeating task that you check waits under **Comes back** until its next time. 
 The Grocery kit keeps a shopping list. It is free.
 
 **What to say:**
-- "Add milk to the grocery list" or "add bananas and dish soap to the grocery list" adds items. The words "add ... to the grocery list" activate the kit, so the list has to be named.
+- "Add milk to the grocery list" or "add bananas and dish soap to the grocery list" adds items. This is a command phrase: it starts with "add" and ends with "to the grocery list", so the list has to be named.
 - "What's on my grocery list?" reads it back, in the order of the store's sections.
 - Checking an item off, taking one off and putting one back are done in the list window.
 

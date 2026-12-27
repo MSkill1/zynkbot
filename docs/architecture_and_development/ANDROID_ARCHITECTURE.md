@@ -2,7 +2,7 @@
 
 *Checked against the code on 2026-11-10 (`v1`, a7599eb).*
 
-This is a description of the Android build as it exists in the source, written for a developer who has to change it. It is not a user guide. Paths under `zynkbot_rust/src-tauri/gen/android/app/src/main/java/ai/containai/zynkbot/` are written below as just the Kotlin file name. Rust paths are relative to `zynkbot_rust/src-tauri/src/`. App version at this commit: 0.9.7-beta3.
+This is a description of the Android build as it exists in the source, written for a developer who has to change it. It is not a user guide. Paths under `zynkbot_rust/src-tauri/gen/android/app/src/main/java/ai/containai/zynkbot/` are written below as just the Kotlin file name. Rust paths are relative to `zynkbot_rust/src-tauri/src/`. App version at this commit: 0.9.7.
 
 The short version: the app is a Tauri 2 WebView app (`ai.containai.zynkbot`) whose Rust core is compiled into `libapp_lib.so`. The Kotlin layer around it is large for a Tauri app because the hands-free voice pipeline (wake word, dictation, spoken reply) runs in native code without the WebView, and reaches the Rust core through JNI functions rather than through Tauri.
 
@@ -427,7 +427,7 @@ llvm-readelf -l /tmp/apk/lib/arm64-v8a/*.so | grep -E 'LOAD|Align'   # every LOA
 ~/Android/Sdk/build-tools/36.0.0/zipalign -c -P 16 -v 4 app.apk          # checks the APK's own .so alignment
 ```
 
-**Versions.** `src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json` say `0.9.7-beta3`. The generated `tauri.properties` says `versionName 0.9.7-beta3`, `versionCode 9007`.
+**Versions.** `src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json` say `0.9.7`. The generated `tauri.properties` says `versionName 0.9.7`, `versionCode 9007`.
 
 ## 11. Things that differ from desktop
 
