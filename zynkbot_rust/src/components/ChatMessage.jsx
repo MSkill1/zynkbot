@@ -1,9 +1,66 @@
 import React, { useState, useEffect } from "react";
+import Icon from './Icon';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { invoke } from '@tauri-apps/api/core';
+import { searchAsksFirst, setSearchAsksFirst, onSearchPrefChange } from '../utils/searchPref';
+import RecipeButtons from './RecipeButtons';
 import "../styles/ChatMessage.css";
 
-export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking }) {
+// One tick box, shown on the search card and always in the bar of sources under an
+// answer: whether a search waits to be looked at before it runs (Matt, 2026-12-11).
+// Under an answer, while it is ticked, it also shows the search that was sent, when
+// this message still has it.
+function SearchAskFirstToggle({ query }) {
+  const [on, setOn] = useState(searchAsksFirst());
+  useEffect(() => onSearchPrefChange(() => setOn(searchAsksFirst())), []);
+  return (
+    <>
+      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '10px 0 4px', color: '#9aa5c4', fontSize: '0.85rem', cursor: 'pointer' }}>
+        <input type="checkbox" checked={on} onChange={(e) => setSearchAsksFirst(e.target.checked)} />
+        Show me the search before it runs
+      </label>
+      {on && query && (
+        <div style={{ color: '#9aa5c4', fontSize: '0.85rem', margin: '0 0 4px 26px', overflowWrap: 'anywhere' }}>
+          Searched for: {query}
+        </div>
+      )}
+    </>
+  );
+}
+
+// A button under a message is its symbol alone (Matt, 2026-12-08: "go ahead and change the
+// icons, dropping the text"; with the words, five buttons wrapped on a phone). The word is
+// still there for whoever wants it: the tooltip on a desktop, a small label above the button
+// when it is held on a phone (the hold does not press it), and the name a screen reader says.
+export function ActionButton({ icon, word, label, onClick }) {
+  const [hint, setHint] = useState(false);
+  const hold = React.useRef(null);
+  const hide = React.useRef(null);
+  const held = React.useRef(false);
+  useEffect(() => () => { clearTimeout(hold.current); clearTimeout(hide.current); }, []);
+  const start = () => {
+    held.current = false; clearTimeout(hold.current);
+    hold.current = setTimeout(() => { held.current = true; setHint(true); clearTimeout(hide.current); hide.current = setTimeout(() => setHint(false), 1800); }, 450);
+  };
+  const end = () => clearTimeout(hold.current);
+  return (
+    <button className="message-action-btn" title={label || word} aria-label={label || word}
+      onTouchStart={start} onTouchEnd={end} onTouchMove={end} onTouchCancel={end}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => { if (held.current) { held.current = false; return; } onClick?.(e); }}>
+      <Icon name={icon} size={18} />
+      {hint && <span className="message-action-hint" role="tooltip">{word}</span>}
+    </button>
+  );
+}
+
+export default function ChatMessage({ message, metadata, onExecuteWebSearch, sessionId, userId, onEdit, onRegenerate, isEditing, onSaveEdit, onCancelEdit, onReport, onSpeak, isSpeaking, onStop, onSomethingElse, onChooseDinners, kitchenOn, askedBefore, onMadeIt, actionsShown = true }) {
   const [editDraft, setEditDraft] = useState(message.content || "");
+  // The buttons under a message (Copy, Edit, Regenerate, Report, Read aloud) show on the latest
+  // exchange only; an older message shows them on a tap, and hides them on the next (Matt, 2026-11-29).
+  const [revealed, setRevealed] = useState(false);
+  const actionsVisible = actionsShown || revealed;
+  const reveal = actionsShown ? undefined : (e) => { if (e.target.closest('button, a, input, textarea, summary, details, img')) return; setRevealed((v) => !v); };
   const [copied, setCopied] = useState(false);
   useEffect(() => { if (isEditing) setEditDraft(message.content || ""); }, [isEditing, message.content]);
 
@@ -13,6 +70,17 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (_) {}
+  };
+  // Save under a reply (Matt, 2026-12-06): the reply as a Markdown file in the Zynkbot
+  // folder (documents.rs). The line under the buttons says where it went.
+  const [docNote, setDocNote] = useState('');
+  const handleSaveDoc = async () => {
+    try {
+      const saved = await invoke('save_reply_document', { text: content || '', title: null });
+      setDocNote(saved.on_phone
+        ? `Saved as ${saved.name} in the Zynkbot folder, which the Files app shows as "Zynkbot".`
+        : `Saved as ${saved.path}`);
+    } catch (e) { setDocNote(`Not saved: ${e}`); }
   };
   // Handle both old format {user, bot} and new format {role, content}
   const isUserMessage = message.role === 'user';
@@ -32,6 +100,11 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
   // while the picture itself is on screen the line is not shown (Matt, 2026-10-28).
   if (images.length > 0 && typeof content === 'string') {
     content = content.replace(/\n?\[Picture:[^\]]*\]\s*/g, '').trim();
+  }
+  // A kit's action lines ("[kit:grocery add | milk | dairy]") are taken off the stored
+  // reply by the backend; while the reply streams they are hidden here (2026-11-27).
+  if (typeof content === 'string' && content.includes('[kit:')) {
+    content = content.replace(/\n?\**\[kit:[^\]\n]*(\]|$)\**\s*/g, '').trim();
   }
   const saveToGallery = (img) => {
     if (!window.AndroidPaths?.saveImageBase64ToGallery) return;
@@ -54,17 +127,22 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
 
   // State for editable search query
   const [editedQuery, setEditedQuery] = useState(webSearchQuery || "");
-  const [showSearchPrompt, setShowSearchPrompt] = useState(webSearchNeeded);
+  // The card is drawn in the same pass as the message that asks for it. It used to be
+  // switched on one pass later, after the conversation had already scrolled to its
+  // end, so the card's button sat below the screen (Matt, 2026-12-11).
+  const [searchPromptClosed, setSearchPromptClosed] = useState(false);
+  const showSearchPrompt = !!webSearchNeeded && !searchPromptClosed;
+  const setShowSearchPrompt = (show) => setSearchPromptClosed(!show);
 
   // Sync when the message object is replaced (e.g. streaming placeholder → final web-search message)
   useEffect(() => {
-    setShowSearchPrompt(webSearchNeeded);
+    setSearchPromptClosed(false);
     if (webSearchQuery) setEditedQuery(webSearchQuery);
   }, [webSearchNeeded, webSearchQuery]);
 
   if (isUserMessage) {
     return (
-      <div className="chat-message" id={message?.id != null ? `message-${message.id}` : undefined}>
+      <div className="chat-message" id={message?.id != null ? `message-${message.id}` : undefined} onClick={reveal}>
         <div className="message-user">
           <div className="message-header">
             <strong>You:</strong>
@@ -127,22 +205,14 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                     )}
                 </div>
               )}
-              <div className="message-content">{content}</div>
+              {/* A picture sent by itself has no text under it (2026-12-23). */}
+              {(content || images.length === 0) && <div className="message-content">{content}</div>}
+              {actionsVisible && (
               <div className="message-action-row">
-                <button className="message-action-btn" onClick={handleCopy} title="Copy message">
-                  {copied ? '✓ Copied' : '📋 Copy'}
-                </button>
-                {onEdit && (
-                  <button
-                    className="message-action-btn"
-                    onClick={onEdit}
-                    title="Edit and resend"
-                    aria-label="Edit last message"
-                  >
-                    ✏️ Edit
-                  </button>
-                )}
+                <ActionButton icon={copied ? 'check' : 'copy'} word={copied ? 'Copied' : 'Copy'} label={copied ? 'Copied' : 'Copy message'} onClick={handleCopy} />
+                {onEdit && <ActionButton icon="edit" word="Edit" label="Edit last message" onClick={onEdit} />}
               </div>
+              )}
             </>
           )}
         </div>
@@ -152,18 +222,13 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
 
   // Bot message
   return (
-    <div className="chat-message" id={message?.id != null ? `message-${message.id}` : undefined}>
+    <div className="chat-message" id={message?.id != null ? `message-${message.id}` : undefined} onClick={reveal}>
       <div className="message-bot">
         <div className="message-header">
           <strong>Zynkbot:</strong>
-          {recalled_memories.length > 0 && (
-            <span className="memory-indicator">
-              📚 {recalled_memories.length} {recalled_memories.length === 1 ? 'memory' : 'memories'}
-            </span>
-          )}
           {kbNote && (
             <span className="memory-indicator" title="This reply is not grounded in your Knowledge Base documents">
-              📂 {kbNote}
+              <Icon name="folder" /> {kbNote}
             </span>
           )}
         </div>
@@ -179,7 +244,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
             borderRadius: '8px'
           }}>
             <p style={{ margin: '0 0 10px 0', color: '#f8f8f2', fontSize: '0.9rem' }}>
-              🌐 <strong>Web Search Required</strong>
+              <Icon name="web" /> <strong>Web Search Required</strong>
             </p>
             <p style={{ margin: '0 0 10px 0', color: '#9aa5c4', fontSize: '0.85rem' }}>
               To answer this question, I need to search the web for current information.
@@ -251,7 +316,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                   e.target.style.boxShadow = 'none';
                 }}
               >
-                🔍 Search the Web
+                <Icon name="search" /> Search the Web
               </button>
 
               <button
@@ -276,9 +341,10 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                   e.target.style.transform = 'scale(1)';
                 }}
               >
-                ✕ Cancel
+                <Icon name="close" /> Cancel
               </button>
             </div>
+            <SearchAskFirstToggle />
           </div>
         )}
 
@@ -293,7 +359,7 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
           }}>
             <details>
               <summary style={{ cursor: 'pointer', color: '#8be9fd', fontWeight: '500' }}>
-                🌐 View {webSearchResults.results.length} search source{webSearchResults.results.length !== 1 ? 's' : ''}
+                <Icon name="web" /> View {webSearchResults.results.length} search source{webSearchResults.results.length !== 1 ? 's' : ''}
               </summary>
               <div style={{ marginTop: '10px' }}>
                 {webSearchResults.results.map((result, idx) => (
@@ -322,14 +388,16 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
                 ))}
               </div>
             </details>
+            <SearchAskFirstToggle query={webSearchQuery} />
           </div>
         )}
 
-        {/* Show recalled memories below the message */}
+        {/* The memories recalled for this reply, with their number in the line that opens them.
+            The number stood a second time beside the name until 2026-12-21 (Matt: "redundant"). */}
         {recalled_memories.length > 0 && (
           <div className="recalled-memories-detail">
             <details>
-              <summary>View recalled memories</summary>
+              <summary>View {recalled_memories.length} recalled {recalled_memories.length === 1 ? 'memory' : 'memories'}</summary>
               <ul>
                 {recalled_memories.map((mem, idx) => (
                   <li key={idx}>
@@ -340,41 +408,56 @@ export default function ChatMessage({ message, metadata, onExecuteWebSearch, ses
             </details>
           </div>
         )}
+        {/* Under a recipe, while the Kitchen kit is on: Save recipe and I made it (RecipeButtons.jsx). */}
+        {kitchenOn && !message.isStreaming && typeof content === 'string' && content.length >= 80 && (
+          <RecipeButtons text={content} asked={askedBefore} userId={userId} onMadeIt={onMadeIt} />
+        )}
+        {/* Under a dinner suggestion: one press asks for a different dinner (Matt, 2026-12-17:
+            "make it a button that says something else"). App.jsx decides when (utils/dinnerAsk.js). */}
+        {onSomethingElse && (
+          <div style={{ marginTop: '10px' }}>
+            <button type="button" onClick={onSomethingElse} title="Ask for a different dinner"
+              style={{ background: 'transparent', border: '1px solid #50fa7b', color: '#50fa7b', borderRadius: '8px', padding: '8px 14px', fontSize: '0.9rem', fontWeight: 'bold', cursor: 'pointer' }}>
+              Something else
+            </button>
+          </div>
+        )}
+        {/* Under a week of suggested dinners: opens the Kitchen, where each is kept or dropped (2026-12-18). */}
+        {onChooseDinners && (
+          <div style={{ marginTop: '10px' }}>
+            <button type="button" onClick={onChooseDinners} title="Open the Kitchen and keep the dinners you want"
+              style={{ background: 'transparent', border: '1px solid #50fa7b', color: '#50fa7b', borderRadius: '8px', padding: '8px 14px', fontSize: '0.9rem', fontWeight: 'bold', cursor: 'pointer' }}>
+              Choose your dinners
+            </button>
+          </div>
+        )}
+        {actionsVisible && (
         <div className="message-action-row">
-          <button className="message-action-btn" onClick={handleCopy} title="Copy message">
-            {copied ? '✓ Copied' : '📋 Copy'}
-          </button>
-          {onRegenerate && (
-            <button
-              className="message-action-btn"
-              onClick={onRegenerate}
-              title="Regenerate response"
-              aria-label="Regenerate last response"
-            >
-              ↻ Regenerate
+          <ActionButton icon={copied ? 'check' : 'copy'} word={copied ? 'Copied' : 'Copy'} label={copied ? 'Copied' : 'Copy message'} onClick={handleCopy} />
+          <ActionButton icon="save" word="Save as a document" label="Save this reply as a document" onClick={handleSaveDoc} />
+          {onRegenerate && <ActionButton icon="again" word="Regenerate" label="Regenerate last response" onClick={onRegenerate} />}
+          {onReport && <ActionButton icon="report" word="Report a problem" label="Report a problem with this reply" onClick={() => onReport(content)} />}
+          {/* Reading aloud: the symbol starts it; while it reads, the red Stop keeps its word. */}
+          {onSpeak && !isSpeaking && <ActionButton icon="speak" word="Read aloud" label="Read this reply aloud" onClick={onSpeak} />}
+          {onSpeak && isSpeaking && (
+            <button className="message-action-btn message-stop-btn" onClick={onSpeak} title="Stop reading" aria-label="Stop reading">
+              <Icon name="stop" /> Stop
             </button>
           )}
-          {onReport && (
+          {/* While this reply is arriving, its Stop is here (2026-11-10). */}
+          {onStop && (
             <button
-              className="message-action-btn"
-              onClick={() => onReport(content)}
-              title="Report a problem with this reply"
-              aria-label="Report a problem with this reply"
+              className="message-action-btn message-stop-btn"
+              onClick={onStop}
+              title="Stop this reply"
+              aria-label="Stop this reply"
             >
-              ⚑ Report
-            </button>
-          )}
-          {onSpeak && (
-            <button
-              className="message-action-btn"
-              onClick={onSpeak}
-              title={isSpeaking ? 'Stop reading' : 'Read this reply aloud'}
-              aria-label={isSpeaking ? 'Stop reading' : 'Read this reply aloud'}
-            >
-              {isSpeaking ? '■ Stop' : '🔊 Read aloud'}
+              ■ Stop
             </button>
           )}
         </div>
+        )}
+        {docNote && <div role="status" style={{ fontSize: '0.75rem', color: '#8be9fd', marginTop: '4px', overflowWrap: 'anywhere' }}>{docNote}</div>}
       </div>
     </div>
   );

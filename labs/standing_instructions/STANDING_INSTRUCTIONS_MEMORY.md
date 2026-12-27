@@ -21,9 +21,9 @@ turn out to be solving different problems, and Zynkbot only implements one of th
 | Typical content | "I went to Penn State" | "never suggest alcohol to me" |
 | Failure mode | kitchen-sink summaries, duplicates (KI-016, KI-017) | going stale |
 
-Everything in Zynkbot's memory competes for retrieval. That is correct behaviour for
+Everything in Zynkbot's memory competes for retrieval. That is correct behavior for
 biographical facts — there is no reason to spend context on someone's university unless
-the conversation is about university. It is the wrong behaviour for a standing rule.
+the conversation is about university. It is the wrong behavior for a standing rule.
 
 **A standing instruction that has to be retrieved is a standing instruction that can be
 missed.** If a user says "never bring up my divorce unless I raise it first," that must

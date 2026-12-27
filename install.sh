@@ -1,6 +1,7 @@
 #!/bin/bash
 # Zynkbot One-Click Installation Script for Linux
-# Tested on: Ubuntu 22.04+. Experimental support for Debian, Fedora, Arch.
+# Needs: Ubuntu 24.04 or newer, or Linux Mint 22 or newer. Run through in a fresh Ubuntu 24.04
+# on 2026-12-21. The parts for Debian, Fedora and Arch are experimental and have not been run.
 # Usage: ./install.sh
 
 set -e  # Exit on error
@@ -50,6 +51,20 @@ fi
 echo "📋 Detected: $PRETTY_NAME"
 echo ""
 
+# Zynkbot needs Ubuntu 24.04 or newer, or Linux Mint 22 or newer. An older one brings a
+# Node.js too old for the app's tools: on Ubuntu 22.04 this script used to run to its end,
+# print "Installation Complete", and the app then would not start (tried 2026-12-21).
+older_than() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" != "$2" ]; }
+TOO_OLD=""
+if [[ "$OS" == "ubuntu" ]] && older_than "$OS_VERSION" "24.04"; then TOO_OLD="Ubuntu $OS_VERSION"; fi
+if [[ "$OS" == "linuxmint" ]] && [[ "$ID_LIKE" == *"ubuntu"* ]] && older_than "$OS_VERSION" "22"; then TOO_OLD="Linux Mint $OS_VERSION"; fi
+if [ -n "$TOO_OLD" ]; then
+    echo "❌ This is $TOO_OLD."
+    echo "   Zynkbot needs Ubuntu 24.04 or newer, or Linux Mint 22 or newer."
+    echo "   Nothing was installed or changed."
+    exit 1
+fi
+
 # ============================================
 # Step 1: Install System Dependencies
 # ============================================
@@ -69,8 +84,11 @@ if [[ "$OS" == "ubuntu" ]] || [[ "$OS" == "debian" ]] || [[ "$ID_LIKE" == *"ubun
         nodejs npm \
         mesa-vulkan-drivers vulkan-tools libvulkan1 \
         || {
-            echo "⚠️  Trying alternative webkit package..."
-            sudo apt install -y libwebkit2gtk-4.0-dev
+            # The older libwebkit2gtk-4.0-dev, tried here until 2026-12-21, cannot stand
+            # in: the app needs version 4.1, and the other packages were then missing too.
+            echo "❌ The system's packages could not be installed."
+            echo "   The lines above name the one that failed."
+            exit 1
         }
 elif [[ "$OS" == "fedora" ]]; then
     echo "📦 Installing packages for Fedora..."
@@ -85,12 +103,22 @@ elif [[ "$OS" == "arch" ]]; then
     echo "📦 Installing packages for Arch Linux..."
     sudo pacman -Syu --needed --noconfirm \
         curl wget git base-devel cmake clang openssl \
-        webkit2gtk gtk3 libappindicator-gtk3 librsvg alsa-lib \
+        webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg alsa-lib \
         nodejs npm \
         vulkan-icd-loader vulkan-tools
 else
     echo "⚠️  Unsupported distribution: $OS"
     echo "Please install dependencies manually and re-run this script"
+    exit 1
+fi
+
+# The app's tools need Node.js 18 or newer (zynkbot_rust/package.json). Looked at here, so
+# that an older one stops this script and not the app at its first start.
+NODE_MAJOR=$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/')
+if ! [[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] || [ "$NODE_MAJOR" -lt 18 ]; then
+    echo "❌ Zynkbot needs Node.js 18 or newer. This system has: $(node --version 2>/dev/null || echo none)."
+    echo "   Zynkbot is tested on Ubuntu 24.04 or newer and Linux Mint 22 or newer."
+    echo "   On another system, install a newer Node.js first, then run this script again."
     exit 1
 fi
 
@@ -216,17 +244,10 @@ cat > "$ENV_FILE" << 'EOF'
 ZYNK_MODEL_BACKEND=local
 # LOCAL_MODEL_PATH is not needed — models are auto-discovered from models/user/
 
-# API Keys (optional — add via the Settings UI after launching)
+# API Keys (optional — add them in the app: System Controls, Current Model, Keys and servers)
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 XAI_API_KEY=
-
-# Safety
-ZYNK_CONTAINMENT_MODE=sovereign
-
-# ZynkSync
-ZYNKSYNC_AUTO_SYNC=true
-ZYNKSYNC_SYNC_INTERVAL=60
 EOF
 
 echo "✅ Environment configured"
@@ -350,14 +371,15 @@ echo "Would you like to download local LLM models for offline inference?"
 echo "These are not required — you can use API models (OpenAI, Anthropic, xAI) instead."
 echo ""
 echo "Available models:"
-echo "  1. Zynkbot model: Qwen3 4B Instruct 2507 (2.4GB) - The model Zynkbot is built around; fast, checksum verified"
-echo "  2. Qwen3 8B (5.0GB)                     - Larger all-around model for a desktop with the RAM"
-echo "  3. DeepSeek R1 Distill Llama 8B (4.7GB) - Reasoning model; analytical tasks"
-echo "  4. Llama 3.1 8B Lexi Uncensored (4.9GB) - Creative, unfiltered responses"
+echo "  1. Zynkbot model: Sophro 4B (2.4GB)        - The model Zynkbot is built around; fast, checksum verified"
+echo "  2. Gemma 4 12B (7.1GB)      - The clear pick if you have the RAM (about 10 GB free); closest to the cloud models"
+echo "  3. Gemma 4 E4B (5.0GB)      - Good replies at half the size; offers a web search rather than guessing a missing detail"
+echo "  4. Qwen3.5 9B (5.7GB)       - Strong recall, never invents a detail; talks about saving at times; Beijing's terms on China"
+echo "  5. Ministral 3 8B (5.2GB)   - Warm conversation; in testing it sometimes made up a detail and stored facts from text that held none"
 echo ""
 echo "The app also offers the Zynkbot model at its first start, so this step can be skipped."
 echo ""
-echo "Enter model numbers to download (space-separated, e.g. '1 2 3'), or press Enter to skip."
+echo "Enter model numbers to download (space-separated, e.g. '1 2'), or press Enter to skip."
 echo ""
 read -p "Model(s) to download: " model_choices
 
@@ -369,13 +391,13 @@ if [ -n "$model_choices" ]; then
             1)
                 echo ""
                 echo "📥 Downloading the Zynkbot model (2.4GB)..."
-                if wget -c https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_0.gguf -O Qwen3-4B-Instruct-2507-Q4_0.gguf; then
+                if wget -c https://huggingface.co/GenerallyTso/Sophro-4B-memory-v1/resolve/main/Sophro-4B-memory-v1-Q4_0.gguf -O Sophro-4B-memory-v1-Q4_0.gguf; then
                     echo "   Checking the file..."
-                    if echo "e0ba675d86ab277c61701c6793659b2ae801d95e3be791464c321e6fbf613be2  Qwen3-4B-Instruct-2507-Q4_0.gguf" | sha256sum -c --quiet; then
-                        echo "✅ Zynkbot model downloaded and verified"
+                    if echo "da0a9b08e9be4f2a9d806b85f70ce90c824e8e0fb8fe53c79958a84e0c5f5b1b  Sophro-4B-memory-v1-Q4_0.gguf" | sha256sum -c --quiet; then
+                        echo "✅ the Zynkbot model downloaded and verified"
                     else
                         echo "❌ The downloaded file did not match its checksum; removing it. Run the script again."
-                        rm -f Qwen3-4B-Instruct-2507-Q4_0.gguf
+                        rm -f Sophro-4B-memory-v1-Q4_0.gguf
                     fi
                 else
                     echo "❌ Failed to download the Zynkbot model (check internet connection)"
@@ -383,29 +405,62 @@ if [ -n "$model_choices" ]; then
                 ;;
             2)
                 echo ""
-                echo "📥 Downloading Qwen3 8B (5.0GB)..."
-                if wget -c https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf -O Qwen3-8B-Q4_K_M.gguf; then
-                    echo "✅ Qwen3 8B downloaded"
+                echo "📥 Downloading Gemma 4 12B (7.1GB)..."
+                if wget -c https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/resolve/main/gemma-4-12b-it-Q4_K_M.gguf -O gemma-4-12b-it-Q4_K_M.gguf; then
+                    echo "   Checking the file..."
+                    if echo "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42  gemma-4-12b-it-Q4_K_M.gguf" | sha256sum -c --quiet; then
+                        echo "✅ Gemma 4 12B downloaded and verified"
+                    else
+                        echo "❌ The downloaded file did not match its checksum; removing it. Run the script again."
+                        rm -f gemma-4-12b-it-Q4_K_M.gguf
+                    fi
                 else
-                    echo "❌ Failed to download Qwen3 8B (check internet connection)"
+                    echo "❌ Failed to download Gemma 4 12B (check internet connection)"
                 fi
                 ;;
             3)
                 echo ""
-                echo "📥 Downloading DeepSeek R1 Distill Llama 8B (4.7GB)..."
-                if wget -c https://huggingface.co/bartowski/DeepSeek-R1-Distill-Llama-8B-GGUF/resolve/main/DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf -O DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf; then
-                    echo "✅ DeepSeek R1 Distill Llama 8B downloaded"
+                echo "📥 Downloading Gemma 4 E4B (5.0GB)..."
+                if wget -c https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf -O gemma-4-E4B-it-Q4_K_M.gguf; then
+                    echo "   Checking the file..."
+                    if echo "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87  gemma-4-E4B-it-Q4_K_M.gguf" | sha256sum -c --quiet; then
+                        echo "✅ Gemma 4 E4B downloaded and verified"
+                    else
+                        echo "❌ The downloaded file did not match its checksum; removing it. Run the script again."
+                        rm -f gemma-4-E4B-it-Q4_K_M.gguf
+                    fi
                 else
-                    echo "❌ Failed to download DeepSeek R1 Distill Llama 8B (check internet connection)"
+                    echo "❌ Failed to download Gemma 4 E4B (check internet connection)"
                 fi
                 ;;
             4)
                 echo ""
-                echo "📥 Downloading Llama 3.1 8B Lexi Uncensored (4.9GB)..."
-                if wget -c https://huggingface.co/bartowski/Llama-3.1-8B-Lexi-Uncensored-V2-GGUF/resolve/main/Llama-3.1-8B-Lexi-Uncensored-V2-Q4_K_M.gguf -O Llama-3.1-8B-Lexi-Uncensored-V2-Q4_K_M.gguf; then
-                    echo "✅ Llama 3.1 8B Lexi Uncensored downloaded"
+                echo "📥 Downloading Qwen3.5 9B (5.7GB)..."
+                if wget -c https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf -O Qwen3.5-9B-Q4_K_M.gguf; then
+                    echo "   Checking the file..."
+                    if echo "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8  Qwen3.5-9B-Q4_K_M.gguf" | sha256sum -c --quiet; then
+                        echo "✅ Qwen3.5 9B downloaded and verified"
+                    else
+                        echo "❌ The downloaded file did not match its checksum; removing it. Run the script again."
+                        rm -f Qwen3.5-9B-Q4_K_M.gguf
+                    fi
                 else
-                    echo "❌ Failed to download Llama 3.1 8B Lexi Uncensored (check internet connection)"
+                    echo "❌ Failed to download Qwen3.5 9B (check internet connection)"
+                fi
+                ;;
+            5)
+                echo ""
+                echo "📥 Downloading Ministral 3 8B (5.2GB)..."
+                if wget -c https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/resolve/main/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf -O Ministral-3-8B-Instruct-2512-Q4_K_M.gguf; then
+                    echo "   Checking the file..."
+                    if echo "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761  Ministral-3-8B-Instruct-2512-Q4_K_M.gguf" | sha256sum -c --quiet; then
+                        echo "✅ Ministral 3 8B downloaded and verified"
+                    else
+                        echo "❌ The downloaded file did not match its checksum; removing it. Run the script again."
+                        rm -f Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+                    fi
+                else
+                    echo "❌ Failed to download Ministral 3 8B (check internet connection)"
                 fi
                 ;;
             *)
@@ -483,6 +538,9 @@ else
     echo "❌ Build failed — see errors above."
     echo "   Fix the issue and re-run install.sh, or run START_ZYNKBOT.sh"
     echo "   manually (it will compile on first launch)."
+    echo ""
+    echo "   The installation did not finish."
+    exit 1
 fi
 cd "$SCRIPT_DIR"
 echo ""
@@ -501,16 +559,16 @@ echo "   cd $SCRIPT_DIR"
 echo "   ./START_ZYNKBOT.sh"
 echo ""
 echo "2. Add API keys (optional, for cloud models):"
-echo "   Click ⚙️ Settings → API Keys in the app"
-echo "   - OpenAI, Anthropic, or xAI keys"
+echo "   In the app: ⚙️ System Controls → Current Model → Keys and servers"
+echo "   - OpenAI, Anthropic, xAI or Mistral keys"
 echo "   - Not required — local models work fully offline"
 echo ""
 echo "3. Complete onboarding:"
-echo "   Click 🎯 Get to Know You to personalize your experience"
+echo "   ⚙️ System Controls → Getting Started → Start 5-Minute Onboarding"
 echo ""
 echo "4. Add documents to Knowledge Base (optional):"
-echo "   Settings → Knowledge Base → Upload Documents"
-echo "   Supports: txt, md, json, code files"
+echo "   ⚙️ System Controls → Knowledge Base"
+echo "   Text, Markdown, JSON, code, PDF, saved HTML pages and Word documents are read"
 echo ""
 echo "For help, see: docs/LINUX_INSTALLATION_GUIDE.md"
 echo ""

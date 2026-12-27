@@ -121,6 +121,26 @@ async fn bind_with_reuseaddr(addr: SocketAddr, port: u16) -> Result<TcpListener,
     Err(last_err.unwrap_or_else(|| "bind failed".to_string()))
 }
 
+// ── leaving an unreachable peer alone (2026-11-27) ───────────────────────────
+// With a partner off (the closed laptop, a phone out of the house) the heartbeat tried
+// it every 15 s and the sync loop built it a 300-row slice every few minutes, all night,
+// for nothing: 409 failed attempts on the OnePlus between 21:00 and 08:00 on 26/27
+// November. Each failure now doubles the wait before the next try, up to a cap, and the
+// first sign of life from the peer (it reaches us, or answers a ping) clears the wait.
+
+/// Failed attempts in a row and the moment the next one is allowed.
+#[derive(Debug, Clone, Copy)]
+pub struct PeerBackoff {
+    pub fails: u32,
+    pub until: DateTime<Utc>,
+}
+
+/// Seconds to wait after `fails` failures in a row: `base`, doubling, capped at `max`.
+pub fn backoff_secs(fails: u32, base: u64, max: u64) -> u64 {
+    let doubled = base.saturating_mul(1u64 << fails.min(20));
+    doubled.min(max)
+}
+
 /// The shared peer-to-peer layer for one device.
 pub struct Transport {
     identity: std::sync::RwLock<SyncIdentity>,
@@ -141,16 +161,48 @@ pub struct Transport {
     pub(crate) peer_last_synced: Arc<RwLock<HashMap<String, DateTime<Utc>>>>,
     /// Debounce for connection-error logging per peer.
     pub(crate) last_conn_error_logged: Arc<RwLock<HashMap<String, DateTime<Utc>>>>,
-    /// Failed pairing attempts per client IP — the code is invalidated after 5.
-    pub(crate) failed_pairing_attempts: Arc<RwLock<HashMap<String, u32>>>,
+    /// Per peer: how many connection attempts in a row have failed, and until when the
+    /// loops leave it alone. Cleared the moment the peer reaches us or answers.
+    pub(crate) peer_backoff: Arc<RwLock<HashMap<String, PeerBackoff>>>,
+    /// Per peer: the last candidate address (host:port) that did not answer as that peer,
+    /// and when it was tried; the same candidate is not probed again for ten minutes (KI-105).
+    pub(crate) address_probe_failed: Arc<RwLock<HashMap<String, (String, DateTime<Utc>)>>>,
+    /// Wrong guesses of a code, per kind of code ("pairing", "sync", "link") and for the
+    /// whole device. Until 2026-12-10 pairing guesses were counted per caller's address,
+    /// so four guesses each from many addresses never cancelled the code, and the other
+    /// two kinds were not counted at all (security review, S2 and S3).
+    pub(crate) code_guesses: Arc<RwLock<HashMap<&'static str, u32>>>,
     /// The pairing code currently on offer.
     pub(crate) pairing_code: Arc<RwLock<Option<String>>>,
+    /// Pairing runs a joining device has begun and not yet ended (pair_exchange.rs): the
+    /// run's id, the sealer its key gave, the code it was begun on, and when.
+    pub(crate) pair_runs: Arc<tokio::sync::Mutex<Vec<(String, crate::pair_exchange::Sealer, String, std::time::Instant)>>>,
     /// The port the listener actually got (differs from `port` only when it was 0).
     pub(crate) server_port: Arc<RwLock<Option<u16>>>,
     pub(crate) shutdown_tx: Arc<RwLock<Option<tokio::sync::oneshot::Sender<()>>>>,
 }
 
 impl Transport {
+    /// True while the loops should leave `device_id` alone.
+    pub(crate) async fn backoff_active(&self, device_id: &str) -> bool {
+        self.peer_backoff.read().await.get(device_id).map_or(false, |b| b.until > Utc::now())
+    }
+
+    /// One more failed attempt: wait `base` seconds, doubling per failure, at most `max`.
+    /// Returns the wait chosen.
+    pub(crate) async fn backoff_note_failure(&self, device_id: &str, base: u64, max: u64) -> u64 {
+        let mut map = self.peer_backoff.write().await;
+        let fails = map.get(device_id).map_or(0, |b| b.fails) + 1;
+        let secs = backoff_secs(fails - 1, base, max);
+        map.insert(device_id.to_string(), PeerBackoff { fails, until: Utc::now() + chrono::Duration::seconds(secs as i64) });
+        secs
+    }
+
+    /// The peer answered: forget its failures.
+    pub(crate) async fn backoff_clear(&self, device_id: &str) {
+        self.peer_backoff.write().await.remove(device_id);
+    }
+
     pub fn new(identity: SyncIdentity, port: Option<u16>, db_pool: SqlitePool, cert_pem: String, key_pem: String, cert_der: Vec<u8>) -> Self {
         Self {
             identity: std::sync::RwLock::new(identity),
@@ -162,17 +214,93 @@ impl Transport {
             peer_last_seen: Arc::new(RwLock::new(HashMap::new())),
             peer_last_synced: Arc::new(RwLock::new(HashMap::new())),
             last_conn_error_logged: Arc::new(RwLock::new(HashMap::new())),
-            failed_pairing_attempts: Arc::new(RwLock::new(HashMap::new())),
+            peer_backoff: Arc::new(RwLock::new(HashMap::new())),
+            address_probe_failed: Arc::new(RwLock::new(HashMap::new())),
+            code_guesses: Arc::new(RwLock::new(HashMap::new())),
             pairing_code: Arc::new(RwLock::new(None)),
+            pair_runs: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             server_port: Arc::new(RwLock::new(None)),
             shutdown_tx: Arc::new(RwLock::new(None)),
         }
+    }
+
+    // ---- address probe (KI-105) ---------------------------------------------
+
+    /// Does the device at `host:port` answer as `device_id`? A GET of its public info
+    /// route through the pinned-certificate client, three seconds at most. Err carries
+    /// the reason: no answer, or another device's id. A candidate that failed is not
+    /// tried again for thirty seconds (`address_probe_failed`; ten minutes until 2026-11-26,
+    /// which pinned a dead address on the very reconnect the probe was for); within that window the
+    /// answer is Err with no network traffic.
+    pub(crate) async fn address_answers_as(&self, device_id: &str, host: &str, port: u16) -> Result<(), String> {
+        let candidate = format!("{}:{}", host, port);
+        if let Some((addr, when)) = self.address_probe_failed.read().await.get(device_id) {
+            if *addr == candidate && Utc::now().signed_duration_since(*when).num_seconds() < 30 {
+                return Err(String::new());
+            }
+        }
+        let client = self.http_client.read().await.clone();
+        let url = format!("https://{}/api/zynksync/info", candidate);
+        let outcome = match client.get(&url).timeout(std::time::Duration::from_secs(3)).send().await {
+            Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>().await {
+                Ok(v) => match v["device_id"].as_str() {
+                    Some(id) if id == device_id => Ok(()),
+                    Some(id) => Err(format!("answered as {} ({})", v["device_name"].as_str().unwrap_or("?"), id)),
+                    None => Err("answered without a device id".to_string()),
+                },
+                Err(e) => Err(format!("gave an unreadable answer ({})", e)),
+            },
+            Ok(r) => Err(format!("answered with {}", r.status())),
+            Err(e) => Err(format!("gave no answer ({})", e)),
+        };
+        if outcome.is_err() {
+            self.address_probe_failed.write().await.insert(device_id.to_string(), (candidate, Utc::now()));
+        } else {
+            self.address_probe_failed.write().await.remove(device_id);
+        }
+        outcome
     }
 
     // ---- identity and port -------------------------------------------------
 
     pub fn identity(&self) -> SyncIdentity { self.identity.read().unwrap().clone() }
     pub fn device_id(&self) -> String { self.identity.read().unwrap().device_id.clone() }
+
+    /// One more wrong guess of a code of this kind. True when it was the last one allowed:
+    /// the caller then cancels every live code of the kind, and the count starts again.
+    pub async fn wrong_guess(&self, kind: &'static str) -> bool {
+        let mut g = self.code_guesses.write().await;
+        let n = g.entry(kind).or_insert(0);
+        *n += 1;
+        if *n >= CODE_GUESSES { g.remove(kind); true } else { false }
+    }
+
+    /// A new code of this kind was made, or one was used rightly: its guesses start at none.
+    pub async fn guesses_start_again(&self, kind: &'static str) {
+        self.code_guesses.write().await.remove(kind);
+    }
+
+    /// Keep a begun pairing run until the joining device ends it; its id comes back. A
+    /// run waits two minutes at most, and eight wait at a time, the oldest going first.
+    pub async fn keep_pair_run(&self, sealer: crate::pair_exchange::Sealer, code: String) -> String {
+        let mut id = [0u8; 16];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut id);
+        let id = hex::encode(id);
+        let mut runs = self.pair_runs.lock().await;
+        runs.retain(|r| r.3.elapsed() < PAIR_RUN_LIFE);
+        while runs.len() >= PAIR_RUNS_WAITING { runs.remove(0); }
+        runs.push((id.clone(), sealer, code, std::time::Instant::now()));
+        id
+    }
+
+    /// Take a begun pairing run out, with the code it was begun on: a run is ended once.
+    pub async fn take_pair_run(&self, id: &str) -> Option<(crate::pair_exchange::Sealer, String)> {
+        let mut runs = self.pair_runs.lock().await;
+        runs.retain(|r| r.3.elapsed() < PAIR_RUN_LIFE);
+        let at = runs.iter().position(|r| r.0 == id)?;
+        let r = runs.remove(at);
+        Some((r.1, r.2))
+    }
     pub fn device_name(&self) -> String { self.identity.read().unwrap().device_name.clone() }
 
     /// This device's user id. Err when the identity has no user id (never in practice).
@@ -508,6 +636,23 @@ pub async fn inject_verified_device(
                     if new_ip.is_some() || new_port.is_some() {
                         let ip_to_store = new_ip.clone().or(known_ip).unwrap_or_default();
                         let port_to_store = new_port.map(|p| p as i64).or(known_port).unwrap_or(DEFAULT_SYNC_PORT as i64);
+                        // The source address of a request is where the peer's traffic came
+                        // from, not always where the peer can be reached (KI-105, 2026-11-08):
+                        // a request through a VPN tunnel carries the tunnel address, which
+                        // works in one direction only (Mike's #34), and one through a router
+                        // that forwards for the peer carries the router's address, where a
+                        // different device answers (Matt's laptop behind the desktop). The
+                        // address is taken only once the device there has answered as this
+                        // peer; otherwise the one we hold stays.
+                        if let Err(reason) = transport.address_answers_as(&device_id, &ip_to_store, port_to_store as u16).await {
+                            if !reason.is_empty() {
+                                println!("[ZynkSync] {} reached us from {}:{} but that address {}; keeping its known address", device_name, ip_to_store, port_to_store, reason);
+                            }
+                            transport.last_conn_error_logged.write().await.remove(&device_id);
+                            transport.peer_backoff.write().await.remove(&device_id);
+                            req.extensions_mut().insert(VerifiedDevice { device_id, device_name });
+                            return next.run(req).await;
+                        }
                         let _ = sqlx::query("UPDATE zynk_devices SET device_ip = ?, port = ? WHERE device_id = ?")
                             .bind(&ip_to_store).bind(port_to_store).bind(&device_id)
                             .execute(&transport.db_pool).await;
@@ -527,12 +672,21 @@ pub async fn inject_verified_device(
                 // re-stamped it, and the skip also applied inside the pull it was serving —
                 // so a device that called us every minute received nothing for hours.
                 transport.last_conn_error_logged.write().await.remove(&device_id);
+                transport.peer_backoff.write().await.remove(&device_id);
                 req.extensions_mut().insert(VerifiedDevice { device_id, device_name });
             }
         }
     }
     next.run(req).await
 }
+
+/// Wrong guesses a six-digit code survives. The fifth cancels it.
+pub const CODE_GUESSES: u32 = 5;
+/// How long a begun pairing run waits for its second request, and how many wait at once.
+pub const PAIR_RUN_LIFE: std::time::Duration = std::time::Duration::from_secs(120);
+pub const PAIR_RUNS_WAITING: usize = 8;
+/// What a caller is told when the last guess is spent.
+pub const TOO_MANY_GUESSES: &str = "Too many failed attempts — the code was canceled. Generate a new code.";
 
 /// Middleware: rejects requests that lack a VerifiedDevice extension (i.e. the peer did not
 /// present a cert that matches a paired device). Used on sensitive routes like push-api-key.
@@ -541,11 +695,23 @@ pub async fn require_verified_device(
     req: Request,
     next: Next,
 ) -> Response {
-    if req.extensions().get::<VerifiedDevice>().is_none() {
+    let Some(verified) = req.extensions().get::<VerifiedDevice>().cloned() else {
         return (
             StatusCode::UNAUTHORIZED,
             axum::Json(serde_json::json!({ "error": "mTLS device verification required" })),
         ).into_response();
+    };
+    // A request that says which device it is from must be from that device. The
+    // handlers behind this read "x-device-id" to know whose cursor to move and whose
+    // name to keep; until 2026-12-11 nothing compared it with the certificate, so one
+    // paired device could pull in another's name (review of that day).
+    if let Some(named) = req.headers().get("x-device-id").and_then(|v| v.to_str().ok()) {
+        if named != verified.device_id {
+            return (
+                StatusCode::FORBIDDEN,
+                axum::Json(serde_json::json!({ "error": "the device named is not the device that sent this" })),
+            ).into_response();
+        }
     }
     // A message names the device it is for, and a device that is not that device
     // refuses it. An address is only where a device was last seen: on GrapheneOS it
@@ -575,5 +741,22 @@ mod tests {
         assert_eq!(split_host_port(" 10.0.0.2:1 ", DEFAULT_SYNC_PORT), ("10.0.0.2".into(), 1));
         assert_eq!(split_host_port("10.0.0.2:notaport", DEFAULT_SYNC_PORT), ("10.0.0.2:notaport".into(), 57963));
         assert_eq!(extract_host_port("https://192.168.0.5:57963/api/x"), Some(("192.168.0.5".into(), 57963)));
+    }
+}
+
+#[cfg(test)]
+mod backoff_tests {
+    use super::backoff_secs;
+
+    #[test]
+    fn doubles_from_the_base_and_stops_at_the_cap() {
+        assert_eq!(backoff_secs(0, 15, 120), 15);
+        assert_eq!(backoff_secs(1, 15, 120), 30);
+        assert_eq!(backoff_secs(2, 15, 120), 60);
+        assert_eq!(backoff_secs(3, 15, 120), 120);
+        assert_eq!(backoff_secs(9, 15, 120), 120);
+        assert_eq!(backoff_secs(0, 60, 600), 60);
+        assert_eq!(backoff_secs(4, 60, 600), 600);
+        assert_eq!(backoff_secs(60, 60, 600), 600, "a huge count must not overflow");
     }
 }

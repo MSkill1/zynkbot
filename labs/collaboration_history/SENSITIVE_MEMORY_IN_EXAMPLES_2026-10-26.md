@@ -18,4 +18,4 @@ People building in this area need to understand that they are handling material 
 
 - Bench case files and reports are read by people other than the owner of the memories (Claude, and whoever Matt shows them to). Cases should be drawn from neutral memories, and a report should not be sent back verbatim when it quotes a memory the owner has marked as sensitive.
 - The same applies to log tails, the problem report, and the memory refactor dry runs, all of which quote memory text.
-- A per-memory "do not use outside answering me" mark, honoured by the bench, the report and the refactor tools, is a small feature. It is not scheduled. Noted here so it is not lost.
+- A per-memory "do not use outside answering me" mark, honored by the bench, the report and the refactor tools, is a small feature. It is not scheduled. Noted here so it is not lost.

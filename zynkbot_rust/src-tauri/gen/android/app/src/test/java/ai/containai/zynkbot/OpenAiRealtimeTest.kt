@@ -28,6 +28,12 @@ class OpenAiRealtimeTest {
         )
         assertEquals(Event.Error(null, "unknown error"), parse("""{"type":"error"}"""))
         assertEquals(Event.Other("session.created"), parse("""{"type":"session.created","session":{"id":"s1"}}"""))
+        // The server's own speech detector (2026-12-09): it starts and ends a turn the phone's detector could not hear.
+        assertEquals(Event.SpeechStarted, parse("""{"type":"input_audio_buffer.speech_started","audio_start_ms":940,"item_id":"i1"}"""))
+        assertEquals(Event.SpeechStopped, parse("""{"type":"input_audio_buffer.speech_stopped","audio_end_ms":5200,"item_id":"i1"}"""))
+        val t = Transcript()
+        assertFalse(t.apply(Event.SpeechStarted)); assertFalse(t.apply(Event.SpeechStopped))
+        assertEquals("", t.text()); assertEquals(0, t.pending)
         val bad = parse("not json")
         assertTrue(bad is Event.Error && bad.code == "bad_json")
         assertTrue((parse("[1,2]") as Event.Error).code == "bad_json")
@@ -123,7 +129,11 @@ class OpenAiRealtimeTest {
         assertEquals("en", MiniJson.string(u, "session", "audio", "input", "transcription", "language"))
         val vad = (((u["session"] as Map<*, *>)["audio"] as Map<*, *>)["input"] as Map<*, *>)["turn_detection"] as Map<*, *>
         assertEquals("server_vad", vad["type"])
-        assertEquals(700.0, vad["silence_duration_ms"])
+        assertEquals(1200.0, vad["silence_duration_ms"])
+        // After "Hey Zynk" the pause is the longer one, the same as the phone's own detector's.
+        val turn = MiniJson.parse(OpenAiRealtime.sessionUpdate(OpenAiRealtime.TURN_SILENCE_MS)) as Map<*, *>
+        val turnVad = (((turn["session"] as Map<*, *>)["audio"] as Map<*, *>)["input"] as Map<*, *>)["turn_detection"] as Map<*, *>
+        assertEquals(2000.0, turnVad["silence_duration_ms"])
         assertEquals(OpenAiRealtime.TARGET_RATE / 10 * 2, OpenAiRealtime.SEND_CHUNK_BYTES)
     }
 
@@ -144,5 +154,18 @@ class OpenAiRealtimeTest {
     @Test fun `silence guard drops the model's silence phrases on short clips only`() {
         assertTrue(OpenAiDictation.isSilencePhrase("Thank you."))
         assertFalse(OpenAiDictation.isSilencePhrase("Thank you for the ride home"))
+    }
+
+    @Test fun `a pause's three periods are dropped from a segment and a full stop stays`() {
+        assertEquals("I was thinking", OpenAiRealtime.withoutPauseDots("I was thinking..."))
+        assertEquals("and then we left.", OpenAiRealtime.withoutPauseDots("…and then we left."))
+        assertEquals("That is all.", OpenAiRealtime.withoutPauseDots("That is all."))
+        assertEquals("", OpenAiRealtime.withoutPauseDots(" ... "))
+        val t = OpenAiRealtime.Transcript()
+        t.apply(OpenAiRealtime.Event.Completed("I was thinking..."))
+        t.apply(OpenAiRealtime.Event.Completed("... about the chicken."))
+        assertEquals("I was thinking about the chicken.", t.text())
+        t.apply(OpenAiRealtime.Event.Delta("and the rice..."))
+        assertEquals("I was thinking about the chicken. and the rice", t.text())
     }
 }

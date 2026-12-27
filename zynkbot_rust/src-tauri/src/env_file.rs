@@ -12,6 +12,43 @@
 
 use std::path::Path;
 
+/// The settings files read at a start, in the order they are read. A released build
+/// reads its own file in the data folder and no other. Until 2026-12-23 a start that
+/// found no file of its own went on to look in the folder it was started from and in
+/// five folders above it, a leftover of development: from a Linux menu that folder is
+/// the person's home folder, so a `.env` lying there or in a project folder had its keys
+/// loaded, cloud models showed as available and one was chosen. A development build
+/// (`debug`) keeps looking, which is what `tauri dev` in the source tree relies on.
+pub fn startup_files(data_dir: &Path, started_in: &Path, debug: bool) -> Vec<std::path::PathBuf> {
+    let own = data_dir.join(".env");
+    if own.exists() {
+        return vec![own];
+    }
+    if !debug {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for rel in ["../../.env", "../../../.env", ".env", "../../../../../../.env"] {
+        let p = started_in.join(rel);
+        if p.exists() {
+            found.push(p);
+            break;
+        }
+    }
+    let mut dir = started_in.to_path_buf();
+    for _ in 0..5 {
+        let p = dir.join(".env");
+        if p.exists() {
+            found.push(p);
+            break;
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+    found
+}
+
 /// `KEY=value`, quoting the value when a plain write would not read back as is.
 pub fn format_line(key: &str, value: &str) -> String {
     format!("{}={}", key, quote_value(value))
@@ -127,6 +164,45 @@ fn sibling(path: &Path, suffix: &str) -> std::path::PathBuf {
     path.with_file_name(format!("{}{}", name, suffix))
 }
 
+/// Readable and writable by this user only (KI-176, 2026-12-10). The keys file, its spare
+/// copy and the backup key were written with the account's default mode, which on most
+/// Linux desktops lets every other account on the computer read them. Unix only: Windows
+/// keeps the folder under the user's own profile, Android in the app's private storage.
+pub fn make_private(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            let mode = if meta.is_dir() { 0o700 } else { 0o600 };
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+        }
+    }
+    #[cfg(not(unix))]
+    { let _ = path; }
+}
+
+/// A new file that is private from its first byte, then the content.
+pub fn write_private(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); }
+    let mut f = o.open(path)?;
+    make_private(path); // an older file keeps its mode through open(): close it too
+    f.write_all(content)?;
+    f.sync_all()
+}
+
+/// The app's data folder and the key files in it, closed to other accounts. Run at start,
+/// so files written before 2026-12-10 are closed as well.
+pub fn close_data_folder(dir: &Path) {
+    make_private(dir);
+    for name in [".env", ".env.bak", ".env.tmp", "backup.key", "backup.key.previous"] {
+        make_private(&dir.join(name));
+    }
+}
+
 /// Write the whole file at once: the new content goes to a sibling temp file and is
 /// renamed over the old one, so a kill mid-write leaves the old file, not a cut one. The
 /// previous content, when there was any, is kept beside it as `.env.bak`.
@@ -134,7 +210,7 @@ fn write_atomic(path: &Path, lines: &[String]) -> Result<(), String> {
     if let Ok(old) = std::fs::read_to_string(path) {
         if !old.trim().is_empty() {
             let bak = sibling(path, ".bak");
-            if let Err(e) = std::fs::write(&bak, &old) {
+            if let Err(e) = write_private(&bak, old.as_bytes()) {
                 eprintln!("[Dotenv] could not keep a backup at {:?}: {}", bak, e);
             }
         }
@@ -142,12 +218,20 @@ fn write_atomic(path: &Path, lines: &[String]) -> Result<(), String> {
     let tmp = sibling(path, ".tmp");
     let mut content = lines.join("\n");
     content.push('\n');
-    std::fs::write(&tmp, content).map_err(|e| format!("Failed to write .env file at {:?}: {}", tmp, e))?;
+    write_private(&tmp, content.as_bytes()).map_err(|e| format!("Failed to write .env file at {:?}: {}", tmp, e))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("Failed to replace .env file at {:?}: {}", path, e))
 }
 
+/// One change to the file at a time in this process. Two keys arriving at once (two
+/// paired devices each sending one) both read the file, both wrote the one temp file and
+/// both renamed it: the second rename found nothing ("No such file or directory") and
+/// that sync round failed; had the timing been a little different, the first key would
+/// have been written over by a copy of the file that never held it (2026-12-10).
+static ONE_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Replace or append `KEY=value` in the file (other lines untouched).
 pub fn upsert(path: &Path, key: &str, value: &str) -> Result<(), String> {
+    let _one = ONE_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let mut lines = read_lines(path)?;
     let before = lines.len();
     let prefix = format!("{}=", key);
@@ -164,6 +248,7 @@ pub fn upsert(path: &Path, key: &str, value: &str) -> Result<(), String> {
 
 /// Drop every `KEY=` line from the file.
 pub fn remove(path: &Path, key: &str) -> Result<(), String> {
+    let _one = ONE_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let lines = read_lines(path)?;
     let prefix = format!("{}=", key);
     let removed = lines.iter().filter(|l| l.starts_with(&prefix)).count();
@@ -238,6 +323,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A settings file that is not Zynkbot's own, in the folder the app was started from
+    /// or above it, is not read by a released build (2026-12-23).
+    #[test]
+    fn a_released_build_reads_only_its_own_settings_file() {
+        let base = std::env::temp_dir().join(format!("zynkbot-envfile-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let started = base.join("home").join("a").join("b");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&started).unwrap();
+        std::fs::write(started.join(".env"), "ZB_T_FOREIGN=1\n").unwrap();
+        std::fs::write(base.join("home").join(".env"), "ZB_T_FOREIGN=2\n").unwrap();
+
+        assert!(startup_files(&data, &started, false).is_empty(), "a released build with no file of its own reads none");
+        let dev = startup_files(&data, &started, true);
+        assert!(!dev.is_empty() && dev.iter().all(|p| !p.starts_with(&data)), "a development build keeps looking: {:?}", dev);
+
+        std::fs::write(data.join(".env"), "ZB_T_OWN=1\n").unwrap();
+        for debug in [false, true] {
+            assert_eq!(startup_files(&data, &started, debug), vec![data.join(".env")], "its own file, and only that one");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn upsert_and_remove_keep_other_lines() {
         let dir = std::env::temp_dir().join(format!("zynkbot-envfile-up-{}", std::process::id()));
@@ -257,6 +366,29 @@ mod tests {
 mod rewrite_tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn the_keys_file_its_spare_copy_and_the_folder_are_this_user_s_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let d = tmp_dir("private");
+        let p = d.join(".env");
+        // A file left by an earlier version, readable by everyone.
+        std::fs::write(&p, "A=1\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o664)).unwrap();
+        std::fs::write(d.join("backup.key"), "00").unwrap();
+        std::fs::set_permissions(&d.join("backup.key"), std::fs::Permissions::from_mode(0o664)).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o775)).unwrap();
+        close_data_folder(&d);
+        assert_eq!((mode(&d), mode(&p), mode(&d.join("backup.key"))), (0o700, 0o600, 0o600));
+        // A rewrite keeps it so, and the spare copy is private too.
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o664)).unwrap();
+        upsert(&p, "B", "two").unwrap();
+        assert_eq!((mode(&p), mode(&d.join(".env.bak"))), (0o600, 0o600));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "A=1\nB=two\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn tmp_dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("zynk_envfile_{}_{}", name, std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -275,6 +407,21 @@ mod rewrite_tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap().lines().count(), 4);
         assert_eq!(std::fs::read_to_string(d.join(".env.bak")).unwrap(), "A=1\nB=two\nC=3\n");
         assert!(!d.join(".env.tmp").exists());
+    }
+
+    #[test]
+    fn keys_written_at_the_same_moment_all_arrive() {
+        let d = tmp_dir("together");
+        let path = d.join(".env");
+        let threads: Vec<_> = (0..24).map(|i| {
+            let path = path.clone();
+            std::thread::spawn(move || upsert(&path, &format!("KEY_{i}"), &format!("value-{i}")))
+        }).collect();
+        for t in threads { t.join().unwrap().expect("every write succeeds"); }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for i in 0..24 { assert!(text.contains(&format!("KEY_{i}=value-{i}")), "KEY_{i} is missing"); }
+        assert_eq!(text.lines().count(), 24);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

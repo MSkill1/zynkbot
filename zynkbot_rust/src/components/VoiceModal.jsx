@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import PageIntro from './PageIntro';
+import { REPLY_VOICES, replyVoice, setReplyVoice, voiceLabel } from '../utils/replyVoice';
+import { hipaaOn } from '../utils/hipaaVoice';
+import Icon from './Icon';
+import ControlsPage from './ControlsPage';
+import { VoiceCommandsModal } from './VoiceCommands';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
 // Offline Vosk dictation ships for Android, Linux desktop and Windows desktop.
@@ -12,33 +16,6 @@ const voskAvailable =
   !!window.VoskBridge ||
   navigator.platform.toLowerCase().includes('linux') ||
   navigator.platform.toLowerCase().includes('win');
-
-const overlayStyle = {
-  position: 'fixed',
-  top: 0,
-  left: 0,
-  right: 0,
-  bottom: 0,
-  background: 'rgba(0, 0, 0, 0.7)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  zIndex: 2000,
-  padding: '20px',
-};
-
-const cardStyle = {
-  background: '#282a36',
-  border: '1px solid #44475a',
-  borderRadius: '12px',
-  width: '100%',
-  maxWidth: '420px',
-  maxHeight: '90vh',
-  overflowY: 'auto',
-  boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
-  padding: '24px',
-  position: 'relative',
-};
 
 const sectionHeadingStyle = {
   color: '#8be9fd',
@@ -118,67 +95,6 @@ function Toggle({ checked, onChange, id }) {
   );
 }
 
-const FLAT_COMMANDS = [
-  { cmd: '"Hey Zynk"', desc: 'One question per wake. Wait for the tone, then speak. Zynkbot answers, then waits for the next "Hey Zynk" — it never listens on its own.' },
-  { cmd: 'Tap the Z', desc: 'If you woke it by accident: tapping the green Z cancels listening or stops the reply without sending anything.' },
-  { cmd: '"Stop"', desc: 'Typed or dictated in the app, stops a spoken reply. Hands-free, the microphone is off while Zynkbot speaks, so use the Stop button or tap the Z instead.' },
-  { cmd: '"Set a timer for 10 minutes"', desc: 'Zynkbot\'s own timer: it rings and tells you with the phone asleep or the app closed. Any duration in seconds, minutes or hours. Set as many as you like; each shows above the message box.' },
-  { cmd: '"Stop timer" / "Cancel timer"', desc: 'Cancels the timer. With several running it names them; say "cancel the 10 minute timer".' },
-  { cmd: '"Check timer"', desc: 'Says how much time is left on each. "How much time is left" works too.' },
-  { cmd: 'When it rings', desc: 'Say "Hey Zynk", tap Stop on the notification, or tap Stop in the app. It rings for 30 seconds, then stops on its own.' },
-  { cmd: '"Set an alarm for 7:30 AM"', desc: 'Zynkbot\'s own alarm, same as the timer. If Zynkbot is not allowed exact alarms on this phone, the clock app takes it instead. Without am or pm it is the next 7:30 to come. "Wake me up at 7:30" works too. Alarms are on the phone only.' },
-  { cmd: '"Cancel alarm"', desc: 'Removes the alarm. With several set it names them; say "cancel the 7 30 alarm".' },
-  { cmd: '"Check alarms"', desc: 'Says which alarms are set. "What alarms" works too.' },
-  { cmd: '"Start stopwatch"', desc: 'Starts Zynkbot\'s stopwatch.' },
-  { cmd: '"Stop stopwatch" / "Reset stopwatch"', desc: 'Stops it, keeping the time; reset clears it. "Pause" and "clear" work too.' },
-  { cmd: '"Check stopwatch" / "Check stopwatch time"', desc: 'Says the time on the stopwatch.' },
-];
-
-function VoiceCommandsModal({ onClose }) {
-  return (
-    <div style={{ ...overlayStyle, zIndex: 2100 }} onClick={onClose}>
-      <div style={{ ...cardStyle, maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ marginBottom: '16px' }}>
-          <h2 style={{ margin: 0, color: '#8be9fd', fontSize: '1.1rem' }}>📋 Voice Commands</h2>
-        </div>
-
-        {FLAT_COMMANDS.map(({ cmd, desc }) => (
-          <div key={cmd} style={{ marginBottom: '12px' }}>
-            <div style={{
-              fontFamily: 'monospace',
-              fontSize: '0.88rem',
-              color: '#50fa7b',
-              background: '#1e1f29',
-              border: '1px solid #44475a',
-              borderRadius: '5px',
-              padding: '5px 10px',
-              display: 'inline-block',
-              marginBottom: '3px',
-            }}>
-              {cmd}
-            </div>
-            <div style={{ color: '#9aa5c4', fontSize: '0.82rem', paddingLeft: '2px' }}>{desc}</div>
-          </div>
-        ))}
-
-      </div>
-
-      {/* Floating close button - bottom right, like settings panel */}
-      <button
-        onClick={onClose}
-        style={{
-          position: 'fixed', bottom: '20px', right: '20px',
-          width: '56px', height: '56px', borderRadius: '50%',
-          background: '#44475a', color: '#f8f8f2', border: 'none',
-          fontSize: '1.5rem', cursor: 'pointer',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-          zIndex: 2110, display: 'flex', alignItems: 'center', justifyContent: 'center'
-        }}
-      >✕</button>
-    </div>
-  );
-}
-
 export default function VoiceModal({
   isOpen,
   onClose,
@@ -188,6 +104,8 @@ export default function VoiceModal({
   onHeyZynkChange,
   fruitlessTone,
   onFruitlessToneChange,
+  raiseReplyVolume,
+  onRaiseReplyVolumeChange,
   wakeWordModelReady,
   wakeState = '',
   wakeWordDownloadProgress,
@@ -195,10 +113,13 @@ export default function VoiceModal({
   onDownloadModels,
   ttsEnabled,
   onTtsEnabledChange,
+  onHearVoice,
   keepScreenAwake,
   onKeepScreenAwakeChange,
+  ownModel = false,
 }) {
   const [showCommands, setShowCommands] = useState(false);
+  const [chosenVoice, setChosenVoice] = useState(replyVoice);
   const [exactAllowed, setExactAllowed] = useState(true);
   const [startOnBoot, setStartOnBoot] = useState(() => { try { return window.WakeWordBridge?.startOnBoot ? !!window.WakeWordBridge.startOnBoot() : true; } catch (_) { return true; } });
   useEffect(() => {
@@ -239,14 +160,19 @@ export default function VoiceModal({
   const effectiveSource = voskAvailable ? (voiceInputSource || 'vosk') : 'openai';
 
   return (
-    <div data-modal="" style={overlayStyle} onClick={onClose}>
-      <div style={cardStyle} onClick={(e) => e.stopPropagation()}>
-
-        {/* Header */}
-        <div style={{ marginBottom: '8px' }}>
-          <h2 style={{ margin: 0, color: '#8be9fd', fontSize: '1.2rem' }}>🎙️ Voice Settings</h2>
-        </div>
-        <PageIntro introKey="voice" accent="#8be9fd">Dictation types what you say into the message box. "Hey Zynk" asks a question hands-free: one question per wake, and it never listens on its own. Spoken replies read the answers aloud. <b>Try this:</b> turn on Hey Zynk and wait a few seconds for the microphone to turn green and shrink to a dot. Then say it, wait for the tone, and ask something short.</PageIntro>
+    <>
+      {/* The shared page shell (ui-redo, 2026-11-18). */}
+      <ControlsPage
+        icon="🎤"
+        title="Voice"
+        tour={enroll && !enroll.enforcing ? 'voiceteach' : 'voice'}
+        accent="#8be9fd"
+        zIndex={2000}
+        closeLabel="Close"
+        onClose={onClose}
+        introKey="voice"
+        intro={<>Dictation types what you say into the message box. "Hey Zynk" asks a question hands-free: one question per wake, and it never listens on its own. Spoken replies read the answers aloud. <b>Try this:</b> turn on Hey Zynk and wait a few seconds for the microphone to turn green and shrink to a dot. Then say it, wait for the tone, and ask something short. If it does not answer and a "Was that you?" card appears, tap Yes: Zynkbot listens, and learns your voice from that try. Tap No if it was not you.</>}
+      >
 
         {/* Hey Zynk first: the switch people open this screen for was below the fold,
             behind the close button (Matt, 2026-09-20). */}
@@ -303,8 +229,12 @@ export default function VoiceModal({
                 <ol style={{ margin: 0, paddingLeft: '18px', color: '#9aa5c4', fontSize: '0.84rem', lineHeight: '1.6' }}>
                   <li>Say <span style={{ color: '#50fa7b', fontFamily: 'monospace' }}>"Hey Zynk"</span> and wait for the tone before speaking.</li>
                   <li>Speak your question or command.</li>
-                  <li>Stop talking. After 1.5 seconds of silence you'll hear a second tone confirming your message was sent.</li>
+                  <li>Stop talking. After about 2 seconds of silence you'll hear a second tone confirming your message was sent.</li>
                   <li>Say <span style={{ color: '#50fa7b', fontFamily: 'monospace' }}>"Hey Zynk"</span> again after each response to continue the conversation.</li>
+                  {/* KI-166 (Matt, 2026-12-09): with a model on the device the app answers a question
+                      or a request and nothing else, and that has to be said where the switch is. */}
+                  {ownModel && <li data-testid="own-model-note">You are using the phone's own model. With it, "Hey Zynk" answers a question or a request, and stays silent for anything else. To talk something over, open Zynkbot and use the microphone button.</li>}
+                  <li>If it does not answer and the screen is on, a <span style={{ color: '#50fa7b' }}>"Was that you?"</span> card appears for ten seconds with a green Yes and a red No. Tap Yes if it was you: Zynkbot listens, and that try is added to what it knows of your voice. Tap No if it was not, and it learns that too. This is how it gets better at hearing you, and the better it gets, the less the card appears. Once it knows your voice it asks only when it is in doubt; while it is new to you it asks more freely, and stays quiet for ten minutes after a No or a card you left alone.</li>
                 </ol>
               </div>
 
@@ -319,6 +249,20 @@ export default function VoiceModal({
             <p style={{ color: '#9aa5c4', fontSize: '0.8rem', lineHeight: 1.45, margin: '4px 0 0 0' }}>
               If "Hey Zynk" fires but hears nothing, nothing is sent. With this on, a second
               tone tells you it closed; with it off, you only hear the first chime.
+            </p>
+
+            <div style={rowStyle}>
+              <span style={labelStyle}>Raise the volume for spoken answers</span>
+              <Toggle
+                id="raise-reply-volume-toggle"
+                checked={!!raiseReplyVolume}
+                onChange={onRaiseReplyVolumeChange}
+              />
+            </div>
+            <p style={{ color: '#9aa5c4', fontSize: '0.8rem', lineHeight: 1.45, margin: '4px 0 0 0' }}>
+              If the media volume is below 70 percent when "Hey Zynk" answers, it goes up to
+              70 percent while the answer is spoken and back down afterwards. A volume you
+              change during the answer is kept. The chimes are not raised.
             </p>
 
             {/* Teach Zynkbot your voice (2026-10-22): Start, then say "Hey Zynk" 20 times;
@@ -343,18 +287,32 @@ export default function VoiceModal({
                     <span style={labelStyle}>{collecting ? 'Say "Hey Zynk", wait for the count, say it again' : 'Teach Zynkbot your voice'}</span>
                     <div style={mutedStyle}>
                       {collecting
-                        ? 'Keep this page open; nothing counts while it is closed. TV off. Move around: facing the phone, facing away, from across the room. Until the twenty are in, "Hey Zynk" only counts; it does not answer.'
+                        ? (enroll.training
+                            ? 'Checking the ones you gave it…'
+                            : enroll.needed > 20
+                              ? `Not quite yet: on the first ${enroll.needed - 10} it knew your voice ${enroll.keep >= 0 ? enroll.keep + '% of the time' : 'too seldom'} and it needs ${enroll.keepBar}. The ${enroll.needed - 10} are kept; say it ten more times, in more ways: from across the room, facing away, quick and slow, louder and softer, with a breath between each. Watch the score.`
+                              : 'Keep this page open; nothing counts while it is closed. TV off. Move around: facing the phone, facing away, from across the room. Vary how you say it: quick and slow, louder and softer, the way it comes out when you mean it, with a breath between each. From the tenth one the score below says how well it knows you; it needs ' + enroll.keepBar + '. Until the twenty are in, "Hey Zynk" only counts; it does not answer.')
+                        : enroll.elsewhere
+                          ? (enroll.device && enroll.device !== 'unknown'
+                              ? `The voice profile here was taught on another phone (${enroll.device}), and that phone's microphone sounds different, so "Hey Zynk" is ignored on this one. Tap Teach again, then say it twenty times.`
+                              : 'The voice profile here is from before each phone kept its own, so it may have been taught on another microphone. "Hey Zynk" is ignored on this phone until you teach it. Tap Teach again, then say it twenty times, about two minutes.')
                         : done
-                          ? 'Done. A "Hey Zynk" that does not sound like you is ignored. It keeps learning as you use it.'
+                          ? 'Done. A "Hey Zynk" that does not sound like you is ignored. When it misses you and the screen is on, a "Was that you?" card appears: tap Yes each time it was you and it learns the ways of saying it that it missed; tap No when it was not. The better it knows you, the less often the card appears.'
                           : needsAnother
-                            ? 'Those twenty were not clear enough to tell you from other sounds, so "Hey Zynk" stays off. Teach it again somewhere quieter.'
-                            : 'Until you do, "Hey Zynk" is ignored. Say it twenty times so it learns to tell you from the TV. Take your time; the count is kept.'}
+                            ? 'Those twenty were not clear enough to tell you from other sounds, so "Hey Zynk" stays off. Tap Teach again and say it somewhere quieter, slower, and in more ways.'
+                            : 'Until you do, "Hey Zynk" is ignored. Say it twenty times so it learns to tell you from the TV. Take your time; the count is kept. Each phone learns your voice through its own microphone, so teach each one once.'}
                     </div>
                   </div>
                   {collecting && (
-                    <div style={{ textAlign: 'center', minWidth: '56px' }}>
+                    <div style={{ textAlign: 'center', minWidth: '72px' }}>
                       <div style={{ fontSize: '1.6rem', fontWeight: 'bold', lineHeight: 1, color: '#f8f8f2' }}>{enroll.count}</div>
                       <div style={{ fontSize: '0.7rem', color: '#9aa5c4' }}>of {enroll.needed}</div>
+                      {/* The running score (2026-12-05): the held-out estimate on the clips so far, from the tenth on. */}
+                      {enroll.keep >= 0 && (
+                        <div style={{ fontSize: '0.75rem', marginTop: '6px', color: enroll.keep >= enroll.keepBar ? '#50fa7b' : '#ffb86c' }}>
+                          knows you {enroll.keep}%<div style={{ fontSize: '0.65rem', color: '#9aa5c4' }}>needs {enroll.keepBar}</div>
+                        </div>
+                      )}
                     </div>
                   )}
                   {!collecting && btn(done || needsAnother ? 'Teach again' : 'Start', () => setTeachInfo(done || needsAnother ? 'again' : 'start'), !done)}
@@ -365,9 +323,7 @@ export default function VoiceModal({
             {/* What teaching does, before it starts. Shown over the settings; Start begins
                 counting (and, for "again", clears the clips already on the phone). */}
             {teachInfo && (
-              <div style={{ ...overlayStyle, zIndex: 2100 }} onClick={() => setTeachInfo(null)}>
-                <div style={{ ...cardStyle, maxWidth: '380px', padding: '20px' }} onClick={(e) => e.stopPropagation()}>
-                  <h3 style={{ margin: '0 0 10px 0', color: '#8be9fd', fontSize: '1.05rem' }}>Teach Zynkbot your voice</h3>
+              <ControlsPage icon="🎤" title="Teach Zynkbot your voice" accent="#8be9fd" size="small" zIndex={2500} closeLabel="Close" onClose={() => setTeachInfo(null)}>
                   <div style={{ color: '#f8f8f2', fontSize: '0.88rem', lineHeight: 1.5 }}>
                     <p style={{ margin: '0 0 10px 0' }}>
                       Zynkbot needs to know your voice before "Hey Zynk" will answer, so that a
@@ -376,11 +332,23 @@ export default function VoiceModal({
                     <p style={{ margin: '0 0 10px 0' }}>
                       Say "Hey Zynk" twenty times, with the TV off and this page open. Wait for the count
                       to move between each one, and move around: facing the phone, facing away, from
-                      across the room. Nothing counts while this page is closed, so take your time.
+                      across the room. Vary how you say it too: quick and slow, louder and softer, as it
+                      comes out when you mean it. Nothing counts while this page is closed, so take your time.
                     </p>
                     <p style={{ margin: '0 0 10px 0' }}>
-                      When the twenty are in, Zynkbot builds a profile of your voice, keeps learning from
-                      every "Hey Zynk" you use, and sends the profile to your other devices.
+                      From the tenth one a score shows how well it knows you. When the twenty are in, Zynkbot
+                      builds a profile of your voice; if the score is not high enough yet it keeps the twenty
+                      and asks for ten more rather than starting over. Each phone is taught separately, because
+                      every microphone sounds a little different.
+                    </p>
+                    <p style={{ margin: '0 0 10px 0' }}>
+                      The twenty are a start. Afterwards, when "Hey Zynk" does not answer you and the screen
+                      is on, a "Was that you?" card appears in the middle of the screen for ten seconds, with
+                      a green Yes and a red No. Tap Yes and Zynkbot listens, and adds that try to what it
+                      knows of your voice. Tap No if it was the television or someone else, and it learns
+                      that as well. Those taps are what make it better. Expect the card often in the first
+                      days and less and less after that: once it knows you, it asks only when it is in doubt.
+                      After a No, or a card you leave alone, a new profile stays quiet for ten minutes.
                     </p>
                     {teachInfo === 'again' && (
                       <p style={{ margin: '0 0 10px 0', color: '#ffb86c' }}>Starting over clears the voice clips already on this phone.</p>
@@ -394,8 +362,7 @@ export default function VoiceModal({
                       padding: '8px 14px', borderRadius: '6px', border: '1px solid #6272a4', background: '#50fa7b', color: '#282a36', cursor: 'pointer',
                     }}>Start</button>
                   </div>
-                </div>
-              </div>
+              </ControlsPage>
             )}
 
             {heyZynkEnabled && !wakeWordModelReady && (
@@ -460,6 +427,13 @@ export default function VoiceModal({
 
         {/* Dictation */}
         <p style={{ ...sectionHeadingStyle, marginTop: '12px' }}>Dictation Engine</p>
+        {/* HIPAA mode (Matt, 2026-12-21: "Disable voice through OpenAI in HIPAA mode. Use the
+            local model."): the choice below is kept and not used while the mode is on. */}
+        {hipaaOn() && (
+          <p style={{ ...mutedStyle, color: '#f1fa8c', margin: '0 0 8px' }}>
+            HIPAA mode is on. Dictation runs on this device whatever is chosen here, and replies are not read aloud in the app, because that uses OpenAI.
+          </p>
+        )}
 
         <div
           style={{
@@ -532,7 +506,7 @@ export default function VoiceModal({
               Hands-free "Hey Zynk" replies are always spoken, whether the screen is on
               or off and whether the app is open or not. Turn this on to also hear replies
               to messages you type or dictate in the app.
-              {ttsEnabled && ' Uses OpenAI TTS (alloy) — requires OPENAI_API_KEY. Say "stop" or use the Stop button to interrupt.'}
+              {ttsEnabled && ' Say "stop" or use the Stop button to interrupt.'}
             </div>
           </div>
           <Toggle
@@ -540,6 +514,36 @@ export default function VoiceModal({
             checked={ttsEnabled}
             onChange={onTtsEnabledChange}
           />
+        </div>
+        <div style={rowStyle}>
+          <div>
+            <label htmlFor="reply-voice" style={labelStyle}>Voice for reading aloud</label>
+            <div style={mutedStyle}>
+              The voice of the Read aloud button under a reply, and of replies spoken with
+              the switch above. It is OpenAI's voice service: it needs your OpenAI key, and
+              the text that is read goes to OpenAI. Hands-free replies use the phone's own voice.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0, marginLeft: '12px' }}>
+            <select
+              className="dark-select"
+              id="reply-voice"
+              value={chosenVoice}
+              onChange={(e) => setChosenVoice(setReplyVoice(e.target.value))}
+              style={{ background: '#282a36', color: '#f8f8f2', border: '1px solid #44475a', borderRadius: '6px', padding: '6px 8px', fontSize: '0.85rem', colorScheme: 'dark' }}
+            >
+              {REPLY_VOICES.map((v) => <option key={v} value={v}>{voiceLabel(v)}</option>)}
+            </select>
+            {onHearVoice && (
+              <button
+                type="button"
+                onClick={() => onHearVoice('This is how I sound when I read a reply to you.')}
+                style={{ background: 'transparent', color: '#8be9fd', border: '1px solid #44475a', borderRadius: '6px', padding: '6px 10px', fontSize: '0.85rem', cursor: 'pointer' }}
+              >
+                Hear it
+              </button>
+            )}
+          </div>
         </div>
 
 
@@ -594,26 +598,13 @@ export default function VoiceModal({
               width: '100%',
             }}
           >
-            📋 View Voice Commands
+            <Icon name="copy" /> View Voice Commands
           </button>
         </div>
 
-      </div>
-
-      {/* Floating close button - bottom right, like settings panel */}
-      <button
-        onClick={onClose}
-        style={{
-          position: 'fixed', bottom: '20px', right: '20px',
-          width: '56px', height: '56px', borderRadius: '50%',
-          background: '#44475a', color: '#f8f8f2', border: 'none',
-          fontSize: '1.5rem', cursor: 'pointer',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-          zIndex: 1010, display: 'flex', alignItems: 'center', justifyContent: 'center'
-        }}
-      >✕</button>
+      </ControlsPage>
 
       {showCommands && <VoiceCommandsModal onClose={() => setShowCommands(false)} />}
-    </div>
+    </>
   );
 }

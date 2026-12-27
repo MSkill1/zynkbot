@@ -39,6 +39,13 @@ import java.util.concurrent.TimeUnit
 class OpenAiRealtime(
     private val apiKey: String,
     captureRate: Int,
+    /** The server's own speech detector: true when it hears speech start, false when it
+     *  hears it stop. On an OkHttp thread, outside this session's lock. Its ear is better
+     *  than the phone's energy threshold for a voice across the room (2026-12-09). */
+    private val onSpeech: ((started: Boolean) -> Unit)? = null,
+    /** The pause that closes a segment on the server: [SEGMENT_SILENCE_MS] for the mic
+     *  button, [TURN_SILENCE_MS] after "Hey Zynk", where it can also end the turn. */
+    private val segmentSilenceMs: Int = SEGMENT_SILENCE_MS,
     /** The running transcript (finished segments plus the one being spoken) on every change, on an OkHttp thread. */
     private val onLive: (String) -> Unit,
 ) {
@@ -50,6 +57,21 @@ class OpenAiRealtime(
         const val CONNECT_TIMEOUT_MS = 5_000L
         /** How long [finish] waits for the transcript of the last words after committing. */
         const val FINAL_WAIT_MS = 3_000L
+        /** The pause that closes a segment on the server. 700 ms cut a sentence at every
+         *  breath, and the model ends a cut-off segment with "..." (Matt, 2026-12-05:
+         *  "I pause when I'm speaking and it consistently prints three periods"). */
+        const val SEGMENT_SILENCE_MS = 1200
+        /** The same pause for a question after "Hey Zynk": there the server's word that the
+         *  speech stopped can end the turn (a voice the phone's own detector did not hear
+         *  start), so it is as long as the phone's own (OpenAiDictation's trailing silence,
+         *  2 s since 2026-12-19; both were 1.2 s before). */
+        const val TURN_SILENCE_MS = 2000
+
+        /** A segment as it goes into the transcript: the three periods (or the single
+         *  ellipsis character) the model puts where a pause cut the segment are dropped,
+         *  at either end. A real full stop stays. */
+        fun withoutPauseDots(segment: String): String =
+            segment.trim().replace(Regex("^(\\.{2,}|…)+\\s*"), "").replace(Regex("\\s*(\\.{2,}|…)+$"), "")
         /** Audio goes out in pieces of about this long (100 ms at 24 kHz), in bytes. */
         const val SEND_CHUNK_BYTES = TARGET_RATE / 10 * 2
         /** Audio held while the socket is still connecting; more than this means the connect is stuck. */
@@ -64,8 +86,8 @@ class OpenAiRealtime(
                 .build()
         }
 
-        fun sessionUpdate(): String =
-            """{"type":"session.update","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":$TARGET_RATE},"transcription":{"model":"${OpenAiDictation.MODEL}","language":"en"},"turn_detection":{"type":"server_vad","silence_duration_ms":700}}}}}"""
+        fun sessionUpdate(silenceMs: Int = SEGMENT_SILENCE_MS): String =
+            """{"type":"session.update","session":{"type":"transcription","audio":{"input":{"format":{"type":"audio/pcm","rate":$TARGET_RATE},"transcription":{"model":"${OpenAiDictation.MODEL}","language":"en"},"turn_detection":{"type":"server_vad","silence_duration_ms":$silenceMs}}}}}"""
 
         /** One `input_audio_buffer.append` message carrying [n] bytes of [pcm16] (little-endian, 24 kHz). */
         fun appendEvent(pcm16: ByteArray, n: Int = pcm16.size): String {
@@ -84,6 +106,8 @@ class OpenAiRealtime(
             return when {
                 type == "error" -> Event.Error(MiniJson.string(v, "error", "code"), MiniJson.string(v, "error", "message") ?: "unknown error")
                 type == "input_audio_buffer.committed" -> Event.Committed
+                type == "input_audio_buffer.speech_started" -> Event.SpeechStarted
+                type == "input_audio_buffer.speech_stopped" -> Event.SpeechStopped
                 type.endsWith("transcription.delta") -> Event.Delta(v["delta"] as? String ?: v["text"] as? String ?: "")
                 type.endsWith("transcription.completed") || type.endsWith("transcription.done") ->
                     Event.Completed(v["transcript"] as? String ?: v["text"] as? String ?: "")
@@ -102,6 +126,10 @@ class OpenAiRealtime(
         data class Completed(val text: String) : Event()
         /** The server (or our stop) closed a segment; its transcript is still coming. */
         object Committed : Event()
+        /** The server's speech detector heard speech begin in the audio sent so far. */
+        object SpeechStarted : Event()
+        /** The server's speech detector heard the speech stop ([SEGMENT_SILENCE_MS] of quiet). */
+        object SpeechStopped : Event()
         /** Transcription of one segment failed; nothing more will come for it. */
         data class Failed(val message: String) : Event()
         data class Error(val code: String?, val message: String) : Event()
@@ -122,7 +150,7 @@ class OpenAiRealtime(
             is Event.Delta -> if (ev.text.isEmpty()) false else { partial.append(ev.text); true }
             is Event.Completed -> {
                 if (pending > 0) pending--
-                val joined = join(committed.toString(), ev.text)
+                val joined = join(committed.toString(), withoutPauseDots(ev.text))
                 committed.setLength(0); committed.append(joined)
                 partial.setLength(0)
                 true
@@ -134,10 +162,10 @@ class OpenAiRealtime(
                 partial.setLength(0)
                 changed
             }
-            is Event.Error, is Event.Other -> false
+            is Event.Error, is Event.Other, Event.SpeechStarted, Event.SpeechStopped -> false
         }
 
-        fun text(): String = join(committed.toString(), partial.toString())
+        fun text(): String = join(committed.toString(), withoutPauseDots(partial.toString()))
 
         private fun join(a: String, b: String): String {
             val x = a.trim(); val y = b.trim()
@@ -219,6 +247,10 @@ class OpenAiRealtime(
     }
 
     /** Microphone chunk at the capture rate, on the audio thread. Cheap: resample and enqueue. */
+    /** True once the stream has failed (never connected, an error, the socket gone): no
+     *  more words will arrive, so the owner must not read their absence as silence. */
+    val hasFailed: Boolean get() = failed != null
+
     fun feed(pcm: ShortArray, n: Int) {
         val out = resampler.process(pcm, n)
         if (out.isEmpty()) return
@@ -316,7 +348,7 @@ class OpenAiRealtime(
                 if (failed != null || socket !== webSocket) return
                 opened = true
                 Log.i(TAG, "Live stream connected in ${System.currentTimeMillis() - startedAt} ms (${OpenAiDictation.MODEL})")
-                if (!webSocket.send(sessionUpdate())) { failLocked("session update send failed"); return }
+                if (!webSocket.send(sessionUpdate(segmentSilenceMs))) { failLocked("session update send failed"); return }
                 if (commitOnOpen) commitLocked() else flushLocked()
             }
         }
@@ -324,9 +356,12 @@ class OpenAiRealtime(
         override fun onMessage(webSocket: WebSocket, text: String) {
             val ev = parseEvent(text)
             var live: String? = null
+            var speech: Boolean? = null
             synchronized(lock) {
                 if (socket !== webSocket) return
                 when (ev) {
+                    Event.SpeechStarted -> speech = true
+                    Event.SpeechStopped -> speech = false
                     is Event.Error -> {
                         // After our commit, an "empty buffer" error only means the server's
                         // VAD had already closed the last segment: nothing more is coming.
@@ -348,6 +383,7 @@ class OpenAiRealtime(
                 if (committedSent && commitAcked && transcript.pending == 0) done.countDown()
             }
             live?.let(onLive)
+            speech?.let { onSpeech?.invoke(it) }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

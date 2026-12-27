@@ -23,7 +23,7 @@ use std::sync::Mutex;
 fn build_prompt_for_model(model_path: &str, messages: &[Message], arch: Option<&str>) -> String {
     let file_name = model_path.to_lowercase();
     let arch = arch.unwrap_or("").to_lowercase();
-    let known = ["qwen", "deepseek", "llama-3", "llama3", "dolphin", "openhermes", "tinyllama", "gemma", "lfm", "granite", "smollm", "mistral", "phi-3", "phi-4", "phi3", "phi4", "phi-2", "phi2"];
+    let known = ["qwen", "deepseek", "llama-3", "llama3", "dolphin", "openhermes", "tinyllama", "gemma", "lfm", "granite", "smollm", "mistral", "ministral", "phi-3", "phi-4", "phi3", "phi4", "phi-2", "phi2"];
     let model_name = if known.iter().any(|k| file_name.contains(k)) || arch.is_empty() {
         file_name
     } else {
@@ -34,6 +34,7 @@ fn build_prompt_for_model(model_path: &str, messages: &[Message], arch: Option<&
             a if a.starts_with("gemma") => "gemma".to_string(),
             a if a.starts_with("llama") => "llama-3".to_string(),
             a if a.starts_with("phi3") => "phi-3".to_string(),
+            a if a.starts_with("mistral") => "mistral-instruct".to_string(),
             a if a.starts_with("granite") || a.starts_with("lfm") || a.starts_with("smollm") => "lfm".to_string(),
             a => a.to_string(),
         }
@@ -59,12 +60,20 @@ fn build_prompt_for_model(model_path: &str, messages: &[Message], arch: Option<&
         ("Llama 3", build_llama3_prompt(messages, false))
     } else if model_name.contains("dolphin") || model_name.contains("openhermes") || model_name.contains("tinyllama") {
         ("ChatML", build_chatml_prompt(messages, false))
+    } else if arch.starts_with("gemma4") || model_name.contains("gemma-4") || model_name.contains("gemma4") {
+        // Gemma 4 (2026-04) changed the markers: <|turn>role … <turn|>, a system turn of its
+        // own, and a thinking channel that is closed empty when thinking is off; without the
+        // closed channel the 12B file opened one itself at the start of every reply (bench,
+        // 2026-11-09).
+        ("Gemma 4", build_gemma4_prompt(messages))
     } else if model_name.contains("gemma") {
         ("Gemma", build_gemma_prompt(messages))
     } else if model_name.contains("lfm") || model_name.contains("granite") || model_name.contains("smollm") {
         // LFM2, Granite 4 and SmolLM3 all use ChatML markers.
         ("ChatML", build_chatml_prompt(messages, false))
-    } else if model_name.contains("mistral") && model_name.contains("instruct") {
+    } else if (model_name.contains("mistral") && model_name.contains("instruct")) || model_name.contains("ministral") {
+        // Ministral 3 (2025-12) is "ministral", not "mistral", in its file name; it takes the
+        // same [INST] format (its newer template adds [SYSTEM_PROMPT] tags, which it does not need).
         ("Mistral Instruct", build_mistral_instruct_prompt(messages))
     } else if model_name.contains("phi-3") || model_name.contains("phi-4")
            || model_name.contains("phi3") || model_name.contains("phi4") {
@@ -77,6 +86,21 @@ fn build_prompt_for_model(model_path: &str, messages: &[Message], arch: Option<&
 
     println!("[Rust Local Models] Using {} prompt format", format_name);
     prompt
+}
+
+/// The conversation engine's prompt is one text: the instructions, then a label, then the
+/// user's words, then "YOUR RESPONSE:". Cloud and custom prompts label the words
+/// "USER'S QUESTION:"; the phone's prompt says "USER'S MESSAGE:" (2026-11-09, KI-106: the
+/// old label named every statement a question). Returns (instructions, the user's words),
+/// both trimmed, or None when neither label is present.
+pub(crate) fn split_engine_prompt(content: &str) -> Option<(&str, &str)> {
+    let (pos, label) = ["USER'S MESSAGE:", "USER'S QUESTION:"].iter()
+        .filter_map(|l| content.find(l).map(|p| (p, *l)))
+        .min_by_key(|(p, _)| *p)?;
+    let system_part = content[..pos].trim();
+    let after = &content[pos + label.len()..];
+    let words = match after.find("\n\nYOUR RESPONSE:") { Some(r) => after[..r].trim(), None => after.trim() };
+    Some((system_part, words))
 }
 
 /// ChatML format — Qwen, DeepSeek (Qwen-based), Dolphin, OpenHermes, TinyLlama
@@ -97,17 +121,9 @@ fn build_chatml_prompt(messages: &[Message], no_think: bool) -> String {
     };
 
     // Single-message path: the conversation engine packs everything into one user message.
-    // Split on "USER'S QUESTION:" so instructions land in the system role.
+    // Split on the engine's label so instructions land in the system role.
     if messages.len() == 1 && messages[0].role == "user" {
-        let content = &messages[0].content;
-        if let Some(q_pos) = content.find("USER'S QUESTION:") {
-            let system_part = content[..q_pos].trim();
-            let after_q = &content[q_pos + "USER'S QUESTION:".len()..];
-            let user_question = if let Some(r_pos) = after_q.find("\n\nYOUR RESPONSE:") {
-                after_q[..r_pos].trim()
-            } else {
-                after_q.trim()
-            };
+        if let Some((system_part, user_question)) = split_engine_prompt(&messages[0].content) {
             let mut prompt = String::new();
             if !system_part.is_empty() {
                 prompt.push_str(&format!("<|im_start|>system\n{}<|im_end|>\n", system_part));
@@ -141,14 +157,85 @@ fn build_chatml_prompt(messages: &[Message], no_think: bool) -> String {
 /// go at the top of the first user turn. The engine's conversation prompt arrives as one
 /// user message with "USER'S QUESTION:" marking the question; both halves stay in that
 /// turn. BOS is added by the tokenizer.
+/// Gemma 4: `<|turn>system\n…<turn|>\n<|turn>user\n…<turn|>\n<|turn>model\n` and, with thinking
+/// off, an empty thought channel ahead of the answer, as the file's own chat template does.
+/// The tokenizer adds <bos>.
+fn build_gemma4_prompt(messages: &[Message]) -> String {
+    let mut prompt = String::new();
+    let mut system = String::new();
+    let mut turns: Vec<(&str, String)> = Vec::new();
+    if messages.len() == 1 && messages[0].role == "user" {
+        match split_engine_prompt(&messages[0].content) {
+            Some((system_part, question)) => { system = system_part.to_string(); turns.push(("user", question.to_string())); }
+            None => turns.push(("user", messages[0].content.trim().to_string())),
+        }
+    } else {
+        for msg in messages {
+            match msg.role.as_str() {
+                "system" => system = msg.content.clone(),
+                "user" => turns.push(("user", msg.content.clone())),
+                "assistant" => turns.push(("model", msg.content.clone())),
+                _ => {}
+            }
+        }
+    }
+    if !system.trim().is_empty() { prompt.push_str(&format!("<|turn>system\n{}<turn|>\n", system.trim())); }
+    for (role, content) in &turns { prompt.push_str(&format!("<|turn>{}\n{}<turn|>\n", role, content)); }
+    prompt.push_str("<|turn>model\n<|channel>thought\n<channel|>");
+    prompt
+}
+
+/// Gemma 4 sometimes thinks anyway, with the channel closed in the prompt (E4B, 2026-11-09):
+/// a block `<|channel>thought … <channel|>` before or after the answer, or thought text that
+/// ends in a bare `<channel|>` with the answer after it. Blocks are cut out; a bare closer
+/// ends the thought when an answer follows it, and is just dropped when nothing does.
+pub(crate) fn strip_thought_channel(text: &str) -> String {
+    const OPEN: &str = "<|channel>"; const CLOSE: &str = "<channel|>";
+    let mut t = text.to_string();
+    while let Some(a) = t.find(OPEN) {
+        let b = t[a..].find(CLOSE).map(|i| a + i + CLOSE.len()).unwrap_or(t.len());
+        t.replace_range(a..b, " ");
+    }
+    if let Some(c) = t.rfind(CLOSE) {
+        let after = t[c + CLOSE.len()..].trim();
+        t = if after.is_empty() { t[..c].to_string() } else { after.to_string() };
+    }
+    t.trim().to_string()
+}
+
+/// Streaming for a model that may think first: pieces are held until the thought channel
+/// closes, then the answer after it is sent and the rest streams; after HELD_CHARS without a
+/// closer the held text is sent as it is (a plain answer that is simply long). The caller
+/// sends what is still held when generation ends.
+const HELD_CHARS: usize = 400;
+fn stream_piece(s: &str, holding: &mut bool, held: &mut String, on_token: &mut Option<&mut dyn FnMut(&str)>) {
+    if !*holding { if let Some(cb) = on_token.as_mut() { cb(s); } return; }
+    held.push_str(s);
+    const OPEN: &str = "<|channel>"; const CLOSE: &str = "<channel|>";
+    // An answer written before a thought block (Gemma 4 does this too) goes out the
+    // moment the block opens; until 2026-11-26 it was held and then dropped when the
+    // block closed, so the bubble stayed empty until generation ended (code review).
+    if let Some(a) = held.find(OPEN) {
+        if a > 0 {
+            let before = held[..a].to_string();
+            held.replace_range(..a, "");
+            if let Some(cb) = on_token.as_mut() { cb(&before); }
+        }
+    }
+    let release = if let Some(i) = held.rfind(CLOSE) { Some(held[i + CLOSE.len()..].to_string()) }
+        else if held.len() >= HELD_CHARS && !held.contains(OPEN) { Some(std::mem::take(held)) }
+        else { None };
+    if let Some(text) = release {
+        *holding = false; held.clear();
+        if !text.is_empty() { if let Some(cb) = on_token.as_mut() { cb(&text); } }
+    }
+}
+
 fn build_gemma_prompt(messages: &[Message]) -> String {
     let mut prompt = String::new();
     if messages.len() == 1 && messages[0].role == "user" {
         let content = &messages[0].content;
-        let body = if let Some(q_pos) = content.find("USER'S QUESTION:") {
-            let system_part = content[..q_pos].trim();
-            let after_q = &content[q_pos + "USER'S QUESTION:".len()..];
-            let question = match after_q.find("\n\nYOUR RESPONSE:") { Some(r) => after_q[..r].trim(), None => after_q.trim() };
+        let body = if let Some((system_part, question)) = split_engine_prompt(content) {
             if system_part.is_empty() { question.to_string() } else { format!("{}\n\n{}", system_part, question) }
         } else { content.trim().to_string() };
         prompt.push_str(&format!("<start_of_turn>user\n{}<end_of_turn>\n<start_of_turn>model\n", body));
@@ -350,6 +437,48 @@ static BACKEND: Lazy<LlamaBackend> = Lazy::new(|| {
 
 static MODEL_CACHE: Lazy<Mutex<Option<LocalModelSession>>> = Lazy::new(|| Mutex::new(None));
 
+// ── unload when idle (2026-11-27) ────────────────────────────────────────────
+// The loaded model is the largest thing in the process (2 to 3 GB for a 4B model).
+// Kept for ever it costs a phone its other apps and makes Android more likely to kill
+// Zynkbot in the background, where the wake-word listener lives. After a stretch with
+// no local-model call the session is dropped; the next call loads it again (a few
+// seconds) and reads its prompt in full, since the kept context goes with it. Shorter
+// on the phone, where memory is tight, than on the desktop.
+
+/// Idle time after which the model is unloaded.
+#[cfg(target_os = "android")]
+pub const IDLE_UNLOAD_SECS: u64 = 10 * 60;
+#[cfg(not(target_os = "android"))]
+pub const IDLE_UNLOAD_SECS: u64 = 30 * 60;
+
+/// When the cached session was last used (or loaded).
+static LAST_USED: Lazy<Mutex<std::time::Instant>> = Lazy::new(|| Mutex::new(std::time::Instant::now()));
+static UNLOADER_STARTED: std::sync::Once = std::sync::Once::new();
+
+/// Drop the cached session if it has been idle for `idle` and no foreground turn is
+/// waiting for it. Never blocks on a call in progress. Returns true when it unloaded.
+pub fn unload_if_idle(idle: std::time::Duration) -> bool {
+    let Ok(mut cache) = MODEL_CACHE.try_lock() else { return false };
+    if cache.is_none() { return false; }
+    if FOREGROUND_WAITING.load(std::sync::atomic::Ordering::SeqCst) > 0 { return false; }
+    let since = LAST_USED.lock().unwrap_or_else(|e| e.into_inner()).elapsed();
+    if since < idle { return false; }
+    let path = cache.as_ref().map(|s| s.model_path.clone()).unwrap_or_default();
+    *cache = None;
+    println!("[Rust Local Models] Unloaded {} after {} min without a call", path, since.as_secs() / 60);
+    true
+}
+
+/// Start the thread that checks once a minute; started with the first model load.
+fn start_idle_unloader() {
+    UNLOADER_STARTED.call_once(|| {
+        std::thread::Builder::new().name("local-model-idle".into()).spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            unload_if_idle(std::time::Duration::from_secs(IDLE_UNLOAD_SECS));
+        }).ok();
+    });
+}
+
 /// Run `f` with a cached `LocalModelSession` for `model_path`.
 /// Loads the model on first call or when the path changes; reuses otherwise.
 pub fn with_cached_session<F, R>(model_path: &str, f: F) -> Result<R, LLMError>
@@ -366,8 +495,12 @@ where
             println!("[Rust Local Models] Model changed — unloading previous model");
         }
         *cache = Some(LocalModelSession::load(model_path)?);
+        start_idle_unloader();
     }
-    f(cache.as_ref().unwrap())
+    *LAST_USED.lock().unwrap_or_else(|e| e.into_inner()) = std::time::Instant::now();
+    let result = f(cache.as_ref().unwrap());
+    *LAST_USED.lock().unwrap_or_else(|e| e.into_inner()) = std::time::Instant::now();
+    result
 }
 
 /// Resolve which local model to use when the caller didn't name one explicitly.
@@ -446,6 +579,56 @@ impl Drop for ForegroundGuard {
 }
 
 thread_local! { static IN_BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+// A short question the app asks inside a user's turn that is not part of the conversation
+// (which kit a message is for, kits.rs, 2026-12-18).
+thread_local! { static ASIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// Run `f` as a question asked aside: `generate` reads it in a small context of its own
+/// and lets that go, so what the kept context holds of the conversation stays read. Asked
+/// in the kept one, a question of 110 tokens would take the conversation's place there, and
+/// the whole prompt would be read again after it: a minute on a phone to save four seconds.
+/// It is the user's turn all the same: no background call is let in front of it, the
+/// window's meter does not move for it, and Stop ends it. Blocking, like `for_turn`.
+pub fn aside<R>(f: impl FnOnce() -> R) -> R {
+    struct Back;
+    impl Drop for Back { fn drop(&mut self) { ASIDE.with(|a| a.set(false)); } }
+    ASIDE.with(|a| a.set(true));
+    let _back = Back;
+    f()
+}
+
+/// The size of the context a question asked aside is read in, in tokens.
+const ASIDE_CTX: u32 = 768;
+
+// ── Stop ─────────────────────────────────────────────────────────────────────────────
+// The chat turn this thread is answering, when it is one (stop.rs, 2026-12-18). Until then
+// Stop ended the page's waiting and nothing else here: the model read on and wrote on.
+thread_local! { static TURN: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) }; }
+
+/// Run `f` as the reply to chat turn `turn`: `generate` ends when the person presses Stop
+/// for it. It looks between the pieces of the prompt and between the words it writes, so
+/// on a phone, where one piece of 512 tokens takes some twenty seconds to read, the model
+/// is free again within that time. Blocking; call on the thread that runs the model.
+pub fn for_turn<R>(turn: u64, f: impl FnOnce() -> R) -> R {
+    // Set back when `f` ends, however it ends: these threads are reused, and a number left
+    // behind would stop some later call that has nothing to do with the turn.
+    struct Back;
+    impl Drop for Back { fn drop(&mut self) { TURN.with(|t| t.set(None)); } }
+    TURN.with(|t| t.set(Some(turn)));
+    let _back = Back;
+    f()
+}
+
+/// Did the person stop the turn this thread is answering? Never true for a background call.
+fn turn_stopped() -> bool {
+    !IN_BACKGROUND.with(|b| b.get()) && TURN.with(|t| t.get()).map_or(false, |n| crate::stop::TURNS.stopped(n))
+}
+
+fn stopped() -> LLMError { LLMError::RequestFailed(crate::stop::STOPPED.to_string()) }
+
+/// True when `e` says the turn was stopped before the model had written anything.
+pub fn is_stopped(e: &LLMError) -> bool { matches!(e, LLMError::RequestFailed(m) if m == crate::stop::STOPPED) }
 
 const INTERRUPTED: &str = "interrupted: a user message is waiting for the model";
 
@@ -621,6 +804,12 @@ impl LocalModelSession {
         let background = IN_BACKGROUND.with(|b| b.get());
         let interrupted = || LLMError::RequestFailed(INTERRUPTED.to_string());
         if background && foreground_waiting() { return Err(interrupted()); }
+        // Stop pressed while the model was loading, or while this turn waited for another one
+        // to finish with the model: nothing is read.
+        if turn_stopped() {
+            println!("[Rust Local Models] 🛑 Stopped before the prompt was read");
+            return Err(stopped());
+        }
 
         let make_ctx = |n_ctx: u32| -> Result<LlamaContext<'static>, LLMError> {
             // The batch can never exceed the window (the desktop's 8K batch in a 2K
@@ -637,9 +826,10 @@ impl LocalModelSession {
                 .map_err(|e| LLMError::RequestFailed(format!("Failed to create context: {}", e)))
         };
 
-        if background {
-            // Small, throwaway: a memory call reads a few hundred tokens and writes a few hundred.
-            let n = self.n_ctx.min(2048);
+        if background || ASIDE.with(|a| a.get()) {
+            // Small, throwaway: a memory call reads a few hundred tokens and writes a few
+            // hundred; a question asked aside (`aside`) is shorter still.
+            let n = self.n_ctx.min(if background { 2048 } else { ASIDE_CTX });
             let mut ctx = make_ctx(n)?;
             let (resp, _) = self.run(&mut ctx, n, &[], messages, max_tokens, temperature, json_schema, on_token, background)?;
             return Ok(resp);
@@ -720,12 +910,20 @@ impl LocalModelSession {
         let last = tokens.len() - 1;
         // A background call reads in small pieces so it can step aside within a few
         // seconds (a 512-token piece took 22 s on a warm phone, 2026-10-22).
-        let piece = if background { (self.n_batch as usize).min(128) } else { self.n_batch as usize };
-        if !background { emit_prompt_progress(0, tokens.len() - common); }
+        // A question asked aside is read in the same small pieces, so Stop is seen between
+        // them, and without the window's meter: that is for the reply's own prompt.
+        let aside = ASIDE.with(|a| a.get());
+        let piece = if background || aside { (self.n_batch as usize).min(128) } else { self.n_batch as usize };
+        let background_or_aside = background || aside;
+        if !background_or_aside { emit_prompt_progress(0, tokens.len() - common); }
         for chunk_start in (common..tokens.len()).step_by(piece) {
             if background && foreground_waiting() { return Err(interrupted()); }
+            if turn_stopped() {
+                println!("[Rust Local Models] 🛑 Stopped while reading the prompt ({} of {} new tokens read)", chunk_start - common, tokens.len() - common);
+                return Err(stopped());
+            }
             let chunk = &tokens[chunk_start..(chunk_start + piece).min(tokens.len())];
-            if !background { emit_prompt_progress(chunk_start - common, tokens.len() - common); }
+            if !background_or_aside { emit_prompt_progress(chunk_start - common, tokens.len() - common); }
             let mut batch = LlamaBatch::new(chunk.len(), 1);
             for (i, &token) in chunk.iter().enumerate() {
                 let pos = chunk_start + i;
@@ -735,7 +933,7 @@ impl LocalModelSession {
             ctx.decode(&mut batch)
                 .map_err(|e| LLMError::RequestFailed(format!("Failed to decode prompt ({} tokens): {}", tokens.len(), e)))?;
         }
-        if !background { emit_prompt_progress(tokens.len() - common, tokens.len() - common); }
+        if !background_or_aside { emit_prompt_progress(tokens.len() - common, tokens.len() - common); }
         let new_tokens = tokens.len() - common;
         println!("[Rust Local Models] Prompt read in {:.1}s ({:.0} tokens/s): {} new tokens, {} kept from the previous turn",
             t_prompt.elapsed().as_secs_f32(), new_tokens as f32 / t_prompt.elapsed().as_secs_f32().max(0.001), new_tokens, common);
@@ -755,6 +953,7 @@ impl LocalModelSession {
         // Grammar-constrained path: grammar filter forces every token to continue valid JSON,
         // then low temperature keeps output deterministic. Used for Call 2 (relationship JSON).
         // Normal path: temperature + top-k + top-p + dist gives natural varied responses.
+        let free_text = effective_schema.is_none();
         let mut sampler = if let Some(schema) = effective_schema {
             let grammar_str = json_schema_to_grammar(schema)
                 .map_err(|e| LLMError::RequestFailed(format!("JSON schema → grammar failed: {}", e)))?;
@@ -777,12 +976,50 @@ impl LocalModelSession {
         let mut output = String::new();
         let mut pending: Vec<u8> = Vec::new();
         let mut generated: Vec<LlamaToken> = Vec::new();
+        // Gemma 4 may think before it answers (see strip_thought_channel); the stream is held
+        // back until the thought closes, so the user never sees it, and let go after
+        // HELD_CHARS so a long plain answer still streams.
+        let gemma4 = arch.as_deref().map_or(false, |a| a.starts_with("gemma4")) || { let f = self.model_path.to_lowercase(); f.contains("gemma-4") || f.contains("gemma4") };
+        let mut holding = gemma4;
+        let mut held = String::new();
         let prompt_len = tokens.len();
         let mut token_count = 0;
+        // A reply to a person is watched for repeating itself (repeating_tail). Not a
+        // background call, and not one asked for JSON, where equal items in a row are no fault.
+        let watch_repeats = !background && json_schema.is_none();
 
         for _iteration in 0..max_output_tokens {
             if background && foreground_waiting() { return Err(interrupted()); }
-            let new_token_id = sampler.sample(&ctx, -1);
+            // Stopped while writing: what is written so far is the reply, as with a cloud model.
+            // With nothing written there is no reply.
+            if turn_stopped() {
+                println!("[Rust Local Models] 🛑 Stopped after {} tokens", token_count);
+                if output.trim().is_empty() { return Err(stopped()); }
+                break;
+            }
+            // Writing the same stretch for the third time: the reply ends here with one copy
+            // of it. Looked at every fourth token; how the words are picked is not changed.
+            if watch_repeats && token_count >= 24 && token_count % 4 == 0 {
+                if let Some(cut) = repeating_tail(&output) {
+                    println!("[Rust Local Models] 🔁 The reply was repeating itself after {} tokens; ended there, {} of {} characters kept", token_count, cut, output.len());
+                    output.truncate(cut);
+                    pending.clear();
+                    break;
+                }
+            }
+            let mut new_token_id = sampler.sample(&ctx, -1);
+            // A reply of nothing helps nobody. The 4B fine-tune sometimes draws the end-of-reply
+            // token first (KI-136, KI-141: "Name it" got 0 tokens, the same every time, since
+            // the seed is fixed); then the likeliest token that does not end the reply is taken
+            // and the reply goes on from there. Plain replies only: a grammar cannot end empty.
+            if token_count == 0 && free_text && self.model.vocab().is_eog(new_token_id) {
+                let best = ctx.candidates().filter(|c| !self.model.vocab().is_eog(c.id()))
+                    .max_by(|a, b| a.logit().partial_cmp(&b.logit()).unwrap_or(std::cmp::Ordering::Equal));
+                if let Some(best) = best {
+                    println!("[Rust Local Models] The reply would have been empty; begun with the likeliest word instead");
+                    new_token_id = best.id();
+                }
+            }
             sampler.accept(new_token_id);
 
             if self.model.vocab().is_eog(new_token_id) {
@@ -795,12 +1032,12 @@ impl LocalModelSession {
             generated.push(new_token_id);
             pending.extend_from_slice(&self.model.vocab().token_to_piece(new_token_id, false, None));
             match std::str::from_utf8(&pending) {
-                Ok(s) => { output.push_str(s); if let Some(cb) = on_token.as_mut() { cb(s); } pending.clear(); }
+                Ok(s) => { output.push_str(s); stream_piece(s, &mut holding, &mut held, &mut on_token); pending.clear(); }
                 Err(e) => {
                     let valid = e.valid_up_to();
                     if valid > 0 {
                         let s = std::str::from_utf8(&pending[..valid]).unwrap_or("");
-                        output.push_str(s); if let Some(cb) = on_token.as_mut() { cb(s); }
+                        output.push_str(s); stream_piece(s, &mut holding, &mut held, &mut on_token);
                         pending.drain(..valid);
                     }
                 }
@@ -817,24 +1054,66 @@ impl LocalModelSession {
         }
 
         println!("[Rust Local Models] ✅ Generated {} tokens", token_count);
-        if !pending.is_empty() { let s = String::from_utf8_lossy(&pending).into_owned(); if let Some(cb) = on_token.as_mut() { cb(&s); } output.push_str(&s); }
+        if !pending.is_empty() { let s = String::from_utf8_lossy(&pending).into_owned(); stream_piece(&s, &mut holding, &mut held, &mut on_token); output.push_str(&s); }
+        if holding && !held.is_empty() { let s = strip_thought_channel(&held); if let Some(cb) = on_token.as_mut() { cb(&s); } }
         println!("[Rust Local Models] Output length: {} chars", output.len());
         println!(
             "[Rust Local Models] Output preview: {}...",
-            output.chars().take(100).collect::<String>()
+            crate::containment::for_log(&output.chars().take(100).collect::<String>())
         );
 
         let mut held = tokens;
         held.extend(generated);
+        let content = strip_thought_channel(output.trim());
+        if content != output.trim() { println!("[Rust Local Models] Thought-channel text removed from the reply; raw: {:?}", output.trim().chars().take(400).collect::<String>()); }
         Ok((LLMResponse {
-            content: output.trim().to_string(),
+            content,
             model: self.model_path.clone(),
             usage: Some(Usage {
                 input_tokens: held.len() as u32,
                 output_tokens: token_count as u32,
+                ..Default::default()
             }),
         }, held))
     }
+}
+
+/// A reply that has begun to repeat itself (KI-211, 2026-12-18: asked what to make for
+/// dinner, the model wrote two sentences and then the same two again, over and over, for
+/// 626 tokens until Stop was pressed; left alone it would have run to its limit, which on
+/// a phone is many minutes). Some(n) when `text` ends in one stretch written three times
+/// in a row: the first `n` bytes are the text with one copy of that stretch, ended at the
+/// end of its sentence. A stretch shorter than 30 bytes counts only when its copies fill
+/// 240 ("ha ha ha" is not a fault; a page of it is). Exact repeats only: a reply that says
+/// similar things in other words is the model's to write.
+pub(crate) fn repeating_tail(text: &str) -> Option<usize> {
+    const LONGEST: usize = 600;
+    const SHORT: usize = 30;
+    const SHORT_SPAN: usize = 240;
+    let t = text.as_bytes();
+    let n = t.len();
+    // How much of the end of the text is one stretch of `p` bytes over and over.
+    let run = |p: usize| -> usize { let mut i = n - p; while i > 0 && t[i - 1] == t[i - 1 + p] { i -= 1; } n - i };
+    let mut short_run = 0;
+    for p in 1..=LONGEST.min(n / 3) {
+        let r = run(p);
+        let found = if p < SHORT { short_run = short_run.max(r); r >= (3 * p).max(SHORT_SPAN) }
+            // Three copies of a stretch that is itself a short one over and over ("No. " eight
+            // times, three times) are the short case, which has its own measure above.
+            else { r >= 3 * p && short_run < 3 * p };
+        if !found { continue; }
+        // Where the repeating began, which may be before the last three copies.
+        let mut cut = n - r + p;
+        while cut < n && !text.is_char_boundary(cut) { cut += 1; }
+        // The copy kept ends where its sentence or line ends: the beginning found above can
+        // lie a few letters before the stretch's own first word.
+        let ends = |c: char| matches!(c, '.' | '!' | '?' | '\n' | ':');
+        if !text[..cut].trim_end().chars().last().map_or(true, ends) {
+            if let Some((i, c)) = text[cut..].char_indices().take_while(|(i, _)| *i < p).find(|(_, c)| ends(*c)) { cut += i + c.len_utf8(); }
+        }
+        return Some(text[..cut].trim_end().len());
+    }
+    None
 }
 
 /// Core inference through the cached session (until 2026-10-22 this loaded the model
@@ -888,6 +1167,77 @@ pub fn query_local_model(model_path: &str, prompt: &str) -> Result<String, LLMEr
     )?;
 
     Ok(response.content)
+}
+
+#[cfg(test)]
+mod prompt_split_tests {
+    use super::*;
+
+    #[test]
+    fn the_stream_holds_thought_text_back_and_sends_the_answer_after_the_channel_closes() {
+        let mut seen = String::new();
+        {
+            let mut cb = |s: &str| seen.push_str(s);
+            let mut on: Option<&mut dyn FnMut(&str)> = Some(&mut cb);
+            let (mut holding, mut held) = (true, String::new());
+            for piece in ["The user shares", " news.", "<channel|>", "That's neat", " about Dana."] { stream_piece(piece, &mut holding, &mut held, &mut on); }
+            assert!(!holding);
+        }
+        assert_eq!(seen, "That's neat about Dana.");
+        // A long plain answer is let go once it is clearly not a thought.
+        let mut seen2 = String::new();
+        {
+            let mut cb = |s: &str| seen2.push_str(s);
+            let mut on: Option<&mut dyn FnMut(&str)> = Some(&mut cb);
+            let (mut holding, mut held) = (true, String::new());
+            for _ in 0..50 { stream_piece("ten chars ", &mut holding, &mut held, &mut on); }
+            assert!(!holding);
+        }
+        assert_eq!(seen2.len(), 500);
+    }
+
+    #[test]
+    fn thought_channel_text_is_dropped_and_plain_replies_are_untouched() {
+        assert_eq!(strip_thought_channel("The user asks the price. I need to check.<channel|>The price is not in your memories."), "The price is not in your memories.");
+        assert_eq!(strip_thought_channel("<|channel>thought\n<channel|>Captain is Dana's parrot."), "Captain is Dana's parrot.");
+        assert_eq!(strip_thought_channel("Captain is Dana's parrot."), "Captain is Dana's parrot.");
+        assert_eq!(strip_thought_channel("WEB_SEARCH_NEEDED: weather tomorrow\n<|channel>thought\nThe user wants the weather.<channel|>"), "WEB_SEARCH_NEEDED: weather tomorrow");
+        assert_eq!(strip_thought_channel("WEB_SEARCH_NEEDED: weather tomorrow<channel|>"), "WEB_SEARCH_NEEDED: weather tomorrow");
+        assert_eq!(strip_thought_channel("Some thought<|channel>thought\nmore"), "Some thought");
+    }
+
+    #[test]
+    fn a_gemma_4_file_gets_turn_markers_a_system_turn_and_a_closed_thought_channel() {
+        let msgs = vec![Message { role: "user".into(), content: "You are Zynkbot.\n\nUSER'S MESSAGE: hi\n\nYOUR RESPONSE:".into() }];
+        let p = build_prompt_for_model("/m/gemma-4-12b-it-Q4_K_M.gguf", &msgs, Some("gemma4"));
+        assert!(p.starts_with("<|turn>system\nYou are Zynkbot.<turn|>\n<|turn>user\nhi<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"), "{p}");
+        // Gemma 3 keeps its own markers.
+        let p3 = build_prompt_for_model("/m/gemma-3-4b-it-Q4_K_M.gguf", &msgs, Some("gemma3"));
+        assert!(p3.starts_with("<start_of_turn>user"), "{p3}");
+    }
+
+    #[test]
+    fn a_ministral_file_gets_the_mistral_instruct_format_not_the_generic_one() {
+        let msgs = vec![Message { role: "user".into(), content: "Hello there".into() }];
+        let p = build_prompt_for_model("/m/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf", &msgs, Some("mistral3"));
+        assert!(p.starts_with("<s>[INST]"), "{p}");
+        // A file whose name says nothing is placed by its architecture.
+        let p = build_prompt_for_model("/m/model.gguf", &msgs, Some("mistral3"));
+        assert!(p.starts_with("<s>[INST]"), "{p}");
+    }
+    #[test]
+    fn the_engine_prompt_is_split_on_either_label() {
+        let cloud = "Instructions here.\n\nUSER'S QUESTION: What day is it?\n\nYOUR RESPONSE:";
+        assert_eq!(split_engine_prompt(cloud), Some(("Instructions here.", "What day is it?")));
+        let phone = "Instructions here.\n\nUSER'S MESSAGE: I live at 12 Oak St.\n\nYOUR RESPONSE:";
+        assert_eq!(split_engine_prompt(phone), Some(("Instructions here.", "I live at 12 Oak St.")));
+        assert_eq!(split_engine_prompt("plain text"), None);
+        // The phone's whole prompt lands in the system role, the message in the user role.
+        let msgs = vec![Message { role: "user".into(), content: phone.into() }];
+        let chatml = build_chatml_prompt(&msgs, true);
+        assert!(chatml.starts_with("<|im_start|>system\nInstructions here.<|im_end|>\n<|im_start|>user\nI live at 12 Oak St.<|im_end|>\n"), "{}", chatml);
+        assert!(build_gemma_prompt(&msgs).contains("Instructions here.\n\nI live at 12 Oak St.<end_of_turn>"));
+    }
 }
 
 #[cfg(test)]
@@ -945,5 +1295,153 @@ mod kept_context_tests {
         assert_eq!(reuse_count(&[], &t(&[1, 2])), 0);
         assert_eq!(reuse_count(&t(&[5, 6]), &t(&[1, 2])), 0);
         assert_eq!(reuse_count(&t(&[1]), &[]), 0);
+    }
+}
+
+#[cfg(test)]
+mod idle_unload_tests {
+    use super::*;
+
+    /// With nothing loaded the check is a no-op and never touches the lock for long.
+    #[test]
+    fn nothing_loaded_nothing_unloaded() {
+        assert!(!unload_if_idle(std::time::Duration::from_secs(0)));
+    }
+
+    #[test]
+    fn idle_limits_are_minutes_not_seconds() {
+        assert!(IDLE_UNLOAD_SECS >= 5 * 60, "an unload after seconds would reload on every turn");
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::repeating_tail;
+
+    #[test]
+    fn a_reply_that_writes_the_same_stretch_three_times_is_cut_to_one_copy() {
+        let two = "You could make a chicken stir-fry with the rice. It takes about twenty minutes. ";
+        let said = format!("Here is an idea for tonight.\n\n{}", two);
+        // Twice is not yet a fault: a reply may say a thing again.
+        assert_eq!(repeating_tail(&format!("{said}{two}")), None);
+        // The third time it is, and one copy stays, whole to its last full stop.
+        let looped = format!("{said}{two}{two}");
+        let cut = repeating_tail(&looped).expect("three copies");
+        assert_eq!(&looped[..cut], said.trim_end());
+        // Seen part-way through a later copy, the cut is the same.
+        let further = format!("{looped}{two}You could make a chicken st");
+        assert_eq!(&further[..repeating_tail(&further).unwrap()], said.trim_end());
+        // The words before the repeated stretch can end as it does ("... tonight. " and "... minutes. "):
+        // the copy kept still ends at its own full stop.
+        let lead = "A thought. ";
+        let unit = "Rice and beans is quick to make. ";
+        let t = format!("{lead}{}", unit.repeat(4));
+        assert_eq!(&t[..repeating_tail(&t).unwrap()], "A thought. Rice and beans is quick to make.");
+        // A sentence under 30 bytes, four times: not yet (see the short stretch below).
+        assert_eq!(repeating_tail(&format!("{lead}{}", "Rice and beans is quick. ".repeat(4))), None);
+        // Letters that take more than one byte.
+        let u = "Fügen Sie das Öl hinzu und rühren Sie gründlich um. ";
+        let t = u.repeat(3);
+        assert_eq!(&t[..repeating_tail(&t).unwrap()], u.trim_end());
+    }
+
+    #[test]
+    fn ordinary_replies_are_left_alone() {
+        for text in [
+            "",
+            "Yes.",
+            "ha ha ha ha ha ha",
+            "1. Brown the beef.\n2. Add the onions and cook until soft.\n3. Add the tomatoes and beans.\n4. Simmer for 30 minutes.\n5. Season and serve.",
+            "| Day | Dinner |\n| --- | --- |\n| Mon | Chili |\n| Tue | Chili |\n| Wed | Chili |\n| Thu | Chili |\n",
+            "Buy milk. Buy eggs. Buy milk. Buy bread. Buy milk. Buy eggs. Buy milk. Buy bread. Buy tea.",
+            "I will not talk in class.\nI will not talk in class.\nI will not talk in class.\nI will not talk in class.\nI will not talk in class.\n",
+            "----------------------------------------\nTotal: 12\n----------------------------------------\n",
+        ] {
+            assert_eq!(repeating_tail(text), None, "{text:?}");
+        }
+        // A long answer with no repeat, checked at every length it had while it was written.
+        let long = "Chili freezes well, so it is a good dish to cook in a large pot. Brown two pounds of ground beef with an onion, \
+            then add two cans of tomatoes, two cans of beans, and chili powder to taste. Let it simmer for an hour. When it has cooled, \
+            put most of it into freezer bags, one meal to a bag, and press them flat so they stack. It keeps for about three months. \
+            To eat one, thaw it in the fridge overnight and warm it in a pan with a splash of water.";
+        for end in (0..=long.len()).filter(|i| long.is_char_boundary(*i)) { assert_eq!(repeating_tail(&long[..end]), None, "at {end}"); }
+    }
+
+    #[test]
+    fn a_short_stretch_counts_only_when_it_fills_a_page() {
+        // "No. " forty times is 160 bytes: not yet. Seventy times is.
+        assert_eq!(repeating_tail(&"No. ".repeat(40)), None);
+        let t = format!("Let me think. {}", "No. ".repeat(70));
+        assert_eq!(&t[..repeating_tail(&t).unwrap()], "Let me think. No.");
+        // Blank lines without end.
+        let t = format!("Done.{}", "\n".repeat(300));
+        assert_eq!(&t[..repeating_tail(&t).unwrap()], "Done.");
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+
+    /// Needs a model: REPLY_BENCH_MODEL=<path to a .gguf>. A question asked aside is answered,
+    /// and what the kept context holds of the conversation is the same after it as before.
+    #[test]
+    #[ignore]
+    fn a_question_asked_aside_leaves_the_conversation_as_it_was_read() {
+        let path = std::env::var("REPLY_BENCH_MODEL").expect("REPLY_BENCH_MODEL");
+        let ask = |text: &str| vec![Message { role: "user".to_string(), content: text.to_string() }];
+        with_cached_session(&path, |s| {
+            s.generate(ask("Name three colors, one word each."), Some(24), Some(0.0), None)?;
+            let held = |s: &LocalModelSession| s.kv.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|k| k.tokens.len()).unwrap_or(0);
+            let before = held(s);
+            assert!(before > 0, "the conversation is kept read");
+            let r = aside(|| s.generate(ask("Say the word ready."), Some(8), Some(0.0), None))?;
+            assert!(!r.content.trim().is_empty());
+            assert_eq!(held(s), before, "the question aside did not take the conversation's place");
+            assert!(!ASIDE.with(|a| a.get()), "and the next call is an ordinary one again");
+            // Asked the ordinary way, the same question does take its place.
+            s.generate(ask("Say the word ready."), Some(8), Some(0.0), None)?;
+            assert_ne!(held(s), before);
+            Ok(())
+        }).unwrap();
+    }
+
+    /// Needs a model: REPLY_BENCH_MODEL=<path to a .gguf>. Stop pressed before the turn reaches
+    /// the model, Stop pressed while it writes, and the turn after that answered in full.
+    #[test]
+    #[ignore]
+    fn stop_ends_a_reply_from_the_devices_model() {
+        let path = std::env::var("REPLY_BENCH_MODEL").expect("REPLY_BENCH_MODEL");
+        let ask = |text: &str| vec![Message { role: "user".to_string(), content: text.to_string() }];
+
+        // Stopped before the model is reached (the phone was still loading it): nothing is read.
+        let turn = crate::stop::TURNS.begin();
+        crate::stop::TURNS.stop_all();
+        let t0 = std::time::Instant::now();
+        let r = for_turn(turn, || with_cached_session(&path, |s| s.generate_streaming(ask("Write a long story about a lighthouse."), Some(2000), None, None, None)));
+        assert!(matches!(&r, Err(e) if is_stopped(e)), "a stopped turn reads nothing");
+        println!("stopped before reading: {:.1}s, the model's load included", t0.elapsed().as_secs_f32());
+
+        // A turn begun after that Stop is not stopped by it. Stopped while it writes, it ends
+        // with what it has written.
+        let turn = crate::stop::TURNS.begin();
+        let mut pieces = 0usize;
+        let t0 = std::time::Instant::now();
+        let r = for_turn(turn, || with_cached_session(&path, |s| {
+            let mut on = |_: &str| { pieces += 1; if pieces == 20 { crate::stop::TURNS.stop_all(); } };
+            s.generate_streaming(ask("Write a long story about a lighthouse, at least 800 words."), Some(2000), None, None, Some(&mut on))
+        }));
+        let reply = r.expect("what was written before the stop is the reply");
+        let out = reply.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0);
+        println!("stopped while writing: {} tokens in {:.1}s", out, t0.elapsed().as_secs_f32());
+        assert!(!reply.content.trim().is_empty());
+        assert!(out < 200, "it stopped soon after the 20th piece, not at the end of the story: {out} tokens");
+
+        // The next turn is answered in full, and a thread that answered a stopped turn is
+        // not left marked with it.
+        let turn = crate::stop::TURNS.begin();
+        let r = for_turn(turn, || with_cached_session(&path, |s| s.generate_streaming(ask("Say the word ready."), Some(50), None, None, None))).unwrap();
+        assert!(!r.content.trim().is_empty());
+        assert!(!turn_stopped(), "outside a turn nothing is stopped");
     }
 }

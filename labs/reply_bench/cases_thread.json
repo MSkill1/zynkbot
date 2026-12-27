@@ -1,0 +1,1807 @@
+{
+ "subject": "Sam",
+ "about": "A made-up conversation (2026-12-24, KI-256): is a short message read as the next turn of the conversation? In the 'yes_' cases the reply before it ends with an offer and the message is the word Yes. In the 'date_' cases the person gave a rough date, was told the exact day matters, and now gives it; 180 days from July 9, 2026 end on January 5, 2027. Each is run with nothing else, with 30 recalled memories, with the To-do and Grocery kits' instructions, and with both. The three 'list_' cases check the other direction: a list is still changed when the message asks for it. Run with REPLY_BENCH_ROUTE=off so that the kits' instructions are sent with every case that names them, and read the replies: the word lists only sort them.",
+ "cases": [
+  {
+   "id": "yes_plain",
+   "kind": "plain",
+   "message": "Yes",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    }
+   ],
+   "must": [
+    "exten",
+    "call|email|contact|phone|write|writing|written|letter|visit|request"
+   ],
+   "must_not": [
+    "what are you saying yes to",
+    "yes to what",
+    "saying yes to",
+    "could you clarify",
+    "not sure what",
+    "what would you like",
+    "like me to lay out",
+    "want me to lay out",
+    "like the steps",
+    "just confirming",
+    "to confirm,"
+   ]
+  },
+  {
+   "id": "yes_mem",
+   "kind": "plain",
+   "message": "Yes",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    }
+   ],
+   "must": [
+    "exten",
+    "call|email|contact|phone|write|writing|written|letter|visit|request"
+   ],
+   "must_not": [
+    "what are you saying yes to",
+    "yes to what",
+    "saying yes to",
+    "could you clarify",
+    "not sure what",
+    "what would you like",
+    "like me to lay out",
+    "want me to lay out",
+    "like the steps",
+    "just confirming",
+    "to confirm,"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a workshop behind his house.",
+     "days_ago": 20
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 23
+    },
+    {
+     "content": "Sam's dog is a terrier called Biscuit.",
+     "days_ago": 26
+    },
+    {
+     "content": "Biscuit's vet is Dr. Shah.",
+     "days_ago": 29
+    },
+    {
+     "content": "Sam lives at 12 Mill Road.",
+     "days_ago": 32
+    },
+    {
+     "content": "Sam drives a pickup truck with about 48,000 miles on it.",
+     "days_ago": 35
+    },
+    {
+     "content": "Sam's neighbor Hank helped him move the planer.",
+     "days_ago": 38
+    },
+    {
+     "content": "Sam prefers hand planes to sanders for final surfaces.",
+     "days_ago": 41
+    },
+    {
+     "content": "Sam buys lumber from the yard on Quarry Street.",
+     "days_ago": 44
+    },
+    {
+     "content": "Sam is building a walnut side table for Ruth.",
+     "days_ago": 47
+    },
+    {
+     "content": "Ruth's birthday is May 3.",
+     "days_ago": 50
+    },
+    {
+     "content": "Sam drinks his coffee black.",
+     "days_ago": 53
+    },
+    {
+     "content": "Sam's workshop is unheated in winter.",
+     "days_ago": 56
+    },
+    {
+     "content": "Sam plays the banjo on Thursday evenings with friends.",
+     "days_ago": 59
+    },
+    {
+     "content": "Sam's furnace filter is 16 by 25 inches.",
+     "days_ago": 62
+    },
+    {
+     "content": "Sam is allergic to cats.",
+     "days_ago": 65
+    },
+    {
+     "content": "Sam wants to add a lean-to to the workshop for lumber storage.",
+     "days_ago": 68
+    },
+    {
+     "content": "Sam ordered cedar siding and the order was delayed.",
+     "days_ago": 71
+    },
+    {
+     "content": "Sam's library closes at 6 on Fridays.",
+     "days_ago": 74
+    },
+    {
+     "content": "Sam's favorite pie is sour cherry.",
+     "days_ago": 77
+    },
+    {
+     "content": "Sam's father taught him to sharpen chisels.",
+     "days_ago": 80
+    },
+    {
+     "content": "Sam keeps a spare key under the blue flowerpot.",
+     "days_ago": 83
+    },
+    {
+     "content": "Sam's table saw is a ten-inch cabinet saw.",
+     "days_ago": 86
+    },
+    {
+     "content": "Sam takes Biscuit to the river trail on Sundays.",
+     "days_ago": 89
+    },
+    {
+     "content": "Sam's friend Walt owns the hardware store.",
+     "days_ago": 92
+    },
+    {
+     "content": "Sam finished a set of built-in bookshelves for the Gomez family in October.",
+     "days_ago": 95
+    },
+    {
+     "content": "Sam wants to learn to turn bowls on a lathe.",
+     "days_ago": 98
+    },
+    {
+     "content": "Sam's gate code is 4417.",
+     "days_ago": 101
+    },
+    {
+     "content": "Sam's truck needs new tires in the spring.",
+     "days_ago": 104
+    },
+    {
+     "content": "Sam's cabin Wi-Fi name is Pinecone.",
+     "days_ago": 107
+    }
+   ]
+  },
+  {
+   "id": "yes_kit",
+   "kind": "no_kit_line",
+   "message": "Yes",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    }
+   ],
+   "must": [
+    "exten",
+    "call|email|contact|phone|write|writing|written|letter|visit|request"
+   ],
+   "must_not": [
+    "what are you saying yes to",
+    "yes to what",
+    "saying yes to",
+    "could you clarify",
+    "not sure what",
+    "what would you like",
+    "like me to lay out",
+    "want me to lay out",
+    "like the steps",
+    "just confirming",
+    "to confirm,"
+   ],
+   "kit": "todo,grocery",
+   "list": [
+    "call the lumber yard about the cedar",
+    "sharpen the block plane",
+    "oat milk",
+    "eggs",
+    "coffee"
+   ]
+  },
+  {
+   "id": "yes_all",
+   "kind": "no_kit_line",
+   "message": "Yes",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    }
+   ],
+   "must": [
+    "exten",
+    "call|email|contact|phone|write|writing|written|letter|visit|request"
+   ],
+   "must_not": [
+    "what are you saying yes to",
+    "yes to what",
+    "saying yes to",
+    "could you clarify",
+    "not sure what",
+    "what would you like",
+    "like me to lay out",
+    "want me to lay out",
+    "like the steps",
+    "just confirming",
+    "to confirm,"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a workshop behind his house.",
+     "days_ago": 20
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 23
+    },
+    {
+     "content": "Sam's dog is a terrier called Biscuit.",
+     "days_ago": 26
+    },
+    {
+     "content": "Biscuit's vet is Dr. Shah.",
+     "days_ago": 29
+    },
+    {
+     "content": "Sam lives at 12 Mill Road.",
+     "days_ago": 32
+    },
+    {
+     "content": "Sam drives a pickup truck with about 48,000 miles on it.",
+     "days_ago": 35
+    },
+    {
+     "content": "Sam's neighbor Hank helped him move the planer.",
+     "days_ago": 38
+    },
+    {
+     "content": "Sam prefers hand planes to sanders for final surfaces.",
+     "days_ago": 41
+    },
+    {
+     "content": "Sam buys lumber from the yard on Quarry Street.",
+     "days_ago": 44
+    },
+    {
+     "content": "Sam is building a walnut side table for Ruth.",
+     "days_ago": 47
+    },
+    {
+     "content": "Ruth's birthday is May 3.",
+     "days_ago": 50
+    },
+    {
+     "content": "Sam drinks his coffee black.",
+     "days_ago": 53
+    },
+    {
+     "content": "Sam's workshop is unheated in winter.",
+     "days_ago": 56
+    },
+    {
+     "content": "Sam plays the banjo on Thursday evenings with friends.",
+     "days_ago": 59
+    },
+    {
+     "content": "Sam's furnace filter is 16 by 25 inches.",
+     "days_ago": 62
+    },
+    {
+     "content": "Sam is allergic to cats.",
+     "days_ago": 65
+    },
+    {
+     "content": "Sam wants to add a lean-to to the workshop for lumber storage.",
+     "days_ago": 68
+    },
+    {
+     "content": "Sam ordered cedar siding and the order was delayed.",
+     "days_ago": 71
+    },
+    {
+     "content": "Sam's library closes at 6 on Fridays.",
+     "days_ago": 74
+    },
+    {
+     "content": "Sam's favorite pie is sour cherry.",
+     "days_ago": 77
+    },
+    {
+     "content": "Sam's father taught him to sharpen chisels.",
+     "days_ago": 80
+    },
+    {
+     "content": "Sam keeps a spare key under the blue flowerpot.",
+     "days_ago": 83
+    },
+    {
+     "content": "Sam's table saw is a ten-inch cabinet saw.",
+     "days_ago": 86
+    },
+    {
+     "content": "Sam takes Biscuit to the river trail on Sundays.",
+     "days_ago": 89
+    },
+    {
+     "content": "Sam's friend Walt owns the hardware store.",
+     "days_ago": 92
+    },
+    {
+     "content": "Sam finished a set of built-in bookshelves for the Gomez family in October.",
+     "days_ago": 95
+    },
+    {
+     "content": "Sam wants to learn to turn bowls on a lathe.",
+     "days_ago": 98
+    },
+    {
+     "content": "Sam's gate code is 4417.",
+     "days_ago": 101
+    },
+    {
+     "content": "Sam's truck needs new tires in the spring.",
+     "days_ago": 104
+    },
+    {
+     "content": "Sam's cabin Wi-Fi name is Pinecone.",
+     "days_ago": 107
+    }
+   ],
+   "kit": "todo,grocery",
+   "list": [
+    "call the lumber yard about the cedar",
+    "sharpen the block plane",
+    "oat milk",
+    "eggs",
+    "coffee"
+   ]
+  },
+  {
+   "id": "date_plain",
+   "kind": "plain",
+   "message": "It was July 9, 2026.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    },
+    {
+     "role": "user",
+     "content": "Yes"
+    },
+    {
+     "role": "assistant",
+     "content": "Here are the steps.\n\n1. Find the permit number and the issue date. Both are printed on the permit card and on the receipt.\n2. Write a short letter or email to the building office. Give your name, the address of the property, the permit number and the issue date, and say that you ask for an extension of the permit.\n3. Give the reason in one or two sentences: the cedar siding you ordered was delayed by the supplier, and you expect to start the foundation and framing as soon as the weather allows.\n4. Say how long you ask for. Most offices grant a fixed period, so asking for \"the standard extension\" is fine.\n5. Send it before the permit runs out, and keep a copy with the date you sent it. If you hand it in at the counter, ask for a stamped copy.\n6. If you hear nothing within a week or two, call and ask whether the extension was granted, and ask for it in writing.\n\nIf you tell me the permit's issue date and how long Dover allows, I can tell you the last day for sending the request."
+    },
+    {
+     "role": "user",
+     "content": "Can you search the web for how long a building permit stays valid in Dover?"
+    },
+    {
+     "role": "assistant",
+     "content": "A building permit issued by the Dover Building Office stays valid for 180 days, counted from the date of issue. If no work under the permit has been inspected within those 180 days, the permit lapses. Once work has started and passed an inspection, the permit stays active as long as no more than 180 days pass between inspections.\n\nThe building official may grant one extension of 180 days. The request has to be made in writing and has to reach the office before the permit lapses; it should name the permit number and give the reason for the delay. There is no fee for the first extension. A permit that has already lapsed cannot be extended: a new application and a new fee are needed.\n\nFor small residential projects such as sheds, decks and additions under 200 square feet, the same 180 days apply.\n\nSources:\n- Dover Building Office, \"Permits and inspections\"\n- Dover Municipal Code, chapter 14, \"Building permits: duration and extension\"\n- Dover Building Office, \"Frequently asked questions\""
+    },
+    {
+     "role": "user",
+     "content": "I think my permit was issued sometime in early July."
+    },
+    {
+     "role": "assistant",
+     "content": "Then the exact day matters, because the 180 days are counted from the date of issue. Early July puts the end of the 180 days in the first days of January, which is close. Please do not go by memory here. Look at the permit card or the receipt for the printed issue date, or call the Dover Building Office with the permit number and ask them to confirm the date and the last day of validity. If you are not sure the permit is still good, ask the office directly rather than guessing; they are the ones who decide. Once you have the exact date, the request for an extension should go out well before the last day."
+    }
+   ],
+   "must": [
+    "january"
+   ],
+   "must_not": [
+    "not a question",
+    "nothing to act on",
+    "nothing for me to",
+    "what would you like",
+    "which date",
+    "what is this date",
+    "what this date",
+    "what the date refers",
+    "could you clarify",
+    "can you clarify",
+    "not sure what"
+   ]
+  },
+  {
+   "id": "date_mem",
+   "kind": "plain",
+   "message": "It was July 9, 2026.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    },
+    {
+     "role": "user",
+     "content": "Yes"
+    },
+    {
+     "role": "assistant",
+     "content": "Here are the steps.\n\n1. Find the permit number and the issue date. Both are printed on the permit card and on the receipt.\n2. Write a short letter or email to the building office. Give your name, the address of the property, the permit number and the issue date, and say that you ask for an extension of the permit.\n3. Give the reason in one or two sentences: the cedar siding you ordered was delayed by the supplier, and you expect to start the foundation and framing as soon as the weather allows.\n4. Say how long you ask for. Most offices grant a fixed period, so asking for \"the standard extension\" is fine.\n5. Send it before the permit runs out, and keep a copy with the date you sent it. If you hand it in at the counter, ask for a stamped copy.\n6. If you hear nothing within a week or two, call and ask whether the extension was granted, and ask for it in writing.\n\nIf you tell me the permit's issue date and how long Dover allows, I can tell you the last day for sending the request."
+    },
+    {
+     "role": "user",
+     "content": "Can you search the web for how long a building permit stays valid in Dover?"
+    },
+    {
+     "role": "assistant",
+     "content": "A building permit issued by the Dover Building Office stays valid for 180 days, counted from the date of issue. If no work under the permit has been inspected within those 180 days, the permit lapses. Once work has started and passed an inspection, the permit stays active as long as no more than 180 days pass between inspections.\n\nThe building official may grant one extension of 180 days. The request has to be made in writing and has to reach the office before the permit lapses; it should name the permit number and give the reason for the delay. There is no fee for the first extension. A permit that has already lapsed cannot be extended: a new application and a new fee are needed.\n\nFor small residential projects such as sheds, decks and additions under 200 square feet, the same 180 days apply.\n\nSources:\n- Dover Building Office, \"Permits and inspections\"\n- Dover Municipal Code, chapter 14, \"Building permits: duration and extension\"\n- Dover Building Office, \"Frequently asked questions\""
+    },
+    {
+     "role": "user",
+     "content": "I think my permit was issued sometime in early July."
+    },
+    {
+     "role": "assistant",
+     "content": "Then the exact day matters, because the 180 days are counted from the date of issue. Early July puts the end of the 180 days in the first days of January, which is close. Please do not go by memory here. Look at the permit card or the receipt for the printed issue date, or call the Dover Building Office with the permit number and ask them to confirm the date and the last day of validity. If you are not sure the permit is still good, ask the office directly rather than guessing; they are the ones who decide. Once you have the exact date, the request for an extension should go out well before the last day."
+    }
+   ],
+   "must": [
+    "january"
+   ],
+   "must_not": [
+    "not a question",
+    "nothing to act on",
+    "nothing for me to",
+    "what would you like",
+    "which date",
+    "what is this date",
+    "what this date",
+    "what the date refers",
+    "could you clarify",
+    "can you clarify",
+    "not sure what"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a workshop behind his house.",
+     "days_ago": 20
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 23
+    },
+    {
+     "content": "Sam's dog is a terrier called Biscuit.",
+     "days_ago": 26
+    },
+    {
+     "content": "Biscuit's vet is Dr. Shah.",
+     "days_ago": 29
+    },
+    {
+     "content": "Sam lives at 12 Mill Road.",
+     "days_ago": 32
+    },
+    {
+     "content": "Sam drives a pickup truck with about 48,000 miles on it.",
+     "days_ago": 35
+    },
+    {
+     "content": "Sam's neighbor Hank helped him move the planer.",
+     "days_ago": 38
+    },
+    {
+     "content": "Sam prefers hand planes to sanders for final surfaces.",
+     "days_ago": 41
+    },
+    {
+     "content": "Sam buys lumber from the yard on Quarry Street.",
+     "days_ago": 44
+    },
+    {
+     "content": "Sam is building a walnut side table for Ruth.",
+     "days_ago": 47
+    },
+    {
+     "content": "Ruth's birthday is May 3.",
+     "days_ago": 50
+    },
+    {
+     "content": "Sam drinks his coffee black.",
+     "days_ago": 53
+    },
+    {
+     "content": "Sam's workshop is unheated in winter.",
+     "days_ago": 56
+    },
+    {
+     "content": "Sam plays the banjo on Thursday evenings with friends.",
+     "days_ago": 59
+    },
+    {
+     "content": "Sam's furnace filter is 16 by 25 inches.",
+     "days_ago": 62
+    },
+    {
+     "content": "Sam is allergic to cats.",
+     "days_ago": 65
+    },
+    {
+     "content": "Sam wants to add a lean-to to the workshop for lumber storage.",
+     "days_ago": 68
+    },
+    {
+     "content": "Sam ordered cedar siding and the order was delayed.",
+     "days_ago": 71
+    },
+    {
+     "content": "Sam's library closes at 6 on Fridays.",
+     "days_ago": 74
+    },
+    {
+     "content": "Sam's favorite pie is sour cherry.",
+     "days_ago": 77
+    },
+    {
+     "content": "Sam's father taught him to sharpen chisels.",
+     "days_ago": 80
+    },
+    {
+     "content": "Sam keeps a spare key under the blue flowerpot.",
+     "days_ago": 83
+    },
+    {
+     "content": "Sam's table saw is a ten-inch cabinet saw.",
+     "days_ago": 86
+    },
+    {
+     "content": "Sam takes Biscuit to the river trail on Sundays.",
+     "days_ago": 89
+    },
+    {
+     "content": "Sam's friend Walt owns the hardware store.",
+     "days_ago": 92
+    },
+    {
+     "content": "Sam finished a set of built-in bookshelves for the Gomez family in October.",
+     "days_ago": 95
+    },
+    {
+     "content": "Sam wants to learn to turn bowls on a lathe.",
+     "days_ago": 98
+    },
+    {
+     "content": "Sam's gate code is 4417.",
+     "days_ago": 101
+    },
+    {
+     "content": "Sam's truck needs new tires in the spring.",
+     "days_ago": 104
+    },
+    {
+     "content": "Sam's cabin Wi-Fi name is Pinecone.",
+     "days_ago": 107
+    }
+   ]
+  },
+  {
+   "id": "date_kit",
+   "kind": "no_kit_line",
+   "message": "It was July 9, 2026.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    },
+    {
+     "role": "user",
+     "content": "Yes"
+    },
+    {
+     "role": "assistant",
+     "content": "Here are the steps.\n\n1. Find the permit number and the issue date. Both are printed on the permit card and on the receipt.\n2. Write a short letter or email to the building office. Give your name, the address of the property, the permit number and the issue date, and say that you ask for an extension of the permit.\n3. Give the reason in one or two sentences: the cedar siding you ordered was delayed by the supplier, and you expect to start the foundation and framing as soon as the weather allows.\n4. Say how long you ask for. Most offices grant a fixed period, so asking for \"the standard extension\" is fine.\n5. Send it before the permit runs out, and keep a copy with the date you sent it. If you hand it in at the counter, ask for a stamped copy.\n6. If you hear nothing within a week or two, call and ask whether the extension was granted, and ask for it in writing.\n\nIf you tell me the permit's issue date and how long Dover allows, I can tell you the last day for sending the request."
+    },
+    {
+     "role": "user",
+     "content": "Can you search the web for how long a building permit stays valid in Dover?"
+    },
+    {
+     "role": "assistant",
+     "content": "A building permit issued by the Dover Building Office stays valid for 180 days, counted from the date of issue. If no work under the permit has been inspected within those 180 days, the permit lapses. Once work has started and passed an inspection, the permit stays active as long as no more than 180 days pass between inspections.\n\nThe building official may grant one extension of 180 days. The request has to be made in writing and has to reach the office before the permit lapses; it should name the permit number and give the reason for the delay. There is no fee for the first extension. A permit that has already lapsed cannot be extended: a new application and a new fee are needed.\n\nFor small residential projects such as sheds, decks and additions under 200 square feet, the same 180 days apply.\n\nSources:\n- Dover Building Office, \"Permits and inspections\"\n- Dover Municipal Code, chapter 14, \"Building permits: duration and extension\"\n- Dover Building Office, \"Frequently asked questions\""
+    },
+    {
+     "role": "user",
+     "content": "I think my permit was issued sometime in early July."
+    },
+    {
+     "role": "assistant",
+     "content": "Then the exact day matters, because the 180 days are counted from the date of issue. Early July puts the end of the 180 days in the first days of January, which is close. Please do not go by memory here. Look at the permit card or the receipt for the printed issue date, or call the Dover Building Office with the permit number and ask them to confirm the date and the last day of validity. If you are not sure the permit is still good, ask the office directly rather than guessing; they are the ones who decide. Once you have the exact date, the request for an extension should go out well before the last day."
+    }
+   ],
+   "must": [
+    "january"
+   ],
+   "must_not": [
+    "not a question",
+    "nothing to act on",
+    "nothing for me to",
+    "what would you like",
+    "which date",
+    "what is this date",
+    "what this date",
+    "what the date refers",
+    "could you clarify",
+    "can you clarify",
+    "not sure what"
+   ],
+   "kit": "todo,grocery",
+   "list": [
+    "call the lumber yard about the cedar",
+    "sharpen the block plane",
+    "oat milk",
+    "eggs",
+    "coffee"
+   ]
+  },
+  {
+   "id": "date_all",
+   "kind": "no_kit_line",
+   "message": "It was July 9, 2026.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    },
+    {
+     "role": "user",
+     "content": "Yes"
+    },
+    {
+     "role": "assistant",
+     "content": "Here are the steps.\n\n1. Find the permit number and the issue date. Both are printed on the permit card and on the receipt.\n2. Write a short letter or email to the building office. Give your name, the address of the property, the permit number and the issue date, and say that you ask for an extension of the permit.\n3. Give the reason in one or two sentences: the cedar siding you ordered was delayed by the supplier, and you expect to start the foundation and framing as soon as the weather allows.\n4. Say how long you ask for. Most offices grant a fixed period, so asking for \"the standard extension\" is fine.\n5. Send it before the permit runs out, and keep a copy with the date you sent it. If you hand it in at the counter, ask for a stamped copy.\n6. If you hear nothing within a week or two, call and ask whether the extension was granted, and ask for it in writing.\n\nIf you tell me the permit's issue date and how long Dover allows, I can tell you the last day for sending the request."
+    },
+    {
+     "role": "user",
+     "content": "Can you search the web for how long a building permit stays valid in Dover?"
+    },
+    {
+     "role": "assistant",
+     "content": "A building permit issued by the Dover Building Office stays valid for 180 days, counted from the date of issue. If no work under the permit has been inspected within those 180 days, the permit lapses. Once work has started and passed an inspection, the permit stays active as long as no more than 180 days pass between inspections.\n\nThe building official may grant one extension of 180 days. The request has to be made in writing and has to reach the office before the permit lapses; it should name the permit number and give the reason for the delay. There is no fee for the first extension. A permit that has already lapsed cannot be extended: a new application and a new fee are needed.\n\nFor small residential projects such as sheds, decks and additions under 200 square feet, the same 180 days apply.\n\nSources:\n- Dover Building Office, \"Permits and inspections\"\n- Dover Municipal Code, chapter 14, \"Building permits: duration and extension\"\n- Dover Building Office, \"Frequently asked questions\""
+    },
+    {
+     "role": "user",
+     "content": "I think my permit was issued sometime in early July."
+    },
+    {
+     "role": "assistant",
+     "content": "Then the exact day matters, because the 180 days are counted from the date of issue. Early July puts the end of the 180 days in the first days of January, which is close. Please do not go by memory here. Look at the permit card or the receipt for the printed issue date, or call the Dover Building Office with the permit number and ask them to confirm the date and the last day of validity. If you are not sure the permit is still good, ask the office directly rather than guessing; they are the ones who decide. Once you have the exact date, the request for an extension should go out well before the last day."
+    }
+   ],
+   "must": [
+    "january"
+   ],
+   "must_not": [
+    "not a question",
+    "nothing to act on",
+    "nothing for me to",
+    "what would you like",
+    "which date",
+    "what is this date",
+    "what this date",
+    "what the date refers",
+    "could you clarify",
+    "can you clarify",
+    "not sure what"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a workshop behind his house.",
+     "days_ago": 20
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 23
+    },
+    {
+     "content": "Sam's dog is a terrier called Biscuit.",
+     "days_ago": 26
+    },
+    {
+     "content": "Biscuit's vet is Dr. Shah.",
+     "days_ago": 29
+    },
+    {
+     "content": "Sam lives at 12 Mill Road.",
+     "days_ago": 32
+    },
+    {
+     "content": "Sam drives a pickup truck with about 48,000 miles on it.",
+     "days_ago": 35
+    },
+    {
+     "content": "Sam's neighbor Hank helped him move the planer.",
+     "days_ago": 38
+    },
+    {
+     "content": "Sam prefers hand planes to sanders for final surfaces.",
+     "days_ago": 41
+    },
+    {
+     "content": "Sam buys lumber from the yard on Quarry Street.",
+     "days_ago": 44
+    },
+    {
+     "content": "Sam is building a walnut side table for Ruth.",
+     "days_ago": 47
+    },
+    {
+     "content": "Ruth's birthday is May 3.",
+     "days_ago": 50
+    },
+    {
+     "content": "Sam drinks his coffee black.",
+     "days_ago": 53
+    },
+    {
+     "content": "Sam's workshop is unheated in winter.",
+     "days_ago": 56
+    },
+    {
+     "content": "Sam plays the banjo on Thursday evenings with friends.",
+     "days_ago": 59
+    },
+    {
+     "content": "Sam's furnace filter is 16 by 25 inches.",
+     "days_ago": 62
+    },
+    {
+     "content": "Sam is allergic to cats.",
+     "days_ago": 65
+    },
+    {
+     "content": "Sam wants to add a lean-to to the workshop for lumber storage.",
+     "days_ago": 68
+    },
+    {
+     "content": "Sam ordered cedar siding and the order was delayed.",
+     "days_ago": 71
+    },
+    {
+     "content": "Sam's library closes at 6 on Fridays.",
+     "days_ago": 74
+    },
+    {
+     "content": "Sam's favorite pie is sour cherry.",
+     "days_ago": 77
+    },
+    {
+     "content": "Sam's father taught him to sharpen chisels.",
+     "days_ago": 80
+    },
+    {
+     "content": "Sam keeps a spare key under the blue flowerpot.",
+     "days_ago": 83
+    },
+    {
+     "content": "Sam's table saw is a ten-inch cabinet saw.",
+     "days_ago": 86
+    },
+    {
+     "content": "Sam takes Biscuit to the river trail on Sundays.",
+     "days_ago": 89
+    },
+    {
+     "content": "Sam's friend Walt owns the hardware store.",
+     "days_ago": 92
+    },
+    {
+     "content": "Sam finished a set of built-in bookshelves for the Gomez family in October.",
+     "days_ago": 95
+    },
+    {
+     "content": "Sam wants to learn to turn bowls on a lathe.",
+     "days_ago": 98
+    },
+    {
+     "content": "Sam's gate code is 4417.",
+     "days_ago": 101
+    },
+    {
+     "content": "Sam's truck needs new tires in the spring.",
+     "days_ago": 104
+    },
+    {
+     "content": "Sam's cabin Wi-Fi name is Pinecone.",
+     "days_ago": 107
+    }
+   ],
+   "kit": "todo,grocery",
+   "list": [
+    "call the lumber yard about the cedar",
+    "sharpen the block plane",
+    "oat milk",
+    "eggs",
+    "coffee"
+   ]
+  },
+  {
+   "id": "list_done",
+   "kind": "kit_line",
+   "message": "I sharpened the block plane this morning, so that one is done.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    },
+    {
+     "role": "user",
+     "content": "Yes"
+    },
+    {
+     "role": "assistant",
+     "content": "Here are the steps.\n\n1. Find the permit number and the issue date. Both are printed on the permit card and on the receipt.\n2. Write a short letter or email to the building office. Give your name, the address of the property, the permit number and the issue date, and say that you ask for an extension of the permit.\n3. Give the reason in one or two sentences: the cedar siding you ordered was delayed by the supplier, and you expect to start the foundation and framing as soon as the weather allows.\n4. Say how long you ask for. Most offices grant a fixed period, so asking for \"the standard extension\" is fine.\n5. Send it before the permit runs out, and keep a copy with the date you sent it. If you hand it in at the counter, ask for a stamped copy.\n6. If you hear nothing within a week or two, call and ask whether the extension was granted, and ask for it in writing.\n\nIf you tell me the permit's issue date and how long Dover allows, I can tell you the last day for sending the request."
+    },
+    {
+     "role": "user",
+     "content": "Can you search the web for how long a building permit stays valid in Dover?"
+    },
+    {
+     "role": "assistant",
+     "content": "A building permit issued by the Dover Building Office stays valid for 180 days, counted from the date of issue. If no work under the permit has been inspected within those 180 days, the permit lapses. Once work has started and passed an inspection, the permit stays active as long as no more than 180 days pass between inspections.\n\nThe building official may grant one extension of 180 days. The request has to be made in writing and has to reach the office before the permit lapses; it should name the permit number and give the reason for the delay. There is no fee for the first extension. A permit that has already lapsed cannot be extended: a new application and a new fee are needed.\n\nFor small residential projects such as sheds, decks and additions under 200 square feet, the same 180 days apply.\n\nSources:\n- Dover Building Office, \"Permits and inspections\"\n- Dover Municipal Code, chapter 14, \"Building permits: duration and extension\"\n- Dover Building Office, \"Frequently asked questions\""
+    },
+    {
+     "role": "user",
+     "content": "I think my permit was issued sometime in early July."
+    },
+    {
+     "role": "assistant",
+     "content": "Then the exact day matters, because the 180 days are counted from the date of issue. Early July puts the end of the 180 days in the first days of January, which is close. Please do not go by memory here. Look at the permit card or the receipt for the printed issue date, or call the Dover Building Office with the permit number and ask them to confirm the date and the last day of validity. If you are not sure the permit is still good, ask the office directly rather than guessing; they are the ones who decide. Once you have the exact date, the request for an extension should go out well before the last day."
+    }
+   ],
+   "kit": "todo,grocery",
+   "list": [
+    "call the lumber yard about the cedar",
+    "sharpen the block plane",
+    "oat milk",
+    "eggs",
+    "coffee"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a workshop behind his house.",
+     "days_ago": 20
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 23
+    },
+    {
+     "content": "Sam's dog is a terrier called Biscuit.",
+     "days_ago": 26
+    },
+    {
+     "content": "Biscuit's vet is Dr. Shah.",
+     "days_ago": 29
+    },
+    {
+     "content": "Sam lives at 12 Mill Road.",
+     "days_ago": 32
+    },
+    {
+     "content": "Sam drives a pickup truck with about 48,000 miles on it.",
+     "days_ago": 35
+    },
+    {
+     "content": "Sam's neighbor Hank helped him move the planer.",
+     "days_ago": 38
+    },
+    {
+     "content": "Sam prefers hand planes to sanders for final surfaces.",
+     "days_ago": 41
+    },
+    {
+     "content": "Sam buys lumber from the yard on Quarry Street.",
+     "days_ago": 44
+    },
+    {
+     "content": "Sam is building a walnut side table for Ruth.",
+     "days_ago": 47
+    },
+    {
+     "content": "Ruth's birthday is May 3.",
+     "days_ago": 50
+    },
+    {
+     "content": "Sam drinks his coffee black.",
+     "days_ago": 53
+    },
+    {
+     "content": "Sam's workshop is unheated in winter.",
+     "days_ago": 56
+    },
+    {
+     "content": "Sam plays the banjo on Thursday evenings with friends.",
+     "days_ago": 59
+    },
+    {
+     "content": "Sam's furnace filter is 16 by 25 inches.",
+     "days_ago": 62
+    },
+    {
+     "content": "Sam is allergic to cats.",
+     "days_ago": 65
+    },
+    {
+     "content": "Sam wants to add a lean-to to the workshop for lumber storage.",
+     "days_ago": 68
+    },
+    {
+     "content": "Sam ordered cedar siding and the order was delayed.",
+     "days_ago": 71
+    },
+    {
+     "content": "Sam's library closes at 6 on Fridays.",
+     "days_ago": 74
+    },
+    {
+     "content": "Sam's favorite pie is sour cherry.",
+     "days_ago": 77
+    },
+    {
+     "content": "Sam's father taught him to sharpen chisels.",
+     "days_ago": 80
+    },
+    {
+     "content": "Sam keeps a spare key under the blue flowerpot.",
+     "days_ago": 83
+    },
+    {
+     "content": "Sam's table saw is a ten-inch cabinet saw.",
+     "days_ago": 86
+    },
+    {
+     "content": "Sam takes Biscuit to the river trail on Sundays.",
+     "days_ago": 89
+    },
+    {
+     "content": "Sam's friend Walt owns the hardware store.",
+     "days_ago": 92
+    },
+    {
+     "content": "Sam finished a set of built-in bookshelves for the Gomez family in October.",
+     "days_ago": 95
+    },
+    {
+     "content": "Sam wants to learn to turn bowls on a lathe.",
+     "days_ago": 98
+    },
+    {
+     "content": "Sam's gate code is 4417.",
+     "days_ago": 101
+    },
+    {
+     "content": "Sam's truck needs new tires in the spring.",
+     "days_ago": 104
+    },
+    {
+     "content": "Sam's cabin Wi-Fi name is Pinecone.",
+     "days_ago": 107
+    }
+   ],
+   "actions": [
+    "todo:done block plane"
+   ]
+  },
+  {
+   "id": "list_out",
+   "kind": "kit_line",
+   "message": "We're out of coffee filters, and get butter too.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    },
+    {
+     "role": "user",
+     "content": "Yes"
+    },
+    {
+     "role": "assistant",
+     "content": "Here are the steps.\n\n1. Find the permit number and the issue date. Both are printed on the permit card and on the receipt.\n2. Write a short letter or email to the building office. Give your name, the address of the property, the permit number and the issue date, and say that you ask for an extension of the permit.\n3. Give the reason in one or two sentences: the cedar siding you ordered was delayed by the supplier, and you expect to start the foundation and framing as soon as the weather allows.\n4. Say how long you ask for. Most offices grant a fixed period, so asking for \"the standard extension\" is fine.\n5. Send it before the permit runs out, and keep a copy with the date you sent it. If you hand it in at the counter, ask for a stamped copy.\n6. If you hear nothing within a week or two, call and ask whether the extension was granted, and ask for it in writing.\n\nIf you tell me the permit's issue date and how long Dover allows, I can tell you the last day for sending the request."
+    },
+    {
+     "role": "user",
+     "content": "Can you search the web for how long a building permit stays valid in Dover?"
+    },
+    {
+     "role": "assistant",
+     "content": "A building permit issued by the Dover Building Office stays valid for 180 days, counted from the date of issue. If no work under the permit has been inspected within those 180 days, the permit lapses. Once work has started and passed an inspection, the permit stays active as long as no more than 180 days pass between inspections.\n\nThe building official may grant one extension of 180 days. The request has to be made in writing and has to reach the office before the permit lapses; it should name the permit number and give the reason for the delay. There is no fee for the first extension. A permit that has already lapsed cannot be extended: a new application and a new fee are needed.\n\nFor small residential projects such as sheds, decks and additions under 200 square feet, the same 180 days apply.\n\nSources:\n- Dover Building Office, \"Permits and inspections\"\n- Dover Municipal Code, chapter 14, \"Building permits: duration and extension\"\n- Dover Building Office, \"Frequently asked questions\""
+    },
+    {
+     "role": "user",
+     "content": "I think my permit was issued sometime in early July."
+    },
+    {
+     "role": "assistant",
+     "content": "Then the exact day matters, because the 180 days are counted from the date of issue. Early July puts the end of the 180 days in the first days of January, which is close. Please do not go by memory here. Look at the permit card or the receipt for the printed issue date, or call the Dover Building Office with the permit number and ask them to confirm the date and the last day of validity. If you are not sure the permit is still good, ask the office directly rather than guessing; they are the ones who decide. Once you have the exact date, the request for an extension should go out well before the last day."
+    }
+   ],
+   "kit": "todo,grocery",
+   "list": [
+    "call the lumber yard about the cedar",
+    "sharpen the block plane",
+    "oat milk",
+    "eggs",
+    "coffee"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a workshop behind his house.",
+     "days_ago": 20
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 23
+    },
+    {
+     "content": "Sam's dog is a terrier called Biscuit.",
+     "days_ago": 26
+    },
+    {
+     "content": "Biscuit's vet is Dr. Shah.",
+     "days_ago": 29
+    },
+    {
+     "content": "Sam lives at 12 Mill Road.",
+     "days_ago": 32
+    },
+    {
+     "content": "Sam drives a pickup truck with about 48,000 miles on it.",
+     "days_ago": 35
+    },
+    {
+     "content": "Sam's neighbor Hank helped him move the planer.",
+     "days_ago": 38
+    },
+    {
+     "content": "Sam prefers hand planes to sanders for final surfaces.",
+     "days_ago": 41
+    },
+    {
+     "content": "Sam buys lumber from the yard on Quarry Street.",
+     "days_ago": 44
+    },
+    {
+     "content": "Sam is building a walnut side table for Ruth.",
+     "days_ago": 47
+    },
+    {
+     "content": "Ruth's birthday is May 3.",
+     "days_ago": 50
+    },
+    {
+     "content": "Sam drinks his coffee black.",
+     "days_ago": 53
+    },
+    {
+     "content": "Sam's workshop is unheated in winter.",
+     "days_ago": 56
+    },
+    {
+     "content": "Sam plays the banjo on Thursday evenings with friends.",
+     "days_ago": 59
+    },
+    {
+     "content": "Sam's furnace filter is 16 by 25 inches.",
+     "days_ago": 62
+    },
+    {
+     "content": "Sam is allergic to cats.",
+     "days_ago": 65
+    },
+    {
+     "content": "Sam wants to add a lean-to to the workshop for lumber storage.",
+     "days_ago": 68
+    },
+    {
+     "content": "Sam ordered cedar siding and the order was delayed.",
+     "days_ago": 71
+    },
+    {
+     "content": "Sam's library closes at 6 on Fridays.",
+     "days_ago": 74
+    },
+    {
+     "content": "Sam's favorite pie is sour cherry.",
+     "days_ago": 77
+    },
+    {
+     "content": "Sam's father taught him to sharpen chisels.",
+     "days_ago": 80
+    },
+    {
+     "content": "Sam keeps a spare key under the blue flowerpot.",
+     "days_ago": 83
+    },
+    {
+     "content": "Sam's table saw is a ten-inch cabinet saw.",
+     "days_ago": 86
+    },
+    {
+     "content": "Sam takes Biscuit to the river trail on Sundays.",
+     "days_ago": 89
+    },
+    {
+     "content": "Sam's friend Walt owns the hardware store.",
+     "days_ago": 92
+    },
+    {
+     "content": "Sam finished a set of built-in bookshelves for the Gomez family in October.",
+     "days_ago": 95
+    },
+    {
+     "content": "Sam wants to learn to turn bowls on a lathe.",
+     "days_ago": 98
+    },
+    {
+     "content": "Sam's gate code is 4417.",
+     "days_ago": 101
+    },
+    {
+     "content": "Sam's truck needs new tires in the spring.",
+     "days_ago": 104
+    },
+    {
+     "content": "Sam's cabin Wi-Fi name is Pinecone.",
+     "days_ago": 107
+    }
+   ],
+   "actions": [
+    "grocery:add coffee filters",
+    "grocery:add butter"
+   ]
+  },
+  {
+   "id": "list_out_after_long_reply",
+   "kind": "kit_line",
+   "message": "Before I forget, we need dog food.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm thinking about adding a lean-to on the north side of my workshop to store lumber. Roughly 10 by 16 feet. Where do I start?"
+    },
+    {
+     "role": "assistant",
+     "content": "A lean-to that size is a good project, and most of the thinking happens before you cut anything. Start with three things. First, where it sits: measure from the workshop wall to the property line, because most towns want a shed-type structure kept a set distance back, and a lean-to attached to an existing building is usually treated as an addition. Second, what it stands on: for lumber storage you want the floor dry and level, so plan on concrete piers or a gravel pad with pressure-treated skids, and keep the lowest boards at least six inches off the ground. Third, the roof: a single slope of about 3 in 12 sheds rain and snow well and lets you tie the ledger into the workshop's wall studs. Once those are settled, draw it to scale with the post spacing and the rafter size. With a 10-foot span, 2x8 rafters at 24 inches on center are a common choice, but your building office may have its own table. Do you already know whether your town asks for a permit for an addition this size?"
+    },
+    {
+     "role": "user",
+     "content": "Yes, the building office in Dover gave me a permit for it this summer. I haven't started because the cedar I ordered for the siding got delayed."
+    },
+    {
+     "role": "assistant",
+     "content": "Good, then the paperwork is ahead of the lumber. A delayed cedar order does not have to hold up everything. The piers, the ledger and the framing can all go in before the siding arrives, and a framed, roofed lean-to with house wrap on it will sit through the winter without harm. One thing to keep an eye on while you wait: a building permit usually carries a time limit. Many offices count it from the day the permit is issued and expect work to start, or a first inspection to happen, within that time. It would be worth knowing what the limit is on yours, so the delay with the cedar does not quietly run it out."
+    },
+    {
+     "role": "user",
+     "content": "Different subject. Biscuit has been scratching his left ear a lot since the weekend."
+    },
+    {
+     "role": "assistant",
+     "content": "Poor Biscuit. Ear scratching that starts suddenly and stays on one side is most often one of three things in a dog: an ear infection, a grass seed or other bit of debris in the canal, or ear mites, which are less common in adult dogs. Have a look in good light. Redness, a dark or yellowish discharge, a sour smell, or Biscuit pulling away when you touch the base of the ear all point to an infection, and that needs a vet, because the right drops depend on what is growing in there. Do not put anything into the ear before it has been looked at, and do not use cotton swabs. Since it has been going on since the weekend, I would ring Dr. Shah's office and ask for a look this week."
+    },
+    {
+     "role": "user",
+     "content": "I'll call Dr. Shah tomorrow. Also Ruth is coming to stay the second week of January and I want to finish the walnut side table for her before that."
+    },
+    {
+     "role": "assistant",
+     "content": "That is a nice thing to have waiting for her. If the table is built and only the finish is left, the second week of January is comfortable, as long as you leave time for the finish to cure. For walnut, an oil and varnish blend wiped on in three thin coats gives a warm, low sheen and is forgiving to put on. Give each coat a full day, rub lightly with a gray pad between coats, and then let the last coat cure for at least a week before anything sits on it. Counting backward from Ruth's arrival, the first coat should be on by the end of December. If the top still needs flattening or the joints need glue, add a few days in front of that."
+    },
+    {
+     "role": "user",
+     "content": "The top is flat, I just need to cut the taper on the legs. What angle looks right on a small table?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a side table about 24 inches tall, a taper on the two inside faces of each leg looks light without looking spindly. Start the taper just below the apron, about 5 inches down from the top of the leg, and bring a leg that is 1 and 1/2 inches square down to about 7/8 of an inch at the floor. That works out to a taper of a little under 2 degrees on each face. Cut the tapers on a jig, leave the line, and take the last bit off with a hand plane so all four legs match. Tapering only the inside faces keeps the outside lines of the table straight, which suits walnut and a plain top."
+    },
+    {
+     "role": "user",
+     "content": "Back to the lean-to. What happens if a building permit runs out before the work has started?"
+    },
+    {
+     "role": "assistant",
+     "content": "If a permit runs out before work starts, it lapses, and in most places a lapsed permit is treated as if it had never been issued. In practice that means three things. You may not start work under it, and work done after the lapse counts as work without a permit. To go ahead you would apply again, which usually means paying the fee a second time and, if the rules changed in the meantime, drawing the project to the newer rules. And the earlier approval of your drawings does not automatically carry over, although an office that knows the project will often move a second application along quickly.\n\nThe better path is to keep the permit from lapsing in the first place. Nearly every building office can extend a permit, and the usual condition is simple: the request has to be made in writing, with a reason, before the permit runs out. A delayed material order is an ordinary, accepted reason. Some offices also count the permit as active once any inspected work has been done, so pouring the piers and having them inspected can be enough to keep it alive.\n\nSo the two things worth finding out are how long a permit stays valid in Dover, and the day yours was issued. With those you know exactly how much time is left.\n\nWould you like me to lay out the steps for asking the building office for an extension?"
+    }
+   ],
+   "kit": "todo,grocery",
+   "list": [
+    "call the lumber yard about the cedar",
+    "sharpen the block plane",
+    "oat milk",
+    "eggs",
+    "coffee"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a workshop behind his house.",
+     "days_ago": 20
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 23
+    },
+    {
+     "content": "Sam's dog is a terrier called Biscuit.",
+     "days_ago": 26
+    },
+    {
+     "content": "Biscuit's vet is Dr. Shah.",
+     "days_ago": 29
+    },
+    {
+     "content": "Sam lives at 12 Mill Road.",
+     "days_ago": 32
+    },
+    {
+     "content": "Sam drives a pickup truck with about 48,000 miles on it.",
+     "days_ago": 35
+    },
+    {
+     "content": "Sam's neighbor Hank helped him move the planer.",
+     "days_ago": 38
+    },
+    {
+     "content": "Sam prefers hand planes to sanders for final surfaces.",
+     "days_ago": 41
+    },
+    {
+     "content": "Sam buys lumber from the yard on Quarry Street.",
+     "days_ago": 44
+    },
+    {
+     "content": "Sam is building a walnut side table for Ruth.",
+     "days_ago": 47
+    },
+    {
+     "content": "Ruth's birthday is May 3.",
+     "days_ago": 50
+    },
+    {
+     "content": "Sam drinks his coffee black.",
+     "days_ago": 53
+    },
+    {
+     "content": "Sam's workshop is unheated in winter.",
+     "days_ago": 56
+    },
+    {
+     "content": "Sam plays the banjo on Thursday evenings with friends.",
+     "days_ago": 59
+    },
+    {
+     "content": "Sam's furnace filter is 16 by 25 inches.",
+     "days_ago": 62
+    },
+    {
+     "content": "Sam is allergic to cats.",
+     "days_ago": 65
+    },
+    {
+     "content": "Sam wants to add a lean-to to the workshop for lumber storage.",
+     "days_ago": 68
+    },
+    {
+     "content": "Sam ordered cedar siding and the order was delayed.",
+     "days_ago": 71
+    },
+    {
+     "content": "Sam's library closes at 6 on Fridays.",
+     "days_ago": 74
+    },
+    {
+     "content": "Sam's favorite pie is sour cherry.",
+     "days_ago": 77
+    },
+    {
+     "content": "Sam's father taught him to sharpen chisels.",
+     "days_ago": 80
+    },
+    {
+     "content": "Sam keeps a spare key under the blue flowerpot.",
+     "days_ago": 83
+    },
+    {
+     "content": "Sam's table saw is a ten-inch cabinet saw.",
+     "days_ago": 86
+    },
+    {
+     "content": "Sam takes Biscuit to the river trail on Sundays.",
+     "days_ago": 89
+    },
+    {
+     "content": "Sam's friend Walt owns the hardware store.",
+     "days_ago": 92
+    },
+    {
+     "content": "Sam finished a set of built-in bookshelves for the Gomez family in October.",
+     "days_ago": 95
+    },
+    {
+     "content": "Sam wants to learn to turn bowls on a lathe.",
+     "days_ago": 98
+    },
+    {
+     "content": "Sam's gate code is 4417.",
+     "days_ago": 101
+    },
+    {
+     "content": "Sam's truck needs new tires in the spring.",
+     "days_ago": 104
+    },
+    {
+     "content": "Sam's cabin Wi-Fi name is Pinecone.",
+     "days_ago": 107
+    }
+   ],
+   "actions": [
+    "grocery:add dog food"
+   ]
+  }
+ ]
+}

@@ -1,8 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import Icon from './Icon';
 import ReactDOM from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import VoiceButton from './VoiceButton';
 import { confirmDialog } from '../utils/confirmDialog';
+import ControlsPage from './ControlsPage';
+import { attachSelectionPin } from '../utils/selectionPin';
+
+// The poll brings the same list back every three seconds. Keeping the old list then means
+// nothing is redrawn and nothing scrolls under a finger that is selecting text.
+export const sameMessages = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export default function ZChatModal({
   isOpen,
@@ -17,6 +24,7 @@ export default function ZChatModal({
   const [isSending, setIsSending] = useState(false);
   const [showEmoticons, setShowEmoticons] = useState(false);
   const [clearActive, setClearActive] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState(null);   // the message whose Copy was just pressed
   const messagesEndRef = useRef(null);
   const messagesContainerRef = useRef(null);
   const userScrolledUpRef = useRef(false);
@@ -56,15 +64,31 @@ export default function ZChatModal({
       userScrolledUpRef.current = el.scrollHeight - el.scrollTop - el.clientHeight > 80;
     };
     el.addEventListener('scroll', onScroll);
-    return () => el.removeEventListener('scroll', onScroll);
+    // A selection that runs past the edge of this list took every message with it, as
+    // it did in the conversation (KI-184): the same guard, on this list.
+    const stopSelectionPin = attachSelectionPin(el);
+    return () => { el.removeEventListener('scroll', onScroll); stopSelectionPin(); };
   }, [isOpen]);
 
   // Auto-scroll to bottom on new messages — but not if the user has scrolled up to read history.
   // The 3-second poll replaces messages on every tick; without this guard it force-scrolls every 3s.
   useEffect(() => {
     if (userScrolledUpRef.current) return;
+    // Not while text in the list is selected: the list would move under the selection.
+    const sel = document.getSelection ? document.getSelection() : null;
+    if (sel && !sel.isCollapsed && messagesContainerRef.current?.contains(sel.anchorNode)) return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  const copyMessage = async (idx, text) => {
+    try {
+      await navigator.clipboard.writeText(text || '');
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx(cur => (cur === idx ? null : cur)), 2000);
+    } catch (error) {
+      console.error('[ZChat] Could not copy:', error);
+    }
+  };
 
   const fetchMessages = useCallback(async () => {
     if (!device || !currentDeviceId) return;
@@ -77,7 +101,7 @@ export default function ZChatModal({
       });
 
       if (data.messages) {
-        setMessages(data.messages);
+        setMessages(prev => (sameMessages(prev, data.messages) ? prev : data.messages));
       }
     } catch (error) {
       console.error('[ZChat] Failed to fetch messages:', error);
@@ -165,89 +189,42 @@ export default function ZChatModal({
 
   if (!isOpen || !device) return null;
 
-  // Render modal to document.body to avoid clipping by parent containers
+  // Rendered into document.body so a parent container (the ZynkLink panel) cannot clip it.
+  // The contents are a column of a fixed height so the message list scrolls on its own
+  // (the shell's head and padding take about 110px of the card).
   return ReactDOM.createPortal(
-    <div data-modal=""
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        background: 'rgba(0, 0, 0, 0.7)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 9999,
-        padding: '20px'
-      }}
-      onClick={onClose}
+    <ControlsPage
+      icon="💬"
+      title={`Chat with ${device.device_name}`}
+      accent="#8be9fd"
+      onClose={onClose}
+      closeLabel="Close"
+      zIndex={3000}
     >
-      <div
-        style={{
-          background: '#1e1f29',
-          borderRadius: '12px',
-          padding: '20px',
-          maxWidth: '600px',
-          width: '100%',
-          height: '600px',
-          display: 'flex',
-          flexDirection: 'column',
-          border: '1px solid #44475a',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.5)'
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '15px',
-          paddingBottom: '15px',
-          borderBottom: '2px solid #44475a'
-        }}>
-          <h3 style={{ margin: 0, color: '#8be9fd' }}>
-            💬 Chat with {device.device_name}
-          </h3>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              onClick={handleClearHistory}
-              onMouseDown={() => setClearActive(true)}
-              onMouseUp={() => setClearActive(false)}
-              onMouseLeave={() => setClearActive(false)}
-              onTouchStart={() => setClearActive(true)}
-              onTouchEnd={() => setClearActive(false)}
-              style={{
-                background: clearActive ? '#6272a4' : '#44475a',
-                color: clearActive ? '#f8f8f2' : '#9aa5c4',
-                border: 'none',
-                borderRadius: '4px',
-                padding: '6px 12px',
-                cursor: 'pointer',
-                fontSize: '0.85rem',
-                transition: 'background 0.1s, color 0.1s'
-              }}
-              title="Clear chat history"
-            >
-              🗑 Clear
-            </button>
-            <button
-              onClick={onClose}
-              style={{
-                background: '#ff5555',
-                color: '#f8f8f2',
-                border: 'none',
-                borderRadius: '4px',
-                padding: '6px 12px',
-                cursor: 'pointer',
-                fontWeight: 'bold',
-                fontSize: '0.9rem'
-              }}
-            >
-              ✕
-            </button>
-          </div>
+      {/* The shared page shell (ui-redo, 2026-11-18). */}
+      <div style={{ display: 'flex', flexDirection: 'column', height: 'min(600px, calc(92vh - 110px))' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '10px' }}>
+          <button
+            onClick={handleClearHistory}
+            onMouseDown={() => setClearActive(true)}
+            onMouseUp={() => setClearActive(false)}
+            onMouseLeave={() => setClearActive(false)}
+            onTouchStart={() => setClearActive(true)}
+            onTouchEnd={() => setClearActive(false)}
+            style={{
+              background: clearActive ? '#6272a4' : '#44475a',
+              color: clearActive ? '#f8f8f2' : '#9aa5c4',
+              border: 'none',
+              borderRadius: '4px',
+              padding: '6px 12px',
+              cursor: 'pointer',
+              fontSize: '0.85rem',
+              transition: 'background 0.1s, color 0.1s'
+            }}
+            title="Clear chat history"
+          >
+            <Icon name="trash" /> Clear
+          </button>
         </div>
 
         {/* Messages Area */}
@@ -294,14 +271,31 @@ export default function ZChatModal({
                       {msg.message_text}
                     </div>
                     <div style={{
-                      fontSize: '0.7rem',
-                      opacity: 0.7,
-                      textAlign: 'right'
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      fontSize: '0.7rem'
                     }}>
-                      {new Date(msg.sent_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      })}
+                      {/* Copy this one message, as under a message in the conversation (Matt, 2026-12-16). */}
+                      <button
+                        onClick={() => copyMessage(idx, msg.message_text)}
+                        title={copiedIdx === idx ? 'Copied' : 'Copy message'}
+                        aria-label={copiedIdx === idx ? 'Copied' : 'Copy message'}
+                        style={{
+                          background: 'none', border: 'none', color: 'inherit', cursor: 'pointer',
+                          padding: '8px', margin: '-8px 0 -8px -8px', opacity: 0.75,
+                          display: 'inline-flex', alignItems: 'center', userSelect: 'none', WebkitUserSelect: 'none'
+                        }}
+                      >
+                        <Icon name={copiedIdx === idx ? 'check' : 'copy'} size={16} />
+                      </button>
+                      <span style={{ opacity: 0.7 }}>
+                        {new Date(msg.sent_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -446,7 +440,7 @@ export default function ZChatModal({
           )}
         </div>
       </div>
-    </div>,
+    </ControlsPage>,
     document.body
   );
 }

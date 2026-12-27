@@ -162,7 +162,7 @@ pub async fn search_duckduckgo(query: &str, max_results: usize) -> Result<Search
         Ok(gap) if !gap.is_zero() => tokio::time::sleep(gap).await,
         Ok(_) => {}
     }
-    println!("[WebSearch] Searching DuckDuckGo Lite for: {}", query);
+    println!("[WebSearch] Searching DuckDuckGo Lite for: {}", crate::containment::for_log(query));
 
     // DDG Lite has lighter bot detection than the main HTML endpoint
     let url = format!("https://lite.duckduckgo.com/lite/?q={}", urlencoding::encode(query));
@@ -300,7 +300,10 @@ pub fn engine_for_with(backend: Option<&str>, lookup: impl Fn(&str) -> Option<St
     let setting = |k: &str| lookup(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let forced = setting("WEB_SEARCH_ENGINE").map(|v| v.to_lowercase());
     let backend = backend.unwrap_or("").to_lowercase();
-    if forced.is_none() {
+    // A local model's backend string is its file path; "grok" or "mistral" in the path
+    // must not pick that provider's search.
+    let local = crate::commands::chat::is_local_backend(&backend);
+    if forced.is_none() && !local {
         if backend == "anthropic" && setting("ANTHROPIC_API_KEY").is_some() { return Engine::Anthropic; }
         if backend == "openai" && setting("OPENAI_API_KEY").is_some() { return Engine::OpenAI; }
         if (backend.contains("xai") || backend.contains("grok")) && setting("XAI_API_KEY").is_some() { return Engine::XAI; }
@@ -325,22 +328,58 @@ pub async fn search(query: &str, max_results: usize, backend: Option<&str>) -> R
 pub async fn search_streaming(query: &str, max_results: usize, backend: Option<&str>, on_token: crate::llm::OnToken<'_>) -> Result<SearchResponse, String> {
     let engine = engine_for(backend);
     println!("[WebSearch] engine for {:?}: {:?}", backend.unwrap_or("-"), engine);
+    match search_with(&engine, query, max_results, on_token).await {
+        // DuckDuckGo blocks an address after a burst of searches, and a carrier's address
+        // can stay blocked for hours (Matt, 2026-12-07: "I waited like a half an hour and
+        // tried again"). When it fails, this one search goes through a cloud provider the
+        // person has a key for, and the answer says so; with no key, the failure is reported
+        // as before. Matt's word, 2026-12-07.
+        Err(e) if matches!(engine, Engine::DuckDuckGo) => {
+            let Some(fallback) = cloud_fallback(|k| std::env::var(k).ok()) else { return Err(e) };
+            println!("[WebSearch] DuckDuckGo failed ({}); this one search goes through {:?} on the user's key", e, fallback);
+            let note = format!("DuckDuckGo blocked this search, so it went through {} on your key. ", provider_name(&fallback));
+            on_token(&note);
+            let mut r = search_with(&fallback, query, max_results, on_token).await.map_err(|f| format!("{} Then {}", e, f))?;
+            r.answer = r.answer.map(|a| format!("{}{}", note, a));
+            r.engine = format!("{} (DuckDuckGo blocked)", r.engine);
+            Ok(r)
+        }
+        r => r,
+    }
+}
+
+/// The cloud provider a blocked DuckDuckGo search is retried through: the first of these
+/// the person has a key for, or None.
+pub fn cloud_fallback(lookup: impl Fn(&str) -> Option<String>) -> Option<Engine> {
+    let has = |k: &str| lookup(k).map_or(false, |v| !v.trim().is_empty());
+    if has("ANTHROPIC_API_KEY") { Some(Engine::Anthropic) }
+    else if has("OPENAI_API_KEY") { Some(Engine::OpenAI) }
+    else if has("XAI_API_KEY") { Some(Engine::XAI) }
+    else if has("MISTRAL_API_KEY") { Some(Engine::Mistral) }
+    else { None }
+}
+
+fn provider_name(e: &Engine) -> &'static str {
+    match e { Engine::Anthropic => "Claude", Engine::OpenAI => "OpenAI", Engine::XAI => "Grok", Engine::Mistral => "Mistral", Engine::Brave => "Brave", Engine::SearxNG(_) => "your search server", Engine::DuckDuckGo => "DuckDuckGo" }
+}
+
+async fn search_with(engine: &Engine, query: &str, max_results: usize, on_token: crate::llm::OnToken<'_>) -> Result<SearchResponse, String> {
     match engine {
         Engine::Anthropic => {
             let key = std::env::var("ANTHROPIC_API_KEY").map_err(|_| "No Anthropic key".to_string())?;
-            let model = std::env::var("ANTHROPIC_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| "claude-sonnet-5".to_string());
+            let model = std::env::var("ANTHROPIC_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::llm::DEFAULT_ANTHROPIC_MODEL.to_string());
             let a = crate::llm::anthropic::search_and_answer(&key, &model, query, 3, on_token).await.map_err(|e| format!("Anthropic web search: {}", e))?;
             Ok(from_answer(query, a, "anthropic"))
         }
         Engine::OpenAI => {
             let key = std::env::var("OPENAI_API_KEY").map_err(|_| "No OpenAI key".to_string())?;
-            let model = std::env::var("OPENAI_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| "gpt-5.5".to_string());
+            let model = std::env::var("OPENAI_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::llm::DEFAULT_OPENAI_MODEL.to_string());
             let a = crate::llm::openai::search_and_answer(&key, &model, query, on_token).await.map_err(|e| format!("OpenAI web search: {}", e))?;
             Ok(from_answer(query, a, "openai"))
         }
         Engine::XAI => {
             let key = std::env::var("XAI_API_KEY").map_err(|_| "No xAI key".to_string())?;
-            let model = std::env::var("XAI_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| "grok-4.5".to_string());
+            let model = std::env::var("XAI_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| crate::llm::DEFAULT_XAI_MODEL.to_string());
             let a = crate::llm::xai::search_and_answer(&key, &model, query, on_token).await.map_err(|e| format!("xAI web search: {}", e))?;
             Ok(from_answer(query, a, "xai"))
         }
@@ -354,7 +393,7 @@ pub async fn search_streaming(query: &str, max_results: usize, backend: Option<&
             let key = std::env::var("BRAVE_SEARCH_API_KEY").map_err(|_| "No Brave key".to_string())?;
             search_brave(query, max_results, key.trim()).await
         }
-        Engine::SearxNG(url) => search_searxng(query, max_results, &url).await,
+        Engine::SearxNG(url) => search_searxng(query, max_results, url).await,
         Engine::DuckDuckGo => search_duckduckgo(query, max_results).await,
     }
 }
@@ -370,7 +409,7 @@ fn from_answer(query: &str, a: crate::llm::WebAnswer, engine: &str) -> SearchRes
 
 pub async fn search_brave(query: &str, max_results: usize, key: &str) -> Result<SearchResponse, String> {
     let url = format!("https://api.search.brave.com/res/v1/web/search?q={}&count={}", urlencoding::encode(query), max_results.clamp(1, 20));
-    println!("[WebSearch] Brave Search for: {}", query);
+    println!("[WebSearch] Brave Search for: {}", crate::containment::for_log(query));
     let response = reqwest::Client::new()
         .get(&url)
         .header("Accept", "application/json")
@@ -409,7 +448,7 @@ pub fn brave_results(query: &str, v: &serde_json::Value, max_results: usize) -> 
 pub async fn search_searxng(query: &str, max_results: usize, base_url: &str) -> Result<SearchResponse, String> {
     let base = base_url.trim().trim_end_matches('/');
     let url = format!("{}/search?q={}&format=json", base, urlencoding::encode(query));
-    println!("[WebSearch] SearXNG ({}) for: {}", base, query);
+    println!("[WebSearch] SearXNG ({}) for: {}", base, crate::containment::for_log(query));
     let response = reqwest::Client::builder()
         .user_agent("Zynkbot")
         .timeout(std::time::Duration::from_secs(20))
@@ -478,6 +517,16 @@ fn ddg_mark_blocked() {
 #[cfg(test)]
 mod engine_tests {
     use super::*;
+    #[test]
+    fn a_blocked_duckduckgo_search_is_retried_through_the_first_provider_with_a_key() {
+        let keys = |set: &[&str]| { let set: Vec<String> = set.iter().map(|s| s.to_string()).collect(); move |k: &str| if set.contains(&k.to_string()) { Some("key".to_string()) } else { None } };
+        assert!(matches!(cloud_fallback(keys(&["OPENAI_API_KEY", "ANTHROPIC_API_KEY"])), Some(Engine::Anthropic)));
+        assert!(matches!(cloud_fallback(keys(&["MISTRAL_API_KEY", "XAI_API_KEY"])), Some(Engine::XAI)));
+        assert!(matches!(cloud_fallback(keys(&["MISTRAL_API_KEY"])), Some(Engine::Mistral)));
+        assert!(cloud_fallback(keys(&[])).is_none());
+        assert!(cloud_fallback(|_| Some("   ".to_string())).is_none(), "a blank key is no key");
+    }
+
     use std::collections::HashMap;
 
     fn settings(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -500,6 +549,9 @@ mod engine_tests {
         assert_eq!(engine_for_with(Some("xai"), look4), Engine::XAI);
         assert_eq!(engine_for_with(Some("grok"), look4), Engine::XAI);
         assert_eq!(engine_for_with(Some("mistral"), look4), Engine::Mistral);
+        // A local model file whose path names a provider is still a local model.
+        assert_ne!(engine_for_with(Some("/home/u/models/grok-style-Mistral-7B.gguf"), look4), Engine::XAI);
+        assert_ne!(engine_for_with(Some("/home/u/models/grok-style-Mistral-7B.gguf"), look4), Engine::Mistral);
         assert_eq!(engine_for_with(Some("anthropic"), look4), Engine::Brave, "a cloud backend without its key searches like a local model");
         let nothing = settings(&[("ANTHROPIC_API_KEY", "")]);
         let look3 = |k: &str| nothing.get(k).cloned();
@@ -542,5 +594,24 @@ mod engine_tests {
         let left = ddg_wait_from(Some(t0), Some(t0 + DDG_BLOCK), t0 + std::time::Duration::from_secs(60)).unwrap_err();
         assert_eq!(left, DDG_BLOCK - std::time::Duration::from_secs(60));
         assert!(ddg_wait_from(Some(t0), Some(t0 + DDG_BLOCK), t0 + DDG_BLOCK + std::time::Duration::from_secs(1)).is_ok());
+    }
+
+    /// Live, with real keys: each provider's own search answers on the model a new install
+    /// starts with (llm::DEFAULT_*). Run after a default is moved (2026-12-10):
+    ///   SEARCH_LIVE=anthropic,openai,xai cargo test --lib live_each_provider_s_own_search -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn live_each_provider_s_own_search_answers_on_its_default_model() {
+        crate::memory_bench::load_desktop_env();
+        for name in std::env::var("SEARCH_LIVE").unwrap_or_else(|_| "anthropic,openai,xai".into()).split(',') {
+            let (engine, var) = match name.trim() { "anthropic" => (Engine::Anthropic, "ANTHROPIC_MODEL"), "openai" => (Engine::OpenAI, "OPENAI_MODEL"), "xai" => (Engine::XAI, "XAI_MODEL"), other => panic!("unknown provider {other}") };
+            // The default, not the model the desktop's own settings name.
+            std::env::remove_var(var);
+            let r = search_with(&engine, "weather forecast for Burlington, Vermont tomorrow", 5, &|_: &str| {}).await.unwrap_or_else(|e| panic!("{name}: {e}"));
+            let answer = r.answer.clone().unwrap_or_default();
+            println!("{name}: {} sources, answer of {} characters", r.results.len(), answer.chars().count());
+            assert!(answer.to_lowercase().contains("burlington"), "{name}: {answer:.200}");
+            assert!(!r.results.is_empty(), "{name}: no sources");
+        }
     }
 }

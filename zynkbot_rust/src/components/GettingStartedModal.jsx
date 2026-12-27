@@ -1,6 +1,8 @@
 import React, { useState } from "react";
+import Icon from './Icon';
 import CostGuideModal from "./CostGuideModal";
 import "../styles/GettingStartedModal.css";
+import ControlsPage from "./ControlsPage";
 
 export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) {
   const [showCostGuide, setShowCostGuide] = useState(false);
@@ -10,12 +12,8 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
   return (
     <>
     <CostGuideModal isOpen={showCostGuide} onClose={() => setShowCostGuide(false)} />
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="getting-started-modal-container" onClick={(e) => e.stopPropagation()}>
-        <button className="modal-close" onClick={onClose}>×</button>
-
-        <h2>Getting Started with Zynkbot</h2>
-
+    <ControlsPage icon="🚀" title="Getting Started" tour="start" accent="#8be9fd" closeLabel="Close" zIndex={2000} onClose={onClose}>
+      {/* The shared page shell (ui-redo, 2026-11-18). */}
         <div className="guide-intro" style={{ marginBottom: '16px' }}>
           <p style={{ marginBottom: '10px' }}>
             Zynkbot is different from ChatGPT and other AI assistants — instead of hiding memories in a black box,
@@ -26,42 +24,27 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
           </p>
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '12px' }}>
             <div style={{ flex: '1', minWidth: '200px', background: '#21222c', borderRadius: '8px', padding: '12px', borderLeft: '3px solid #50fa7b' }}>
-              <strong style={{ color: '#50fa7b' }}>🖥️ Local model (free)</strong>
-              <p style={{ margin: '6px 0 0', fontSize: '0.88rem', color: '#ececec' }}>Download a GGUF model and run entirely on your device. No API keys, no cost, complete privacy. Slower on most hardware.</p>
+              <strong style={{ color: '#50fa7b' }}><Icon name="monitor" /> Local model (free)</strong>
+              <p style={{ margin: '6px 0 0', fontSize: '0.88rem', color: '#ececec' }}>Download the Zynkbot model and run it entirely on your device. No API key, no cost, and your messages and memories stay on the device. Slower on most hardware.</p>
             </div>
             <div style={{ flex: '1', minWidth: '200px', background: '#21222c', borderRadius: '8px', padding: '12px', borderLeft: '3px solid #8be9fd' }}>
-              <strong style={{ color: '#8be9fd' }}>⚡ API key (pay-per-use)</strong>
-              <p style={{ margin: '6px 0 0', fontSize: '0.88rem', color: '#ececec' }}>Connect Claude, GPT, Grok, or Mistral via API key for fast, capable responses. Most users spend $2–15/month.</p>
+              <strong style={{ color: '#8be9fd' }}><Icon name="quick" /> API key (pay-per-use)</strong>
+              <p style={{ margin: '6px 0 0', fontSize: '0.88rem', color: '#ececec' }}>Connect Claude, GPT, Grok or Mistral via API key for fast, capable responses. Your data is still protected: your memories and conversations are stored only on this device, and the providers keep API requests for a limited time, for security reasons only. Most users spend $2–15/month.</p>
             </div>
           </div>
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            {/* The basics tour is the Tour button at the top of this page, as on every other
+                page (Matt, 2026-12-17); the green button that stood here is gone. */}
             {onOpenAPIKeys && (
               <button
                 onClick={() => { onClose(); onOpenAPIKeys(); }}
                 style={{ padding: '8px 18px', background: '#8be9fd', color: '#282a36', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.9rem' }}
-              >🔑 Set up a model</button>
+              ><Icon name="key" /> Set up a model</button>
             )}
             <button
               onClick={() => setShowCostGuide(true)}
               style={{ padding: '8px 18px', background: 'none', color: '#50fa7b', border: '1px solid #50fa7b', borderRadius: '8px', cursor: 'pointer', fontSize: '0.9rem' }}
-            >💰 What will this cost? →</button>
-          </div>
-        </div>
-
-        {/* Step 1: Load Einstein Demo */}
-        <div className="guide-step">
-          <div className="step-number">0</div>
-          <div className="step-content">
-            <h3>Try it in the kitchen</h3>
-            <p>
-              The quickest way to see what the memory system is for: tell Zynkbot what you cooked
-              tonight and how it went. Tomorrow ask "what can I make tonight?" It remembers what you
-              liked, what you refused, and how you are trying to eat, and it plans around that.
-            </p>
-            <p className="guide-note">
-              <strong>Fell off the diet?</strong> Tell it to forget those weeks and start again. The
-              memory is yours to edit. Everything stays on this device.
-            </p>
+            ><Icon name="wallet" /> What will this cost? →</button>
           </div>
         </div>
 
@@ -72,14 +55,15 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
           </div>
           <p>First, we'll load a pre-built memory set so you can see how Zynkbot works with real data:</p>
           <ol>
-            <li>Click the <strong>⚙️ Settings</strong> button in the bottom left corner</li>
-            <li>Scroll down to the demo section</li>
-            <li>Click <strong>👨‍🔬 Load Einstein Demo</strong></li>
-            <li>Wait a few seconds while 59 memories and relationships load</li>
+            <li>Click the <strong><Icon name="settings" /></strong> button in the bottom left corner to open <strong>System Controls</strong></li>
+            <li>Open <strong><Icon name="rocket" /> Getting Started</strong> at the top of the list</li>
+            <li>Click <strong>Load Einstein Demo</strong> and confirm</li>
+            <li>Wait a few seconds while the memories and their links load</li>
             <li>The page will reload automatically when complete</li>
           </ol>
           <div className="info-box">
-            <strong>What this does:</strong> Loads Einstein's memories from a first-person perspective.
+            <strong>What this does:</strong> Loads Einstein's life as Zynkbot would have remembered it had he typed it in:
+            what he said, the facts kept from each message, and the links between them.
             Zynkbot will treat you as Einstein and respond as your personal AI assistant.
           </div>
         </div>
@@ -92,9 +76,9 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
           </div>
           <p>Unlike ChatGPT's hidden memory, you can see and control everything Zynkbot knows:</p>
           <ol>
-            <li>Click <strong>📚 Memory Manager</strong> button in the Recent Memories section</li>
+            <li>Click <strong><Icon name="memory" /> Memory Manager</strong> in the Recent Memories section (on a phone, <strong><Icon name="memory" /> Memories</strong> beside the message box)</li>
             <li>Browse through Einstein's memories and relationships</li>
-            <li>Click the <strong>🕸️ Graph View</strong> tab to see memory connections</li>
+            <li>Click <strong><Icon name="map" /> Map</strong> to see the people, places and things they share</li>
             <li>Try editing or deleting a memory, then ask a related question</li>
             <li>Notice how Zynkbot's response changes based on your edits</li>
           </ol>
@@ -122,16 +106,12 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
               </ul>
             </div>
           </div>
-          <p>Watch for the <strong>recalled memories dropdown</strong> in Zynkbot's response to see:</p>
-          <ul>
-            <li>Which memories were retrieved for each query</li>
-            <li>How Zynkbot used them in the response</li>
-            <li>The similarity scores showing relevance</li>
-          </ul>
+          <p>Open <strong>View recalled memories</strong> under Zynkbot's response to see which memories
+          were retrieved for that question.</p>
           <div className="info-box">
             <strong>Ready to use Zynkbot for yourself?</strong> When you're done exploring, open
-            <strong> 📚 Memory Manager</strong> and click <strong>Clear All Memories</strong> to clear the Einstein demo.
-            Then go to <strong>⚙️ Settings → Getting Started → Onboarding</strong> to set up your
+            <strong> <Icon name="memory" /> Memory Manager</strong>, open <strong>Storage</strong> and click <strong>Clear All</strong> to clear the Einstein demo.
+            Then go to <strong><Icon name="settings" /> System Controls → Getting Started → Start 5-Minute Onboarding</strong> to set up your
             own profile.
           </div>
         </div>
@@ -146,72 +126,74 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
 
           <div className="feature-list">
             <div className="feature-item">
-              <strong>🛡️ Containment Modes</strong>
-              <p>Switch between Guardian, Child, Sovereign, Witness, and HIPAA modes in Settings.
+              <strong><Icon name="shield" /> Containment Modes</strong>
+              <p>Switch between Guardian, Child, Sovereign, Witness, and HIPAA modes in System Controls.
               Each has different safety filtering levels. <em>You</em> control what gets filtered, not a corporation.</p>
             </div>
 
             <div className="feature-item">
-              <strong>🎭 Model Switching</strong>
+              <strong><Icon name="drama" /> Model Switching</strong>
               <p>Change AI models on the fly. Try Anthropic Claude, OpenAI GPT, Grok, Mistral, or add your own local .gguf models.
               Your memories persist across all models.</p>
             </div>
 
             <div className="feature-item">
-              <strong>🤝 Ensemble Mode</strong>
-              <p>Click the <strong>Ensemble</strong> button to query multiple models simultaneously.
-              Get a synthesized answer combining Claude, GPT, Grok, Mistral, and local models. Reduces hallucinations
-              and improves clarity by cross-validating responses from different AI systems.</p>
+              <strong><Icon name="handshake" /> Ensemble Mode</strong>
+              <p>Open System Controls, then <strong>Advanced</strong>, then <strong>Ensemble</strong> to ask several AI models the same question at once.
+              You get one answer that says where they agree and where they differ. Try it with
+              <em>"What is in the news today?"</em>: it searches the web, pulls the sources together, and tells you
+              where the models disagree. Good for anything where one model's answer is not enough.</p>
             </div>
 
             <div className="feature-item">
-              <strong>🌐 Web Search</strong>
-              <p>Ask questions requiring current information (e.g., "What's the weather in Tokyo?").
-              Zynkbot will detect the need and offer to search the web via SearXNG. Review and edit the
-              search query before execution.</p>
+              <strong><Icon name="web" /> Web Search</strong>
+              <p>Ask questions requiring current information (e.g., "What is in the news today?").
+              Zynkbot will detect the need and offer to search the web. Review and edit the
+              search query before it runs. If you would rather it searched straight away, uncheck
+              "Show me the search before it runs" on that card.</p>
             </div>
 
             <div className="feature-item">
-              <strong>📚 Knowledge Base (RAG)</strong>
-              <p>Click <strong>⚙️ Settings → Knowledge Base</strong> to upload documents (txt, md, json, code files).
-              Ask questions about your documents and Zynkbot will search them semantically.</p>
+              <strong><Icon name="kb" /> Knowledge Base (RAG)</strong>
+              <p>Open <strong><Icon name="settings" /> System Controls → Knowledge Base</strong> to add documents (text, PDF, Word, code files).
+              Turn on <strong><Icon name="kb" /> KB</strong> under the message box, ask about your documents, and Zynkbot searches them by meaning.</p>
             </div>
 
             <div className="feature-item">
-              <strong>🔄 ZynkSync - Memory Sharing</strong>
-              <p>Click <strong>⚙️ Settings → ZynkSync</strong> to pair devices and sync memories
+              <strong><Icon name="sync" /> ZynkSync - Memory Sharing</strong>
+              <p>Open <strong><Icon name="settings" /> System Controls → ZynkSync</strong> to pair devices and sync memories
               across your network. Your work laptop and home desktop can share the same AI context.</p>
             </div>
 
             <div className="feature-item">
-              <strong>🔗 ZynkLink - File Sharing</strong>
-              <p>Click <strong>⚙️ Settings → ZynkLink</strong> to share directories across paired devices
+              <strong><Icon name="link" /> ZynkLink - File Sharing</strong>
+              <p>Open <strong><Icon name="settings" /> System Controls → ZynkLink</strong> to share directories across paired devices
               without cloud storage. All transfers happen peer-to-peer.</p>
             </div>
 
             <div className="feature-item">
-              <strong>💬 ZChat - Device Messaging</strong>
-              <p>Once linked via ZynkLink, open the ZynkLink panel and click a linked contact to open chat.
+              <strong><Icon name="chat" /> ZChat - Device Messaging</strong>
+              <p>Once linked via ZynkLink, open the ZynkLink panel and click <strong><Icon name="chat" /> Chat</strong> beside a linked device. Your own paired devices have the same button in ZynkSync.
               Messages go directly between devices — no external servers involved.</p>
             </div>
 
             <div className="feature-item">
-              <strong>🧩 Snap-Ins (Experimental)</strong>
-              <p>Click <strong>⚙️ Settings → Snap-Ins</strong> to access professional tool modules.
-              Try the Therapist demo: create patient notes with structured data entry and isolated
-              storage. Snap-ins can be customized for your workflow—medical, legal, research, etc.</p>
+              <strong><Icon name="snapins" /> Snap-ins (Planned)</strong>
+              <p>Open <strong><Icon name="settings" /> System Controls → Snap-ins</strong> to see the professional tool modules planned
+              for after version 1.0: therapist, legal and journalist. An early sample of the therapist
+              journal is there to try.</p>
             </div>
 
             <div className="feature-item">
-              <strong>🔬 ZynkCluster (Upcoming)</strong>
-              <p>Click <strong>⚙️ Settings → ZynkCluster</strong> to view research on distributed
-              Mixture of Experts inference. See architecture docs and code examples for novel
-              parallel execution approach.</p>
+              <strong><Icon name="microscope" /> ZynkCluster (in the lab)</strong>
+              <p>Open <strong><Icon name="settings" /> System Controls → ZynkCluster</strong> to read about running a model too big
+              for one computer across several of your own. Its first step was measured on two home
+              machines in November 2026 and repeated with a larger model in December; a button there opens the plan and the numbers on GitHub.</p>
             </div>
 
             <div className="feature-item">
-              <strong>👤 User Identity</strong>
-              <p>Click your user ID in the top right to manage your identity and see paired devices.</p>
+              <strong><Icon name="user" /> User Identity</strong>
+              <p>Click <strong>Info</strong> at the top of System Controls to see your user ID and this device's ID.</p>
             </div>
           </div>
         </div>
@@ -222,11 +204,10 @@ export default function GettingStartedModal({ isOpen, onClose, onOpenAPIKeys }) 
             Your data stays local, your memories are transparent, and your choices matter.
           </p>
           <p className="guide-footer-tip">
-            <strong>💡 Tip:</strong> To ask about Zynkbot's own features, include "Zynkbot" in your question — e.g., <em>"Zynkbot, how does Ensemble Mode work?"</em>
+            <strong><Icon name="idea" /> Tip:</strong> To ask about Zynkbot's own features, include "Zynkbot" in your question — e.g., <em>"Zynkbot, how does Ensemble Mode work?"</em>
           </p>
         </div>
-      </div>
-    </div>
+    </ControlsPage>
     </>
   );
 }

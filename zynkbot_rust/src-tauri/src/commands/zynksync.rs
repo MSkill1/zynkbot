@@ -65,15 +65,7 @@ pub async fn start_zynksync() -> Result<String, String> {
         println!("[ZynkSync] ⚠️ Failed to rebuild HTTP client with peer certs: {}", e);
     }
 
-    println!("[ZynkSync] Generating pairing code...");
-    match service.generate_pairing_code().await {
-        Ok(code) => {
-            println!("[ZynkSync] ✅ Pairing code: {} (expires in 10 minutes)", code);
-        }
-        Err(e) => {
-            println!("[ZynkSync] ⚠️ Failed to generate pairing code: {}", e);
-        }
-    }
+    // No pairing code is made at a start: the ZynkSync page asks for one when it is opened.
 
     let service_clone = Arc::clone(&service);
     tokio::spawn(async move {
@@ -189,16 +181,6 @@ pub async fn verify_pairing_code(peer_id: String, code: String) -> Result<(), St
     }
 }
 
-/// Unpair from a device
-#[tauri::command]
-pub async fn unpair_device(peer_id: String) -> Result<(), String> {
-    let global_service = crate::ZYNKSYNC_SERVICE.lock().await;
-    match global_service.as_ref() {
-        Some(service) => service.unpair_device(&peer_id).await,
-        None => Err("ZynkSync not started".to_string()),
-    }
-}
-
 /// Add a device manually by IP address and pairing code
 #[tauri::command]
 pub async fn add_zynksync_device(host_ip: String, pairing_code: String) -> Result<PeerDevice, String> {
@@ -229,17 +211,7 @@ pub async fn expel_zynksync_device(device_id: String) -> Result<serde_json::Valu
     }
 }
 
-/// Remove a manually added device
-#[tauri::command]
-pub async fn remove_zynksync_device(device_id: String) -> Result<(), String> {
-    let global_service = crate::ZYNKSYNC_SERVICE.lock().await;
-    match global_service.as_ref() {
-        Some(service) => service.remove_device(&device_id).await,
-        None => Err("ZynkSync not started".to_string()),
-    }
-}
-
-/// Leave the sync network and stamp local memories with a fresh user_id.
+/// Leave the sync network and stamp what this device holds with a fresh user_id.
 /// Returns the new user_id so the frontend can update its state.
 #[tauri::command]
 pub async fn unsync_and_reset_identity() -> Result<String, String> {
@@ -249,21 +221,38 @@ pub async fn unsync_and_reset_identity() -> Result<String, String> {
     {
         let global_service = crate::ZYNKSYNC_SERVICE.lock().await;
         if let Some(service) = global_service.as_ref() {
-            service.remove_device("").await?;
+            service.leave_sync_network().await?;
         }
     }
 
     let new_user_id = uuid::Uuid::new_v4().to_string();
 
+    // Everything this device holds moves under the new id: its memories, and its
+    // conversations with their messages. Until 2026-12-20 only the memories moved
+    // (KI-240): History, which lists by user id, was empty on a device that had left,
+    // and the conversations stayed behind when it joined a network again. The running
+    // service does the moving, as it does when a device joins, and forgets what it
+    // had sent each partner.
+    {
+        let global_service = crate::ZYNKSYNC_SERVICE.lock().await;
+        if let Some(service) = global_service.as_ref() {
+            service.adopt_user_id(&new_user_id).await?;
+        }
+    }
+    // And whatever still stands under the id on file moves here: all of it when no
+    // service runs, nothing when the service held the same id and has moved it.
     let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url())
         .await
         .map_err(|e| format!("Database connection failed: {}", e))?;
-    sqlx::query("UPDATE memories SET user_id = ? WHERE user_id = ?")
-        .bind(&new_user_id)
-        .bind(&old_user_id)
-        .execute(&pool)
-        .await
-        .map_err(|e| format!("Failed to re-stamp memories: {}", e))?;
+    for table in ["memories", "conversation_sessions", "conversation_messages"] {
+        sqlx::query(&format!("UPDATE {} SET user_id = ? WHERE user_id = ?", table))
+            .bind(&new_user_id)
+            .bind(&old_user_id)
+            .execute(&pool)
+            .await
+            .map_err(|e| format!("Failed to re-stamp {}: {}", table, e))?;
+    }
+    pool.close().await;
 
     crate::user_identity::set_user_id(&new_user_id)
         .map_err(|e| format!("Failed to set new identity: {}", e))?;
@@ -421,6 +410,8 @@ pub async fn clear_all_memories(user_id: String, propagate: Option<bool>) -> Res
             let _ = service.record_tombstones(&content_hashes).await;
             println!("[Memory] ✓ {} tombstone(s) recorded; peers learn of the deletions on their next sync", content_hashes.len());
         } else {
+            // No sync service: the records are written all the same.
+            let _ = crate::sync_outbox::record_memory_tombstones_without_service(&content_hashes).await;
             println!("[Memory] ⚠️ ZynkSync not initialized - deletions not propagated");
         }
     }

@@ -78,3 +78,5 @@ zynkbot_rust/src-tauri/lib/vosk/libgcc_s_seh-1.dll
 zynkbot_rust/src-tauri/lib/vosk/libstdc++-6.dll
 zynkbot_rust/src-tauri/lib/vosk/libwinpthread-1.dll
 zynkbot_rust/src-tauri/lib/vosk/libvosk.lib
+labs/sophro_eval/candour/__pycache__/
+labs/wake_verifier/__pycache__/

@@ -1,11 +1,14 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import MemoryReportModal from './MemoryReportModal';
 import MemoryGraphModal from "./MemoryGraphModal";
 import CloudBackupSettings from "./CloudBackupSettings";
+import ControlsPage from "./ControlsPage";
 import "../styles/MemoryManagerModal.css";
 import { confirmDialog } from '../utils/confirmDialog';
+import { suggestPassphrase } from '../utils/passphraseWords';
 
 // Auto-masks MM/DD/YYYY input and converts to YYYY-MM-DD for the filter
 function maskDate(value) {
@@ -24,7 +27,7 @@ function displayToISO(display) {
 const CANONICAL_NAMESPACES = [
   'personal', 'work', 'career', 'health', 'family', 'education',
   'technology', 'science', 'philosophy', 'politics', 'travel',
-  'achievements', 'biography'
+  'achievements', 'biography', 'kitchen', 'hobbies', 'grocery'
 ];
 
 // Facts that came from one message share its text in original_text (call 2 stores one
@@ -56,13 +59,15 @@ function oneLine(text, max) {
   return t.length > max ? t.substring(0, max).trimEnd() + '…' : t;
 }
 
-export default function MemoryManagerModal({ isOpen, onClose, userId, onMemoriesChanged, onOpenConversation }) {
+export default function MemoryManagerModal({ isOpen, onClose, userId, onMemoriesChanged, onOpenConversation, reloadKey = 0 }) {
   // On the on-device model, memories arrive minutes after the reply (the phone's queue,
   // 2026-10-24); the header says so. Read when the window opens.
   const onDeviceModel = (() => { try { return (localStorage.getItem('zynkbot_preferred_model') || '').endsWith('.gguf'); } catch (_) { return false; } })();
   const onDeviceNote = 'With the on-device model, new memories can take a few minutes to appear.';
   const [memories, setMemories] = useState([]);
   const [selectedMemory, setSelectedMemory] = useState(null);
+  // Whether the conversation the opened memory came from still exists (see below).
+  const [hasConversation, setHasConversation] = useState(false);
   const [relationships, setRelationships] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -80,6 +85,15 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   const [openSaid, setOpenSaid] = useState(() => new Set()); // message groups whose full text is shown (tap the quote)
   const toggleSaid = (key) => setOpenSaid(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   const [backupMsg, setBackupMsg] = useState('');
+  // One timer for the line under the buttons, so a newer message is never wiped by an older
+  // message's timer. A result stays twenty seconds; a refusal stays two minutes, long enough
+  // to read and act on (2026-12-09: the wrong-key message at Restore says where to tap).
+  const msgTimer = useRef(null);
+  const clearMsgAfter = (ms) => {
+    if (msgTimer.current) clearTimeout(msgTimer.current);
+    msgTimer.current = setTimeout(() => { msgTimer.current = null; setBackupStatus(null); setBackupMsg(''); }, ms);
+  };
+  useEffect(() => () => { if (msgTimer.current) clearTimeout(msgTimer.current); }, []);
   const [keyStatus, setKeyStatus] = useState(null); // null | { key: string, acknowledged: boolean }
   const [showKeySaveModal, setShowKeySaveModal] = useState(false);
   const [keyCopied, setKeyCopied] = useState(false);
@@ -87,19 +101,70 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   const [passphraseInput, setPassphraseInput] = useState('');
   const [passphraseConfirm, setPassphraseConfirm] = useState('');
   const [passphraseStatus, setPassphraseStatus] = useState('');
+  // "Suggest one" (2026-12-09): five everyday words offered as a passphrase, on show in
+  // plain text because the boxes hide what they hold. '' until the link is pressed.
+  // suggestionKey is '' while the words are only an offer; once they have been set as the
+  // passphrase it is the key they made. makingKey counts the presses on Set Passphrase
+  // still waiting for their key: the three links wait meanwhile, so the words on show
+  // cannot be swapped, or put in the boxes, while a key is on its way.
+  const [suggestion, setSuggestion] = useState('');
+  const [suggestionKey, setSuggestionKey] = useState('');
+  const [makingKey, setMakingKey] = useState(0);
+  // "I have a saved key" (KI-157): the long key, kept somewhere safe, typed back into a new device.
+  const [savedMode, setSavedMode] = useState(false);
+  const [savedInput, setSavedInput] = useState('');
+  const [savedStatus, setSavedStatus] = useState('');
   const [pendingBackup, setPendingBackup] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [reportSection, setReportSection] = useState(''); // section to open when About me is reopened from the tag banner (2026-09-09: no way back after tapping a tag)
   const [cameFromReport, setCameFromReport] = useState(false); // Back from a memory opened via About me returns to About me
   const [tagFilter, setTagFilter] = useState(''); // set when a tag was tapped in About me; shown as a banner over the list
+  // The ✕ steps back before it closes (Matt, 2026-11-18): on a memory opened from About me
+  // it returns to About me, which is what a reflex tap means there; on the phone's memory
+  // detail it does what Back does; only from the list does it close the Memory Manager.
+  const closeOrBack = () => {
+    if (selectedMemory && (cameFromReport || isMobile)) {
+      setSelectedMemory(null); setIsEditing(false);
+      if (cameFromReport) { setCameFromReport(false); setShowReport(true); }
+      return;
+    }
+    onClose();
+  };
+  // Reopening starts fresh (Matt, 2026-11-18): a Memory Manager closed by accident deep
+  // inside About me came back on that screen; now it forgets its place when it closes.
+  useEffect(() => {
+    if (isOpen) return;
+    setSelectedMemory(null); setIsEditing(false); setShowReport(false); setReportSection('');
+    setCameFromReport(false); setTagFilter(''); setSearchQuery(''); setShowGraphModal(false);
+  }, [isOpen]);
   const [onlyRequested, setOnlyRequested] = useState(false); // "Remembered on request": only memories stored with "Remember: ..."
 
+  // True while this device is signed in to Zynk Backup (ZynkBackupPanel): a passphrase is
+  // then made with the account's own salt and is at least four words (zynk_backup.rs).
+  // Asked for when the window opens, told by the Storage panel when a person signs in or
+  // out there, and asked for again whenever the key window opens (in the trial of
+  // 2026-12-09 the key window still spoke of "min 8 characters" after signing in).
+  const [zynkOn, setZynkOn] = useState(false);
+  // Changes after every backup or restore that was tried, so the Storage panel asks Zynk
+  // Backup again what the account holds.
+  const [backupStamp, setBackupStamp] = useState(0);
   const loadKeyStatus = async () => {
     try {
       const status = await invoke('get_backup_key_status');
       setKeyStatus(status);
     } catch (_) {}
+    try { setZynkOn(Boolean((await invoke('get_r2_config_status'))?.zynk)); } catch (_) {}
   };
+  useEffect(() => {
+    if (!showKeySaveModal) return;
+    invoke('get_r2_config_status').then((r) => setZynkOn(Boolean(r?.zynk))).catch(() => {});
+  }, [showKeySaveModal]);
+  // Where no backup storage is arranged, Backup and Restore say what to do about it. Where
+  // Zynk Backup is offered the sentence names it alone (Matt, 2026-12-09: no reference to
+  // another way; since 2026-12-21 the Storage panel offers no other way either).
+  const notSetUp = (r2) => (r2?.offered
+    ? 'Cloud backup is not set up on this device. Tap Storage above, then sign in to Zynk Backup.'
+    : 'Cloud backup is not set up on this device. Tap Storage above and add the storage details.');
 
   const handleCopyKeyFromModal = async () => {
     if (!keyStatus?.key) return;
@@ -107,6 +172,19 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       await navigator.clipboard.writeText(keyStatus.key);
       setKeyCopied(true);
     } catch (_) {}
+  };
+
+  // "Suggest one" and "Another": five new words on show, and both boxes empty. The boxes
+  // hide what they hold, so Set Passphrase stays off until the person presses "Use it" or
+  // types again: it cannot take words that were swapped away, or a sentence typed before,
+  // while the words on show are the ones being written down.
+  const handleSuggest = () => {
+    setSuggestion(suggestPassphrase()); setSuggestionKey('');
+    setPassphraseInput(''); setPassphraseConfirm(''); setPassphraseStatus('');
+  };
+  // "Use it": the words on show go into both boxes, and stay on show to be copied down.
+  const handleUseSuggestion = () => {
+    setPassphraseInput(suggestion); setPassphraseConfirm(suggestion); setPassphraseStatus('');
   };
 
   const handleSetPassphrase = async () => {
@@ -119,13 +197,37 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       return;
     }
     setPassphraseStatus('Deriving key…');
+    setMakingKey((n) => n + 1);
     try {
       const derivedKey = await invoke('derive_key_from_passphrase', { passphrase: passphraseInput });
       setKeyStatus({ key: derivedKey, acknowledged: true });
       setPassphraseStatus('');
       setKeyCopied(true); // counts as confirmed
+      // Were these the suggested words? Then they are the passphrase now, and the words on
+      // show from here on. That holds also when the window was closed meanwhile (Cancel
+      // does not stop a key on its way, and never did): the words then wait for the next
+      // visit, or the passphrase now in force would be one nobody saw as set.
+      // Any other passphrase takes the suggestion off the screen: after Set Passphrase the
+      // only words a person is told to write down are the ones that were set.
+      if (passphraseInput === suggestion) { setSuggestion(passphraseInput); setSuggestionKey(derivedKey); }
+      else { setSuggestion(''); setSuggestionKey(''); }
     } catch (err) {
       setPassphraseStatus(String(err));
+    } finally {
+      setMakingKey((n) => n - 1);
+    }
+  };
+
+  const handleUseSavedKey = async () => {
+    setSavedStatus('');
+    try {
+      const key = await invoke('use_saved_backup_key', { key: savedInput });
+      setKeyStatus({ key, acknowledged: true });
+      setKeyCopied(true); // counts as confirmed
+      setSavedInput('');
+      setSavedStatus('ok');
+    } catch (err) {
+      setSavedStatus(String(err));
     }
   };
 
@@ -138,7 +240,8 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     setKeyCopied(false);
     setPassphraseMode(false);
     setPassphraseInput('');
-    setPassphraseConfirm('');
+    setPassphraseConfirm(''); setSavedMode(false); setSavedInput(''); setSavedStatus('');
+    setSuggestion(''); setSuggestionKey('');
     if (pendingBackup) {
       setPendingBackup(false);
       doBackup();
@@ -147,11 +250,23 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
 
   const doBackup = async () => {
     setBackupStatus('busy'); setBackupMsg('Backing up…');
+    let refused = false;
     try {
+      // Nowhere to put it: say so in plain words (until 2026-12-09 this was "R2 backup not
+      // configured — add R2_ENDPOINT in Settings → API Keys", a place that no longer has it).
+      const r2 = await invoke('get_r2_config_status');
+      if (r2 && r2.configured === false) {
+        setBackupStatus('error'); setBackupMsg(notSetUp(r2));
+        clearMsgAfter(20000);
+        return;
+      }
       const res = await invoke('backup_memories_to_r2', { userId });
       setBackupStatus('ok'); setBackupMsg(res.message);
-    } catch (err) { setBackupStatus('error'); setBackupMsg(String(err)); }
-    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 4000);
+    } catch (err) { refused = true; setBackupStatus('error'); setBackupMsg(String(err)); }
+    setBackupStamp((n) => n + 1);
+    // The line with the counts stays long enough to be read (it was gone in four seconds;
+    // tester Mike, beta 2, did not see the links in it: KI-139).
+    clearMsgAfter(refused ? 120000 : 20000);
   };
 
   const handleBackup = async () => {
@@ -178,16 +293,22 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       const r2 = await invoke('get_r2_config_status');
       if (!r2?.configured) {
         setBackupStatus('error');
-        setBackupMsg('Cloud backup is not set up on this device. Tap Storage above and add the storage details, or pair this device with one that has your memories.');
-        setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 8000);
+        setBackupMsg(`${notSetUp(r2)} Or pair this device with one that has your memories.`);
+        clearMsgAfter(20000);
         return;
       }
       if (!await confirmDialog('Restore memories from your most recent cloud backup? Memories already on this device are skipped, and anything deleted since the backup stays deleted.')) { setBackupStatus(null); setBackupMsg(''); return; }
       setBackupMsg('Restoring…');
       const res = await doRestoreData();
       setBackupStatus('ok'); setBackupMsg(res.message);
-    } catch (err) { setBackupStatus('error'); setBackupMsg(String(err)); }
-    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 5000);
+      clearMsgAfter(20000);
+    } catch (err) {
+      // A key that does not open the backup is answered with where to tap (backup.rs,
+      // WRONG_KEY): it stays while the person goes to Storage and the key window.
+      setBackupStatus('error'); setBackupMsg(String(err));
+      clearMsgAfter(120000);
+    }
+    setBackupStamp((n) => n + 1);
   };
 
   const handleCopyKey = async () => {
@@ -197,10 +318,11 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       setKeyCopied(false);
       setPassphraseMode(false);
       setPassphraseInput('');
-      setPassphraseConfirm('');
+      setPassphraseConfirm(''); setSavedMode(false); setSavedInput(''); setSavedStatus('');
       setShowKeySaveModal(true);
-    } catch (err) { setBackupStatus('error'); setBackupMsg('Could not load key: ' + String(err)); }
-    setTimeout(() => { setBackupStatus(null); setBackupMsg(''); }, 5000);
+    } catch (err) { setBackupStatus('error'); setBackupMsg('Could not load key: ' + String(err)); clearMsgAfter(20000); }
+    // (Until 2026-12-09 a timer ran here whether or not anything failed, and wiped whatever
+    // message stood under the buttons five seconds after the key window was opened.)
   };
   const [editFormData, setEditFormData] = useState({
     title: '',
@@ -218,8 +340,9 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   }, []);
 
   // Fetch all memories for this user
-  const fetchMemories = useCallback(async () => {
-    setIsLoading(true);
+  const fetchMemories = useCallback(async (quiet) => {
+    // `quiet`: the list is already on the screen and is loaded again in place.
+    if (quiet !== true) setIsLoading(true);
     try {
       const result = await invoke('list_memories', {
         userId: userId,
@@ -234,7 +357,10 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       // fetch never set (only the sidebar list asked for the ids), so it matched nothing.
       let requestedIds = new Set();
       try { requestedIds = new Set(await invoke('list_requested_memory_ids', { userId })); } catch (_) {}
-      setMemories((result || []).map(m => ({ ...m, requested: requestedIds.has(m.id) })));
+      const fresh = (result || []).map(m => ({ ...m, requested: requestedIds.has(m.id) }));
+      setMemories(fresh);
+      // The opened memory shows its new state too, for example "replaced".
+      if (quiet === true) setSelectedMemory(prev => (prev && fresh.find(m => m.id === prev.id)) || prev);
     } catch (error) {
       console.error('Failed to fetch memories:', error);
       alert(`Error fetching memories: ${error}`);
@@ -308,6 +434,31 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
       loadKeyStatus();
     }
   }, [isOpen, fetchMemories, fetchNamespaces]);
+
+  // The app says the memories changed while this window is open: a card about two
+  // memories that contradict each other was answered, or memories arrived from a paired
+  // device. Until 2026-12-26 the list stayed as it was until the window was closed and
+  // opened again (Matt that day: "I agree with number 4").
+  useEffect(() => {
+    if (isOpen && reloadKey > 0) fetchMemories(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadKey]);
+
+  // "Open conversation" is offered only for a memory whose conversation still exists. A
+  // memory of the Einstein demo never had one, and the button answered "That conversation
+  // has been deleted" (Matt, 2026-12-26: "No such button on a memory that has no
+  // conversation.").
+  useEffect(() => {
+    let current = true;
+    setHasConversation(false);
+    if (selectedMemory?.id != null && selectedMemory.session_id) {
+      invoke('find_memory_source', { memoryId: selectedMemory.id })
+        .then((src) => { if (current) setHasConversation(!!(src && src.session_id && src.session_exists)); })
+        .catch(() => {});
+    }
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMemory?.id]);
 
   // Keys pushed from a paired device land while the app is running: the backend
   // installs them and emits these events. Without listening, this modal kept the
@@ -447,6 +598,19 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     });
   };
 
+  // The search box (2026-12-19). A changed search drops every check mark, so what Delete
+  // removes is always what the list shows: until then, memories checked under one search
+  // stayed checked, out of sight, under the next.
+  const changeSearch = (text) => { setSearchQuery(text); setTagFilter(''); setSelectedMemoryIds([]); setSelectAll(false); };
+  // How to forget a whole subject, said under the search box (Matt, 2026-12-19: "add select
+  // all to the memory manager with a little explanation. You could search all for something
+  // like your keto diet to get rid of it"). `how` names the delete button of the layout.
+  const forgetHint = (how) => (
+    <div style={{ color: '#9aa5c4', fontSize: '0.8rem', lineHeight: 1.4, margin: '0 0 8px' }}>
+      To forget a whole subject, search for a word (keto, for example), check Select All, then {how}.
+    </div>
+  );
+
   // Toggle select all
   const handleSelectAll = () => {
     if (selectAll) {
@@ -563,7 +727,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
 
       console.log('[Save] Update successful');
 
-      // "What I said" is shared by every fact from that message; the command rewrites all of them.
+      // "What you said" is shared by every fact from that message; the command rewrites all of them.
       const newOriginal = (editFormData.original || '').trim();
       if (newOriginal !== (selectedMemory.original_text || '').trim()) {
         await invoke('update_memory_original_text', { memoryId: selectedMemory.id, originalText: newOriginal });
@@ -600,6 +764,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     // Double confirmation with strong warning
     const firstConfirm = await confirmDialog(
       '⚠️ WARNING: This will DELETE ALL memories for this user!\n\n' +
+      'They are deleted on your paired devices too, and a backup will not bring them back.\n\n' +
       'This includes:\n' +
       '- All memory content\n' +
       '- All relationships/links\n' +
@@ -669,25 +834,63 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
 
   if (!isOpen) return null;
 
-  // ── Key Save Modal ─────────────────────────────────────────────────────────
+  // ── Key Save window ────────────────────────────────────────────────────────
+  // Cancel and the shell's ✕ do the same thing; a tap outside does nothing, the user
+  // must answer. It sits over the Memory Manager (2000) and the map (2500).
+  const closeKeySave = () => { setShowKeySaveModal(false); setPendingBackup(false); setKeyCopied(false); setPassphraseMode(false); setPassphraseInput(''); setPassphraseConfirm(''); setSavedMode(false); setSavedInput(''); setSavedStatus(''); setSuggestion(''); setSuggestionKey(''); };
+  // Words that were set as the passphrase lose "Use it" and "Another", so they cannot be
+  // swapped for others that were not set. They are on show only while the key in force is
+  // the one they made: if another key takes over (a saved key, one from a paired device)
+  // they leave the screen, because the line under them says to write them down.
+  const suggestionSet = Boolean(suggestionKey);
+  const suggestionOnShow = Boolean(suggestion) && (!suggestionSet || keyStatus?.key === suggestionKey);
+  const suggestWaits = makingKey > 0;
+  const suggestLink = { background: 'none', border: 'none', padding: '4px 0', cursor: suggestWaits ? 'not-allowed' : 'pointer', color: '#bd93f9', fontSize: '0.8rem', textDecoration: 'underline', opacity: suggestWaits ? 0.5 : 1 };
   const KeySaveModal = showKeySaveModal ? (
-    <div data-modal="" style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 2000,
-      display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px'
-    }}>
-      <div style={{
-        background: '#21222c', border: '2px solid #ffb86c', borderRadius: '10px',
-        padding: '24px', maxWidth: '460px', width: '100%', boxShadow: '0 8px 32px rgba(0,0,0,0.6)'
-      }}>
-        <h3 style={{ color: '#ffb86c', margin: '0 0 8px', fontSize: '1.1rem' }}>
-          ⚠ Save your backup key before continuing
-        </h3>
+    /* The shared page shell (ui-redo, 2026-11-18). */
+    <ControlsPage icon="⚠️" title="Save your backup key" accent="#ffb86c" onClose={closeKeySave}
+      zIndex={2600} size="small" dismissOnOutside={false} closeLabel="Close">
         <p style={{ color: '#9aa5c4', fontSize: '0.85rem', margin: '0 0 16px', lineHeight: 1.5 }}>
           Your memories are encrypted client-side — Zynkbot never sees your key.
           If you lose this device without saving the key, your backup cannot be recovered.
         </p>
 
-        {!passphraseMode ? (
+        {savedMode ? (
+          <>
+            <div data-testid="saved-key-how" style={{ color: '#9aa5c4', fontSize: '0.83rem', margin: '0 0 12px', lineHeight: 1.5 }}>
+              <p style={{ margin: '0 0 8px' }}>This is for a new device, when no other device of yours is left to pair with. Paste or type the long key you saved from an earlier device: 64 characters, the digits 0 to 9 and the letters a to f.</p>
+              <p style={{ margin: 0 }}>It becomes this device's key, in place of the one shown before, and your paired devices receive it. Then press Restore.</p>
+            </div>
+            <textarea
+              aria-label="Your saved backup key"
+              placeholder="Paste your saved key here"
+              value={savedInput}
+              onChange={e => { setSavedInput(e.target.value); setSavedStatus(''); }}
+              rows={3} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              style={{ width: '100%', boxSizing: 'border-box', padding: '8px', background: '#1e1f29', border: '1px solid #44475a', borderRadius: '4px', color: '#f1fa8c', fontFamily: 'monospace', fontSize: '0.82rem', marginBottom: '8px', resize: 'vertical' }}
+            />
+            {savedStatus && (
+              <div style={{ fontSize: '0.8rem', color: savedStatus === 'ok' ? '#50fa7b' : '#ff5555', marginBottom: '8px' }}>
+                {savedStatus === 'ok' ? 'This device now uses your saved key. Close this, then press Restore to bring your memories back.' : savedStatus}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+              <button
+                onClick={handleUseSavedKey}
+                disabled={!savedInput.trim()}
+                style={{ padding: '8px 16px', borderRadius: '4px', border: 'none', cursor: savedInput.trim() ? 'pointer' : 'not-allowed', background: '#8be9fd', color: '#282a36', fontWeight: 'bold', fontSize: '0.85rem', opacity: savedInput.trim() ? 1 : 0.5 }}
+              >
+                Use this key
+              </button>
+              <button
+                onClick={() => { setSavedMode(false); setSavedInput(''); setSavedStatus(''); }}
+                style={{ padding: '8px 16px', borderRadius: '4px', border: '1px solid #44475a', cursor: 'pointer', background: 'none', color: '#9aa5c4', fontSize: '0.85rem' }}
+              >
+                ← Back
+              </button>
+            </div>
+          </>
+        ) : !passphraseMode ? (
           <>
             <div style={{ background: '#1e1f29', border: '1px solid #44475a', borderRadius: '6px', padding: '12px', marginBottom: '12px' }}>
               <div style={{ fontSize: '0.75rem', color: '#6272a4', marginBottom: '4px' }}>Your encryption key (64-char hex):</div>
@@ -709,25 +912,61 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                 onClick={() => setPassphraseMode(true)}
                 style={{ padding: '8px 16px', borderRadius: '4px', border: '1px solid #6272a4', cursor: 'pointer', background: 'none', color: '#bd93f9', fontSize: '0.85rem' }}
               >
-                🔐 Use passphrase instead
+                <Icon name="keyhole" /> Use passphrase instead
+              </button>
+              <button
+                onClick={() => { setSavedMode(true); setSavedStatus(''); }}
+                style={{ padding: '8px 16px', borderRadius: '4px', border: '1px solid #6272a4', cursor: 'pointer', background: 'none', color: '#8be9fd', fontSize: '0.85rem' }}
+              >
+                <Icon name="key" /> I have a saved key
               </button>
             </div>
             <p style={{ fontSize: '0.78rem', color: '#6272a4', margin: '0 0 16px' }}>
-              Store this key in a password manager or secure note. A passphrase lets you retype it on a new device instead.
+              A passphrase is the easier way: a sentence you choose, which you can type again on a new device. Press "Use passphrase instead" to see how. Or store this key in a password manager or on paper: on a new device, "I have a saved key" takes it back.
             </p>
           </>
         ) : (
           <>
-            <p style={{ color: '#9aa5c4', fontSize: '0.83rem', margin: '0 0 12px', lineHeight: 1.5 }}>
-              A passphrase always produces the same encryption key — type it on any device to access your backup.
-            </p>
+            <div data-testid="passphrase-how" style={{ color: '#9aa5c4', fontSize: '0.83rem', margin: '0 0 12px', lineHeight: 1.5 }}>
+              <p style={{ margin: '0 0 8px' }}>A passphrase is a sentence of your own that stands in for the long key. Zynkbot makes the key from it, the same way every time, so the same sentence opens your backup on any device.</p>
+              <p style={{ margin: '0 0 8px' }}><b style={{ color: '#f8f8f2' }}>To use one:</b> type it twice below and press Set Passphrase. Your paired devices receive the new key by themselves. Then press Backup, because a backup made before this is still locked with the old key.</p>
+              <p style={{ margin: '0 0 8px' }}><b style={{ color: '#f8f8f2' }}>If you lose every device:</b> install Zynkbot, {zynkOn ? 'sign in to Zynk Backup under Storage' : 'set up Storage again'}, open this window, choose "Use passphrase instead", type the same sentence, and press Restore.</p>
+              {zynkOn && <p style={{ margin: '0 0 8px' }}><b style={{ color: '#f8f8f2' }}>With Zynk Backup</b> a passphrase is at least four words. On a device that cannot open your stored backup yet, the sentence you type has to open it, so a slip is caught here and nothing is changed.</p>}
+              <p style={{ margin: 0 }}>Make it long, and one you will not forget. Nobody can recover it for you, not even us.</p>
+            </div>
             <input
               type="password"
-              placeholder="Passphrase (min 8 characters)"
+              placeholder={zynkOn ? 'Passphrase (at least four words)' : 'Passphrase (min 8 characters)'}
               value={passphraseInput}
               onChange={e => { setPassphraseInput(e.target.value); setPassphraseStatus(''); }}
               style={{ width: '100%', boxSizing: 'border-box', padding: '8px', background: '#1e1f29', border: '1px solid #44475a', borderRadius: '4px', color: '#f8f8f2', fontSize: '0.85rem', marginBottom: '8px' }}
             />
+            {/* "Suggest one" (2026-12-09): five everyday words, in plain text because the boxes
+                hide what they hold. They stay on show after "Use it", and after Set Passphrase
+                until this window is closed (words whose key arrives after the window was closed
+                are on show the next time: see handleSetPassphrase). The links are not Tab stops
+                (tabIndex -1), so Tab still goes from the first box to the second as it did before. */}
+            <div style={{ fontSize: '0.8rem', color: '#9aa5c4', margin: '0 0 8px', lineHeight: 1.5 }}>
+              {!suggestionOnShow ? (
+                <button tabIndex={-1} disabled={suggestWaits} onClick={handleSuggest} style={suggestLink}>Suggest one</button>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '0 16px' }}>
+                    <span data-testid="passphrase-suggestion" style={{ color: '#f1fa8c', fontSize: '0.85rem' }}>{suggestion}</span>
+                    {!suggestionSet && (
+                      <span style={{ display: 'flex', gap: '16px' }}>
+                        <button tabIndex={-1} disabled={suggestWaits} onClick={handleUseSuggestion} style={suggestLink}>Use it</button>
+                        <button tabIndex={-1} disabled={suggestWaits} onClick={handleSuggest} style={suggestLink}>Another</button>
+                      </span>
+                    )}
+                  </div>
+                  {/* Offered on a device being set up again too, where the old sentence is the
+                      one that opens the stored backup: said while the words are only an offer. */}
+                  {!suggestionSet && <div>These are new words. If you already set a passphrase on another device, type that one instead.</div>}
+                  <div>Write it down before you go on. Nobody can recover it for you.</div>
+                </>
+              )}
+            </div>
             <input
               type="password"
               placeholder="Confirm passphrase"
@@ -770,17 +1009,16 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               cursor: keyCopied ? 'pointer' : 'not-allowed'
             }}
           >
-            {keyCopied ? "✓ I've saved my key — continue" : "Copy or set a passphrase to continue"}
+            {keyCopied ? "✓ I've saved my key — continue" : "Copy the key, set a passphrase, or enter a saved key to continue"}
           </button>
           <button
-            onClick={() => { setShowKeySaveModal(false); setPendingBackup(false); setKeyCopied(false); setPassphraseMode(false); setPassphraseInput(''); setPassphraseConfirm(''); }}
+            onClick={closeKeySave}
             style={{ padding: '10px 14px', borderRadius: '4px', border: '1px solid #44475a', background: 'none', color: '#9aa5c4', cursor: 'pointer', fontSize: '0.85rem' }}
           >
             Cancel
           </button>
         </div>
-      </div>
-    </div>
+    </ControlsPage>
   ) : null;
 
   // ── Mobile layout ─────────────────────────────────────────────────────────
@@ -894,16 +1132,21 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
     </div>
   );
 
+  // The windows that open on top of this one (About me, the key prompt, the map) are
+  // rendered beside the shell, not inside it, so their own layers count.
+  const reportModal = (
+    <MemoryReportModal isOpen={showReport} openSection={reportSection} onClose={() => { setShowReport(false); setReportSection(''); }} userId={userId}
+      onOpenMemory={(id) => { const m = memories.find((x) => x.id === id); if (m) { setShowReport(false); setSearchQuery(''); setCameFromReport(true); setSelectedMemory(m); } }}
+      onFilterTag={(tag) => { setShowReport(false); setSelectedMemory(null); setSearchQuery(tag); setTagFilter(tag); }} />
+  );
+
   if (isMobile) {
     return (
-      <div data-modal="" style={{ position: 'fixed', inset: 0, background: '#282a36', zIndex: 1000, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <MemoryReportModal isOpen={showReport} openSection={reportSection} onClose={() => { setShowReport(false); setReportSection(''); }} userId={userId}
-        onOpenMemory={(id) => { const m = memories.find((x) => x.id === id); if (m) { setShowReport(false); setSearchQuery(''); setCameFromReport(true); setSelectedMemory(m); } }}
-        onFilterTag={(tag) => { setShowReport(false); setSelectedMemory(null); setSearchQuery(tag); setTagFilter(tag); }} />
-        {KeySaveModal}
-
-        {/* Header */}
-        <div style={{ padding: '12px 16px', paddingTop: '12px' /* status bar is reserved natively (build27); env() here double-padded on phones with a cutout */, borderBottom: backupMsg ? 'none' : '1px solid #44475a', background: '#1e1f2e', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flexShrink: 0 }}>
+      <>
+      {/* The shared page shell (ui-redo, 2026-11-18). */}
+      <ControlsPage icon="🧠" title="Memory Manager" tour="memory" subtitle={onDeviceModel ? onDeviceNote : undefined} accent="#bd93f9" onClose={closeOrBack} zIndex={2000} closeLabel="Close">
+        {/* Buttons row (the Storage panel can be taller than the screen; the page scrolls, Matt, 2026-11-12) */}
+        <div style={{ padding: '12px 16px', borderBottom: backupMsg ? 'none' : '1px solid #44475a', background: '#1e1f2e', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flexShrink: 0 }}>
           {selectedMemory ? (
             <>
               <button
@@ -916,14 +1159,12 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             </>
           ) : (
             <>
-              <h2 style={{ margin: 0, color: '#50fa7b', fontSize: '1.1rem', flex: '1 1 100%' }}>Memory Manager</h2>
-              {onDeviceModel && <div style={{ flex: '1 1 100%', fontSize: '0.8rem', color: '#9aa5c4', margin: '2px 0 4px' }}>{onDeviceNote}</div>}
               {/* About me across the top; Backup, Restore and Storage on one row under it.
                   The key and Clear All live inside the Storage panel, out of the way of a
                   stray tap (Matt, 2026-10-25). */}
               <button onClick={() => setShowReport(true)} title="What Zynkbot knows about you, read from this device"
                 style={{ width: '100%', background: '#bd93f9', border: 'none', color: '#282a36', fontSize: '0.9rem', fontWeight: 'bold', padding: '10px', borderRadius: '6px', cursor: 'pointer', minHeight: '44px' }}>
-                🧠 About me
+                <Icon name="memory" /> About me
               </button>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', width: '100%' }}>
                 <button onClick={handleBackup} disabled={backupStatus === 'busy'}
@@ -942,7 +1183,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               </div>
               {showStorage && (
                 <div style={{ flex: '1 1 100%', marginTop: '8px' }}>
-                  <CloudBackupSettings onShowKey={handleCopyKey} onClearAll={handleClearAllMemories} />
+                  <CloudBackupSettings onShowKey={handleCopyKey} onClearAll={handleClearAllMemories} stamp={backupStamp} onZynk={(z) => setZynkOn(Boolean(z?.signedIn))} />
                 </div>
               )}
             </>
@@ -955,7 +1196,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             onClick={() => setShowKeySaveModal(true)}
             style={{ padding: '6px 16px', background: '#3a2800', borderBottom: '1px solid #ffb86c44', flexShrink: 0, fontSize: '0.78rem', color: '#ffb86c', textAlign: 'center', cursor: 'pointer' }}
           >
-            ⚠ Backup key not saved — tap to secure it
+            <Icon name="warning" /> Backup key not saved — tap to secure it
           </div>
         )}
 
@@ -966,19 +1207,6 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
           </div>
         )}
 
-        {/* Floating close button - bottom right, like settings panel */}
-        <button
-          onClick={onClose}
-          style={{
-            position: 'fixed', bottom: '20px', right: '20px',
-            width: '56px', height: '56px', borderRadius: '50%',
-            background: '#44475a', color: '#f8f8f2', border: 'none',
-            fontSize: '1.5rem', cursor: 'pointer',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-            zIndex: 1010, display: 'flex', alignItems: 'center', justifyContent: 'center'
-          }}
-        >✕</button>
-
         {/* LIST VIEW */}
         {!selectedMemory && (
           <>
@@ -988,10 +1216,11 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                 type="text"
                 placeholder="Search memories..."
                 value={searchQuery}
-                onChange={(e) => { setSearchQuery(e.target.value); setTagFilter(''); }}
+                onChange={(e) => changeSearch(e.target.value)}
                 className="search-input"
                 style={{ width: '100%', boxSizing: 'border-box', marginBottom: '8px' }}
               />
+              {forgetHint('tap the trash can')}
               {requestedToggle}
               <div style={{ display: 'flex', gap: '8px' }}>
                 <select value={filterNamespace} onChange={(e) => setFilterNamespace(e.target.value)} className="filter-select" style={{ flex: 1 }}>
@@ -1014,7 +1243,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                   <option value="illness">Illness</option>
                   <option value="achievement">Achievement</option>
                 </select>
-                <button onClick={fetchMemories} style={{ padding: '8px 14px', background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', flexShrink: 0, fontSize: '1rem' }}>🔄</button>
+                <button onClick={fetchMemories} style={{ padding: '8px 14px', background: '#50fa7b', color: '#282a36', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', flexShrink: 0, fontSize: '1rem' }}><Icon name="sync" /></button>
               </div>
             </div>
 
@@ -1030,10 +1259,18 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
               <span style={{ color: '#8be9fd', fontWeight: 'bold', fontSize: '0.9rem', flex: 1 }}>
                 Memories ({filteredMemories.length})
               </span>
+              {/* Select All, as on a computer (2026-12-19): until then a phone had a check box
+                  on each memory and nothing for all that a search found. */}
+              {filteredMemories.length > 0 && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.85rem', color: '#f8f8f2', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  <input type="checkbox" checked={selectAll} onChange={handleSelectAll} style={{ width: '18px', height: '18px', margin: 0, cursor: 'pointer' }} />
+                  Select All
+                </label>
+              )}
               <button
                 onClick={() => setShowGraphModal(true)}
                 style={{ padding: '5px 12px', background: '#bd93f9', color: '#282a36', border: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.8rem', cursor: 'pointer' }}
-              >🔗 Graph</button>
+              ><Icon name="map" /> Map</button>
               <button
                 onClick={handleBulkDelete}
                 disabled={selectedMemoryIds.length === 0}
@@ -1064,7 +1301,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       group.items.map((mem) => renderPhoneFact(mem, false))
                     ) : (
                       <div key={group.key} style={{ background: '#1e1f29', border: '1px solid #44475a', borderRadius: '8px', padding: '10px 12px', marginBottom: '10px' }}>
-                        <div style={{ color: '#6272a4', fontSize: '0.75rem', marginBottom: '2px' }}>What I said · {group.items.length} memories</div>
+                        <div style={{ color: '#6272a4', fontSize: '0.75rem', marginBottom: '2px' }}>What you said · {group.items.length} memories</div>
                         <div onClick={() => toggleSaid(group.key)} title={openSaid.has(group.key) ? 'Tap to shorten' : 'Tap to read the whole message'} style={{ color: '#f8f8f2', fontSize: '0.9rem', fontStyle: 'italic', lineHeight: 1.35, marginBottom: '8px', cursor: 'pointer', whiteSpace: openSaid.has(group.key) ? 'pre-wrap' : 'normal' }}>“{openSaid.has(group.key) ? group.said : oneLine(group.said, 110)}”</div>
                         {group.items.map((mem) => renderPhoneFact(mem, true))}
                       </div>
@@ -1083,13 +1320,13 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             <div style={{ padding: '10px 16px', background: '#21222c', borderBottom: '1px solid #44475a', display: 'flex', gap: '8px', flexShrink: 0 }}>
               {isEditing ? (
                 <>
-                  <button onClick={handleSaveEdit} className="save-button" style={{ flex: 1, height: '42px' }}>💾 Save</button>
-                  <button onClick={handleCancelEdit} className="cancel-button" style={{ flex: 1, height: '42px' }}>✕ Cancel</button>
+                  <button onClick={handleSaveEdit} className="save-button" style={{ flex: 1, height: '42px' }}><Icon name="save" /> Save</button>
+                  <button onClick={handleCancelEdit} className="cancel-button" style={{ flex: 1, height: '42px' }}><Icon name="close" /> Cancel</button>
                 </>
               ) : (
                 <>
-                  <button onClick={() => handleStartEdit(selectedMemory)} className="edit-button" style={{ flex: 1, height: '42px' }}>✏️ Edit</button>
-                  <button onClick={() => handleDelete(selectedMemory.id)} className="delete-button" style={{ flex: 1, height: '42px' }}>🗑️ Delete</button>
+                  <button onClick={() => handleStartEdit(selectedMemory)} className="edit-button" style={{ flex: 1, height: '42px' }}><Icon name="edit" /> Edit</button>
+                  <button onClick={() => handleDelete(selectedMemory.id)} className="delete-button" style={{ flex: 1, height: '42px' }}><Icon name="trash" /> Delete</button>
                 </>
               )}
             </div>
@@ -1123,7 +1360,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                         rows={8} />
                     </div>
                     <div className="detail-section">
-                      <strong>What I said:</strong>
+                      <strong>What you said:</strong>
                       <div style={{ color: '#6272a4', fontSize: '0.8rem', margin: '2px 0 4px' }}>Shared by every memory from this message; a change applies to all of them.</div>
                       <textarea className="edit-textarea" value={editFormData.original}
                         onChange={(e) => setEditFormData({ ...editFormData, original: e.target.value })}
@@ -1169,7 +1406,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                         </div>
                       </div>
                     )}
-                    {selectedMemory.session_id && onOpenConversation && (
+                    {hasConversation && onOpenConversation && (
                       <div className="detail-row">
                         <button
                           type="button"
@@ -1177,7 +1414,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           style={{ height: '36px', padding: '0 14px' }}
                           title="Open the conversation this memory came from, at the exchange that produced it"
                           onClick={() => onOpenConversation(selectedMemory)}
-                        >💬 Open conversation</button>
+                        ><Icon name="chat" /> Open conversation</button>
                       </div>
                     )}
                     <div className="detail-section">
@@ -1186,7 +1423,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                     </div>
                     {selectedMemory.original_text && (
                       <div className="detail-section">
-                        <strong>What I said:</strong>
+                        <strong>What you said:</strong>
                         <div className="content-box" style={{ color: '#9aa5c4', fontStyle: 'italic' }}>
                           {selectedMemory.original_text}
                         </div>
@@ -1221,7 +1458,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       Relationships ({relationships.length})
                     </span>
                     <button onClick={() => setShowGraphModal(true)} className="graph-button" style={{ padding: '6px 12px', fontSize: '0.85rem' }}>
-                      🔗 View Graph
+                      <Icon name="map" /> View on the map
                     </button>
                   </div>
                   {relationships.length === 0 ? (
@@ -1246,7 +1483,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           <button
                             onClick={() => handleDeleteRelationship(rel.id)}
                             style={{ marginLeft: 'auto', background: '#ff5555', border: 'none', color: '#fff', borderRadius: '4px', width: '26px', height: '26px', cursor: 'pointer', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                          >✕</button>
+                          ><Icon name="close" /></button>
                         </div>
                         {rel.related_memory ? (
                           <>
@@ -1278,58 +1515,55 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             </div>
           </>
         )}
+      </ControlsPage>
+      {reportModal}
+      {KeySaveModal}
 
-        {/* Graph modal */}
-        {showGraphModal && (
-          <MemoryGraphModal
-            isOpen={showGraphModal}
-            onClose={() => setShowGraphModal(false)}
-            memoryId={selectedMemory?.id}
-            userId={userId}
-            onNavigate={async (newMemoryId) => {
-              try {
-                const memory = await invoke('get_memory', { memoryId: newMemoryId });
-                if (!memory) throw new Error(`Failed to fetch memory ${newMemoryId}`);
-                setSelectedMemory(memory);
-                setShowGraphModal(false);
-                fetchRelationships(newMemoryId);
-              } catch (error) {
-                console.error('Failed to navigate to memory:', error);
-                alert(`Error loading memory: ${error.message}`);
-              }
-            }}
-          />
-        )}
-      </div>
+      {/* Graph modal */}
+      {showGraphModal && (
+        <MemoryGraphModal
+          isOpen={showGraphModal}
+          onClose={() => setShowGraphModal(false)}
+          memoryId={selectedMemory?.id}
+          userId={userId}
+          onNavigate={async (newMemoryId) => {
+            try {
+              const memory = await invoke('get_memory', { memoryId: newMemoryId });
+              if (!memory) throw new Error(`Failed to fetch memory ${newMemoryId}`);
+              setSelectedMemory(memory);
+              setShowGraphModal(false);
+              fetchRelationships(newMemoryId);
+            } catch (error) {
+              console.error('Failed to navigate to memory:', error);
+              alert(`Error loading memory: ${error.message}`);
+            }
+          }}
+        />
+      )}
+      </>
     );
   }
   // ── End mobile layout ──────────────────────────────────────────────────────
 
   return (
     <>
-      <MemoryReportModal isOpen={showReport} openSection={reportSection} onClose={() => { setShowReport(false); setReportSection(''); }} userId={userId}
-        onOpenMemory={(id) => { const m = memories.find((x) => x.id === id); if (m) { setShowReport(false); setSearchQuery(''); setCameFromReport(true); setSelectedMemory(m); } }}
-        onFilterTag={(tag) => { setShowReport(false); setSelectedMemory(null); setSearchQuery(tag); setTagFilter(tag); }} />
-    {KeySaveModal}
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="memory-manager-modal" onClick={(e) => e.stopPropagation()}>
-        {/* Header. Wraps so the Storage panel (flex-basis 100%) drops under the buttons
-            instead of sitting beside them and squeezing the title (2026-11-01). */}
-        <div className="modal-header" style={{ flexWrap: 'wrap' }}>
-          <h2>Memory Manager</h2>
-          {onDeviceModel && <div style={{ fontSize: '0.85rem', color: '#9aa5c4', flex: '1 1 100%' }}>{onDeviceNote}</div>}
+    {/* The shared page shell (ui-redo, 2026-11-18). Wide: the body is three columns. */}
+    <ControlsPage icon="🧠" title="Memory Manager" tour="memory" subtitle={onDeviceModel ? onDeviceNote : undefined} accent="#bd93f9" onClose={closeOrBack} zIndex={2000} size="wide" closeLabel="Close">
+        {/* Buttons row under the shell head. Wraps so the Storage panel (flex-basis 100%)
+            drops under the buttons instead of sitting beside them (2026-11-01). */}
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '10px' }}>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
             <button onClick={() => setShowReport(true)} title="What Zynkbot knows about you, read from this device"
               style={{ background: '#bd93f9', border: 'none', color: '#282a36', padding: '8px 14px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}>
-              🧠 About me
+              <Icon name="memory" /> About me
             </button>
             <button onClick={handleBackup} disabled={backupStatus === 'busy'}
-              title="Encrypt and back up all memories to Cloudflare R2"
+              title="Lock every memory on this device and store the copy in your cloud backup"
               style={{ background: backupStatus === 'ok' ? '#50fa7b' : '#6272a4', border: 'none', color: backupStatus === 'ok' ? '#282a36' : '#fff', padding: '8px 14px', borderRadius: '4px', cursor: backupStatus === 'busy' ? 'wait' : 'pointer', fontWeight: 'bold', fontSize: '14px' }}>
               {backupStatus === 'busy' ? '…' : '☁ Backup'}
             </button>
             <button onClick={handleRestore} disabled={backupStatus === 'busy'}
-              title="Download and decrypt memories from Cloudflare R2"
+              title="Bring back the memories in your most recent cloud backup"
               style={{ background: '#44475a', border: 'none', color: '#fff', padding: '8px 14px', borderRadius: '4px', cursor: backupStatus === 'busy' ? 'wait' : 'pointer', fontWeight: 'bold', fontSize: '14px' }}>
               Restore
             </button>
@@ -1343,11 +1577,10 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                 {backupMsg}
               </span>
             )}
-            <button onClick={onClose} className="close-button">✕</button>
           </div>
           {showStorage && (
             <div style={{ flex: '1 1 100%', marginTop: '10px' }}>
-              <CloudBackupSettings onShowKey={handleCopyKey} onClearAll={handleClearAllMemories} />
+              <CloudBackupSettings onShowKey={handleCopyKey} onClearAll={handleClearAllMemories} stamp={backupStamp} onZynk={(z) => setZynkOn(Boolean(z?.signedIn))} />
             </div>
           )}
         </div>
@@ -1358,7 +1591,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             type="text"
             placeholder="Search memories..."
             value={searchQuery}
-            onChange={(e) => { setSearchQuery(e.target.value); setTagFilter(''); }}
+            onChange={(e) => changeSearch(e.target.value)}
             className="search-input"
           />
           {requestedToggle}
@@ -1420,7 +1653,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
             maxLength={10}
           />
           <button onClick={fetchMemories} className="refresh-button">
-            🔄 Refresh
+            <Icon name="sync" /> Refresh
           </button>
         </div>
 
@@ -1435,6 +1668,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                   <button onClick={() => { setTagFilter(''); setSearchQuery(''); }} style={{ background: 'none', border: '1px solid #bd93f9', color: '#bd93f9', borderRadius: '4px', padding: '2px 8px', cursor: 'pointer', fontSize: '0.8rem' }}>Show all</button>
                 </div>
               )}
+            {forgetHint('press Delete')}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
               <h3>Memories ({filteredMemories.length})</h3>
               {filteredMemories.length > 0 && (
@@ -1454,7 +1688,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       className="delete-button"
                       style={{ padding: '4px 10px', fontSize: '0.85rem' }}
                     >
-                      🗑️ Delete ({selectedMemoryIds.length})
+                      <Icon name="trash" /> Delete ({selectedMemoryIds.length})
                     </button>
                   )}
                 </div>
@@ -1475,7 +1709,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       group.items.map((mem) => renderDesktopFact(mem, false))
                     ) : (
                       <div key={group.key} className="memory-group">
-                        <div className="memory-group-said-label">What I said · {group.items.length} memories</div>
+                        <div className="memory-group-said-label">What you said · {group.items.length} memories</div>
                         <div className={`memory-group-said ${openSaid.has(group.key) ? 'open' : ''}`} onClick={() => toggleSaid(group.key)} title={openSaid.has(group.key) ? 'Click to shorten' : 'Click to read the whole message'}>“{openSaid.has(group.key) ? group.said : oneLine(group.said, 140)}”</div>
                         {group.items.map((mem) => renderDesktopFact(mem, true))}
                       </div>
@@ -1499,13 +1733,13 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           onClick={handleSaveEdit}
                           className="save-button"
                         >
-                          💾 Save
+                          <Icon name="save" /> Save
                         </button>
                         <button
                           onClick={handleCancelEdit}
                           className="cancel-button"
                         >
-                          ✕ Cancel
+                          <Icon name="close" /> Cancel
                         </button>
                       </>
                     ) : (
@@ -1514,13 +1748,13 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           onClick={() => handleStartEdit(selectedMemory)}
                           className="edit-button"
                         >
-                          ✏️ Edit
+                          <Icon name="edit" /> Edit
                         </button>
                         <button
                           onClick={() => handleDelete(selectedMemory.id)}
                           className="delete-button"
                         >
-                          🗑️ Delete
+                          <Icon name="trash" /> Delete
                         </button>
                       </>
                     )}
@@ -1566,7 +1800,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       />
                     </div>
                     <div className="detail-section">
-                      <strong>What I said:</strong>
+                      <strong>What you said:</strong>
                       <div style={{ color: '#6272a4', fontSize: '0.8rem', margin: '2px 0 4px' }}>Shared by every memory from this message; a change applies to all of them.</div>
                       <textarea
                         className="edit-textarea"
@@ -1620,7 +1854,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                         </button>
                       </div>
                     )}
-                    {selectedMemory.session_id && onOpenConversation && (
+                    {hasConversation && onOpenConversation && (
                       <div className="detail-row">
                         <button
                           type="button"
@@ -1628,7 +1862,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                           style={{ height: '36px', padding: '0 14px' }}
                           title="Open the conversation this memory came from, at the exchange that produced it"
                           onClick={() => onOpenConversation(selectedMemory)}
-                        >💬 Open conversation</button>
+                        ><Icon name="chat" /> Open conversation</button>
                       </div>
                     )}
                     <div className="detail-section">
@@ -1639,7 +1873,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                     </div>
                     {selectedMemory.original_text && (
                       <div className="detail-section">
-                        <strong>What I said:</strong>
+                        <strong>What you said:</strong>
                         <div className="content-box" style={{ color: '#9aa5c4', fontStyle: 'italic' }}>
                           {selectedMemory.original_text}
                         </div>
@@ -1671,7 +1905,10 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                       <div className="detail-row">
                         <strong>Event Type:</strong> {selectedMemory.event_type}
                         {selectedMemory.event_date && (() => {
-                          const d = new Date(selectedMemory.event_date);
+                          // The event date is a day, stored as midnight UTC; read as an instant and
+                          // shown in local time it came out a day early west of Greenwich (2026-11-09).
+                          const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(selectedMemory.event_date));
+                          const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(selectedMemory.event_date);
                           return !isNaN(d.getTime()) ? (
                             <span style={{ marginLeft: '8px', color: '#9aa5c4' }}>
                               ({d.toLocaleDateString()})
@@ -1702,7 +1939,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
                     disabled={!selectedMemory}
                     title={selectedMemory ? "View interactive knowledge graph" : "Select a memory first"}
                   >
-                    🔗 View Graph
+                    <Icon name="map" /> View on the map
                   </button>
                 </div>
                 {relationships.length === 0 ? (
@@ -1810,35 +2047,37 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
           </div>
         </div>
 
-        {/* Graph Modal */}
-        {showGraphModal && selectedMemory && (
-          <MemoryGraphModal
-            isOpen={showGraphModal}
-            onClose={() => setShowGraphModal(false)}
-            memoryId={selectedMemory.id}
-            userId={userId}
-            onNavigate={async (newMemoryId) => {
-              // Fetch the memory by ID from API (not just cached list)
-              // This ensures we can navigate to ANY memory in the graph, not just the 8 recent ones
-              try {
-                const memory = await invoke('get_memory', { memoryId: newMemoryId });
-                if (!memory) {
-                  throw new Error(`Failed to fetch memory ${newMemoryId}`);
-                }
+    </ControlsPage>
+    {reportModal}
+    {KeySaveModal}
 
-                setSelectedMemory(memory);
-                setShowGraphModal(false);
-                // Fetch relationships for the new memory
-                fetchRelationships(newMemoryId);
-              } catch (error) {
-                console.error('Failed to navigate to memory:', error);
-                alert(`Error loading memory: ${error.message}`);
-              }
-            }}
-          />
-        )}
-      </div>
-    </div>
+    {/* Graph Modal */}
+    {showGraphModal && selectedMemory && (
+      <MemoryGraphModal
+        isOpen={showGraphModal}
+        onClose={() => setShowGraphModal(false)}
+        memoryId={selectedMemory.id}
+        userId={userId}
+        onNavigate={async (newMemoryId) => {
+          // Fetch the memory by ID from API (not just cached list)
+          // This ensures we can navigate to ANY memory in the graph, not just the 8 recent ones
+          try {
+            const memory = await invoke('get_memory', { memoryId: newMemoryId });
+            if (!memory) {
+              throw new Error(`Failed to fetch memory ${newMemoryId}`);
+            }
+
+            setSelectedMemory(memory);
+            setShowGraphModal(false);
+            // Fetch relationships for the new memory
+            fetchRelationships(newMemoryId);
+          } catch (error) {
+            console.error('Failed to navigate to memory:', error);
+            alert(`Error loading memory: ${error.message}`);
+          }
+        }}
+      />
+    )}
     </>
   );
 }

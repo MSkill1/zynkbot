@@ -1,0 +1,110 @@
+{
+ "about": "Made-up: sentences said into the box of the Diet snap-in's food log (2026-12-25). Each goes alone to a model with diet::sentence_prompt, and the app keeps the model's list only when every word of it was said (diet::listed_foods). `foods`: the entries the list must come to once the app has read it, in any order; empty when the sentence names no food and nothing may be listed. Run: DIET_SENTENCE_MODEL=<anthropic|openai|xai|mistral|path to a .gguf> cargo test --lib diet::tests::sentence_bench -- --ignored --nocapture",
+ "cases": [
+  {
+   "id": "eggs_toast_lunch",
+   "said": "I had two eggs and toast for lunch",
+   "foods": [
+    "2 eggs",
+    "toast"
+   ]
+  },
+  {
+   "id": "three_things_breakfast",
+   "said": "I had two eggs, three slices of bacon and a cup of hash browns for breakfast",
+   "foods": [
+    "2 eggs",
+    "3 slices of bacon",
+    "a cup of hash browns"
+   ]
+  },
+  {
+   "id": "just_ate",
+   "said": "Just ate a banana",
+   "foods": [
+    "a banana"
+   ]
+  },
+  {
+   "id": "meal_first",
+   "said": "For dinner I had a bowl of chili with cornbread",
+   "foods": [
+    "a bowl of chili",
+    "cornbread"
+   ]
+  },
+  {
+   "id": "with_and_a_drink",
+   "said": "This morning I had oatmeal with blueberries and a cup of coffee",
+   "foods": [
+    "oatmeal",
+    "blueberries",
+    "a cup of coffee"
+   ]
+  },
+  {
+   "id": "ounces",
+   "said": "I ate six ounces of grilled chicken and a salad for lunch",
+   "foods": [
+    "6 ounces of grilled chicken",
+    "a salad"
+   ]
+  },
+  {
+   "id": "no_i",
+   "said": "Had a turkey sandwich and an apple",
+   "foods": [
+    "a turkey sandwich",
+    "an apple"
+   ]
+  },
+  {
+   "id": "a_drink",
+   "said": "I drank a glass of milk before bed",
+   "foods": [
+    "a glass of milk"
+   ]
+  },
+  {
+   "id": "snack",
+   "said": "For a snack I had a handful of almonds and a yogurt",
+   "foods": [
+    "a handful of almonds",
+    "a yogurt"
+   ]
+  },
+  {
+   "id": "one_dish_with_and",
+   "said": "I had a peanut butter and jelly sandwich for lunch",
+   "foods": [
+    "a peanut butter and jelly sandwich"
+   ]
+  },
+  {
+   "id": "one_food_with_and",
+   "said": "We had macaroni and cheese and a side salad for dinner",
+   "foods": [
+    "macaroni and cheese",
+    "a side salad"
+   ]
+  },
+  {
+   "id": "spoken_run_on",
+   "said": "so for lunch today I had um a cup of rice and then some chili",
+   "foods": [
+    "a cup of rice",
+    "chili"
+   ]
+  },
+  {
+   "id": "no_food",
+   "said": "I had a long day at the shop",
+   "foods": []
+  },
+  {
+   "id": "ate_nothing",
+   "said": "I have not eaten anything this morning",
+   "foods": []
+  }
+ ]
+}

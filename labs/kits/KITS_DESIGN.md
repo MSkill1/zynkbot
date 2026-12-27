@@ -4,7 +4,7 @@
 
 ## The problem this solves
 
-The memory graph is the core of Zynkbot and, to a new user, the least legible part of it. People see a graph and ask what it is for. A kit is a packaged, opt-in use of the memory system that answers that question with a job anyone recognises. The first one is the kitchen.
+The memory graph is the core of Zynkbot and, to a new user, the least legible part of it. People see a graph and ask what it is for. A kit is a packaged, opt-in use of the memory system that answers that question with a job anyone recognizes. The first one is the kitchen.
 
 ## What a kit is
 
@@ -15,7 +15,7 @@ A kit is data, not code. Four parts, shipped as one JSON file:
 | Standing instructions | A short block injected into the system prompt while the kit is on; the standing-instructions memory tier from `labs/` is the carrier | "The user is tracking what they cook and eat. When they describe a meal, store it as a memory with the date, the dish, and any quantities they state (carbs, calories). When they ask what to cook, prefer dishes they have liked and avoid ingredients they have refused. Keep answers short." |
 | Namespace | A memory category the kit writes into, so its memories can be shown, exported or deleted together | `kitchen` |
 | Opening questions | Asked once when the kit is switched on; answers become the first memories | "Are you following a way of eating right now (keto, vegetarian, none)?", "Foods you will not eat?", "Any allergies?", "How many people do you usually cook for?" |
-| Quick prompts | Two or three chips above the message box while the kit is on | "What can I make tonight?", "Log what I just ate", "How am I doing this week?" |
+| Quick prompts | Two or three ready-made buttons above the message box while the kit is on | "What can I make tonight?", "Log what I just ate", "How am I doing this week?" |
 
 Optional fifth part: a report section, used by the "what do you know about me" memory report when it exists ("Kitchen: 14 meals logged, 3 recipes liked, carbs this week…").
 
@@ -34,8 +34,8 @@ The point in each case is the same: the author supplies the knowledge once, the 
 ## How a user opts in
 
 - **End of onboarding:** one card. "Want to try Zynkbot in the kitchen? It will remember what you cook and what you like, and help you plan meals. Everything stays on this device." Buttons: *Turn on* / *Skip*. Skip is the default and nothing is created.
-- **System Controls panel:** a **Kits** section between Snap-ins and Knowledge Base (**decided**). It lists every kit with a switch. Kits that do not exist yet are shown greyed with a "future" tag so the shape of the idea is visible from day one: Kitchen (on/off), Grocery (future), Garden (future), Workouts (future), Reading (future), Household (future). The greyed rows are labels only; nothing behind them.
-- **Turning a kit off** removes its instructions and chips immediately. Its memories stay unless the user presses *Forget everything from this kit*, which deletes the namespace.
+- **System Controls panel:** a **Kits** section between Snap-ins and Knowledge Base (**decided**). It lists every kit with a switch. Kits that do not exist yet are shown grayed with a "future" tag so the shape of the idea is visible from day one: Kitchen (on/off), Grocery (future), Garden (future), Workouts (future), Reading (future), Household (future). The grayed rows are labels only; nothing behind them.
+- **Turning a kit off** removes its instructions and its buttons above the message box immediately. Its memories stay unless the user presses *Forget everything from this kit*, which deletes the namespace.
 
 ### "Make it forget and start again"
 
@@ -43,11 +43,13 @@ The line for the kitchen: *if you fall off your diet, you never have to feel gui
 1. Deletions must propagate across devices — the ZynkSync outbox refactor (tombstones), KI-028.
 2. A cloud backup keeps the old memories until the next backup overwrites it; "forget" should trigger a fresh backup or say so.
 
-## Pricing tiers (decided by Matt, 2026-09-07)
+## Pricing tiers (decided by Matt, 2026-09-07; Kitchen and Grocery changed places 2026-12-03)
+
+*As of 2026-12-06: Grocery is the free, built-in kit. Kitchen is the first paid kit, bought one time; Scanner is bought one time; the Diet snap-in is paid by the month or the year. The app shows the prices. Every paid one is free for its first 7 days.*
 
 | Tier | Model | Notes |
 |---|---|---|
-| Zynkbot core | Free, complete | Includes the Kitchen kit |
+| Zynkbot core | Free, complete | Includes the Grocery kit (was the Kitchen kit until 2026-12-03) |
 | Other kits | One-time purchase each | Deliberately not a subscription: nobody should pay monthly to cook in their own kitchen |
 | Professional snap-ins | Monthly subscription | The snap-in platform (`labs/snapin_platform/`) |
 | Modes and enterprise | Above that | Parenting / Elder modes, organisational deployments |
@@ -56,11 +58,11 @@ Zero-trust is unchanged: a kit never routes anything through ContainAI; purchase
 
 ## Selling kits without a store in the app
 
-**Proposal:** the app shows the catalogue (name, description, price, "available at zynkbot.com"); the purchase happens on the website; the buyer receives a small signed licence file (or a code) and drops it into the app, which verifies the signature offline and unlocks the kit. No account, no server call from the app, consistent with the rest of the product.
+**Proposal:** the app shows the catalog (name, description, price, "available at zynkbot.com"); the purchase happens on the website; the buyer receives a small signed license file (or a code) and drops it into the app, which verifies the signature offline and unlocks the kit. No account, no server call from the app, consistent with the rest of the product.
 
 **Google Play constraint, stated plainly.** Play's rules require digital goods bought inside an app distributed on Play to go through Google Play Billing, and historically forbade steering users to an outside payment. A US court order in *Epic v. Google* (injunction in force from late 2025, upheld on appeal in 2025) requires Google to permit links to outside purchases in the US for a period, and Google has published conditions and fees for that. The situation is live and must be re-checked at the moment of Play submission. Safe design regardless:
-- The desktop builds show the full catalogue with buy links.
-- The Android build shows the catalogue and the "enter licence" screen; whether it shows a buy link depends on the policy in force when it ships. Worst case, Android says "available at zynkbot.com" with no link, which Play has always allowed for content the user obtains elsewhere.
+- The desktop builds show the full catalog with buy links.
+- The Android build shows the catalog and the "enter license" screen; whether it shows a buy link depends on the policy in force when it ships. Worst case, Android says "available at zynkbot.com" with no link, which Play has always allowed for content the user obtains elsewhere.
 - The beta (closed testing track) is unaffected; nothing is for sale in it.
 
 ## What the mechanism needs from the code
@@ -68,7 +70,7 @@ Zero-trust is unchanged: a kit never routes anything through ContainAI; purchase
 1. Standing-instructions tier: inject a kit's instruction block into the system prompt while the kit is on (`conversation_engine.rs::build_prompt`). The block is per-kit, short, and shown to the user in the Kits section so nothing is hidden.
 2. Namespace on write: memories extracted while a kit is on are tagged with the kit's namespace when the model says the fact belongs to it. (Status 2026-10-25: the extraction call, call 2 in `memory_prompts.rs`, already returns a `namespace` per fact on cloud backends from the canonical list; a kit would add its namespace to that list or map onto one. The MEMORY_EXTRACT line this item named no longer exists.)
 3. Opening questions: a small dialog; answers stored through the normal "Remember:" path with the kit namespace.
-4. Quick prompts: chips above the input, from the kit JSON.
+4. Quick prompts: ready-made buttons above the message box, from the kit JSON.
 5. Kits section in System Controls; onboarding card; "forget this kit" (delete-by-namespace, which exists in the Memory Manager code path).
 6. Event dates on memories (from the 2026-09-07 analyst pass): "what did I eat yesterday" and "this week" need when-it-happened, not when-it-was-said.
 7. Quantities kept as numbers when stated ("32 g carbs") so a weekly total is a sum, not a guess — a small structured field on the memory, optional.
@@ -102,7 +104,48 @@ Estimate: two days for 1–5 with the Kitchen kit; 6–7 are shared with the mem
 
 ## The Grocery kit (noted 2026-10-20, Matt)
 
-A second kit, separate from the Kitchen kit, sold as a one-time purchase. Dictate your groceries to Zynkbot and it organises the list for you. Nothing designed yet beyond that; same four-part shape as above (standing instructions, a `grocery` namespace, opening questions, quick prompts) when it is written up.
+A second kit, separate from the Kitchen kit. (First noted as a one-time purchase; since 2026-12-03 it is the free, built-in kit and Kitchen is the paid one.) Dictate your groceries to Zynkbot and it organizes the list for you. Nothing designed yet beyond that; same four-part shape as above (standing instructions, a `grocery` namespace, opening questions, quick prompts) when it is written up.
+
+**Priority (2026-11-26):** Matt's mother wants the grocery kit most of all; Matt: build it first, or beside the Kitchen kit, if not too difficult. First sketch of its job: a running list added to by voice or text ("we're out of milk"), grouped by store section, read back or shown in the store, with what is usually bought and when it was last bought; the Kitchen kit's "what to make tonight" feeds it.
+
+## The Grocery kit, in full (2026-11-27, first build)
+
+The one kit with a window of its own: a list the user can check off in the store. Items are
+memories in the `grocery` namespace, each tagged `needed` or `bought` (with the date it was
+bought), so sync, backup, the Memory Manager and "forget this kit" need nothing new. The list
+window reads those memories and writes the check as a tag change through the normal memory path.
+
+```json
+{
+  "id": "grocery",
+  "name": "Grocery",
+  "version": 1,
+  "tagline": "A shopping list you add to by voice, grouped the way you walk the store.",
+  "namespace": "grocery",
+  "instructions": "The user keeps a grocery list with Zynkbot. When they say they are out of something, need something, or should pick something up, that is a grocery item: record it as a memory with the item's plain name, the quantity if they said one, the store section it belongs to (produce, dairy, meat and fish, bakery, frozen, pantry, drinks, household, personal care, other) and the tag 'needed'. Answer with one short line naming what was added, nothing more. When they say they bought or got an item, mark that item bought today. When they ask what is on the list, read the needed items grouped by section, shortest words possible. When they ask what they usually buy, name the items bought most often and when each was last bought. If they state a price, keep it with the item. Never add an item they did not name, and never add food they only mention eating or cooking unless they say they need it.",
+  "questions": [
+    { "id": "store", "text": "Which store do you usually shop at?" },
+    { "id": "sections", "text": "Should the list be grouped by store section (produce, dairy, meat, bakery, frozen, pantry, household), or kept in the order you add things?" }
+  ],
+  "prompts": [
+    { "label": "My list", "action": "open_list" }
+  ],
+  "report": { "title": "Grocery", "fields": ["items needed", "items bought this month", "usual items"] }
+}
+```
+
+The "My list" button opens the window rather than sending a message, the one button that does.
+
+**The list window.** Needed items grouped by section in a fixed store order; a checkbox per item;
+a checked item moves to "In the cart" at the bottom and can be unchecked; a line at the top adds a
+typed or dictated item; "Done" at the bottom marks everything in the cart bought today and closes
+the window. Below the list, a "Usual items" line lists what has been bought in three or more
+weeks, each with "last bought" and a plus to add it back. Hands-free: "what's left on the list"
+reads the unchecked items; "got the eggs" checks one; both go through the model, which edits the
+item's tag.
+
+**What the Kitchen kit adds when both are on:** "what can I make tonight" sees this week's bought
+items; a planned dish can offer to add what is missing. Not in the first build.
 
 ## Tester task (for the beta package)
 
@@ -113,3 +156,14 @@ A second kit, separate from the Kitchen kit, sold as a one-time purchase. Dictat
 - Should a kit be allowed to set a containment mode (for example a child-safe kit)? Proposal: no; modes stay separate.
 - Kit versioning and updates for purchased kits (a signed file with a version; the app keeps the newer).
 - Whether third parties can publish kits (later, through the snap-in platform's signing scheme).
+
+## Decisions from the first test (Matt, 2026-11-28)
+
+- **Several kits on at once:** one small button per kit (icon and name) above the message box; tapping it opens that kit's two or three messages. Approved; built 2026-11-28 (App.jsx): tapping a kit swaps the row for its messages, with a back button at the left; with one kit on, its messages show directly.
+- **A kit is the same on every device:** the on/off switch and the answers travel to the user's other devices over ZynkSync's key channel (built 2026-11-28); the list items already did, as memories.
+- **The Kits page says** that Zynkbot is free and that buying a kit is how the project is supported.
+- **The Diet idea is not a kit:** meal logging, macros and nutrition databases are a paid snap-in (ROADMAP, Diet Mode). Whether the Kitchen kit drops its two meal-log buttons is still Matt's call.
+- **First phone run (Matt, 2026-11-29):** Grocery on the Pixel reached the OnePlus by itself; add, check and remove by voice all right; a check on one phone showed on the other at once. Matt: "this is awesome, people would think this is really cool, it should be used in marketing." Two things came out of it: the check on the Kits page lagged the tap and looked broken (now immediate), and nothing told a new user what they can say to the kit (now a card the first time a kit goes on, and "What you can say" under it after; the lines are the kit JSON's `intro`).
+- **Clutter above the message box (Matt, 2026-11-29; built the same day):** with the Grocery kit on, the row held three buttons of which two were rarely needed, a timer could add more, and the scroll-to-bottom arrow sat over the text. Now the row is one button per kit always; the Grocery button opens the list (which has the add line and the usual items, so "Add to the list" and "What do we usually buy?" are gone from the kit), and a kit with several ready-made messages shows them on a tap, with a way back. The buttons under a message (Copy, Edit, Regenerate, Report, Read aloud) show on the latest exchange only; an older message shows them on a tap. The scroll arrow is small, half transparent, bottom right, and lifted while a reply arrives so it clears the Stop.
+- **A removal is double-checked (Matt, 2026-11-28, important):** the bench showed "I had milk with breakfast" removing milk (KI-114). Before the kit is complete, a removal must be visible or spoken back (an undo in the list window, or a reply that names what was taken off), so a wrong one is caught. Built 2026-11-28: a removal keeps the row in a `removed` state, the list window shows it for a week under "Taken off the list" with Put back, and the reply ends "Taken off the list: milk. If that's wrong, say "put milk back"."
+- **The Kitchen kit is trimmed to cooking (Matt, 2026-11-28):** the meal-log and weekly-summary buttons and the logging instruction are out; they are the Diet snap-in's. The kit keeps "What can I make tonight?" and "How did it go" (a Remember line for the dish and how it turned out).

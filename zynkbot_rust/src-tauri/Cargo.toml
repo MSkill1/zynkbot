@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.9.6"
+version = "0.9.7"
 description = "A local-first AI companion with persistent memory"
 authors = ["ContainAI"]
 license-file = "../../LICENSE"
@@ -63,6 +63,7 @@ aes-gcm = "0.10" # AES-256-GCM encryption for cloud backup
 hex = "0.4"     # Hex encode/decode for backup key and signatures
 argon2 = "0.5"  # Argon2id passphrase-derived backup key
 ed25519-dalek = { version = "2", features = ["rand_core"] }  # signing a sealed thread export (2026-10-27)
+spake2 = "0.4"   # pairing: both devices prove they know the six-digit code without sending it (2026-12-10)
 
 # Database (SQLite)
 sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "sqlite", "chrono", "uuid", "json"] }
@@ -71,8 +72,8 @@ sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "sqlite", "chr
 regex = "1.10"
 
 # PDF text extraction for Knowledge Base
-pdf-extract = "0.7"
-zip = { version = "8", default-features = false, features = ["deflate"] }  # .docx is a zip: Knowledge Base Word documents (2026-10-27)
+pdf-extract = "0.12"
+zip = { version = "9", default-features = false, features = ["deflate"] }  # .docx is a zip: Knowledge Base Word documents (2026-10-27)
 cfb = "0.7"  # .doc is an OLE compound file: Knowledge Base Word documents (2026-10-27)
 
 # Web search (HTML parsing)
@@ -192,6 +193,13 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+# llama.cpp built as in release even in debug builds: the NDK's clang (r30) crashes with
+# "malloc(): invalid size" emitting debug info for ggml's ARM repack.cpp (the armv9 variants;
+# Android debug build, 2026-11-04), at -O0 and at -O2 alike, and an unoptimised engine would be
+# unusably slow anyway. opt-level 3 with debug off is what makes the cmake step use Release.
+[profile.dev.package.llama-cpp-sys-2]
+opt-level = 3
+debug = false
 
 [target.'cfg(target_os = "android")'.dependencies]
 # `dynamic-backends`: the engine's CPU variants are separate .so files loaded at start-up by

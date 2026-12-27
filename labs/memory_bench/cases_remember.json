@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "subject": "Sam",
+  "note": "Made-up requests to remember a fact that is not said in the first person. Every case expects the fact to be listed.",
+  "extraction": [
+    {"id": "r01", "message": "Please remember that the gate code is 4417.", "expected": [{"must": ["4417"]}]},
+    {"id": "r02", "message": "Remember that the plumber's number is 555-0142.", "expected": [{"must": ["555-0142"]}]},
+    {"id": "r03", "message": "Remember that Ruth's birthday is May 3.", "expected": [{"must": ["Ruth", "May 3"]}]},
+    {"id": "r04", "message": "Please note that the dentist's office moved to 12 Mill Road.", "expected": [{"must": ["12 Mill Road"]}]},
+    {"id": "r05", "message": "Don't forget that the furnace filter is size 16 by 25.", "expected": [{"must": ["16", "25"]}]},
+    {"id": "r06", "message": "Can you remember that the library closes at 6 on Fridays?", "expected": [{"must": ["6", "Friday"]}]},
+    {"id": "r07", "message": "Keep this for later: the spare key is under the blue flowerpot.", "expected": [{"must": ["flowerpot"]}]},
+    {"id": "r08", "message": "I need you to remember that Biscuit's vet is Dr. Shah.", "expected": [{"must": ["Biscuit", "Shah"]}]},
+    {"id": "r09", "message": "Save this: the Wi-Fi name at the cabin is Pinecone.", "expected": [{"must": ["Pinecone"]}]},
+    {"id": "r10", "message": "Remember that I parked on level 3.", "expected": [{"must": ["level 3"]}]},
+    {"id": "r11", "message": "Please remember my locker combination, 24-7-31.", "expected": [{"must": ["24-7-31"]}]},
+    {"id": "r12", "message": "Write down that the truck's tires were rotated at 48,200 miles.", "expected": [{"must": ["48,200"]}]}
+  ],
+  "relationships": []
+}

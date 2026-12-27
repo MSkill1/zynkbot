@@ -12,7 +12,7 @@ Zynkbot is a private AI assistant for your phone and computer, built in Rust. Th
 
 It runs on its own local model: Sophro, Zynkbot's own 4B model, is downloaded at first run on phones and computers alike and works fully offline. Cloud models are optional: connect Claude, GPT, Grok, or Mistral through your own API keys.
 
-**Current Status**: [![GitHub Release](https://img.shields.io/github/v/release/MSkill1/zynkbot?label=latest)](https://github.com/MSkill1/zynkbot/releases/latest) [![Release](https://img.shields.io/badge/main%20branch-v0.9.6-green)](https://github.com/MSkill1/zynkbot/releases) — desktop (Windows, Linux) + Android. The `main` branch holds the current release (0.9.6, 3 November 2026); releases are tagged. iOS planned.
+**Current Status**: [![GitHub Release](https://img.shields.io/github/v/release/MSkill1/zynkbot?label=latest)](https://github.com/MSkill1/zynkbot/releases/latest) [![Release](https://img.shields.io/badge/main%20branch-v0.9.7-green)](https://github.com/MSkill1/zynkbot/releases) — desktop (Windows, Linux) + Android. The `main` branch holds the current release (0.9.7, 27 December 2026); releases are tagged. iOS planned.
 
 <img src="assets/main.png" alt="Zynkbot main interface" width="800">
 
@@ -22,11 +22,11 @@ There's no account to create. No email verification, no periodic login codes, no
 
 Zynkbot wasn't built to be anti-surveillance software by ideology. But when mainstream AI assistants store your conversations on corporate servers, train future models on what you tell them, and show you nothing of what they've kept — a record of your thinking, held by someone else, working for someone else — then keeping your own memory on your own machine stops being a niche privacy preference. It's become ordinary self-defense, for ordinary people.
 
-The model is the last tie to a company, and that one is loosening too. Sophro, at 4 billion parameters, carries the personal side on an ordinary phone today: memory, reminders, lists, the kitchen. It is not flawless. In our own measurements it gets about nine in ten such requests right, and a cloud model does better. Its strongest side is the job it was trained for, turning what you say into memories: there it misses one or two facts in seventy, where the best cloud models miss none. Larger models with public weights now run at home as well. In November 2026 a 120-billion-parameter model answered across a desktop with 62 GB of memory and a laptop with 16 GB, joined by one network cable, at about 5 words a second. Neither machine could hold it alone, and no company was involved. That work is ZynkCluster ([the measurements](https://containai.ai/zynkcluster/measurements/), [the plan](labs/moe_poc/ZYNKCLUSTER_RAM_FIRST_PLAN.md)). It is research and not part of this release. For the hardest questions a cloud model is still the stronger choice today, which is why Zynkbot lets you connect one with your own key.
+The model is the last tie to a company, and that one is loosening too. Sophro, at 4 billion parameters, carries the personal side on an ordinary phone today: memory, reminders, lists, the kitchen. It is not flawless. In our own measurements it gets about nine in ten such requests right, and a cloud model does better. Its strongest side is the job it was trained for, turning what you say into memories: there it misses one or two facts in seventy, where the best cloud models miss none. Larger models with public weights now run at home as well. In December 2026 a 122-billion-parameter model answered across a desktop with 64 GB of memory and a 24 GB graphics card and a laptop with 16 GB, joined by one network cable, at about 2 words a second. Neither machine could hold the model in memory by itself. Nothing was sent to any company. That work is ZynkCluster ([the measurements](https://containai.ai/zynkcluster/measurements/), [the plan](labs/moe_poc/ZYNKCLUSTER_RAM_FIRST_PLAN.md)). It is research and not part of this release. For the hardest questions a cloud model is still the stronger choice today, which is why Zynkbot lets you connect one with your own key.
 
 The memory system is the core. Every conversation is processed into structured memories — facts, preferences, context, and the relationships between them — stored locally and retrieved semantically. Over time, that accumulated structure *is* your Zynkbot: the understanding you've built together. The underlying AI model is just the face — swap it for a different local model or switch cloud providers without losing anything. In this sense it's less like a chatbot and more like the computer aboard the Starship Enterprise: not because it talks to you, but because it never forgets what you've told it. It will come to know you well, and it's genuinely useful to talk to — but it isn't a replacement for the people in your life, and it isn't trying to be. It's a tool for understanding yourself, not a substitute for your relationships with other people.
 
-The kitchen is the plainest example of what that memory is for. Tell Zynkbot what you cooked and how it went, in whatever words you like. Ask it later what to make, and it remembers what you liked, what you refused, and how you are trying to eat. If you fall off a diet, tell it to forget those weeks and start again, because the memory is yours to edit. This is the Kitchen kit: a packaged, opt-in use of the memory system that also knows what is in your kitchen, from the lists you check when it goes on and from what you buy on the Grocery kit's list. Kits run on your device, stay off unless you turn them on, and can be deleted as a group.
+The kitchen is the plainest example of what that memory is for. Ask it what you can make, and it proposes meals from what is in your kitchen, within what you refuse and how you are trying to eat. A meal worth repeating is kept as a recipe, with any notes. If you fall off a diet, tell it to forget those weeks and start again, because the memory is yours to edit. This is the Kitchen kit: a packaged, opt-in use of the memory system that also knows what is in your kitchen, from the lists you check when it goes on and from what you buy on the Grocery kit's list. Kits run on your device, stay off unless you turn them on, and can be deleted as a group.
 
 The kitchen is one use among many. Zynkbot needs no account and no connection, so it also works where the network is poor or gone: field work, disaster response, and developing countries and rural regions where a connection is costly or unreliable ([Digital Resilience](docs/DIGITAL_RESILIENCE.md)). Any device that can create a hotspot can create a Zynkbot network: no router and no internet connection are needed. The case studies walk through eight settings, among them a journalist protecting sources in a restricted country, healthcare under HIPAA, an HVAC technician in the field, a private team, and four emergency scenarios: humanitarian, disaster, educational and field operations.
 
@@ -87,7 +87,7 @@ Once Zynkbot is on both your phone and desktop, open System Controls → ZynkSyn
 ## Key Features
 
 - **Persistent Semantic Memory** - Transparent, editable recall with hybrid entity + semantic search
-- **Kits** *(in the v1.0 betas)* - Opt-in packaged uses of the memory system. A To-do list is on from the first day. Grocery, Kitchen and Scanner are kits you switch on, and Diet is a snap-in: a food log you keep by saying what you ate.
+- **Kits** - Opt-in packaged uses of the memory system. A To-do list is on from the first day. Grocery, Kitchen and Scanner are kits you switch on, and Diet is a snap-in: a food log with your own daily goals.
 - **Privacy-First** - Local-first architecture, no telemetry, optional API use
 - **Safety Modes** - Guardian, Child, HIPAA, Sovereign, Witness containment modes
 - **Pure Rust ML** - Embeddings, NER, and safety classification run on the Candle framework — no Python runtime. Candle had no named entity recognition, so it was written for Zynkbot and contributed upstream ([candle PR #3212](https://github.com/huggingface/candle/pull/3212/changes/1dd2d2c70a41d2969f13d5aa5c512251dc353773), awaiting merge)
@@ -96,7 +96,7 @@ Once Zynkbot is on both your phone and desktop, open System Controls → ZynkSyn
 - **Memory Relationships** - Every memory keeps its links to the others: what it updates, what it contradicts, what came from the same message. Shown in words on each memory, and as a picture in the Memory Manager
 - **Cross-Device Sync** - ZynkSync syncs memories, conversations and settings across your own devices; each phone learns your voice through its own microphone
 - **Backup** - Encrypted backup of memories, conversations, keys and voice profile, locked on your device before it leaves; a fresh install restores itself from it. Today it goes to a storage bucket of your own. Zynk Backup, a backup that ContainAI keeps for you with no storage to set up, opens with version 1.0
-- **Hey Zynk** - Hands-free on Android: a wake word that answers only the voice it has been taught and learns the tries it missed when you answer "Was that you?", with timers, alarms and a stopwatch by voice
+- **Hey Zynk** - Hands-free on Android: a wake word that checks for the voice it has been taught and learns the tries it missed when you answer "Was that you?", with timers, alarms and a stopwatch by voice
 - **File Sharing** - ZynkLink transfers files directly between paired Zynkbot users
 - **ZChat** - Direct device-to-device messaging without cloud relay
 - **Web Search** - On-demand live web search when current information is needed: through your cloud model's own search tool, or Brave, a SearXNG server or DuckDuckGo for local models
@@ -131,7 +131,7 @@ v1.0 depends on what we learn in this phase. If you have a GitHub account, [open
 
 ### Why Rust
 
-Rust was a constraint, not a preference. Zynkbot has to run on Windows, Linux, and Android with one maintainer, and every platform needs local inference — embeddings, entity extraction, safety classification, and GGUF models all running on-device. Rust is the only stack where every one of those pieces is first-class: [Candle](https://github.com/huggingface/candle) for embeddings and NER, `llama-cpp-2` for GGUF inference, ONNX for wake-word detection, and Vosk for offline speech. Flutter or React Native would have meant a Rust core behind FFI anyway, plus a second runtime to feed it. Kotlin Multiplatform was the real alternative, and it would have cost the desktop build.
+Rust was a constraint, not a preference. Zynkbot has to run on Windows, Linux, and Android with one maintainer, and every platform needs local inference — embeddings, entity extraction, safety classification, and GGUF models all running on-device. Rust is the only stack where every one of those pieces is first-class: [Candle](https://github.com/huggingface/candle) for embeddings and NER, and `llama-cpp-2` for GGUF inference. Two pieces sit outside Rust: offline speech uses Vosk, a C++ library, and wake-word detection uses ONNX in the Android part of the app. Flutter or React Native would have meant a Rust core behind FFI anyway, plus a second runtime to feed it. Kotlin Multiplatform was the real alternative, and it would have cost the desktop build.
 
 The tradeoff is real: with Tauri, the platform-specific work — foreground services, wake locks, lock-screen behavior — is harder than it would be in a native Android project. That cost is explained here.
 
@@ -313,7 +313,7 @@ Switch between any configured backend mid-conversation without losing context.
 
 **Ensemble Mode:**
 
-Query multiple models simultaneously with the same prompt, then have a coordinator model evaluate all responses and synthesize the best answer. The coordinator doesn't average or vote — it identifies where models agree (treated as higher confidence), where they disagree (the better-supported position is chosen or the claim is marked uncertain), and where one model adds something the others missed. No fact can appear in the synthesized answer that wasn't independently produced by at least one of the queried models.
+Query multiple models simultaneously with the same prompt, then have a coordinator model evaluate all responses and synthesize the best answer. The coordinator doesn't average or vote — it identifies where models agree (treated as higher confidence), where they disagree (the better-supported position is chosen or the claim is marked uncertain), and where one model adds something the others missed. The coordinator is told to use only what the models produced.
 
 The coordinator is automatically selected from whatever models you have configured, preferring the highest-capability one available (Claude → Grok → GPT → local).
 
@@ -359,7 +359,7 @@ The installer does not install the CUDA toolkit itself — that requires a reboo
 
 **Minimum:**
 
-- Windows 10/11 (64-bit) or Linux (Ubuntu 22.04+, Arch, Fedora)
+- Windows 10/11 (64-bit) or Linux (Ubuntu 24.04 or newer, Linux Mint 22 or newer, Arch, Fedora)
 - 8 GB RAM
 - 10 GB free disk space (Zynkbot + 1 or 2 local models)
 - Internet connection (for installation only)
@@ -428,8 +428,8 @@ Zynkbot is in active development. Contributions welcome!
 **Builders** — if you write Rust, React, or have experience with ML or databases:
 
 - Rust/Tauri feature development
-- A kit of your own: a kit is one JSON file, no code ([Writing a kit](https://github.com/MSkill1/zynkbot/blob/v1/docs/WRITING_A_KIT.md))
-- A snap-in of your own, to give away or to sell: anyone may build one. The part of Zynkbot that loads outside snap-ins is not built yet; what is planned is under "Build your own" in [Personal snap-ins](https://github.com/MSkill1/zynkbot/blob/v1/docs/snap_ins/personal_snap_ins.md)
+- A kit of your own: a kit is one JSON file, no code ([Writing a kit](docs/WRITING_A_KIT.md))
+- A snap-in of your own, to give away or to sell: anyone may build one. The part of Zynkbot that loads outside snap-ins is not built yet; what is planned is under "Build your own" in [Personal snap-ins](docs/snap_ins/personal_snap_ins.md)
 - Performance optimization
 - Cross-platform testing (macOS, mobile)
 - Test coverage
@@ -519,7 +519,7 @@ Copyright (c) 2024-2026 Matthew Skillman / ContainAI
 - **[Prompt Construction Pipeline](docs/architecture_and_development/PROMPT_CONSTRUCTION_PIPELINE.md)** - How prompts are assembled
 - **[Database Schema](docs/architecture_and_development/DATABASE_SCHEMA.md)** - Database structure
 - **[Models](docs/MODELS.md)** - Model information and management
-- **[Model Bias](https://github.com/MSkill1/zynkbot/blob/v1/docs/MODEL_BIAS.md)** - What we measured about the leanings of the models Zynkbot can run, including the one it ships, and what we do about it
+- **[Model Bias](docs/MODEL_BIAS.md)** - What we measured about the leanings of the models Zynkbot can run, including the one it ships, and what we do about it
 
 ---
 
@@ -527,12 +527,10 @@ Copyright (c) 2024-2026 Matthew Skillman / ContainAI
 
 Zynkbot has been in development since 2024. This public repository was started fresh in June 2026, because the original git history contained personal information. That is why the commit history here is only months old: it shows the period since the code was made public, not the years of work before it.
 
-This page describes the newest beta (0.9.7), which is on the [Releases](https://github.com/MSkill1/zynkbot/releases) page. A few things it names, the kits and the Diet snap-in among them, are not in 0.9.6.
-
 ---
 
-**Status**: v0.9.6 released 3 November 2026; open beta on the road to v1.0
-**Platform**: Windows 10+, Linux (Ubuntu 22.04+, Arch, Fedora), Android
+**Status**: v0.9.7 released 27 December 2026; open beta on the road to v1.0
+**Platform**: Windows 10+, Linux (Ubuntu 24.04 or newer, Linux Mint 22 or newer, Arch, Fedora), Android
 **Mobile**: Android beta available (see Releases); iOS planned
 **Organization**: [ContainAI](https://containai.ai)
 **Created**: 2024-2026

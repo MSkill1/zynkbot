@@ -37,7 +37,7 @@ Individual model responses are shown alongside the synthesis so you can evaluate
 
 ## Key Features
 
-- ✅ **Multi-model support**: Mix local (.gguf) and API models — minimum 2 required
+- ✅ **Multi-model support**: Mix local (.gguf) and API models on a computer; on a phone Ensemble uses cloud models only — minimum 2 required
 - ✅ **Parallelized**: All models answer simultaneously; total time = slowest model + coordinator
 - ✅ **Web search integration**: Auto-detects when current information is needed
 - ✅ **Memory context**: All models receive your relevant memories
@@ -45,6 +45,7 @@ Individual model responses are shown alongside the synthesis so you can evaluate
 - ✅ **File attachment**: Attach a document directly in the ensemble window
 - ✅ **Disagreement detection**: Coordinator explicitly flags where models conflict
 - ✅ **Child mode protection**: UI blocks ensemble when Child containment is active
+- ✅ **Follows the containment mode**: the question gets the same check as a typed message (a Guardian or HIPAA refusal, a Sovereign warning), and in HIPAA mode a question with an identifier in it is not sent, while identifiers in the shared memories and Knowledge Base text are removed before any model is called
 
 ---
 
@@ -106,13 +107,13 @@ Models may cite different studies or different practical implications. The synth
 | Model | Position |
 |---|---|
 | Claude | Mixed — enabled unprecedented connection and democratized information, but amplified polarization and contributed to mental health crises |
-| GPT-4 | Cautiously negative — the way these platforms are designed to maximize engagement makes harmful outcomes predictable and hard to fix |
+| GPT | Cautiously negative — the way these platforms are designed to maximize engagement makes harmful outcomes predictable and hard to fix |
 | Local (Llama) | Depends on who's using it — positive for adults and professional networking, harmful for teenagers |
 
 **Synthesis output (approximate):**
 
 > **DISAGREEMENT DETECTED**
-> All three models acknowledge both benefits and harms, but differ on which outweighs the other. GPT-4 focuses on how the platforms are built as the root cause; Claude and the local model weigh the outcomes differently depending on use case and age group.
+> All three models acknowledge both benefits and harms, but differ on which outweighs the other. GPT focuses on how the platforms are built as the root cause; Claude and the local model weigh the outcomes differently depending on use case and age group.
 >
 > **SYNTHESIZED ANSWER:** Social media has had genuinely mixed effects that resist a clean verdict. The benefits are real — political movements, health support communities, and long-distance relationships have all been helped by it. But the documented harms — rising anxiety and depression in teenagers, political polarization, the spread of misinformation — are also real, and largely a result of how these platforms chose to build their recommendation systems. The honest answer: net positive for adults using it deliberately, net negative for teenagers using it constantly, and largely a function of design choices that could have been made differently.
 
@@ -122,15 +123,17 @@ This is more useful than asking any single model — you get the actual dispute 
 
 ## Setup
 
-1. Click the **"🤝 Ensemble"** button in the chat interface
+1. Open System Controls (the ⚙️ button), then **Advanced**, then **Ensemble**
 2. Select 2 or more models from your available list
-3. Optionally: toggle **📚 KB** to include your knowledge base, or **📎** to attach a file
+3. Optionally: toggle **📖 KB** (the open book) to include your knowledge base, or **📎** to attach a file
 4. Enter your question
 5. Wait for all models to respond (typically 1–3 minutes; local models may take longer)
 6. Review individual responses and the synthesized answer
-7. Optionally add the result to your active conversation
+7. Optionally add the result to your active conversation (saved there as one exchange). Every run is kept anyway: **Earlier** in the window lists the runs made before, with each model's own reply, on every synced device.
 
-**Coordinator model:** The coordinator is automatically selected as the most capable API model in your selection (preference order: Anthropic → OpenAI → xAI → local). If only local models are selected, the first selected model acts as coordinator. User-selectable coordinator is planned for a future release.
+**Coordinator model:** Under the model list, "Combined answer written by" lets you pick the coordinator among the models you selected. Left on Automatic, Zynkbot picks one (order: Anthropic, xAI, OpenAI, Mistral, the custom endpoint, a local model). On Automatic, a model that declined the question does not write the combined answer when another model answered it: the first model that answered does, and the result says so.
+
+**Who answered:** when any model declines a question, a line above the combined answer says which models answered and which declined. Zynkbot counts this itself, from the wording of each answer, because a coordinator once reported "all models decline" when one had answered (KI-124). If the combined answer declines although a model answered, that model's answer is added under it unchanged. The count is a reading of words and can be wrong; the individual answers are always shown.
 
 ---
 
@@ -151,5 +154,7 @@ This is more useful than asking any single model — you get the actual dispute 
 
 - Requires at least 2 configured models
 - Coordinator waits for the slowest model — one slow model delays the whole response
-- Web search is best-effort (Brave, a SearXNG server or DuckDuckGo, whichever is set up in Keys and servers; 5-second timeout); some queries may not return useful results
+- Web search is best-effort (Brave, a SearXNG server or DuckDuckGo, whichever is set up in Keys and servers; a search or a page that does not answer is given up after 10 to 20 seconds); some queries may not return useful results
 - Synthesis quality depends on the coordinator model — a weak coordinator produces weaker synthesis
+- The coordinator is one of the models, with that model's own rules. It can decline, shade or leave something out. Zynkbot counts refusals itself, but it cannot detect an answer that is merely slanted
+- The coordinator also decides whether a web search is run

@@ -30,7 +30,7 @@ gap to close, not a reason to bypass the API.
 - Standard agentic loop: model requests a tool call, ZynkForge executes it, the result
   goes back to the model, repeat until the task is complete.
 - Scoped to a single designated project directory.
-- A read-only / plan mode: the agent can read, analyse, and propose a change plan without
+- A read-only / plan mode: the agent can read, analyze, and propose a change plan without
   executing anything. Useful for running against a live repository before write access
   is trusted.
 - "Task complete" is defined explicitly, with a hard maximum step count as a backstop.
@@ -51,7 +51,7 @@ deny-list). Instead:
 - Resolve and validate every path against the project root on every tool call, not once
   at configuration time.
 - Symlinks that point outside the project root are not followed.
-- `run_command`'s internal behaviour (`cd`, subprocess spawning) is invisible to path
+- `run_command`'s internal behavior (`cd`, subprocess spawning) is invisible to path
   checks. That is the strongest argument for the allow-list: restrict which commands are
   reachable at all, since what an allowed command does internally cannot be fully
   sandboxed.
@@ -132,7 +132,7 @@ for small edits on their own machine.
 
 ### 3. Git-as-undo needs two refinements
 
-- The snapshot must include new untracked files (a `git add -A` style snapshot, honouring
+- The snapshot must include new untracked files (a `git add -A` style snapshot, honoring
   `.gitignore`), or "undo" cannot restore a file the agent created and then deleted.
 - Snapshot commits on the user's own branch pollute their history. Keep them on a separate
   reference (the way an editor keeps its own local history) and leave the user's branch

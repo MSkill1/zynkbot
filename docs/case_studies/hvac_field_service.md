@@ -10,7 +10,7 @@ Jake is a licensed HVAC technician working in rural Pennsylvania. Most days, he'
 
 He's not looking for a personal companion chatbot. He wants a quiet assistant that can keep track of things he forgets, surface useful information on the fly, and stay out of the way when he doesn't need it.
 
-> **Note:** This case study describes the planned mobile version of Zynkbot (Android/iOS via Tauri Mobile or similar, expected 2026-2027). The desktop version (Windows, Linux) is feature-complete at v0.9 with all core features: offline operation, Knowledge Base RAG, ZynkLink device sync, and local storage.
+> **Note:** Zynkbot's Android app exists today, beside the desktop versions for Windows and Linux. What this case study describes runs on it: offline operation, the Knowledge Base, ZynkLink file sharing, voice input, and local storage.
 
 ---
 
@@ -52,9 +52,9 @@ On the roof of a commercial property, he asks:
 
 > *"What's the R-22 pressure chart for 90 degrees ambient?"*
 
-Zynkbot searches the indexed PDFs locally and returns: *"At 90°F ambient, R-22 high-side pressure should be 225-250 PSI, low-side 68-70 PSI. Source: Carrier Service Manual page 47."*
+Zynkbot searches the indexed PDFs locally and returns: *"At 90°F ambient, R-22 high-side pressure should be 225-250 PSI, low-side 68-70 PSI. Source: Carrier Service Manual."*
 
-No signal needed. The search runs on his phone using local embeddings against the indexed document chunks. The answer cites the source page so he can pull the full context if he needs it.
+No signal needed. The search runs on his phone using local embeddings against the indexed document chunks. The answer names the source document so he can pull the full context if he needs it.
 
 ---
 
@@ -70,24 +70,25 @@ Files transfer directly between devices. Nothing touches a cloud server.
 
 ## Voice Input
 
-Voice input via Web Speech API is available now and requires an internet connection. Offline Whisper transcription is a planned feature for a future release — and will be built from Rust directly (currently only python version available).
+Voice input runs on the phone itself and needs no internet connection: the speech is turned into text on the device, and no audio leaves it. With an OpenAI key and a connection, Jake can choose OpenAI's transcription instead. Saying "Hey Zynk" starts a question hands-free.
 
-When Jake has signal, he uses voice for hands-free operation: dictating notes while finishing an install, querying past jobs while his hands are occupied. In basements and crawlspaces with no cell signal, he types. All memory search, Knowledge Base lookup, and local LLM inference continue to work without any network connection.
+Jake uses voice for hands-free operation: dictating notes while finishing an install, querying past jobs while his hands are occupied. It works in basements and crawlspaces with no cell signal too. All memory search, Knowledge Base lookup, and local LLM inference continue to work without any network connection.
 
 ---
 
 ## What Works Without Internet
 
-Everything except the optional cloud-based LLMs and online voice transcription runs locally:
+Everything except the optional cloud-based LLMs runs locally:
 
 - Memory recall — hybrid entity + semantic search, local database
 - Knowledge Base search — indexed PDFs, local vector search
 - Entity extraction — BERT NER, local Rust/Candle
 - Semantic embeddings — all-MiniLM-L6-v2, local Rust/Candle
-- Local LLM inference — Llama 3.2 3B via llama.cpp
+- Local LLM inference — Sophro, the Zynkbot model, via llama.cpp
+- Voice input — Vosk speech recognition, on the device
 - ZynkLink file sharing — local WiFi/LAN
 
-API-based models (OpenAI, Anthropic, xAI) are optional and require internet. Voice transcription via Web Speech API requires internet; offline Whisper is a planned feature.
+API-based models (OpenAI, Anthropic, xAI, Mistral) are optional and require internet.
 
 ---
 
@@ -95,7 +96,7 @@ API-based models (OpenAI, Anthropic, xAI) are optional and require internet. Voi
 
 Jake's memory database lives in a local SQLite database on his device. His Knowledge Base documents are stored in a local folder. ZynkSync, if he uses it, transfers data to his home desktop over local WiFi — never through a third-party server.
 
-If a client relationship ends, he can delete those memories through the Memory Manager. If he wants to separate work notes from personal ones, namespace filtering keeps them in different buckets. If he changes phones, he exports the database and imports it on the new device. His employer has no access to his notes. His clients' service histories are his, not a company's asset.
+If a client relationship ends, he can delete those memories through the Memory Manager. If he wants to separate work notes from personal ones, namespace filtering keeps them in different buckets. If he changes phones, he pairs the new phone with his desktop and his memories sync over, or he restores from a backup. His employer has no access to his notes. His clients' service histories are his, not a company's asset.
 
 ---
 
@@ -107,7 +108,7 @@ If a client relationship ends, he can delete those memories through the Memory M
 | **Knowledge Base RAG** | Service manuals indexed locally and searchable offline — no internet required after setup |
 | **ZynkLink → KB** | One-click download from shared desktop folder directly into phone's Knowledge Base |
 | **Offline-first operation** | Local LLM, local embeddings, local search — works in basements and rural areas |
-| **Voice input** | Web Speech API (requires internet now); offline Whisper transcription planned |
+| **Voice input** | Speech recognition on the phone, no internet needed; "Hey Zynk" for hands-free |
 | **Local SQLite storage** | All memories and documents stay on device — no cloud, no employer access |
 | **Memory Manager** | Edit or delete any stored memory; namespace filtering separates work from personal |
 

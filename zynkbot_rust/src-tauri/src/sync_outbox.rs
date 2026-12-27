@@ -20,6 +20,16 @@
 //!   are rows older than `OUTBOX_RETENTION_DAYS`. A peer whose cursor points before the
 //!   oldest surviving row missed something and gets a full re-send of the live tables.
 //!
+//! * **Pull** (`pull_outbox_from`): the other direction, asked for by the receiver. Since
+//!   beta3 the batch comes back in the pull reply and the receiver applies it itself, then
+//!   acknowledges it on its next request (which also brings the next batch). Until then a
+//!   pull was served by the sender connecting back to the caller, so a device that can call
+//!   out but cannot be called (a Windows PC behind a VPN tunnel and its firewall: Mike,
+//!   2026-12-04; the KI-089 design note of 2026-10-07) received nothing from its peers.
+//!   The sender keeps no state between the two requests: what it needs to move its cursor
+//!   (`Handout`) travels with the batch and comes back with the receipt. A caller on an
+//!   older build sends neither flag and is served the old way.
+//!
 //! `sync_bidirectional` (zynksync.rs) is a drain in each direction. The routes and
 //! handlers live beside the other sync routes in zynksync.rs.
 
@@ -132,7 +142,72 @@ pub struct PullRequest {
     /// The highest batch this device has applied from the peer it is asking (None: nothing).
     #[serde(default)]
     pub known_through: Option<i64>,
+    /// Put the batch in the reply; the caller applies it (beta3). Absent on older builds,
+    /// which are served by a drain back to their recorded address.
+    #[serde(default)]
+    pub batch_in_reply: bool,
+    /// The caller's receipt for the batch the previous reply carried. The sender moves its
+    /// cursor on it, as it does on a push receipt. An ack without `batch_in_reply` only
+    /// acknowledges.
+    #[serde(default)]
+    pub ack: Option<PullAck>,
 }
+
+/// What the sender has to know about a batch it handed out in a pull reply before it can
+/// move its cursor: echoed back by the caller with its receipt, so the sender keeps nothing
+/// between the two requests.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct Handout {
+    /// The batch's `through`.
+    pub through: i64,
+    /// The sender's cursor for the caller when the batch was built (queue batches), for the
+    /// restored-install check. For a slice of the live tables it carries `identity_mark` of
+    /// the user id the slice was picked under (KI-240); 0 from a build before 2026-12-20.
+    #[serde(default)]
+    pub cursor: i64,
+    /// Set when the batch was a slice of the live tables (first contact, or a caller behind
+    /// the queue): where the next slice starts, and how many rows there are in all.
+    #[serde(default)]
+    pub full: Option<FullSlice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct FullSlice {
+    pub next: usize,
+    pub total: usize,
+}
+
+/// The caller's receipt for a batch a pull reply carried.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PullAck {
+    pub handout: Handout,
+    pub applied: usize,
+    #[serde(default)]
+    pub known_before: Option<i64>,
+}
+
+/// The pull reply since beta3. `batch` is None when nothing is queued for the caller.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PullReply {
+    #[serde(default)]
+    pub batch: Option<OutboxBatch>,
+    #[serde(default)]
+    pub handout: Option<Handout>,
+    /// More slices of a full send follow: call again after a short pause.
+    #[serde(default)]
+    pub more: bool,
+}
+
+/// A batch built for one peer, and what has to come back before the cursor moves.
+pub struct Prepared {
+    pub batch: OutboxBatch,
+    pub handout: Handout,
+}
+
+/// Most batches one pull applies before the next cycle; the last request of a pull only
+/// acknowledges. The push side sends one batch per cycle; the pull side may take a few,
+/// since the device that pulls is the one that could not be pushed to and has waited.
+pub const PULL_BATCHES_PER_CALL: usize = 4;
 
 /// What one drain to one peer did.
 #[derive(Debug, Clone, Default)]
@@ -154,6 +229,56 @@ pub fn content_hash(content: &str) -> String {
     format!("{:x}", Sha256::digest(content.as_bytes()))
 }
 
+/// The record that a kit's row was deleted is kept in `deleted_memory_hashes` under its
+/// sync_id, written this way (migration 0032 writes the same from its trigger).
+pub const KIT_TOMBSTONE_PREFIX: &str = "sync:";
+pub fn kit_tombstone_key(sync_id: &str) -> String { format!("{}{}", KIT_TOMBSTONE_PREFIX, sync_id) }
+
+/// A deleted memory's text in the queue, once sealed: "sha256:" and the hash of the text.
+const SEALED_PREFIX: &str = "sha256:";
+
+/// The hash a queued deletion travels with: taken from the sealed form, or worked out
+/// from the text when the row has not been sealed yet.
+fn deleted_text_hash(payload: &str) -> String {
+    match payload.strip_prefix(SEALED_PREFIX) {
+        Some(h) if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) => h.to_string(),
+        _ => content_hash(payload),
+    }
+}
+
+/// The queue keeps a deleted memory's text only until this runs (database review,
+/// 2026-12-10): the text is replaced by its hash, which is all the other devices are
+/// sent. Until then the text of everything deleted stayed in the database file for seven
+/// days with paired devices, and for good on a device with none. Run after a deletion,
+/// at start and before the queue is trimmed.
+pub async fn seal_deleted_text(pool: &SqlitePool) -> Result<u64, String> {
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, payload FROM sync_outbox
+         WHERE table_name = 'memories' AND op = 'delete' AND payload IS NOT NULL AND payload NOT LIKE 'sha256:%'")
+        .fetch_all(pool).await.map_err(|e| format!("outbox: read deleted text: {}", e))?;
+    let mut n = 0u64;
+    for (id, text) in rows {
+        n += sqlx::query("UPDATE sync_outbox SET payload = ? WHERE id = ?")
+            .bind(format!("{}{}", SEALED_PREFIX, content_hash(&text))).bind(id)
+            .execute(pool).await.map_err(|e| format!("outbox: seal deleted text: {}", e))?.rows_affected();
+    }
+    Ok(n)
+}
+
+/// A memory was deleted on this device: keep the record under the hash of its text, with
+/// the time of this deletion (a second deletion of text that was added again is the later
+/// one, and the earlier record's time would let an old copy return), and seal the text
+/// the queue kept. Needs no sync service: a deletion made with sync off is recorded too.
+pub async fn record_memory_tombstones(pool: &SqlitePool, hashes: &[String]) -> Result<(), String> {
+    for hash in hashes {
+        sqlx::query(
+            "INSERT INTO deleted_memory_hashes (content_hash) VALUES (?)
+             ON CONFLICT (content_hash) DO UPDATE SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+            .bind(hash).execute(pool).await.map_err(|e| format!("Failed to record tombstone: {}", e))?;
+    }
+    seal_deleted_text(pool).await.map(|_| ())
+}
+
 // ============================================================================ build
 
 /// Read the live memory rows for the given sync_ids and serialise every column.
@@ -166,7 +291,7 @@ async fn load_memories(pool: &SqlitePool, sync_ids: &[String]) -> Result<Vec<Syn
                 embedding, link_count, is_ephemeral, expires_at, sentiment_score, sentiment_label,
                 event_type, event_date, entities_detected, original_text,
                 collection_id, memory_placement, external_id, temporal_status, provenance_json,
-                tags, sync_id, checkin_asked_at, checkin_answer
+                tags, sync_id, checkin_asked_at, checkin_answer, embedding_scheme
          FROM memories WHERE sync_id IN ({})", in_clause);
     let mut q = sqlx::query(&sql);
     for s in sync_ids { q = q.bind(s); }
@@ -209,6 +334,7 @@ async fn load_memories(pool: &SqlitePool, sync_ids: &[String]) -> Result<Vec<Syn
             sync_id: row.get("sync_id"),
             checkin_asked_at: row.get("checkin_asked_at"),
             checkin_answer: row.get("checkin_answer"),
+            embedding_scheme: row.try_get("embedding_scheme").unwrap_or(None),
         }
     }).collect())
 }
@@ -218,7 +344,7 @@ async fn load_sessions(pool: &SqlitePool, sync_ids: &[String]) -> Result<Vec<Syn
     let in_clause = sync_ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
     let sql = format!(
         "SELECT session_id, user_id, title, started_at, last_active, message_count,
-                model_backend, containment_mode, sync_id, pinned, pinned_at
+                model_backend, containment_mode, sync_id, pinned, pinned_at, closed_at, title_by_user, title_at
          FROM conversation_sessions WHERE sync_id IN ({})", in_clause);
     let mut q = sqlx::query(&sql);
     for s in sync_ids { q = q.bind(s); }
@@ -235,6 +361,9 @@ async fn load_sessions(pool: &SqlitePool, sync_ids: &[String]) -> Result<Vec<Syn
         sync_id: row.get("sync_id"),
         pinned: row.try_get::<i64, _>("pinned").ok().map(|v| v != 0),
         pinned_at: row.try_get("pinned_at").ok().flatten(),
+        closed_at: row.try_get("closed_at").ok().flatten(),
+        title_by_user: row.try_get::<i64, _>("title_by_user").ok().map(|v| v != 0),
+        title_at: row.try_get("title_at").ok().flatten(),
     }).collect())
 }
 
@@ -338,6 +467,7 @@ pub async fn restore_env_from_secrets(pool: &SqlitePool) -> Result<usize, String
             }
             continue;
         }
+        if crate::kits::is_kit_setting(&name) { continue; } // lives in app_settings, nothing to put back
         if !crate::commands::models::PROPAGATABLE_KEYS.contains(&name.as_str()) || value.trim().is_empty() { continue; }
         let missing = std::env::var(&name).map(|v| v.trim().is_empty()).unwrap_or(true);
         if missing {
@@ -359,11 +489,11 @@ pub async fn seed_secrets_from_env(pool: &SqlitePool) -> Result<usize, String> {
             held.push((crate::commands::models::BACKUP_KEY_PUSH_NAME.to_string(), hex.trim().to_ascii_lowercase()));
         }
     }
-    // The taught wake-word voice profile travels the same way (2026-11-03); the trainer
-    // on the phone writes the file, this picks it up at the next drain.
-    if let Some(profile) = crate::wake_profile::read_wake_profile() {
-        held.push((crate::wake_profile::WAKE_PROFILE_PUSH_NAME.to_string(), profile));
-    }
+    // The taught wake-word voice profile travelled this way from 2026-11-03 to 2026-11-26.
+    // It no longer does: each phone keeps the profile taught on its own microphone (a
+    // Pixel-taught profile rejected the owner on the OnePlus), and two phones pushing
+    // different files under one name would have replaced each other's at every drain.
+    // The cloud backup still carries the backing-up device's profile, for a reinstall.
     let mut recorded = 0;
     for (name, value) in held {
         let current: Option<String> = sqlx::query_scalar("SELECT value FROM sync_secrets WHERE name = ?")
@@ -418,7 +548,7 @@ pub async fn build_batch(pool: &SqlitePool, after: i64) -> Result<Option<OutboxB
             let (row_sync_id, content_hash) = if table == "memories" {
                 match sync_id.strip_prefix("hash:") {
                     Some(h) => (String::new(), Some(h.to_string())),       // re-sent by 0020
-                    None => (sync_id, payload.as_deref().map(content_hash)),
+                    None => (sync_id, payload.as_deref().map(deleted_text_hash)),
                 }
             } else { (sync_id, None) };
             deletes.push(SyncTombstone { table_name: table, row_sync_id, content_hash, deleted_at });
@@ -509,8 +639,14 @@ pub async fn load_tombstones(pool: &SqlitePool) -> Result<Vec<SyncTombstone>, St
         "SELECT content_hash, deleted_at FROM deleted_memory_hashes ORDER BY deleted_at")
         .fetch_all(pool).await.map_err(|e| format!("outbox: read tombstones: {}", e))?;
     for (hash, at) in memories {
-        out.push(SyncTombstone { table_name: "memories".into(), row_sync_id: String::new(),
-            content_hash: Some(hash), deleted_at: at.parse::<DateTime<Utc>>().ok() });
+        let deleted_at = at.parse::<DateTime<Utc>>().ok();
+        match hash.strip_prefix(KIT_TOMBSTONE_PREFIX) {
+            // A kit's row: named by its sync_id, no text hash.
+            Some(sync_id) => out.push(SyncTombstone { table_name: "memories".into(), row_sync_id: sync_id.to_string(),
+                content_hash: None, deleted_at }),
+            None => out.push(SyncTombstone { table_name: "memories".into(), row_sync_id: String::new(),
+                content_hash: Some(hash), deleted_at }),
+        }
     }
     let sessions: Vec<(String, String)> = sqlx::query_as(
         "SELECT session_id, deleted_at FROM deleted_sessions ORDER BY deleted_at")
@@ -536,12 +672,68 @@ pub async fn load_tombstones(pool: &SqlitePool) -> Result<Vec<SyncTombstone>, St
 static FULL_SEND_OFFSET: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), (usize, i64)>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
+/// `record_memory_tombstones` for a caller that found no sync service running: the record
+/// is written through a connection of its own. Until 2026-12-10 a deletion made while
+/// sync was not running left no record at all.
+pub async fn record_memory_tombstones_without_service(hashes: &[String]) -> Result<(), String> {
+    if hashes.is_empty() { return Ok(()); }
+    let pool = SqlitePool::connect(&crate::db::get_db_url()).await.map_err(|e| format!("outbox: open database: {}", e))?;
+    let r = record_memory_tombstones(&pool, hashes).await;
+    pool.close().await;
+    r
+}
+
+/// Keep the queue from holding more than it needs when no exchange with another device
+/// comes along to trim it (database review, 2026-12-10). A deleted memory's text is
+/// sealed; rows past the retention time go; and on a device with no paired device at all
+/// the queue is emptied, since nothing reads it and a device that joins later is sent the
+/// live tables and the deletion records. Run at start and when a device is removed.
+/// Before this the queue was trimmed only inside an exchange, so a device used alone
+/// kept a row for every change ever made, with the text of everything deleted.
+pub async fn tidy_queue(pool: &SqlitePool) -> Result<(), String> {
+    seal_deleted_text(pool).await?;
+    // Only a count that was read, and read as zero, empties the queue: a failed read must
+    // never throw away rows a paired device has yet to fetch.
+    let paired: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM zynk_devices WHERE sync_paired = 1")
+        .fetch_one(pool).await.map_err(|e| format!("outbox: count paired devices: {}", e))?;
+    if paired == 0 {
+        sqlx::query("DELETE FROM sync_outbox").execute(pool).await.map_err(|e| format!("outbox: empty queue: {}", e))?;
+    } else {
+        let cutoff = Utc::now() - Duration::days(OUTBOX_RETENTION_DAYS);
+        sqlx::query("DELETE FROM sync_outbox WHERE created_at < ?")
+            .bind(cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+            .execute(pool).await.map_err(|e| format!("outbox: tidy old: {}", e))?;
+    }
+    Ok(())
+}
+
 // ============================================================================ cursor
 
 /// None when this peer has never acknowledged a batch: first contact.
 /// A peer was removed: drop any half-done full send to it, so a re-join starts clean.
 pub fn forget_full_send(peer_device_id: &str) {
     FULL_SEND_OFFSET.lock().unwrap().retain(|(_, peer), _| peer != peer_device_id);
+}
+
+/// This device has taken another user id: what it sent its partners before does not
+/// count, because the live tables are picked by user id and only what stood under the
+/// old one went (KI-240). Every partner is at first contact again, so the next round
+/// with each sends the live tables once more under the new id. Receiving them twice is
+/// harmless: a row is matched by its sync id and the newer copy wins.
+pub async fn forget_sent_progress(pool: &SqlitePool, own_device_id: &str) -> Result<u64, String> {
+    FULL_SEND_OFFSET.lock().unwrap().retain(|(own, _), _| own != own_device_id);
+    let r = sqlx::query("DELETE FROM sync_outbox_cursor").execute(pool).await
+        .map_err(|e| format!("outbox: forget cursors: {}", e))?;
+    Ok(r.rows_affected())
+}
+
+/// A number that stands for one user id, carried in a live-table slice's handout and
+/// compared when its receipt comes back. Never 0: that is a handout from an older build.
+pub fn identity_mark(user_id: &str) -> i64 {
+    let d = Sha256::digest(user_id.as_bytes());
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&d[..8]);
+    (i64::from_be_bytes(b) & i64::MAX).max(1)
 }
 
 pub async fn cursor_row(pool: &SqlitePool, peer_device_id: &str) -> Result<Option<i64>, String> {
@@ -570,6 +762,7 @@ pub async fn set_cursor(pool: &SqlitePool, peer_device_id: &str, through: i64) -
 /// window. Returns the lowest outbox id still queued (None when the queue is empty), so a
 /// caller can tell whether a peer's cursor fell behind what remains.
 pub async fn prune_outbox(pool: &SqlitePool, paired_peer_ids: &[String]) -> Result<Option<i64>, String> {
+    seal_deleted_text(pool).await?;
     if !paired_peer_ids.is_empty() {
         let in_clause = paired_peer_ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
         // A paired peer with no cursor row yet has acknowledged nothing: min is 0.
@@ -681,11 +874,22 @@ pub async fn apply_outbox_batch_from(pool: &SqlitePool, local_user_id: &str, sen
         .execute(&mut *tx).await.map_err(|e| format!("outbox: unsuppress: {}", e))?;
     tx.commit().await.map_err(|e| format!("outbox: commit: {}", e))?;
 
+    // A memory from a device on another version came with a vector this device cannot
+    // compare with its own (0034): they are made again in the background.
+    #[cfg(not(test))]
+    if batch.memories.iter().any(|m| m.embedding.is_some() && m.embedding_scheme.as_deref() != Some(crate::memory::EMBEDDING_SCHEME)) {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::memory::renew_vectors(&pool).await { eprintln!("[Memory] renewal of stored vectors after sync: {}", e); }
+        });
+    }
+
     if keys_changed {
         if let Ok(guard) = crate::APP_HANDLE.lock() {
             if let Some(app) = guard.as_ref() {
                 let _ = app.emit("api-keys-updated", serde_json::json!({}));
                 let _ = app.emit("backup-key-updated", serde_json::json!({}));
+                let _ = app.emit("kits-updated", serde_json::json!({}));
             }
         }
     }
@@ -693,6 +897,8 @@ pub async fn apply_outbox_batch_from(pool: &SqlitePool, local_user_id: &str, sen
     // that was deleted on another device closes instead of being written into (D13).
     let deleted_threads: Vec<&str> = batch.deletes.iter()
         .filter(|d| d.table_name == "conversation_sessions").map(|d| d.row_sync_id.as_str()).collect();
+    // A thread deleted on another device takes the pictures this device kept for it.
+    for sid in &deleted_threads { crate::thread_pictures::forget(&crate::thread_pictures::root(), sid); }
     if !deleted_threads.is_empty() || !touched_sessions.is_empty() {
         if let Ok(guard) = crate::APP_HANDLE.lock() {
             if let Some(app) = guard.as_ref() {
@@ -723,18 +929,26 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
         return Err("outbox: memory without a sync_id".into());
     };
     let embedding: Option<Vec<u8>> = m.embedding.as_ref().map(|v| v.iter().flat_map(|f| f.to_le_bytes()).collect());
+    // The scheme the sender's vector was made with (0034); none from a version before 2026-12-26.
+    let scheme: Option<&str> = embedding.as_ref().and(m.embedding_scheme.as_deref());
     let tags = m.tags.clone().unwrap_or_else(|| "[]".to_string());
 
     let existing: Option<(i32, Option<DateTime<Utc>>)> = sqlx::query_as(
         "SELECT id, updated_at FROM memories WHERE sync_id = ?")
         .bind(sync_id).fetch_optional(&mut **tx).await.map_err(|e| format!("outbox: find memory: {}", e))?;
 
+    // A kit's row (a grocery item, a task, a food log entry) is one row by its sync_id and
+    // by nothing else (database review, 2026-12-10). Until then a second "1 cup coffee"
+    // logged on the phone took over the first one's row on the desktop, and the food log
+    // counted two on one device and one on the other.
+    let is_kit = m.source_type.as_deref() == Some("kit");
     let existing = match existing {
         Some(e) => Some(e),
+        None if is_kit => None,
         None => {
             // Reconcile by content and adopt the incoming name.
             let by_content: Option<(i32, Option<DateTime<Utc>>)> = sqlx::query_as(
-                "SELECT id, updated_at FROM memories WHERE content = ? ORDER BY id LIMIT 1")
+                "SELECT id, updated_at FROM memories WHERE content = ? AND COALESCE(source_type, '') != 'kit' ORDER BY id LIMIT 1")
                 .bind(&m.content).fetch_optional(&mut **tx).await.map_err(|e| format!("outbox: find by content: {}", e))?;
             if let Some((id, _)) = by_content {
                 sqlx::query("UPDATE memories SET sync_id = ? WHERE id = ?")
@@ -750,11 +964,23 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
             if let (Some(theirs), Some(ours)) = (m.updated_at, local_updated) {
                 if theirs < ours { return Ok(false); }
             }
+            // Whose vector is kept. One made with this version's scheme is taken as it comes.
+            // One of another scheme cannot be compared with this device's own vectors: when
+            // this device already holds a vector of its own scheme for the same words, it
+            // keeps that; otherwise the row is stored as it came, with the sender's scheme,
+            // and `memory::renew_vectors` makes its vector again after the batch.
+            let keep_ours = scheme != Some(crate::memory::EMBEDDING_SCHEME)
+                && sqlx::query_scalar::<_, i64>(
+                    "SELECT COUNT(*) FROM memories WHERE id = ? AND content = ? AND COALESCE(title, '') = COALESCE(?, '') AND embedding IS NOT NULL AND embedding_scheme = ?")
+                    .bind(id).bind(&m.content).bind(&m.title).bind(crate::memory::EMBEDDING_SCHEME)
+                    .fetch_one(&mut **tx).await.map_err(|e| format!("outbox: own vector: {}", e))? > 0;
             sqlx::query(
                 "UPDATE memories SET
                     session_id = ?, content = ?, title = ?, source_type = ?, created_at = ?, updated_at = ?,
                     parent_scroll_id = ?, chunk_index = ?, namespace = ?, is_syncable = ?, is_shareable = ?,
-                    embedding = ?, is_ephemeral = ?, expires_at = ?, sentiment_score = ?, sentiment_label = ?,
+                    embedding = CASE WHEN ? THEN embedding ELSE ? END,
+                    embedding_scheme = CASE WHEN ? THEN embedding_scheme ELSE ? END,
+                    is_ephemeral = ?, expires_at = ?, sentiment_score = ?, sentiment_label = ?,
                     event_type = ?, event_date = ?, entities_detected = ?, original_text = ?,
                     collection_id = ?, memory_placement = ?, external_id = ?, temporal_status = ?,
                     provenance_json = ?, tags = ?, checkin_asked_at = ?, checkin_answer = ?
@@ -763,7 +989,8 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
                 .bind(m.created_at).bind(m.updated_at.unwrap_or(m.created_at))
                 .bind(m.parent_scroll_id).bind(m.chunk_index).bind(&m.namespace).bind(m.is_syncable)
                 .bind(m.is_shareable.unwrap_or(false))
-                .bind(&embedding).bind(m.is_ephemeral.unwrap_or(false)).bind(m.expires_at)
+                .bind(keep_ours).bind(&embedding).bind(keep_ours).bind(scheme)
+                .bind(m.is_ephemeral.unwrap_or(false)).bind(m.expires_at)
                 .bind(m.sentiment_score.unwrap_or(0.0)).bind(m.sentiment_label.clone().unwrap_or_else(|| "neutral".into()))
                 .bind(&m.event_type).bind(m.event_date)
                 .bind(m.entities_detected.as_ref().map(|v| v.to_string()).unwrap_or_else(|| "[]".into()))
@@ -778,7 +1005,7 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
             // Deleted here and not restored since: a stale copy does not bring it back.
             let tombstoned: Option<String> = sqlx::query_scalar(
                 "SELECT deleted_at FROM deleted_memory_hashes WHERE content_hash = ?")
-                .bind(content_hash(&m.content))
+                .bind(if is_kit { kit_tombstone_key(sync_id) } else { content_hash(&m.content) })
                 .fetch_optional(&mut **tx).await.map_err(|e| format!("outbox: tombstone check: {}", e))?;
             if let Some(deleted_at) = tombstoned {
                 let deleted_at = deleted_at.parse::<DateTime<Utc>>().ok();
@@ -791,8 +1018,8 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
                     embedding, is_ephemeral, expires_at, sentiment_score, sentiment_label,
                     event_type, event_date, entities_detected, original_text,
                     collection_id, memory_placement, external_id, temporal_status, provenance_json,
-                    tags, sync_id, checkin_asked_at, checkin_answer)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                    tags, sync_id, checkin_asked_at, checkin_answer, embedding_scheme)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(local_user_id).bind(&m.session_id).bind(&m.content).bind(&m.title).bind(&m.source_type)
                 .bind(m.created_at).bind(m.updated_at.unwrap_or(m.created_at))
                 .bind(m.parent_scroll_id).bind(m.chunk_index).bind(&m.namespace).bind(m.is_syncable)
@@ -803,7 +1030,7 @@ async fn apply_memory(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, m: 
                 .bind(m.entities_detected.as_ref().map(|v| v.to_string()).unwrap_or_else(|| "[]".into()))
                 .bind(&m.original_text).bind(&m.collection_id).bind(&m.memory_placement).bind(&m.external_id)
                 .bind(&m.temporal_status).bind(&m.provenance_json).bind(&tags).bind(sync_id)
-                .bind(&m.checkin_asked_at).bind(&m.checkin_answer)
+                .bind(&m.checkin_asked_at).bind(&m.checkin_answer).bind(scheme)
                 .execute(&mut **tx).await.map_err(|e| format!("outbox: insert memory: {}", e))?;
             Ok(true)
         }
@@ -816,12 +1043,30 @@ async fn apply_session(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, s:
     if session_is_deleted(tx, &s.session_id).await? {
         return Ok(false); // deleted here (or told of the deletion); a stale copy must not revive it
     }
-    sqlx::query(
+    // Whose title stands (database review, 2026-12-10). A title the person typed is never
+    // replaced by one the app made, on any device; a typed one replaces the app's. Between
+    // two of the same kind the one set later stands. A title of no known time, from a
+    // peer on an older version or from before 0032, follows the old rule: the side whose
+    // thread was written to last. Until now only that old rule existed and the typed
+    // mark did not travel, so the phone's own naming at the third exchange replaced a
+    // title typed on the desktop.
+    const TAKE_TITLE: &str = "(CASE
+            WHEN conversation_sessions.title_by_user = 1 AND EXCLUDED.title_by_user = 0 THEN 0
+            WHEN EXCLUDED.title_by_user = 1 AND conversation_sessions.title_by_user = 0 THEN 1
+            WHEN EXCLUDED.title_at IS NOT NULL AND conversation_sessions.title_at IS NOT NULL
+                THEN EXCLUDED.title_at > conversation_sessions.title_at
+            WHEN EXCLUDED.title_at IS NOT NULL THEN 1
+            ELSE EXCLUDED.last_active >= conversation_sessions.last_active END)";
+    let sql = format!(
         "INSERT INTO conversation_sessions
              (session_id, user_id, title, started_at, last_active, message_count,
-              model_backend, containment_mode, sync_id, pinned, pinned_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              model_backend, containment_mode, sync_id, pinned, pinned_at, closed_at, title_by_user, title_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (session_id) DO UPDATE SET
+             -- A close follows its newest press of New (0029), the same rule as a pin.
+             closed_at        = CASE WHEN EXCLUDED.closed_at IS NOT NULL
+                                      AND (conversation_sessions.closed_at IS NULL OR EXCLUDED.closed_at > conversation_sessions.closed_at)
+                                     THEN EXCLUDED.closed_at ELSE conversation_sessions.closed_at END,
              -- A pin follows its newest change (0025): the incoming one wins only when it is
              -- dated and later than ours; an older peer that sends no pin leaves ours alone.
              pinned           = CASE WHEN EXCLUDED.pinned_at IS NOT NULL
@@ -830,16 +1075,21 @@ async fn apply_session(tx: &mut Transaction<'_, Sqlite>, local_user_id: &str, s:
              pinned_at        = CASE WHEN EXCLUDED.pinned_at IS NOT NULL
                                       AND (conversation_sessions.pinned_at IS NULL OR EXCLUDED.pinned_at > conversation_sessions.pinned_at)
                                      THEN EXCLUDED.pinned_at ELSE conversation_sessions.pinned_at END,
-             title            = CASE WHEN EXCLUDED.last_active >= conversation_sessions.last_active
-                                     THEN COALESCE(EXCLUDED.title, conversation_sessions.title)
+             title            = CASE WHEN {take} THEN COALESCE(EXCLUDED.title, conversation_sessions.title)
                                      ELSE conversation_sessions.title END,
+             title_by_user    = CASE WHEN {take} AND EXCLUDED.title IS NOT NULL THEN EXCLUDED.title_by_user
+                                     ELSE conversation_sessions.title_by_user END,
+             title_at         = CASE WHEN {take} AND EXCLUDED.title IS NOT NULL THEN EXCLUDED.title_at
+                                     ELSE conversation_sessions.title_at END,
              last_active      = MAX(EXCLUDED.last_active, conversation_sessions.last_active),
              model_backend    = COALESCE(EXCLUDED.model_backend, conversation_sessions.model_backend),
              containment_mode = COALESCE(EXCLUDED.containment_mode, conversation_sessions.containment_mode),
-             sync_id          = COALESCE(conversation_sessions.sync_id, EXCLUDED.sync_id)")
+             sync_id          = COALESCE(conversation_sessions.sync_id, EXCLUDED.sync_id)", take = TAKE_TITLE);
+    sqlx::query(&sql)
         .bind(&s.session_id).bind(local_user_id).bind(&s.title).bind(s.started_at).bind(s.last_active)
         .bind(s.message_count).bind(&s.model_backend).bind(&s.containment_mode).bind(&sync_id)
-        .bind(s.pinned.unwrap_or(false) as i64).bind(&s.pinned_at)
+        .bind(s.pinned.unwrap_or(false) as i64).bind(&s.pinned_at).bind(&s.closed_at)
+        .bind(s.title_by_user.unwrap_or(false) as i64).bind(&s.title_at)
         .execute(&mut **tx).await.map_err(|e| format!("outbox: upsert session {}: {}", s.session_id, e))?;
     Ok(true)
 }
@@ -916,9 +1166,16 @@ async fn apply_secret(tx: &mut Transaction<'_, Sqlite>, sec: &SyncSecret) -> Res
     let is_backup_key = sec.name == crate::commands::models::BACKUP_KEY_PUSH_NAME;
     let is_wake_profile = sec.name == crate::wake_profile::WAKE_PROFILE_PUSH_NAME;
     // The backup key and the voice profile go to their files, not to .env.
-    let to_file = is_backup_key || is_wake_profile;
+    // A kit's switch and answers (2026-11-28) go to app_settings, not to .env.
+    let is_kit = crate::kits::is_kit_setting(&sec.name);
+    let to_file = is_backup_key || is_wake_profile || is_kit;
     if !to_file && !crate::commands::models::PROPAGATABLE_KEYS.contains(&sec.name.as_str()) {
         eprintln!("[ZynkSync] outbox: key '{}' is not propagatable, ignored", sec.name);
+        return Ok(false);
+    }
+    // A device signed in to Zynk Backup holds no settings of a storage of its own
+    // (`forget_own_storage_when_signed_in`), and takes none from a paired device that still does.
+    if crate::commands::models::OWN_STORAGE_KEYS.contains(&sec.name.as_str()) && crate::commands::models::own_storage_retired() {
         return Ok(false);
     }
     let ours: Option<(String, DateTime<Utc>, i64)> = sqlx::query_as("SELECT value, updated_at, revision FROM sync_secrets WHERE name = ?")
@@ -952,10 +1209,21 @@ async fn apply_secret(tx: &mut Transaction<'_, Sqlite>, sec: &SyncSecret) -> Res
          ON CONFLICT (name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, revision = excluded.revision")
         .bind(&sec.name).bind(&sec.value).bind(sec.updated_at).bind(&sec.name).bind(sec.revision)
         .execute(&mut **tx).await.map_err(|e| format!("outbox: store secret: {}", e))?;
-    if is_backup_key {
+    if is_kit {
+        crate::kits::apply_shared_setting(tx, &sec.name, &sec.value).await?;
+        println!("[ZynkSync] kit setting {} received", sec.name);
+        return Ok(true);
+    } else if is_backup_key {
         crate::commands::backup::install_pushed_backup_key(&sec.value)?;
     } else if is_wake_profile {
-        crate::wake_profile::install_wake_profile(&sec.value)?;
+        // From a device on an older build. A phone that has a profile keeps its own
+        // (2026-11-26); one without takes it, and the wake service decides whether a
+        // profile taught on another phone model enforces (it does not).
+        if crate::wake_profile::has_wake_profile() {
+            println!("[ZynkSync] voice profile received; this device keeps the one taught here");
+        } else {
+            crate::wake_profile::install_wake_profile(&sec.value)?;
+        }
     } else {
         crate::commands::models::apply_env_key(&sec.name, &sec.value)?;
     }
@@ -1022,9 +1290,11 @@ async fn session_is_deleted(tx: &mut Transaction<'_, Sqlite>, session_id: &str) 
     Ok(n > 0)
 }
 
-/// sha256 of every memory's content -> (id, updated_at), for deleting by text.
+/// sha256 of every memory's content -> (id, updated_at), for deleting by text. A kit's
+/// rows are left out: one of them is deleted by its sync_id alone.
 async fn memory_hash_index(tx: &mut Transaction<'_, Sqlite>) -> Result<HashMap<String, Vec<(i32, Option<DateTime<Utc>>)>>, String> {
-    let rows: Vec<(i32, String, Option<DateTime<Utc>>)> = sqlx::query_as("SELECT id, content, updated_at FROM memories")
+    let rows: Vec<(i32, String, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT id, content, updated_at FROM memories WHERE COALESCE(source_type, '') != 'kit'")
         .fetch_all(&mut **tx).await.map_err(|e| format!("outbox: hash index: {}", e))?;
     let mut index: HashMap<String, Vec<(i32, Option<DateTime<Utc>>)>> = HashMap::new();
     for (id, content, updated) in rows {
@@ -1057,6 +1327,22 @@ async fn apply_delete(
                 n += sqlx::query("DELETE FROM memories WHERE sync_id = ?")
                     .bind(&d.row_sync_id).execute(&mut **tx).await
                     .map_err(|e| format!("outbox: delete memory: {}", e))?.rows_affected();
+            }
+            // A deletion that names its row and carries no text is a kit's row. Its record
+            // is kept under the row's name, with the time the deletion was made: the
+            // trigger stamped this device's clock a moment ago if the row was here. With
+            // no row here, the later of two known deletions stands.
+            if d.content_hash.is_none() && !d.row_sync_id.is_empty() {
+                let sql = if n > 0 {
+                    "INSERT INTO deleted_memory_hashes (content_hash, deleted_at) VALUES (?, ?)
+                     ON CONFLICT (content_hash) DO UPDATE SET deleted_at = excluded.deleted_at"
+                } else {
+                    "INSERT INTO deleted_memory_hashes (content_hash, deleted_at) VALUES (?, ?)
+                     ON CONFLICT (content_hash) DO UPDATE SET deleted_at = MAX(deleted_at, excluded.deleted_at)"
+                };
+                sqlx::query(sql)
+                    .bind(kit_tombstone_key(&d.row_sync_id)).bind(deleted_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                    .execute(&mut **tx).await.map_err(|e| format!("outbox: record row tombstone: {}", e))?;
             }
             // The same text under another name, unless it was changed after the deletion.
             if let Some(h) = &d.content_hash {
@@ -1106,6 +1392,88 @@ async fn apply_delete(
 // ============================================================================ drain
 
 impl ZynkSyncService {
+    /// Build the next batch for one peer: a slice of the live tables for a peer at first
+    /// contact or behind the queue, otherwise the queued rows past its cursor. None when
+    /// nothing is queued. Nothing moves until `acknowledge_batch` has the peer's receipt.
+    /// Shared by the push (`drain_outbox_to`) and the pull reply (`handle_pull_outbox`).
+    pub(crate) async fn prepare_batch_for(&self, peer_device_id: &str, peer_name: &str, user_id: &str) -> Result<Option<Prepared>, String> {
+        if let Err(e) = seed_secrets_from_env(&self.db_pool).await {
+            eprintln!("[ZynkSync] outbox: could not record this device's keys: {}", e);
+        }
+        // The rows are picked under the id this device has now, whatever the caller was
+        // holding: a caller with an older id would pick only what is left under that one.
+        let own_user_id = self.user_id().unwrap_or_default();
+        let user_id: &str = if own_user_id.is_empty() { user_id } else { &own_user_id };
+
+        // Two cases get the live tables rather than the queue: a peer this device has
+        // never drained to (first contact — the queue only holds changes made since the
+        // outbox existed, and rows that predate it would otherwise never move; found on
+        // the first device pass, 2026-10-01), and a peer whose cursor points before what
+        // the queue still holds (it missed rows that were pruned). Either way the cursor
+        // then starts at the queue's current end, and the queue takes over from there.
+        let cursor = cursor_row(&self.db_pool, peer_device_id).await?;
+        let (oldest, newest): (Option<i64>, Option<i64>) = sqlx::query_as("SELECT MIN(id), MAX(id) FROM sync_outbox")
+            .fetch_one(&self.db_pool).await.map_err(|e| e.to_string())?;
+        let behind = match (cursor, oldest) { (Some(c), Some(o)) => c + 1 < o, _ => false };
+        if cursor.is_none() || behind {
+            // Capped like every other batch, one slice per sync cycle (KI-068); the
+            // cursor is written only after the last slice, so a restart starts over.
+            let key = (self.identity().device_id, peer_device_id.to_string());
+            let (offset, through) = FULL_SEND_OFFSET.lock().unwrap().get(&key).copied()
+                .unwrap_or((0, newest.unwrap_or(0)));
+            let (batch, total, covered) = build_full_resend(&self.db_pool, user_id, through, offset, OUTBOX_BATCH_ROWS as usize).await?;
+            println!("[ZynkSync] outbox: {} to {} — live tables rows {}..{} of {}{} (queue {:?}..{:?})",
+                if cursor.is_none() { "first contact" } else { "behind the queue" }, peer_name,
+                offset, offset + covered, total, if batch.secrets.is_empty() { String::new() } else { format!(" + {} key(s)", batch.secrets.len()) }, oldest, newest);
+            return Ok(Some(Prepared { batch, handout: Handout { through, cursor: identity_mark(user_id), full: Some(FullSlice { next: offset + covered, total }) } }));
+        }
+
+        // One batch per call, as the history push was capped before (KI-068): a sync
+        // cycle carries at most OUTBOX_BATCH_ROWS queued rows and the rest goes next
+        // cycle, so one request can never outgrow the receiver's limit and one sync call
+        // never runs unbounded. The auto-sync timer drains a long queue over its cycles.
+        let cursor = cursor_for(&self.db_pool, peer_device_id).await?;
+        Ok(build_batch(&self.db_pool, cursor).await?
+            .map(|batch| { let through = batch.through; Prepared { batch, handout: Handout { through, cursor, full: None } } }))
+    }
+
+    /// Record the peer's receipt for a prepared batch: advance a full send by one slice, or
+    /// move the cursor (or start the peer over when it knew less than the cursor claimed).
+    /// Returns true when more slices of a full send follow.
+    pub(crate) async fn acknowledge_batch(&self, peer_device_id: &str, peer_name: &str, handout: &Handout, receipt: &OutboxReceipt) -> Result<bool, String> {
+        if let Some(full) = &handout.full {
+            let key = (self.identity().device_id, peer_device_id.to_string());
+            // A slice picked under a user id this device no longer has held only what
+            // stood under that id. Its receipt, arriving after the change, must not mark
+            // the peer as served (KI-240): the live tables start over on the next call.
+            if handout.cursor != 0 && handout.cursor != identity_mark(&self.user_id().unwrap_or_default()) {
+                println!("[ZynkSync] outbox: a slice for {} was picked under an earlier user id — not counted, starting it over", peer_name);
+                FULL_SEND_OFFSET.lock().unwrap().remove(&key);
+                return Ok(true);
+            }
+            if full.next >= full.total {
+                FULL_SEND_OFFSET.lock().unwrap().remove(&key);
+                set_cursor(&self.db_pool, peer_device_id, handout.through).await?;
+                return Ok(false);
+            }
+            FULL_SEND_OFFSET.lock().unwrap().insert(key, (full.next, handout.through));
+            prune_outbox(&self.db_pool, &self.paired_peer_ids().await).await?;
+            return Ok(true); // the rest of the live tables goes on the next call, a second later
+        }
+        // The peer applied this batch, but if it knew less beforehand than our cursor
+        // claimed (a restored install), what we skipped must go again: start it over
+        // next cycle rather than record this batch as the new cursor.
+        let cursor = handout.cursor;
+        if receipt.known_before.map_or(true, |k| k < cursor) && cursor > 0 {
+            println!("[ZynkSync] outbox: {} knew {:?} of our batches, our cursor said {} — starting it over", peer_name, receipt.known_before, cursor);
+            sqlx::query("DELETE FROM sync_outbox_cursor WHERE peer_device_id = ?").bind(peer_device_id)
+                .execute(&self.db_pool).await.map_err(|e| e.to_string())?;
+        } else {
+            set_cursor(&self.db_pool, peer_device_id, receipt.through.max(handout.through)).await?;
+        }
+        Ok(false)
+    }
+
     /// Send this device's queue to one peer, one batch per call, moving the cursor only
     /// on acknowledgement. Returns what was sent and what the peer reported applying.
     pub async fn drain_outbox_to(&self, peer_device_id: &str, user_id: &str) -> Result<DrainOutcome, String> {
@@ -1129,85 +1497,37 @@ impl ZynkSyncService {
         let endpoint = format!("{}/api/zynksync/outbox", peer.url);
         let client = self.transport.http_client.read().await.clone();
         let mut outcome = DrainOutcome::default();
-        if let Err(e) = seed_secrets_from_env(&self.db_pool).await {
-            eprintln!("[ZynkSync] outbox: could not record this device's keys: {}", e);
-        }
 
-        // Two cases get the live tables rather than the queue: a peer this device has
-        // never drained to (first contact — the queue only holds changes made since the
-        // outbox existed, and rows that predate it would otherwise never move; found on
-        // the first device pass, 2026-10-01), and a peer whose cursor points before what
-        // the queue still holds (it missed rows that were pruned). Either way the cursor
-        // then starts at the queue's current end, and the queue takes over from there.
-        let cursor = cursor_row(&self.db_pool, peer_device_id).await?;
-        let (oldest, newest): (Option<i64>, Option<i64>) = sqlx::query_as("SELECT MIN(id), MAX(id) FROM sync_outbox")
-            .fetch_one(&self.db_pool).await.map_err(|e| e.to_string())?;
-        let behind = match (cursor, oldest) { (Some(c), Some(o)) => c + 1 < o, _ => false };
-        if cursor.is_none() || behind {
-            // Capped like every other batch, one slice per sync cycle (KI-068); the
-            // cursor is written only after the last slice, so a restart starts over.
-            let key = (self.identity().device_id, peer_device_id.to_string());
-            let (offset, through) = FULL_SEND_OFFSET.lock().unwrap().get(&key).copied()
-                .unwrap_or((0, newest.unwrap_or(0)));
-            let (batch, total, covered) = build_full_resend(&self.db_pool, user_id, through, offset, OUTBOX_BATCH_ROWS as usize).await?;
-            println!("[ZynkSync] outbox: {} to {} — live tables rows {}..{} of {}{} (queue {:?}..{:?})",
-                if cursor.is_none() { "first contact" } else { "behind the queue" }, peer.device_name,
-                offset, offset + covered, total, if batch.secrets.is_empty() { String::new() } else { format!(" + {} key(s)", batch.secrets.len()) }, oldest, newest);
-            let receipt = if batch.is_empty() { OutboxReceipt { through, applied: 0, known_before: Some(through) } } else { post_batch(&client, &endpoint, peer_device_id, &batch).await? };
-            outcome.batches += 1;
-            outcome.entries_sent += batch.len();
-            outcome.applied_by_peer += receipt.applied;
-            let next = offset + covered;
-            if next >= total {
-                FULL_SEND_OFFSET.lock().unwrap().remove(&key);
-                set_cursor(&self.db_pool, peer_device_id, through).await?;
-            } else {
-                FULL_SEND_OFFSET.lock().unwrap().insert(key, (next, through));
-                prune_outbox(&self.db_pool, &self.paired_peer_ids().await).await?;
-                outcome.more = true;
-                return Ok(outcome); // the rest of the live tables goes on the next call, a second later
-            }
-        }
-
-        // One batch per call, as the history push was capped before (KI-068): a sync
-        // cycle carries at most OUTBOX_BATCH_ROWS queued rows and the rest goes next
-        // cycle, so one request can never outgrow the receiver's limit and one sync call
-        // never runs unbounded. The auto-sync timer drains a long queue over its cycles.
-        let cursor = cursor_for(&self.db_pool, peer_device_id).await?;
-        if let Some(batch) = build_batch(&self.db_pool, cursor).await? {
-            let through = batch.through;
-            let sent = batch.len();
-            let receipt = if batch.is_empty() {
+        // At most two steps: the last slice of a full send, then the queue batch behind it,
+        // so a first contact that fits one slice finishes in one call (b27).
+        for _ in 0..2 {
+            let Some(prepared) = self.prepare_batch_for(peer_device_id, &peer.device_name, user_id).await? else { break };
+            let through = prepared.handout.through;
+            let receipt = if prepared.batch.is_empty() {
                 OutboxReceipt { through, applied: 0, known_before: Some(through) } // everything collapsed away; just advance
             } else {
-                post_batch(&client, &endpoint, peer_device_id, &batch).await?
+                post_batch(&client, &endpoint, peer_device_id, &prepared.batch).await?
             };
-            // The peer applied this batch, but if it knew less beforehand than our cursor
-            // claimed (a restored install), what we skipped must go again: start it over
-            // next cycle rather than record this batch as the new cursor.
-            if receipt.known_before.map_or(true, |k| k < cursor) && cursor > 0 {
-                println!("[ZynkSync] outbox: {} knew {:?} of our batches, our cursor said {} — starting it over", peer.device_name, receipt.known_before, cursor);
-                sqlx::query("DELETE FROM sync_outbox_cursor WHERE peer_device_id = ?").bind(peer_device_id)
-                    .execute(&self.db_pool).await.map_err(|e| e.to_string())?;
-            } else {
-                set_cursor(&self.db_pool, peer_device_id, receipt.through.max(through)).await?;
-            }
             outcome.batches += 1;
-            outcome.entries_sent += sent;
+            outcome.entries_sent += prepared.batch.len();
             outcome.applied_by_peer += receipt.applied;
+            outcome.more = self.acknowledge_batch(peer_device_id, &peer.device_name, &prepared.handout, &receipt).await?;
+            if outcome.more { return Ok(outcome); }
+            if prepared.handout.full.is_none() { break; }
         }
 
         prune_outbox(&self.db_pool, &self.paired_peer_ids().await).await?;
         Ok(outcome)
     }
 
-    async fn paired_peer_ids(&self) -> Vec<String> {
+    pub(crate) async fn paired_peer_ids(&self) -> Vec<String> {
         let peers = self.transport.peers.read().await;
         peers.values().filter(|p| p.paired).map(|p| p.device_id.clone()).collect()
     }
 
-    /// Ask a peer to drain its queue to this device. The peer runs `drain_outbox_to` for
-    /// us on its side, so the drain code lives in one place.
+    /// Ask a peer for what it holds for this device. Since beta3 each reply carries a batch,
+    /// applied here and acknowledged on the next request; a peer on an older build drains
+    /// to us by connecting back instead, and its reply is the outcome of that.
     pub async fn pull_outbox_from(&self, peer_device_id: &str) -> Result<DrainOutcome, String> {
         let peer = {
             let peers = self.transport.peers.read().await;
@@ -1215,27 +1535,80 @@ impl ZynkSyncService {
         };
         let endpoint = format!("{}/api/zynksync/outbox/pull", peer.url);
         let client = self.transport.http_client.read().await.clone();
-        let known_through = inbox_cursor(&self.db_pool, peer_device_id).await?;
-        let response = client.post(&endpoint)
-            .header("x-target-device-id", peer_device_id)
-            .json(&PullRequest { known_through })
-            .timeout(std::time::Duration::from_secs(120))
-            .send().await
-            .map_err(|e| format!("outbox pull from {} failed: {}", peer.device_name, describe(&e)))?;
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(format!("outbox pull from {} rejected: {} {}", peer.device_name, status, body.chars().take(300).collect::<String>()));
+        let local_user_id = self.user_id().unwrap_or_default();
+        let mut outcome = DrainOutcome::default();
+        let mut ack: Option<PullAck> = None;
+
+        for step in 0..=PULL_BATCHES_PER_CALL {
+            // The request past the cap only acknowledges; the sender builds nothing for it.
+            let last = step == PULL_BATCHES_PER_CALL;
+            let known_through = inbox_cursor(&self.db_pool, peer_device_id).await?;
+            let request = PullRequest { known_through, batch_in_reply: !last, ack: ack.take() };
+            let v = post_pull(&client, &endpoint, peer_device_id, &peer.device_name, &request).await?;
+            if v.get("batch").is_none() && v.get("handout").is_none() && v.get("batches").is_some() {
+                // An older build drained to us by connecting back (or tried to).
+                return Ok(DrainOutcome {
+                    batches: v["batches"].as_u64().unwrap_or(0) as usize,
+                    entries_sent: v["entries_sent"].as_u64().unwrap_or(0) as usize,
+                    applied_by_peer: v["applied"].as_u64().unwrap_or(0) as usize,
+                    skipped: false,
+                    more: v["more"].as_bool().unwrap_or(false),
+                });
+            }
+            let reply: PullReply = serde_json::from_value(v).map_err(|e| format!("outbox pull from {}: bad reply: {}", peer.device_name, e))?;
+            outcome.more = reply.more;
+            let (Some(batch), Some(handout)) = (reply.batch, reply.handout) else { break };
+            if last {
+                outcome.more = true; // a batch came with the ack-only request's reply: not applied here, not acknowledged, comes with the next call
+                break;
+            }
+            let (applied, known_before) = apply_outbox_batch_from(&self.db_pool, &local_user_id, Some(peer_device_id), &batch).await?;
+            notify_applied(applied);
+            outcome.batches += 1;
+            outcome.entries_sent += batch.len();
+            outcome.applied_by_peer += applied;
+            ack = Some(PullAck { handout, applied, known_before });
         }
-        let v: serde_json::Value = response.json().await.map_err(|e| format!("outbox pull: bad reply: {}", e))?;
-        Ok(DrainOutcome {
-            batches: v["batches"].as_u64().unwrap_or(0) as usize,
-            entries_sent: v["entries_sent"].as_u64().unwrap_or(0) as usize,
-            applied_by_peer: v["applied"].as_u64().unwrap_or(0) as usize,
-            skipped: false,
-            more: v["more"].as_bool().unwrap_or(false),
-        })
+        Ok(outcome)
     }
+}
+
+/// The page learns that memories arrived, as it does after a push into this device.
+pub(crate) fn notify_applied(applied: usize) {
+    if applied == 0 { return; }
+    if let Ok(guard) = crate::APP_HANDLE.lock() {
+        if let Some(app) = guard.as_ref() {
+            let _ = app.emit("zynksync-memories-updated", serde_json::json!({ "count": applied }));
+        }
+    }
+}
+
+async fn post_pull(client: &reqwest::Client, endpoint: &str, peer_device_id: &str, peer_name: &str, request: &PullRequest) -> Result<serde_json::Value, String> {
+    let response = client.post(endpoint)
+        .header("x-target-device-id", peer_device_id)
+        .json(request)
+        .timeout(std::time::Duration::from_secs(120))
+        .send().await
+        .map_err(|e| format!("outbox pull from {} failed: {}", peer_name, describe(&e)))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        if let Some(note) = misdirected_note(status.as_u16(), &body) {
+            return Err(format!("outbox pull from {} went to {}: {}", peer_name, endpoint, note));
+        }
+        return Err(format!("outbox pull from {} rejected: {} {}", peer_name, status, body.chars().take(300).collect::<String>()));
+    }
+    response.json().await.map_err(|e| format!("outbox pull from {}: bad reply: {}", peer_name, e))
+}
+
+/// A 421 from a peer's address means a different device answers there: the address we
+/// hold for the peer is wrong (KI-105). The answer names the device that did answer.
+fn misdirected_note(status: u16, body: &str) -> Option<String> {
+    if status != 421 { return None; }
+    let who = serde_json::from_str::<serde_json::Value>(body).ok()
+        .and_then(|v| v["this_device"].as_str().map(|s| s.to_string()))
+        .unwrap_or_else(|| "another device".to_string());
+    Some(format!("a different device ({}) answers at that address, so the address we hold is wrong; it is corrected when the peer's own address answers as it", who))
 }
 
 /// reqwest's Display hides the cause ("error sending request for url"); the chain has it.
@@ -1256,6 +1629,9 @@ async fn post_batch(client: &reqwest::Client, endpoint: &str, target_device_id: 
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
+        if let Some(note) = misdirected_note(status.as_u16(), &body) {
+            return Err(format!("outbox batch went to {}: {}", endpoint, note));
+        }
         return Err(format!("outbox batch rejected: {} {}", status, body.chars().take(300).collect::<String>()));
     }
     response.json::<OutboxReceipt>().await.map_err(|e| format!("outbox: bad receipt: {}", e))

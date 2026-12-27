@@ -1,0 +1,295 @@
+# A made-up person for the memory check: Sam Rivers, a carpenter. Nobody real.
+# Each line is one memory, written the way Zynkbot stores a fact it was told: a short
+# title, one sentence in the third person that starts from the person's name, the
+# subject area it is filed under, one to three tags, and the names in it.
+#
+# key | subjects | filed under | told on | title | fact | tags | names | marks
+#
+# subjects   what the memory is about, for scoring only (the app never sees them)
+# names      name:kind, where kind is person, place, org or thing
+# marks      replaced-by=KEY   a later memory took its place (the app marks it replaced)
+#            done              a task that was finished (the app marks it completed)
+#            ran-out           a passing fact whose two weeks are over
+#            until             a passing fact that is still good
+#            related=KEY       the app linked the two as related
+#            contradicts=KEY   the app linked the two as contradicting
+
+# --- Sam himself
+sam_name | sam | personal | 2025-01-05 | Goes by Sam | Sam's full name is Samuel Rivers and he goes by Sam. | name | Samuel Rivers:person |
+sam_birthday | sam,birthdays | personal | 2025-01-05 | Birthday June 3, 1980 | Sam was born on June 3, 1980. | birthday | |
+sam_lefty | sam | personal | 2025-02-11 | Left-handed | Sam is left-handed. | handedness | |
+sam_height | sam | personal | 2025-02-11 | Six feet one | Sam is six feet one inch tall. | height | |
+sam_glasses | sam,health,eyes | health | 2025-03-02 | Wears reading glasses | Sam wears +1.5 reading glasses for close work. | glasses, eyesight |  | related=health_eye
+sam_morning | sam,routine | personal | 2025-03-20 | Early riser | Sam gets up at 5:30 most days and does his best work before noon. | routine, morning |  | related=health_sleep
+sam_dover_home | home_town | personal | 2025-01-05 | Lives in Dover | Sam lives in a rented apartment on Pine Street in Dover. | home, dover | Dover:place, Pine Street:place | replaced-by=sam_salem_home
+sam_salem_home | home_town,house | personal | 2025-09-14 | Moved to Salem | Sam moved to a house on Alder Lane in Salem in September 2025. | home, salem, move | Salem:place, Alder Lane:place |
+sam_grew_up | sam,past | biography | 2025-01-18 | Grew up in Dover | Sam grew up in Dover and went to Dover High School. | childhood, dover | Dover:place, Dover High School:org |
+sam_divorce | sam,past,carla | family | 2025-02-02 | Divorced in 2018 | Sam and his former wife Carla divorced in 2018 and are on friendly terms. | divorce | Carla:person |
+carla_ex | sam,past,carla | family | 2025-02-02 | Carla lives in Boston | Sam's former wife Carla lives in Boston and works in publishing. | former wife | Carla:person, Boston:place |
+sam_spanish | spanish | education | 2025-10-01 | Learning Spanish | Sam is learning Spanish with a phone app, fifteen minutes each morning. | spanish, language |  | related=pref_spanish
+sam_phone | sam,tech | technology | 2026-04-09 | Phone is a Pixel | Sam's phone is a Pixel 9a. | phone | Pixel 9a:thing |
+
+# --- his sister Ruth
+ruth_sister | ruth | family | 2025-01-05 | Sister Ruth | Sam has one sibling, his older sister Ruth. | sister | Ruth:person | related=ruth_dover
+ruth_birthday | ruth,birthdays | family | 2025-01-20 | Ruth's birthday is May 9 | Sam's sister Ruth has her birthday on May 9. | birthday | Ruth:person |
+ruth_dover | ruth | family | 2025-01-20 | Ruth lives in Dover | Ruth lives in Dover with her husband Theo and their daughter Ana. | dover, family | Ruth:person, Theo:person, Ana:person, Dover:place | related=theo_teacher, related=ana_niece
+ruth_nurse_old | ruth,ruth_job | family | 2025-02-08 | Ruth is a nurse at Dover General | Ruth works as a nurse on the surgical ward at Dover General Hospital. | nurse, job | Ruth:person, Dover General Hospital:org | replaced-by=ruth_job_new
+ruth_job_new | ruth,ruth_job | family | 2026-06-15 | Ruth now runs the school clinic | Ruth left Dover General in June 2026 and now runs the nurse's office at Dover Middle School. | nurse, job, school | Ruth:person, Dover Middle School:org, Dover General:org |
+ruth_knee | ruth | family | 2026-02-20 | Ruth's knee surgery | Ruth had surgery on her left knee on February 17, 2026, and was on crutches for three weeks. | surgery, knee | Ruth:person |
+ruth_tea | ruth,gifts | family | 2025-04-30 | Ruth likes loose-leaf tea | Ruth likes loose-leaf Earl Grey tea, which Sam buys her as a gift. | tea, gift | Ruth:person | related=misc_gift_ruth
+ruth_call | ruth,routine | family | 2025-03-09 | Sunday evening call with Ruth | Sam and Ruth talk on the phone every Sunday evening around 7. | call, routine | Ruth:person |
+ruth_loan | ruth,ruth_loan,money | family | 2025-08-30 | Ruth lent Sam $2,000 | Ruth lent Sam $2,000 toward the down payment on the Salem house. | loan, money | Ruth:person, Salem:place | replaced-by=ruth_loan_paid
+ruth_loan_paid | ruth,ruth_loan,money | family | 2026-03-03 | Loan from Ruth repaid | Sam paid back the $2,000 he owed Ruth in March 2026. | loan, money | Ruth:person |
+ruth_anniv | ruth,theo | family | 2025-06-22 | Ruth and Theo's anniversary | Ruth and Theo were married on June 21, 2008. | anniversary | Ruth:person, Theo:person |
+ruth_cake | ruth,recipes,food | kitchen | 2025-11-28 | Ruth's lemon cake | Ruth's lemon cake uses the zest of three lemons and a cup of buttermilk, and Sam asks for it every Thanksgiving. | cake, lemon, recipe | Ruth:person |
+ruth_visit | ruth,upcoming | family | 2026-12-18 | Ruth visits December 27 to 29 | Ruth, Theo and Ana are coming to stay with Sam from December 27 to December 29. | visit | Ruth:person, Theo:person, Ana:person | until, related=food_christmas
+ruth_book | ruth,gifts | family | 2025-12-27 | Book on Shaker furniture from Ruth | Ruth gave Sam a book on Shaker furniture for Christmas 2025. | gift, book | Ruth:person |
+ruth_garden | ruth | family | 2026-05-30 | Ruth grows dahlias | Ruth grows dahlias and enters them in the Dover flower show. | dahlias, garden | Ruth:person, Dover:place |
+
+# --- Ruth's husband Theo and their daughter Ana
+theo_teacher | theo | family | 2025-01-20 | Theo teaches math | Ruth's husband Theo teaches math at Dover High School and coaches the chess club. | teacher, chess | Theo:person, Ruth:person, Dover High School:org |
+theo_birthday | theo,birthdays | family | 2025-11-02 | Theo's birthday is November 30 | Theo's birthday is November 30. | birthday | Theo:person |
+theo_brisket | theo,food | family | 2025-07-06 | Theo smokes brisket | Theo smokes a brisket for the family every Fourth of July. | brisket, barbecue | Theo:person |
+theo_run | theo | family | 2026-05-04 | Theo ran a half marathon | Theo ran the Dover half marathon in May 2026 in just under two hours. | running | Theo:person, Dover:place |
+theo_gift | theo,gifts | family | 2026-12-06 | Still needs a gift for Theo | Sam still needs a Christmas gift for Theo and is thinking of a chess clock. | gift | Theo:person |
+ana_niece | ana | family | 2025-01-20 | Niece Ana | Sam's niece Ana is Ruth and Theo's only child. | niece | Ana:person, Ruth:person, Theo:person |
+ana_birthday | ana,birthdays | family | 2025-10-13 | Ana's birthday is October 12 | Ana was born on October 12, 2014. | birthday | Ana:person |
+ana_cello | ana | family | 2025-03-15 | Ana plays cello | Ana plays the cello in her school orchestra. | cello, music | Ana:person | related=ana_recital
+ana_telescope | ana,gifts | family | 2026-11-20 | Ana wants a telescope | Ana has asked for a telescope for Christmas. | gift, telescope | Ana:person | related=ana_telescope_order
+ana_telescope_order | ana,gifts | family | 2026-12-05 | Telescope arrives December 20 | The telescope Sam ordered for Ana arrives on December 20. | delivery, telescope | Ana:person | ran-out
+ana_treehouse | ana,builds | family | 2025-06-14 | Built Ana a treehouse | Sam built Ana a cedar treehouse in Ruth's backyard in the summer of 2024. | treehouse, build | Ana:person, Ruth:person |
+ana_recital | ana | family | 2026-12-01 | Ana's recital on December 12 | Ana's cello recital is on December 12 at 6 pm at Dover Middle School. | recital | Ana:person, Dover Middle School:org | ran-out
+ana_school | ana | family | 2026-09-02 | Ana started seventh grade | Ana started seventh grade at Dover Middle School in September 2026. | school | Ana:person, Dover Middle School:org |
+ana_chess | ana,theo | family | 2026-03-22 | Ana beat Theo at chess | Ana beat her father at chess for the first time in March 2026. | chess | Ana:person, Theo:person |
+ana_stars | ana | science | 2026-08-10 | Perseids with Ana | Sam wants to show Ana the Perseid meteor shower next August. | stars, meteor shower | Ana:person |
+
+# --- his mother June and his late father Walt
+june_mother | june | family | 2025-01-05 | Mother June | Sam's mother June is 78 and lives at Maple Court, an assisted-living home in Dover. | mother | June:person, Maple Court:org, Dover:place | related=june_room
+june_room | june | family | 2025-02-15 | June's room at Maple Court | June's room at Maple Court is number 14 on the ground floor. | room | June:person, Maple Court:org |
+june_visit | june,routine | family | 2025-02-15 | Saturday visits to June | Sam visits his mother every Saturday morning and brings her a crossword book. | visit, routine | June:person | related=hobby_crossword
+june_birthday | june,birthdays | family | 2025-08-23 | June's birthday is August 22 | June's birthday is August 22. | birthday | June:person |
+june_hearing | june | family | 2025-05-10 | June got hearing aids | June got hearing aids in May 2025 and often forgets to charge them. | hearing | June:person |
+june_doctor | june,doctors | family | 2025-05-10 | June's doctor is Dr. Gomez | June's doctor at Maple Court is Dr. Gomez. | doctor | June:person, Dr. Gomez:person, Maple Court:org |
+june_crosswords | june,gifts | family | 2025-03-01 | June loves crosswords | June does the newspaper crossword every day and likes large-print crossword books. | crossword | June:person | related=june_gift, related=hobby_crossword
+june_fall | june | family | 2026-08-04 | June's fall in August | June fell in the dining room in August 2026 and bruised her hip, with no fracture. | fall, hip | June:person |
+june_piano | june | family | 2025-09-27 | June taught piano | June taught piano lessons at home for thirty years. | piano, music | June:person |
+june_gift | june,gifts | family | 2026-12-06 | Bought June's Christmas gift | Sam bought his mother slippers and a large-print crossword book for Christmas. | gift | June:person |
+june_church | june | philosophy | 2025-12-26 | Christmas Eve at St. Anne's | Sam is not religious but takes his mother to St. Anne's on Christmas Eve. | church, christmas | St. Anne's:org |
+walt_father | walt | family | 2025-01-05 | Father Walt died in 2019 | Sam's father Walt died in March 2019. | father | Walt:person |
+walt_machinist | walt | family | 2025-04-12 | Walt was a machinist | Walt worked as a machinist at the Dover tool works for forty years. | machinist | Walt:person, Dover:place |
+walt_lathe | walt,tools | hobbies | 2025-04-12 | Walt's old lathe | Sam keeps his father's 1950s wood lathe in the shop and still uses it. | lathe, tools | Walt:person | related=hobby_bowls
+walt_taught | walt,past | biography | 2025-04-12 | Learned woodworking from Walt | Sam learned woodworking from his father in the family garage. | woodworking | Walt:person | related=walt_machinist
+
+# --- his dog Biscuit
+biscuit_dog | biscuit | personal | 2025-01-05 | Dog Biscuit | Sam has a beagle named Biscuit. | dog, beagle | Biscuit:thing |
+biscuit_adopted | biscuit,past | personal | 2025-01-25 | Adopted Biscuit in 2020 | Sam adopted Biscuit from the Dover animal shelter in 2020, when Biscuit was about a year old. | dog, adoption | Biscuit:thing, Dover:place |
+biscuit_vet | biscuit,doctors | personal | 2025-10-05 | Biscuit's vet is Dr. Patel | Biscuit's vet is Dr. Patel at the Salem Animal Clinic. | vet | Biscuit:thing, Dr. Patel:person, Salem Animal Clinic:org | related=biscuit_weight, related=biscuit_vaccine
+biscuit_food | biscuit | personal | 2025-06-01 | Biscuit's food | Biscuit eats one cup of Field & Farm salmon kibble twice a day. | dog food | Biscuit:thing, Field & Farm:org |
+biscuit_thunder | biscuit | personal | 2025-07-19 | Biscuit fears thunder | Biscuit is afraid of thunder and hides in the bathtub during storms. | thunder, fear | Biscuit:thing |
+biscuit_walk | biscuit,routine | personal | 2025-10-12 | Biscuit's walks | Sam walks Biscuit around Mill Pond before work and again after supper. | walk, routine | Biscuit:thing, Mill Pond:place |
+biscuit_tooth | biscuit | personal | 2026-03-11 | Biscuit had a tooth pulled | Biscuit had a cracked molar pulled on March 10, 2026. | tooth, vet | Biscuit:thing | related=biscuit_weight
+biscuit_vaccine | biscuit,upcoming | personal | 2026-12-10 | Biscuit's shots on January 20 | Biscuit is due for his rabies and distemper shots on January 20 at 9 am. | vaccine, vet | Biscuit:thing | until
+biscuit_kennel | biscuit | personal | 2026-06-25 | Biscuit boards at Happy Tails | When Sam travels, Biscuit stays at the Happy Tails kennel in Salem. | kennel, boarding | Biscuit:thing, Happy Tails:org, Salem:place |
+biscuit_weight | biscuit | personal | 2026-03-11 | Biscuit weighs 31 pounds | Biscuit weighed 31 pounds at his March 2026 visit, and Dr. Patel wants him at 28. | weight | Biscuit:thing, Dr. Patel:person |
+biscuit_juno | biscuit | personal | 2026-04-25 | Biscuit's friend Juno | Biscuit's friend at the dog park is a collie named Juno. | dog park | Biscuit:thing, Juno:thing |
+
+# --- his health
+health_doctor | health,doctors | health | 2025-10-20 | Sam's doctor is Dr. Lee | Sam's primary care doctor is Dr. Lee at Salem Family Practice. | doctor | Dr. Lee:person, Salem Family Practice:org | related=health_bp_new, related=health_physical
+health_bp_old | health,bp | health | 2025-10-20 | Lisinopril 10 mg | Sam takes lisinopril 10 mg each morning for high blood pressure. | blood pressure, medication | lisinopril:thing | replaced-by=health_bp_new
+health_bp_new | health,bp | health | 2026-05-18 | Lisinopril raised to 20 mg | Dr. Lee raised Sam's lisinopril to 20 mg each morning in May 2026. | blood pressure, medication | Dr. Lee:person, lisinopril:thing | related=health_bp_reading
+health_bp_reading | health,bp | health | 2026-11-03 | Blood pressure 128 over 82 | Sam's blood pressure was 128 over 82 at his November 2026 check. | blood pressure | |
+health_back | health,back | health | 2025-12-01 | Lower-back pain | Sam has lower-back pain that flares up after long days of installing cabinets. | back, pain |  | related=health_pt
+health_pt | health,back | health | 2026-01-15 | Back exercises | A physical therapist gave Sam three back exercises to do every morning: bird dog, cat-cow and a hamstring stretch. | exercise, back | |
+health_physical | health | health | 2026-10-28 | Physical on November 3 | Sam has his yearly physical with Dr. Lee on November 3 at 8:30 am. | appointment | Dr. Lee:person | ran-out
+health_dentist | health,doctors,upcoming | health | 2026-12-05 | Dentist on January 8 | Sam has a cleaning with his dentist, Dr. Shah, on January 8 at 2 pm. | dentist, appointment | Dr. Shah:person | until
+health_sugar | health,food | health | 2026-05-18 | Cutting back on sugar | Sam is cutting back on sugar after Dr. Lee said his blood sugar was at the high end of normal. | sugar, diet | Dr. Lee:person | related=food_oatmeal, related=food_lowcarb, related=food_ice_cream
+health_steps | health | health | 2026-06-02 | Walks 8,000 steps | Sam aims for 8,000 steps a day, most of them on walks with Biscuit. | walking, exercise | Biscuit:thing |
+health_sleep | health | health | 2026-02-08 | Sleeps about six hours | Sam sleeps about six hours a night and wakes around 5:30 without an alarm. | sleep | |
+health_smoking | health,past | health | 2025-02-22 | Quit smoking in 2015 | Sam quit smoking in 2015 after twenty years. | smoking | |
+health_wrist | health,past | health | 2025-03-30 | Broke his wrist in 2021 | Sam broke his right wrist falling off a ladder in 2021, and it still aches in cold weather. | wrist, injury | |
+health_eye | health,eyes | health | 2026-09-09 | Eye exam showed no change | Sam's eye exam in September 2026 showed no change, so he keeps the +1.5 readers. | eyes, glasses | |
+health_flu | health | health | 2026-10-11 | Flu shot in October | Sam got his flu shot at the pharmacy on October 10, 2026. | flu shot | |
+health_cold | health | health | 2026-11-25 | Has a cold this week | Sam has a head cold this week and is taking it easy. | cold | | ran-out
+
+# --- his house in Salem
+house_built | house | personal | 2025-09-20 | House built in 1962 | Sam's house on Alder Lane was built in 1962. | house, age | Alder Lane:place |
+house_bought | house,money | personal | 2025-09-14 | Bought the house for $238,000 | Sam bought the Salem house in September 2025 for $238,000. | house, purchase | Salem:place | related=house_mortgage
+house_mortgage | house,money | personal | 2025-09-14 | Mortgage with Harbor Bank | Sam's mortgage is with Harbor Bank, a 30-year loan with a payment of $1,410 a month. | mortgage | Harbor Bank:org |
+house_roof | house | personal | 2025-09-20 | Roof replaced in 2024 | The previous owner replaced the roof of Sam's house in 2024. | roof | |
+house_filter | house | personal | 2025-10-18 | Furnace filter size | The furnace in Sam's house takes a 16x25x1 filter, which he changes every three months. | furnace, filter | |
+house_heater | house | personal | 2025-10-18 | Water heater from 2016 | The water heater in Sam's house is a 40-gallon gas unit installed in 2016. | water heater | |
+house_paint_kitchen | house,own_kitchen | personal | 2026-04-18 | Kitchen painted Sea Salt | Sam painted his own kitchen walls in a pale green called Sea Salt in April 2026. | paint, kitchen | |
+house_paint_bedroom | house | personal | 2026-05-09 | Bedroom painted gray | Sam painted his bedroom a warm gray called Driftwood. | paint, bedroom | |
+house_plumber | house | personal | 2026-01-22 | Plumber is Dale | Sam's plumber is Dale of Dale's Plumbing, who fixed the kitchen drain in January 2026. | plumber | Dale:person, Dale's Plumbing:org |
+house_basement | house,past | personal | 2025-11-08 | Basement leak fixed | The basement of Sam's house leaked in the October 2025 storm, and he sealed the wall and added a sump pump. | basement, leak |  | related=misc_flood
+house_trash | house,routine | personal | 2025-09-25 | Trash day is Thursday | Trash pickup on Alder Lane is Thursday morning, with recycling every other week. | trash | Alder Lane:place |
+house_garden | house,garden | hobbies | 2026-05-23 | Tomatoes and peppers | Sam grows tomatoes and hot peppers in two raised beds behind the house. | garden, tomatoes |  | related=food_spicy, related=nell_plants
+house_shed | house,house_work,plans | personal | 2026-10-04 | Plans a shed in spring | Sam plans to build an 8 by 12 foot garden shed in the spring of 2027. | shed, plan | |
+house_gutters | house,house_work | personal | 2026-11-07 | Clean the gutters | Sam needs to clean the gutters before the first snow. | gutters, chore | | done
+house_smoke | house | personal | 2026-11-01 | Smoke detector batteries | Sam changed the smoke detector batteries on November 1, 2026. | smoke detector | |
+house_windows | house,house_work,plans | personal | 2026-09-12 | Windows need replacing | The original single-pane windows in Sam's house need replacing, which he has priced at about $9,000. | windows | |
+house_tree | house,nell | personal | 2026-07-30 | Maple on the property line | A large maple stands on the line between Sam's yard and Nell's, and they split the cost of trimming it. | tree | Nell:person |
+house_snowblower | house,house_work | personal | 2026-11-21 | Snow blower needs a belt | Sam's snow blower needs a new drive belt before winter. | snow blower | |
+house_porch | house,house_work | personal | 2026-06-13 | Rebuilt the porch steps | Sam rebuilt the front porch steps of his house in June 2026. | porch, steps | |
+
+# --- his truck
+truck_model | truck | personal | 2025-01-12 | Drives a 2015 F-150 | Sam drives a blue 2015 Ford F-150 with a ladder rack. | truck | Ford F-150:thing |
+truck_miles | truck | personal | 2026-11-14 | Truck at 148,000 miles | Sam's truck has 148,000 miles on it as of November 2026. | truck, mileage |  | related=truck_oil
+truck_oil | truck | personal | 2026-10-17 | Oil change at 146,500 | Sam's truck had its last oil change at 146,500 miles, and he changes it every 5,000. | oil change | |
+truck_mechanic | truck,mill_street | personal | 2025-11-15 | Mechanic is Vic's Garage | Sam takes his truck to Vic's Garage on Mill Street in Salem. | mechanic | Vic's Garage:org, Mill Street:place, Salem:place | related=truck_shop
+truck_tires | truck | personal | 2026-01-10 | New tires in January | Sam put four new all-terrain tires on the truck in January 2026, size 275/65R18. | tires | |
+truck_registration | truck | personal | 2026-03-04 | Registration renews in March | The truck's registration renews every March. | registration | |
+truck_insurance | truck,money | personal | 2026-02-01 | Truck insured with Granite Mutual | Sam's truck is insured with Granite Mutual for $96 a month. | insurance | Granite Mutual:org |
+truck_dent | truck | personal | 2026-08-16 | Dent in the tailgate | Sam backed into a post in August 2026 and dented the truck's tailgate. | dent | |
+truck_shop | truck | personal | 2026-11-30 | Truck in the shop until Friday | Sam's truck is at Vic's Garage for a brake job until Friday. | brakes, repair | Vic's Garage:org | ran-out
+truck_van_plan | truck,plans,van | work | 2026-08-02 | Wants an electric work van | Sam wants to replace the truck with an electric work van in 2027 and is saving $12,000 toward it. | van, savings |  | related=money_van_fund
+truck_first | truck,past | personal | 2025-05-03 | First truck was a 1989 Chevy | Sam's first vehicle was a 1989 Chevy pickup he bought for $900. | first truck | |
+
+# --- his business, Rivers Carpentry
+work_business | work | work | 2025-01-08 | Runs Rivers Carpentry | Sam runs his own business, Rivers Carpentry, which he started in 2012. | business, carpentry | Rivers Carpentry:org |
+work_first_job | work,past | career | 2025-01-18 | First job at Hartwell Cabinets | Sam's first job was sweeping floors and then building drawers at Hartwell Cabinets in Dover. | first job | Hartwell Cabinets:org, Dover:place |
+work_marco | work,marco | work | 2025-02-03 | Helper Marco | Sam's helper Marco has worked with him four days a week since 2024. | helper | Marco:person | related=work_marco_pay, related=work_marco_off
+work_marco_pay | work,marco,money | work | 2026-01-05 | Marco earns $28 an hour | Sam pays Marco $28 an hour as of January 2026. | pay | Marco:person |
+work_marco_off | work,marco | work | 2026-12-07 | Marco is off this week | Marco is off this week for his brother's wedding. | time off | Marco:person | ran-out
+work_marco_baby | work,marco | work | 2026-10-09 | Marco's baby due in February | Marco and his wife are expecting a baby in February. | baby | Marco:person |
+work_priya | work,money,taxes | work | 2025-02-10 | Accountant Priya | Sam's accountant Priya does the books for Rivers Carpentry and files his taxes. | accountant, taxes | Priya:person, Rivers Carpentry:org | related=work_priya_meeting
+work_priya_meeting | work,upcoming,taxes | work | 2026-12-11 | Meeting with Priya on January 22 | Sam meets his accountant Priya on January 22 at 10 am to go over the year's books. | meeting, appointment | Priya:person | until
+work_rate_old | work,rate | work | 2025-01-08 | Charges $75 an hour | Sam charges $75 an hour for carpentry work. | rate, price | | replaced-by=work_rate_new
+work_rate_new | work,rate | work | 2026-07-01 | Rate raised to $85 | Sam raised his rate to $85 an hour on July 1, 2026. | rate, price | |
+work_shop_old | work,shop | work | 2025-01-08 | Works out of a garage in Dover | Sam runs his shop out of a rented garage behind his apartment in Dover. | shop | Dover:place | replaced-by=work_shop_new
+work_shop_new | work,shop,mill_street | work | 2025-10-06 | Shop on Mill Street | Sam rents a 900-square-foot shop on Mill Street in Salem for $650 a month. | shop, rent | Mill Street:place, Salem:place |
+work_shop_lease | work,shop | work | 2025-10-06 | Shop lease runs to 2027 | The lease on the Mill Street shop runs to September 2027. | lease | Mill Street:place |
+work_shop_stove | work,shop | work | 2025-12-14 | Wood stove in the shop | The shop is heated by a wood stove that burns offcuts. | wood stove, heat | |
+work_ortiz_deck | work,job_ortiz | work | 2026-04-06 | Mr. Ortiz's deck | Sam is building a 12 by 16 foot cedar deck for Mr. Ortiz. | deck, job | Mr. Ortiz:person | done
+work_ortiz_paid | work,job_ortiz | work | 2026-05-29 | Ortiz deck finished and paid | Sam finished Mr. Ortiz's cedar deck in May 2026, and Mr. Ortiz paid the $6,400 bill in full. | deck, payment | Mr. Ortiz:person | related=work_ortiz_referral
+work_ortiz_referral | work,job_ortiz,job_gomez | work | 2026-11-28 | Ortiz sent the Gomez family | Mr. Ortiz recommended Sam to his neighbors, the Gomez family. | referral | Mr. Ortiz:person, Gomez:person |
+work_patel_kitchen | work,job_patel,jobs_now | work | 2026-10-19 | Cabinets for the Patel kitchen | Sam is building white oak kitchen cabinets for Mrs. Patel, 14 boxes with shaker doors. | cabinets, kitchen, job | Mrs. Patel:person | related=work_patel_deadline, related=work_patel_hinges, related=work_patel_finish, related=work_patel_deposit
+work_patel_deadline | work,job_patel,upcoming | work | 2026-11-16 | Patel cabinets due January 15 | The cabinets for Mrs. Patel's kitchen are due to be installed by January 15. | deadline, cabinets | Mrs. Patel:person | until
+work_patel_deposit | work,job_patel,money | work | 2026-10-21 | Patel deposit of $4,500 | Mrs. Patel paid a $4,500 deposit on the kitchen cabinets. | deposit | Mrs. Patel:person |
+work_patel_hinges | work,job_patel | work | 2026-11-22 | Patel wants soft-close hinges | Mrs. Patel wants soft-close hinges and brushed brass pulls on her cabinets. | hinges, hardware | Mrs. Patel:person |
+work_patel_finish | work,job_patel | work | 2026-12-09 | Patel is choosing a finish | Mrs. Patel is choosing between a clear oil finish and a white wash for her cabinets. | finish, cabinets | Mrs. Patel:person |
+work_gomez_shelves | work,job_gomez,jobs_now | work | 2026-12-02 | Quote for the Gomez bookshelves | Sam sent the Gomez family a quote of $3,200 for built-in walnut bookshelves and is waiting to hear back. | quote, bookshelves | Gomez:person | related=work_ortiz_referral
+work_church | work,job_church,jobs_now | work | 2026-09-08 | Repairing pews at St. Anne's | Sam is repairing twelve oak pews for St. Anne's church at a reduced rate. | pews, repair | St. Anne's:org | related=work_church_due
+work_church_due | work,job_church | work | 2026-11-09 | Pews due before Easter | The pews for St. Anne's have to be back in the church before Easter. | deadline, pews | St. Anne's:org |
+work_bench_gift | work,june | work | 2026-06-20 | Bench for Maple Court | Sam built and donated a garden bench to Maple Court, where his mother lives. | bench, donation | Maple Court:org |
+work_lumber | work,suppliers | work | 2025-03-18 | Buys lumber at Dover Lumber | Sam buys most of his hardwood from Dover Lumber, where he has a trade account. | lumber, supplier | Dover Lumber:org | related=work_lumber_order
+work_hardware | work,suppliers | work | 2025-03-18 | Hardware from Hartwell | Sam orders hinges and drawer slides from Hartwell Hardware online. | hardware, supplier | Hartwell Hardware:org |
+work_lumber_order | work,suppliers | work | 2026-12-08 | Lumber order comes Thursday | The white oak order from Dover Lumber is being delivered on Thursday. | delivery, lumber | Dover Lumber:org | ran-out
+work_slides_order | work,suppliers | work | 2026-12-01 | Drawer slides arrive tomorrow | A box of drawer slides from Hartwell Hardware arrives tomorrow. | delivery | Hartwell Hardware:org | ran-out
+work_saw | work,tools | work | 2025-05-05 | Table saw is a SawStop | Sam's table saw is a SawStop cabinet saw he bought used in 2019. | table saw, tools | SawStop:thing | related=work_blade
+work_planer | work,tools,tools_new | work | 2026-11-12 | Bought a new planer | Sam bought a 15-inch planer in November 2026 for $1,900. | planer, tools | |
+work_dust | work,tools,tools_new | work | 2026-08-20 | Dust collector upgrade | Sam upgraded the shop's dust collector to a two-horsepower cyclone in August 2026. | dust collector | |
+work_blade | work,tools | work | 2026-12-04 | Needs a new rip blade | Sam needs to order a new 10-inch rip blade for the table saw. | blade, order | |
+work_router_lent | work,tools,hank | work | 2026-10-24 | Lent the router to Hank | Sam lent his plunge router to Hank in October 2026 and has not got it back. | router, lent | Hank:person |
+work_oak | work,taste | work | 2025-06-09 | Favorite wood is white oak | Sam's favorite wood to work with is quarter-sawn white oak. | wood, oak | |
+work_finish | work,taste | work | 2025-06-09 | Prefers hardwax oil | Sam prefers a hardwax oil finish over polyurethane on furniture. | finish | |
+work_invoice | work,money | work | 2025-08-11 | Invoices due in 15 days | Sam's invoices are due within 15 days, with half of a job paid up front. | invoice, payment |  | related=work_bad_client
+work_taxes | work,money,upcoming,taxes | work | 2026-12-03 | Quarterly taxes due January 15 | Sam's next quarterly estimated tax payment is due January 15. | taxes, deadline | | until
+work_insurance | work,money | work | 2026-04-02 | Liability insurance renews in April | Rivers Carpentry's liability insurance renews every April with Granite Mutual. | insurance | Rivers Carpentry:org, Granite Mutual:org |
+work_bad_client | work,past | work | 2025-12-13 | The unpaid porch job | A client in Dover never paid the last $1,800 on a porch job in 2023, which is why Sam now takes half up front. | unpaid, porch | Dover:place |
+work_class | work,past | education | 2026-03-28 | Taught a joinery class | Sam taught a six-week hand-tool joinery class at the Salem community center in early 2026. | class, teaching | Salem:place |
+work_ribbon | work,past | achievements | 2025-08-24 | Blue ribbon at the county fair | Sam won a blue ribbon for a cherry rocking chair at the 2022 county fair. | award, rocking chair |  | related=work_chair
+work_chair | work,past,june | work | 2025-08-24 | The cherry rocking chair | The cherry rocking chair that won at the fair now sits in Sam's mother's room. | rocking chair | |
+work_hours | work,routine | work | 2025-10-06 | Works Monday to Friday | Sam works Monday to Friday, 7 to 4, and keeps Saturdays for his mother and Sundays free. | hours, schedule | |
+work_website | work,tech | technology | 2026-02-14 | Website needs photos | The Rivers Carpentry website needs new photos of finished jobs. | website | Rivers Carpentry:org |
+work_laptop | work,tech | technology | 2026-02-14 | Old ThinkPad for invoices | Sam writes his invoices on an old ThinkPad laptop in the shop office. | laptop | ThinkPad:thing |
+work_printer | work,tech | technology | 2026-03-07 | Laser printer in the shop | The shop office has a Brother laser printer that jams on thick paper. | printer | Brother:org |
+work_internet | work,tech | technology | 2026-09-26 | Slow internet at the shop | The internet at the Mill Street shop is slow, and Sam means to switch providers. | internet | Mill Street:place |
+work_radio | work,shop | work | 2025-11-22 | Shop radio | Sam keeps the shop radio on the classic country station. | radio, music | |
+work_apprentice | work,past | career | 2025-01-18 | Apprenticed four years | Sam apprenticed for four years under a cabinetmaker named Mr. Hartwell. | apprenticeship | Mr. Hartwell:person |
+work_tape | work,taste | work | 2025-07-14 | Likes a 16-foot tape | Sam prefers a 16-foot tape measure with the fractions printed on the blade. | tape measure | |
+work_boots | work | personal | 2026-01-18 | Size 11 work boots | Sam wears size 11 Ironwood work boots. | boots | Ironwood:org |
+work_coffee_stop | work,routine | personal | 2025-10-20 | Stops at the Daily Grind | Sam stops at the Daily Grind near the shop most mornings for a black coffee and a plain bagel. | coffee shop | Daily Grind:org |
+
+# --- what he eats
+food_mushrooms | food,food_rules | kitchen | 2025-01-30 | No mushrooms | Sam does not eat mushrooms. | mushrooms, dislike |  | related=pref_recipes
+food_chili | food,food_likes | kitchen | 2025-02-16 | Loves chili | Sam's favorite meal is a beef and bean chili with plenty of cumin. | chili, favorite | |
+food_coffee | food | kitchen | 2025-01-30 | Black coffee | Sam drinks two cups of black coffee in the morning and none after noon. | coffee | |
+food_lunas | food,restaurants | kitchen | 2025-04-05 | Favorite restaurant is Luna's | Sam's favorite restaurant is Luna's, a Mexican place in Dover. | restaurant | Luna's:org, Dover:place |
+food_pizza | food,routine,restaurants | kitchen | 2025-10-10 | Friday pizza from Tony's | Sam orders a sausage and onion pizza from Tony's most Friday nights. | pizza | Tony's:org |
+food_stew | food,food_likes | kitchen | 2025-11-02 | Sunday stew | Sam makes a pot of beef stew most Sundays in the cold months and eats it through the week. | stew, cooking |  | related=food_lunch
+food_spicy | food,food_likes | kitchen | 2025-05-17 | Likes spicy food | Sam likes spicy food and grows his own hot peppers for it. | spicy | |
+food_grill | food | kitchen | 2025-06-28 | Charcoal grill | Sam cooks on a charcoal kettle grill and will not use gas. | grill | |
+food_sourdough | food,past | kitchen | 2026-01-25 | Tried sourdough | Sam tried baking sourdough in January 2026 and gave up after three flat loaves. | bread, baking | |
+food_oatmeal | food | kitchen | 2026-05-20 | Oatmeal for breakfast | Sam eats oatmeal with walnuts for breakfast since cutting back on sugar. | breakfast | |
+food_lowcarb | food,food_rules,health | health | 2026-06-08 | Fewer carbs on weekdays | Sam keeps supper low in carbs on weekdays and eats what he likes on weekends. | carbs, diet |  | contradicts=food_pizza
+food_beer | food | kitchen | 2025-07-06 | Rarely drinks | Sam rarely drinks, a beer at a ballgame at most. | alcohol | |
+food_cilantro | food | kitchen | 2025-04-05 | Likes extra cilantro | Sam asks for extra cilantro on his tacos. | cilantro | |
+food_june_soup | food,june,recipes | kitchen | 2025-12-20 | June's chicken soup | Sam's mother's chicken soup has dill and egg noodles, and he makes it when someone is sick. | soup, recipe | June:person |
+food_lunch | food,routine | kitchen | 2026-02-18 | Packs lunch | Sam packs a lunch for the shop, usually leftover stew or a turkey sandwich. | lunch | |
+food_ice_cream | food | kitchen | 2026-07-12 | Pistachio ice cream | Sam's weakness is pistachio ice cream. | ice cream, dessert | |
+food_thanksgiving | food,past | kitchen | 2026-11-27 | Hosted Thanksgiving | Sam hosted Thanksgiving in the new house for the first time in 2026 and roasted a 14-pound turkey. | thanksgiving | |
+food_christmas | food,ruth,upcoming | family | 2026-12-15 | Christmas dinner at Ruth's | Christmas dinner this year is at Ruth's house in Dover at 3 pm. | christmas, dinner | Ruth:person, Dover:place | until
+
+# --- what he does for fun
+hobby_fishing | hobbies,fishing,hank | hobbies | 2025-04-20 | Fly fishing on weekends | Sam spends free weekends fly fishing on Bear Creek with his friend Hank. | fly fishing | Bear Creek:place, Hank:person | related=hank_friend, related=hobby_trout
+hobby_rod | hobbies,fishing,tools_new | hobbies | 2026-04-11 | New 5-weight rod | Sam bought a 9-foot 5-weight fly rod in April 2026. | fly rod | |
+hobby_flies | hobbies,fishing | hobbies | 2026-01-31 | Ties his own flies | Sam ties his own flies in winter, mostly elk hair caddis. | fly tying | |
+hobby_trout | hobbies,fishing | hobbies | 2026-06-07 | Biggest trout | Sam's biggest catch is a 19-inch brown trout from Bear Creek in June 2026. | trout | Bear Creek:place |
+hobby_derby | hobbies,fishing,past | hobbies | 2025-04-20 | Won the 2019 fishing derby | Sam won the Bear Creek fishing derby in 2019. | derby | Bear Creek:place | related=hobby_derby_next
+hobby_derby_next | hobbies,fishing,hank | hobbies | 2026-11-29 | Signed up for the April derby | Sam signed up for the April 2027 Bear Creek derby with Hank's son Cole. | derby | Bear Creek:place, Cole:person, Hank:person |
+hobby_harmonica | hobbies | hobbies | 2025-03-08 | Plays harmonica | Sam plays blues harmonica, mostly on the porch in the evening. | harmonica, music | |
+hobby_westerns | hobbies | hobbies | 2025-02-25 | Reads westerns | Sam reads paperback westerns before bed. | reading, westerns | |
+hobby_birdhouses | hobbies,builds | hobbies | 2025-05-31 | Builds birdhouses | Sam builds birdhouses from shop offcuts and gives them away. | birdhouses | |
+hobby_pilots | hobbies | hobbies | 2025-05-24 | Follows the Salem Pilots | Sam follows the Salem Pilots, the local minor-league baseball team, and goes to a few games each summer. | baseball | Salem Pilots:org |
+hobby_bowls | hobbies,builds | hobbies | 2026-02-07 | Turns wooden bowls | Sam turns wooden bowls on his father's lathe. | woodturning, bowls | |
+hobby_podcasts | hobbies | hobbies | 2025-09-05 | History podcasts | Sam listens to history podcasts while he sands. | podcasts, history | |
+hobby_camping | hobbies,travel,hank | travel | 2025-07-27 | Camps at Lake Arden each July | Sam camps at Lake Arden for a week every July with Hank and Hank's sons. | camping | Lake Arden:place, Hank:person | related=hank_sons
+hobby_welding | hobbies,plans | hobbies | 2026-09-19 | Wants to learn welding | Sam wants to take a welding class at the community college. | welding, class | |
+hobby_poker | hobbies,friends,routine | hobbies | 2025-11-06 | Poker on first Thursdays | Sam plays nickel-ante poker with four friends on the first Thursday of each month. | poker | |
+hobby_crossword | hobbies,june | hobbies | 2025-03-01 | Crosswords with his mother | Sam does the Saturday crossword together with his mother when he visits. | crossword | |
+hobby_canoe | hobbies,builds,plans | hobbies | 2026-10-25 | Building a cedar-strip canoe | Sam has started building a 15-foot cedar-strip canoe in the shop. | canoe, build | |
+hobby_scotia | travel,past | travel | 2025-08-17 | Trip to Nova Scotia in 2023 | Sam drove to Nova Scotia for two weeks in August 2023 and wants to go back. | trip | Nova Scotia:place |
+hobby_music | hobbies | hobbies | 2025-03-08 | Old country and Delta blues | Sam likes old country music and Delta blues. | music | |
+hobby_library | hobbies | education | 2026-01-12 | Audiobooks from the library | Sam has a Salem library card and borrows audiobooks for long drives. | library, audiobooks | Salem:place |
+hobby_boat | hobbies,past | hobbies | 2025-09-06 | Sold the jon boat | Sam sold his aluminum jon boat in 2024 because he never used it. | boat | |
+hobby_run | past | personal | 2025-05-11 | Ran a 10K in 2017 | Sam ran a 10K in 2017 and has not run since. | running | |
+
+# --- friends and neighbors
+hank_friend | hank,friends | personal | 2025-04-20 | Friend Hank | Sam's closest friend Hank is a retired firefighter he met at a fishing derby in 2016. | friend | Hank:person | related=hank_surgery, related=hank_lunch
+hank_birthday | hank,birthdays | personal | 2026-01-10 | Hank's birthday is January 9 | Hank's birthday is January 9. | birthday | Hank:person |
+hank_sons | hank | personal | 2025-07-27 | Hank's sons | Hank has two grown sons, Cole and Wes. | sons | Hank:person, Cole:person, Wes:person |
+hank_surgery | hank | personal | 2026-09-30 | Hank's shoulder surgery | Hank had rotator cuff surgery in September 2026 and cannot cast until spring. | surgery, shoulder | Hank:person |
+hank_lunch | hank | personal | 2026-12-05 | Lunch with Hank on Tuesday | Sam is having lunch with Hank at Tony's on Tuesday at noon. | lunch | Hank:person, Tony's:org | ran-out
+nell_neighbor | nell | personal | 2025-09-28 | Neighbor Nell | Sam's next-door neighbor Nell is a retired librarian with a cat named Pickle. | neighbor | Nell:person, Pickle:thing | related=nell_gate
+nell_gate | nell,house_work | personal | 2026-10-31 | Promised to fix Nell's gate | Sam promised to rehang Nell's sagging garden gate. | gate, favor | Nell:person |
+nell_plants | nell | personal | 2026-07-10 | Nell waters the garden | Nell waters Sam's tomatoes when he is away, and he brings her trout. | favor | Nell:person |
+dana_friend | friends,dana | personal | 2025-06-03 | Dana moved to Oregon | Sam's old friend Dana moved to Portland, Oregon, in 2024, and they talk every month or so. | friend | Dana:person, Portland:place, Oregon:place |
+lou_barber | sam,routine | personal | 2025-08-02 | Barber Lou | Sam gets a haircut every six weeks from a barber named Lou. | haircut | Lou:person |
+
+# --- money and paperwork
+money_bank | money | personal | 2025-01-15 | Banks at Harbor Bank | Sam's checking and business accounts are at Harbor Bank. | bank | Harbor Bank:org |
+money_van_fund | money,plans,van | personal | 2026-11-30 | Van fund at $7,500 | Sam has saved $7,500 of the $12,000 he wants for the work van. | savings | |
+money_tools | money,work | work | 2026-01-02 | $300 a month for tools | Sam budgets $300 a month for tools and blades. | budget, tools | |
+money_property_tax | money,house,taxes | personal | 2025-11-20 | Property tax twice a year | Property tax on the Salem house is $1,900, due in June and December. | property tax | Salem:place |
+money_phone | money,tech | personal | 2026-04-09 | Phone plan $35 a month | Sam's phone plan costs $35 a month. | phone plan | |
+money_streaming | money | personal | 2026-02-22 | One streaming subscription | Sam pays for one streaming service, for baseball. | subscription | |
+money_will | money,plans | personal | 2026-08-28 | Needs to write a will | Sam does not have a will yet and means to see a lawyer about one. | will | |
+money_life_ins | money | personal | 2025-12-06 | Life insurance names Ruth | Sam's life insurance policy names Ruth as the beneficiary. | life insurance | Ruth:person |
+money_retirement | money | personal | 2026-04-14 | $500 a month to retirement | Sam puts $500 a month into a retirement account. | retirement, savings | |
+
+# --- how he wants Zynkbot to answer
+pref_name | standing | personal | 2025-01-05 | Call him Sam | Sam wants to be called Sam, never Samuel. | name, preference | |
+pref_brief | standing | personal | 2025-01-09 | Wants short answers | Sam wants short answers without preamble. | preference, answers | |
+pref_units | standing | personal | 2025-01-09 | Feet, inches and Fahrenheit | Sam wants measurements in feet and inches and temperatures in Fahrenheit. | units, preference | |
+pref_fractions | standing | work | 2025-03-12 | Fractions in cut lists | When Sam asks for a cut list, he wants lengths as fractions of an inch, to the nearest sixteenth. | cut list, preference |  | related=pref_units
+pref_spanish | standing,spanish | education | 2025-10-01 | "En español" means answer in Spanish | When Sam says "en español", he wants the answer in simple Spanish first and then in English. | spanish, preference | |
+pref_no_emoji | standing | personal | 2025-02-01 | No emoji | Sam does not want emoji in replies. | preference | |
+pref_recipes | standing,food_rules | kitchen | 2025-02-16 | Recipes for one, with leftovers | When Sam asks for a recipe, he wants it sized for one person with leftovers for two lunches. | recipe, preference | |
+pref_rundown | standing | personal | 2026-03-01 | Morning rundown | When Sam says "morning rundown", he wants the day's appointments first and then the weather. | rundown, preference | |
+
+# --- this and that
+misc_weather | misc | personal | 2025-07-20 | Dislikes humid summers | Sam dislikes humid summers and likes working in the cold. | weather | |
+misc_vote | misc | politics | 2026-11-04 | Votes in town elections | Sam votes in every town election and cares most about the Mill Pond dam repair. | voting, dam | Mill Pond:place |
+misc_jacket | misc | personal | 2026-10-15 | Lost his canvas jacket | Sam lost his brown canvas jacket, probably at the lumber yard. | jacket, lost | |
+misc_snow | misc | personal | 2026-12-09 | Snow tonight | Eight inches of snow are expected in Salem tonight. | snow, weather | Salem:place | ran-out
+misc_tv | misc | hobbies | 2025-12-28 | Watches woodworking videos | Sam watches woodworking videos and baseball and little else. | television | |
+misc_highschool | past | education | 2025-01-18 | Graduated in 1998 | Sam graduated from Dover High School in 1998. | graduation | Dover High School:org |
+misc_flood | past,house | personal | 2025-11-08 | The October 2025 storm | The storm of October 2025 flooded several basements on Alder Lane. | storm, flood | Alder Lane:place |
+misc_knots | misc | hobbies | 2026-03-14 | Teaching Ana knots | Sam is teaching Ana to tie fishing knots. | knots | Ana:person |
+misc_dam | misc | politics | 2026-06-18 | The dam meeting | The town meeting about the Mill Pond dam was put off until the fall. | town meeting | Mill Pond:place |
+misc_stars | misc | science | 2026-01-03 | Likes clear winter skies | Sam likes to look at Orion from the back porch on clear winter nights. | stars | |
+misc_spanish_word | spanish | education | 2026-02-28 | Spanish for sawdust | Sam learned that the Spanish word for sawdust is serrín. | spanish, word | |
+misc_cold_shop | work,shop | work | 2026-01-20 | Glue needs a warm shop | Sam keeps the shop above 55 degrees when glue is curing. | glue, temperature | |
+misc_song | hobbies | hobbies | 2026-07-04 | Learning a new tune | Sam is learning "Shenandoah" on the harmonica. | harmonica, song | |
+misc_gift_ruth | ruth,gifts | family | 2026-12-06 | Bought Ruth's Christmas gift | Sam bought Ruth a tin of Earl Grey and a stoneware teapot for Christmas. | gift | Ruth:person |

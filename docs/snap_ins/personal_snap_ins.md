@@ -6,6 +6,18 @@ These Snap-ins are scoped for individual use and can be toggled on or off at any
 
 ---
 
+## 🛠️ Build your own, and sell it if you like
+
+*(Matt, 2026-12-11.)* Snap-ins are not only ours to make. How a snap-in is put together is public, and anyone may build one. Do you want a snap-in for your Warhammer 40K armies, or one for dating? Build it.
+
+- **A free snap-in costs you nothing.** Give yours away and you owe ContainAI nothing.
+- **A paid snap-in is sold on Zynkbot as the platform.** You set the price. It is sold through Zynkbot's store, ContainAI takes the payment, and **ContainAI keeps a small percentage of each sale**. The rest is yours.
+- **The percentage is not set yet.** It will be written here, as a number, before the store takes its first snap-in from an outside developer.
+- **The same rules as ours.** An outside snap-in keeps what it stores on the person's device, says what it reads and writes, and works inside the containment modes. The requirements are listed in [Professional Snap-ins](./professional_snap_ins.md#-snap-in-development-requirements).
+- **Where this stands today.** The part of Zynkbot that loads a snap-in made by someone else is not finished ([SNAPIN_ARCHITECTURE.md](./SNAPIN_ARCHITECTURE.md)), and the store is not open. Nothing can be submitted yet. This section says what is intended, so that a developer can plan.
+
+---
+
 ## ⚙️ How Personal Snap-ins Work
 
 Personal Snap-ins can be built in a number of ways depending on what the snap-in needs to do. Two common patterns could be:
@@ -86,6 +98,9 @@ Recognizes repeat avoidance patterns in your notes, journal, and conversations. 
 
 ### 🧠 Mood & Tone Drift
 Looks for subtle shifts in language, priorities, or emotional tone across a time window. Useful for noticing burnout, grief phases, or positive momentum you might not consciously register.
+
+### 🪞 Looking Back
+Planned. Reads your own memories and conversations over a time you choose, a month or a year or more, and shows how you have changed: how your views shifted, on politics as on anything else; how your habits and your life changed; which goals you keep naming; and where what you do has drifted from what you said you wanted, so it can help you stay consistent. It runs when you ask, on your device, and each thing it says points to the memories it came from, so you can check it and correct it.
 
 ### 🪞 Other Behavioral Patterns
 The retrospective model generalizes to any pattern worth surfacing: recurring topics, unresolved decisions, goals you keep mentioning but not acting on, relationship dynamics. These can be built as lightweight analysis prompts over existing memory with no new data collection required.

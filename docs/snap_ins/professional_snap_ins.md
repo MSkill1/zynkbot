@@ -55,7 +55,7 @@ Zynkbot's offline-first architecture makes it well-suited for field contexts whe
 
 * **Work Order Memory** — Tracks job sites, equipment, client notes, and flagged issues across visits. Recall by location, client, or equipment type.
 
-* **Hands-Free Logging**  — Dictate documentation and notes for job sites to your bot: log incidents, tag issues, generate reports. Depends on Whisper integration, currently experimental.
+* **Hands-Free Logging**  — Dictate documentation and notes for job sites to your bot: log incidents, tag issues, generate reports. Builds on the dictation Zynkbot already has, on the device or through OpenAI with a key.
 
 * **Agricultural Field Journal** — Crop conditions, treatment history, and observations per plot or field section. Useful for small farms where institutional memory lives in one person's head.
 
@@ -108,6 +108,12 @@ These are among the most privacy-sensitive use cases imaginable. Cloud-synced to
 * **Feedback Tracker** — "What feedback have I already received on this?" Tags and tracks notes across drafts, clients, and projects.
 
 * **Commission & Client Log** — For freelancers and independent creatives: tracks client preferences, revision history, and project context across engagements without a CRM.  Ask your Zynkbot about a client and your history with them.
+
+---
+
+## 🛠️ Build your own, and sell it if you like
+
+Anyone may build a snap-in, for any trade or interest, and give it away or sell it. A paid snap-in is sold through Zynkbot's store, and ContainAI keeps a small percentage of each sale; a free one costs its maker nothing. The percentage is not set yet, the store is not open, and nothing can be submitted today. The full statement is in [Personal Snap-ins](./personal_snap_ins.md#-build-your-own-and-sell-it-if-you-like).
 
 ---
 

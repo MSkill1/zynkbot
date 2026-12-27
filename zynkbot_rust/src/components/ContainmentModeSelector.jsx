@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import "../styles/ControlsPage.css";
 import { confirmDialog } from '../utils/confirmDialog';
@@ -55,7 +56,7 @@ export default function ContainmentModeSelector({ currentMode, onModeChange }) {
   // drop-down, so a page for it was a tap too many (Matt, 2026-10-25).
   return (
     <div className="controls-menu-btn controls-menu-row" style={{ borderColor: '#ff5555' }}>
-      <span className="controls-menu-icon">🛡</span>
+      <span className="controls-menu-icon"><Icon name="shield" /></span>
       <span className="controls-menu-text">
         <b>Containment Mode</b>
         <small>{currentModeObj.description}</small>

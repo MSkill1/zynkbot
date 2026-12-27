@@ -2,7 +2,7 @@ use crate::web_search;
 
 #[tauri::command]
 pub async fn search_web(query: String, max_results: Option<usize>) -> Result<web_search::SearchResponse, String> {
-    println!("[WebSearch] Searching for: {}", query);
+    println!("[WebSearch] Searching for: {}", crate::containment::for_log(&query));
     let max = max_results.unwrap_or(5);
     web_search::search(&query, max, None).await
 }
@@ -10,7 +10,7 @@ pub async fn search_web(query: String, max_results: Option<usize>) -> Result<web
 #[tauri::command]
 pub async fn execute_web_search(app: tauri::AppHandle, query: String, max_results: usize, fetch_top_n: usize, backend: Option<String>) -> Result<serde_json::Value, String> {
     use tauri::Emitter;
-    println!("[WebSearch] Executing search for: {}", query);
+    println!("[WebSearch] Executing search for: {}", crate::containment::for_log(&query));
     let _ = app.emit("chat-status", "Searching the web…");
 
     // A cloud model's own search streams its answer to the screen as it is written.

@@ -75,7 +75,7 @@ Zynkbot's 7,000-line monolithic backend was broken into 22 self-contained module
 
 **NLP / Entity Extraction** (`nlp_enhancer.rs`, `question_extractor.rs`) — BERT NER with rule-based fallback, tag/namespace/event detection, fact extraction from natural language queries (possession, family, events, travel, occupation).
 
-**LLM Fact Extractor** (`llm_fact_extractor.rs`) — an older LLM-delegated extractor, unused since 2026-10-24; extraction is `memory_prompts.rs` (call 2 of the memory pipeline) now.
+**LLM Fact Extractor** — an older LLM-delegated extractor, unused since 2026-10-24 and removed on 2026-11-28; extraction is `memory_prompts.rs` (call 2 of the memory pipeline).
 
 ---
 
@@ -449,9 +449,9 @@ impl MedicalNotes {
 - SaaS products
 
 **Pricing (Estimated):**
-- **Starter**: $999/year - Single developer, up to $5M revenue
-- **Professional**: $4,999/year - Small team, up to $25M revenue
-- **Enterprise**: $24,999/year - Unlimited developers, custom terms
+- **Starter**: $1,000/year - Single developer, up to $5M revenue
+- **Professional**: $5,000/year - Small team, up to $25M revenue
+- **Enterprise**: $25,000/year - Unlimited developers, custom terms
 
 **Includes:**
 - Commercial use rights

@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +21,8 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -50,6 +54,20 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         /** The session currently shown, else null. MainActivity.onResume uses it to
          *  drop the Z overlay when the app itself comes to the front mid-reply. */
         @Volatile var current: ZynkAssistantSession? = null
+
+        /** showSession argument: show only the "Was that you?" button (see [showConfirm]). */
+        const val ARG_CONFIRM = "confirm"
+        /** How long the button stays up; the same ten seconds a rejected wake stays claimable. */
+        private const val CONFIRM_MS = WakeWordService.REJECTED_ASK_WINDOW_MS
+    }
+
+    /** The "Was that you?" button, and whether it is what this session is showing. */
+    private var confirmView: View? = null
+    @Volatile private var confirming = false
+    /** A real turn (listening, answering) was started in this showing of the session. */
+    private var turnStarted = false
+    private val confirmTimeout = Runnable {
+        if (confirming) { Log.i(TAG, "\"Was that you?\" not answered; hiding"); WakeWordService.confirmIgnored(); hide() }
     }
 
     private var screenLock: PowerManager.WakeLock? = null
@@ -80,6 +98,46 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         lp.bottomMargin = (BOTTOM_MARGIN_DP * density).toInt()
         root.addView(z, lp)
         zView = z
+
+        // "Was that you?": a card in the middle of the screen with a green Yes and a red No,
+        // easy to hit in the ten seconds it is there (Matt, 2026-12-06; the first cut had
+        // one button and no way to say no, so a false one sat there for its ten seconds).
+        fun answer(label: String, colour: Int, onTap: () -> Unit) = TextView(context).apply {
+            text = label
+            setTextColor(0xFF282A36.toInt()); textSize = 24f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { setColor(colour); cornerRadius = 18 * density }
+            isClickable = true
+            contentDescription = label
+            setOnClickListener { onTap() }
+        }
+        val confirm = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { setColor(0xFF282A36.toInt()); cornerRadius = 28 * density; setStroke((2 * density).toInt(), 0xFF50FA7B.toInt()) }
+            elevation = 12 * density
+            val pad = (16 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            isClickable = true   // a touch between the buttons does nothing and does not fall through
+            visibility = View.GONE
+            addView(TextView(context).apply {
+                text = "Was that you?"
+                setTextColor(0xFFF8F8F2.toInt()); textSize = 24f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            })
+            addView(TextView(context).apply {
+                text = "Did you say \"Hey Zynk\"?"
+                setTextColor(0xFF9AA5C4.toInt()); textSize = 14f; gravity = Gravity.CENTER
+            })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                val gap = (6 * density).toInt()
+                addView(answer("Yes", 0xFF50FA7B.toInt()) { confirmYes() },
+                    LinearLayout.LayoutParams(0, (72 * density).toInt(), 1f).apply { setMargins(0, 0, gap, 0) })
+                addView(answer("No", 0xFFFF5555.toInt()) { confirmNo() },
+                    LinearLayout.LayoutParams(0, (72 * density).toInt(), 1f).apply { setMargins(gap, 0, 0, 0) })
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (14 * density).toInt() })
+        }
+        root.addView(confirm, FrameLayout.LayoutParams((310 * density).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        confirmView = confirm
         return root
     }
 
@@ -193,6 +251,13 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        if (args?.getBoolean(ARG_CONFIRM) == true) {
+            // Only the question. A turn already under way keeps the screen.
+            if (!turnStarted) showConfirm()
+            return
+        }
+        endConfirm()   // a wake that got through, or the tap on the button, takes over
+        turnStarted = true
         Log.i(TAG, "Session shown — starting dictation")
         ZynkAssistantService.sessionActive = true
         current = this
@@ -210,14 +275,65 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
     }
 
     override fun onHide() {
+        val wasTurn = turnStarted
+        turnStarted = false
+        endConfirm()
         ZynkAssistantService.sessionActive = false
         current = null
         releaseScreen()
         stopListening()
         zView?.stop()
-        // The turn is over: the service goes back to listening by itself.
-        try { WakeWordService.instance?.endTurn() } catch (e: Exception) { Log.w(TAG, "endTurn failed: ${e.message}") }
+        // The turn is over: the service goes back to listening by itself. A session that
+        // only asked "Was that you?" never took the service out of listening. If this
+        // window closes while the answer is still being spoken (the phone was picked up,
+        // another app came to the front), the turn stays open until the speech ends:
+        // otherwise the listener opens on the phone's own voice (KI-195, OnePlus,
+        // 2026-12-16: window closed 21:02:57, a detection during the answer at 21:03:16).
+        if (wasTurn) try {
+            if (NativeVoiceAnswerer.endTurnWhenSpoken()) WakeLog.i(TAG, "The window closed while the answer is still being spoken: the turn ends with the speech")
+            else WakeWordService.instance?.endTurn()
+        } catch (e: Exception) { Log.w(TAG, "endTurn failed: ${e.message}") }
         super.onHide()
+    }
+
+    // ── "Was that you?" ──────────────────────────────────────────────────────
+
+    /** Show the button and nothing else: no Z, no microphone, no sound, the screen left
+     *  as it is. It hides itself after [CONFIRM_MS]. */
+    private fun showConfirm() {
+        Log.i(TAG, "Session shown — asking \"Was that you?\"")
+        confirming = true
+        zView?.visibility = View.INVISIBLE
+        confirmView?.visibility = View.VISIBLE
+        main.removeCallbacks(confirmTimeout)
+        main.postDelayed(confirmTimeout, CONFIRM_MS)
+    }
+
+    private fun endConfirm() {
+        confirming = false
+        main.removeCallbacks(confirmTimeout)
+        confirmView?.visibility = View.GONE
+    }
+
+    /** No: it was not the owner (the television, someone else, a word that sounded like it).
+     *  The clip becomes a negative, which is the best teaching there is, and the card goes. */
+    private fun confirmNo() {
+        if (!confirming) return
+        endConfirm()
+        Log.i(TAG, "\"Was that you?\" answered no")
+        WakeWordService.confirmDenied()
+        hide()
+    }
+
+    /** The tap: the wake was the owner's. The service keeps the clip as theirs and starts
+     *  the turn the wake should have started, which shows this session again as a turn. */
+    private fun confirmYes() {
+        if (!confirming) return
+        endConfirm()
+        Log.i(TAG, "\"Was that you?\" answered yes")
+        if (!WakeWordService.confirmRejected()) { hide(); return }
+        // Should the turn not arrive (the service refused it), do not leave an empty window up.
+        main.postDelayed({ if (!turnStarted) hide() }, 5_000L)
     }
 
     /**
@@ -232,7 +348,7 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         super.onComputeInsets(outInsets)
         outInsets.contentInsets.top = zView?.rootView?.height ?: 0
         outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
-        val z = zView
+        val z = confirmView?.takeIf { it.visibility == View.VISIBLE } ?: zView
         if (z != null && z.width > 0 && z.visibility == View.VISIBLE) {
             val loc = IntArray(2)
             z.getLocationInWindow(loc)
@@ -247,11 +363,19 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
     private fun cancelByUser() {
         if (cancelled) return
         cancelled = true
-        Log.i(TAG, "Session cancelled by a tap on the Z")
+        // Still listening: nothing has gone to a model yet, so this tap is about the wake
+        // itself. Later, the same tap stops an answer the owner asked for.
+        val listening = dictation != null
+        // In the file a problem report carries: a turn tapped away and a turn the phone
+        // dropped look the same from outside (2026-12-09, nine such turns in one afternoon).
+        WakeLog.i(TAG, "Turn cancelled by a tap on the Z" + if (listening) " while listening" else "")
         // The strongest false-trigger signal there is: the user dismissed it. It used to
         // count for nothing, so tapping every TV firing away never started the back-off
-        // (2026-09-08). It is a miss, and the clip is labelled false for the verifier.
-        WakeWordService.reportOutcome(false)
+        // (2026-09-08). It is a miss. Tapped away while still listening, the clip is filed
+        // "not the owner" at the owner's word, whatever it scored (KI-190, 2026-12-17: four
+        // of seven such taps in a day had taught nothing). A tap that stops an answer is
+        // reported as before and leaves the label the turn earned.
+        if (listening) WakeWordService.reportTappedAway() else WakeWordService.reportOutcome(false)
         stopListening()
         NativeVoiceAnswerer.stopSpeaking()
         Thread {
@@ -386,8 +510,12 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         // Local sanity gate, free: one word is noise, sixty is a TV programme.
         val words = transcript.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (words.isNotEmpty() && (words.size < 2 || words.size > MAX_QUERY_WORDS)) {
-            Log.i(TAG, "Transcript rejected (${words.size} words) — not a question")
+            WakeLog.i(TAG, "Transcript rejected (${words.size} words): fewer than 2 or more than $MAX_QUERY_WORDS, not put to the model")
         }
+        // Every ending leaves its line in the wake log (KI-164). This one left none: on
+        // 2026-12-09 at 7:11 PM a turn the transcription service had heard speech in ended
+        // three seconds later with nothing to say why.
+        if (words.isEmpty()) WakeLog.i(TAG, "Nothing transcribed: the turn closes without asking a model")
         if (transcript.isBlank() || words.size < 2 || words.size > MAX_QUERY_WORDS) {
             WakeWordService.reportOutcome(false)
             // Nothing heard (a false trigger on the air conditioner, say). The closing
@@ -403,7 +531,7 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
         // to the model at all; a TV line ("This is the best time of your life.") is
         // closed here as a miss without an API call (2026-09-08).
         if (WakeWordService.isStrict() && VoiceCommands.parse(transcript) == null && !looksAddressedToAssistant(transcript)) {
-            Log.i(TAG, "Strict mode: transcript is not a question or request — not sent")
+            WakeLog.i(TAG, "Strict mode: transcript is not a question or request — not sent")
             WakeWordService.reportOutcome(false)
             // The user did say something and got nothing back (Pixel 2026-09-13 14:16:
             // "this is a second test just respond affirmative" dropped in silence after
@@ -424,7 +552,7 @@ class ZynkAssistantSession(context: Context) : VoiceInteractionSession(context) 
                 NativeVoiceAnswerer.playCloseTone(context)
                 val ok = VoiceCommands.execute(context, cmd)
                 WakeWordService.reportOutcome(true)
-                Log.i(TAG, "Voice command ${cmd::class.simpleName}: ${if (ok) "done" else "FAILED"}")
+                WakeLog.i(TAG, "Voice command ${cmd::class.simpleName}: ${if (ok) "done" else "FAILED"}")
                 if (!cancelled) NativeVoiceAnswerer.say(context, if (ok) VoiceCommands.confirmation(context, cmd) else VoiceCommands.FAILED_LINE)
                 main.post { hide() }
             }.start()

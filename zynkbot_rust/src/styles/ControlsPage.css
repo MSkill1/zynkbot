@@ -67,16 +67,29 @@
   padding: 12px;
   z-index: 1000;
 }
+/* The card clips its contents to its rounded corners and the body scrolls inside it
+   (2026-11-26, Matt, Linux desktop): when the card itself scrolled, the scrollbar ran
+   the full height with square ends over the rounded frame, and a wide body (the
+   Memory Manager's filter row) added a horizontal one. The scrollbar is also drawn
+   thin and rounded where the engine allows. */
 .controls-page {
   width: 100%;
   max-width: 560px;
   max-height: 92vh;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: #282a36;
   border-radius: 14px;
   border: 2px solid #44475a;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
   box-sizing: border-box;
+}
+.controls-page-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .controls-page-head {
   display: flex;
@@ -84,8 +97,7 @@
   gap: 10px;
   padding: 14px 16px;
   border-bottom: 2px solid #44475a;
-  position: sticky;
-  top: 0;
+  flex-shrink: 0;
   background: #282a36;
   z-index: 1;
 }
@@ -105,8 +117,42 @@
   flex-shrink: 0;
 }
 .controls-page-close:hover { background: #44475a; }
-.controls-page-body { padding: 14px 16px 18px; }
+/* The page's tour (2026-12-11): a quiet pill before the close button. */
+.controls-page-tour {
+  background: none;
+  border: 1px solid #44475a;
+  color: #8be9fd;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 19px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.controls-page-tour:hover { background: #44475a; }
+/* A tour not yet played (2026-12-18): the pill pulses gently until it has been started
+   once. With motion reduced it holds still and carries a small dot instead. */
+.controls-page-tour.new { border-color: #8be9fd; position: relative; animation: tour-pulse 1.8s ease-out infinite; }
+@keyframes tour-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(139, 233, 253, 0.55); }
+  70% { box-shadow: 0 0 0 9px rgba(139, 233, 253, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(139, 233, 253, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .controls-page-tour.new { animation: none; }
+  .controls-page-tour.new::after { content: ''; position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border-radius: 50%; background: #8be9fd; }
+}
+.controls-page-body { padding: 14px 16px 18px; box-sizing: border-box; }
 .controls-page-body > * { max-width: 100%; box-sizing: border-box; }
+
+/* The size variants (ui-redo, 2026-11-18): a small window stays a short centred card
+   everywhere, a wide one takes most of a desktop screen. */
+.controls-page.small { max-width: 420px; }
+.controls-page.wide { max-width: 1100px; }
 
 @media (max-width: 520px) {
   .controls-page-overlay { padding: 0; }
@@ -119,6 +165,15 @@
   }
   /* No safe-area padding: MainActivity reserves the status bar natively; env() here
      added it a second time and left a gray band above every page (Matt, 2026-10-25). */
+  /* A describing subtitle beside a Tour button broke into four lines here (2026-12-23). */
+  .controls-page-title small.wide-only { display: none; }
+  .controls-page-overlay.small { padding: 16px; }
+  .controls-page.small {
+    height: auto;
+    max-height: 90dvh;
+    border-radius: 14px;
+    border-width: 2px;
+  }
 }
 
 /* Current Model page (ui-redo, 2026-10-24): one row per model, keys and servers below. */
@@ -182,3 +237,8 @@
   padding: 2px 0;
   text-decoration: underline;
 }
+
+/* The two families on the Snap-ins page: Personal and Professional (2026-12-06). */
+.snapin-family { margin: 18px 0 10px; padding-bottom: 6px; border-bottom: 1px solid #44475a; font-size: 1rem; color: #f8f8f2; }
+.snapin-family:first-of-type { margin-top: 4px; }
+.snapin-family small { margin-left: 8px; font-size: 0.78rem; font-weight: 400; color: #9aa5c4; }

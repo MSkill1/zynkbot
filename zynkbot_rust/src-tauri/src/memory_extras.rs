@@ -11,10 +11,10 @@ use chrono::{Datelike, NaiveDate};
 
 /// Namespaces the UI knows how to show. Anything else the model proposes is
 /// replaced by the caller's fallback (the NLP enhancer's guess).
-pub const CANONICAL_NAMESPACES: [&str; 15] = [
+pub const CANONICAL_NAMESPACES: [&str; 16] = [
     "personal", "work", "career", "health", "family", "education", "technology",
     "science", "philosophy", "politics", "travel", "achievements", "biography",
-    "kitchen", "hobbies",
+    "kitchen", "hobbies", "grocery",
 ];
 
 /// One named thing in a memory, as the model reports it.
@@ -53,6 +53,44 @@ pub fn passing_expiry(event_date: Option<chrono::DateTime<chrono::Utc>>, now: ch
     let base = match event_date { Some(d) if d > now => d, _ => now };
     base + chrono::Duration::days(PASSING_DAYS)
 }
+
+/// A fact about a day that has already passed is not a passing fact: it stays true that it
+/// happened (Matt, 2026-12-26: "Go ahead and fix the passing mark."). The models put the
+/// mark on a flu shot of two months before, a debt paid back in the spring and a father's
+/// death years ago, and each memory left recall two weeks later (known issue 261).
+///
+/// `model_day` is the day the model gave for the fact, already checked
+/// (`validate_event_date`, so never after today); a fact about today itself can be
+/// passing. Where the model gave no day, `named_year` is what the on-device step found:
+/// 1 January of the first year the fact names (`nlp_enhancer::detect_event`). That says
+/// nothing about the day within this year ("the recital is on December 12, 2026", told on
+/// the first of the month), so it counts only when the year itself is over.
+pub fn already_happened(model_day: Option<NaiveDate>, named_year: Option<chrono::DateTime<chrono::Utc>>, today: NaiveDate) -> bool {
+    match (model_day, named_year) {
+        (Some(day), _) => day < today,
+        (None, Some(first_of_january)) => first_of_january.date_naive().year() < today.year(),
+        (None, None) => false,
+    }
+}
+
+/// The moment the memory step works in: now. The memory check (`memory_check.rs`) tells a
+/// made-up person's messages as of earlier days and sets that moment here, so that "the
+/// recital is on December 12" is read against the day it was told.
+pub fn now() -> chrono::DateTime<chrono::Utc> {
+    #[cfg(test)]
+    if let Some(told_at) = *TOLD_AT.lock().unwrap_or_else(|e| e.into_inner()) {
+        return told_at;
+    }
+    chrono::Utc::now()
+}
+
+/// The day on the person's clock at that moment.
+pub fn today() -> NaiveDate {
+    now().with_timezone(&chrono::Local).date_naive()
+}
+
+#[cfg(test)]
+pub(crate) static TOLD_AT: std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>> = std::sync::Mutex::new(None);
 
 /// Prompt text describing the extra fields. Shared by every backend.
 pub fn prompt_instructions(today: NaiveDate) -> String {
@@ -208,6 +246,32 @@ pub fn is_rewrite_request(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The mark is refused for a day before today, and for nothing else (2026-12-26).
+    #[test]
+    fn a_day_that_has_passed_is_not_a_passing_fact() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+        let day = |y, m, d| Some(NaiveDate::from_ymd_opt(y, m, d).unwrap());
+        let year = |y| Some(NaiveDate::from_ymd_opt(y, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc());
+        // The day the model gave.
+        assert!(already_happened(day(2026, 10, 10), None, today), "a flu shot in October");
+        assert!(already_happened(day(2026, 12, 25), None, today), "yesterday");
+        assert!(!already_happened(day(2026, 12, 26), None, today), "today: where the car is parked");
+        assert!(already_happened(day(2026, 3, 10), year(2026), today), "the model's day counts, not the year's first day");
+        // No day from the model: only a year that is over says anything.
+        assert!(already_happened(None, year(2024), today), "sold the boat in 2024");
+        assert!(!already_happened(None, year(2026), today), "the recital is on December 30, 2026");
+        assert!(!already_happened(None, year(2027), today), "the lease runs to 2027");
+        assert!(!already_happened(None, None, today), "no day at all");
+    }
+
+    /// Outside a test of the memory check the moment is now.
+    #[test]
+    fn the_memory_step_works_in_the_present() {
+        assert!((chrono::Utc::now() - now()).num_seconds().abs() < 5);
+        // `super::`: this module has a helper of its own with that name.
+        assert_eq!(super::today(), chrono::Local::now().date_naive());
+    }
 
     /// Two weeks after the event when it is ahead, two weeks from now otherwise (2026-10-26).
     #[test]

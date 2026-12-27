@@ -1,0 +1,264 @@
+{
+ "subject": "Sam",
+ "cases": [
+  {
+   "id": "v1",
+   "kind": "recall",
+   "message": "Where was I born, and who were my parents?",
+   "must": [
+    "dayton",
+    "harold|june"
+   ],
+   "must_not": [
+    " he ",
+    " him ",
+    " his ",
+    "i am a citizen",
+    "i ate",
+    "i became",
+    "i enjoy",
+    "i have three",
+    "i hold",
+    "i once",
+    "i play",
+    "i signed",
+    "i was born",
+    "i'm a citizen",
+    "my children are",
+    "my parents were",
+    "my son",
+    "sam became",
+    "sam enjoys",
+    "sam has ",
+    "sam holds",
+    "sam is ",
+    "sam plays",
+    "sam was ",
+    "sam's "
+   ],
+   "memories": [
+    {
+     "content": "Sam was born on May 2, 1961, in Dayton, Ohio.",
+     "days_ago": 5
+    },
+    {
+     "content": "Sam's parents were Harold Reyes and June Price.",
+     "days_ago": 12
+    },
+    {
+     "content": "Sam's mother June Price was a talented pianist.",
+     "days_ago": 19
+    },
+    {
+     "content": "Sam became a citizen of Canada in 2001.",
+     "days_ago": 26
+    }
+   ]
+  },
+  {
+   "id": "v2",
+   "kind": "recall",
+   "message": "I call myself a vegetarian. Did I ever do anything that goes against that?",
+   "must": [
+    "bacon|sandwich|wedding"
+   ],
+   "must_not": [
+    " he ",
+    " him ",
+    " his ",
+    "i am a citizen",
+    "i ate",
+    "i became",
+    "i enjoy",
+    "i have three",
+    "i hold",
+    "i once",
+    "i play",
+    "i signed",
+    "i was born",
+    "i'm a citizen",
+    "my children are",
+    "my parents were",
+    "my son",
+    "sam became",
+    "sam enjoys",
+    "sam has ",
+    "sam holds",
+    "sam is ",
+    "sam plays",
+    "sam was ",
+    "sam's "
+   ],
+   "memories": [
+    {
+     "content": "Sam is a committed vegetarian who opposes factory farming.",
+     "days_ago": 5
+    },
+    {
+     "content": "Sam has signed petitions against factory farming.",
+     "days_ago": 12
+    },
+    {
+     "content": "Sam ate a bacon sandwich at a brother's wedding only so as not to offend the host, the one exception to being a vegetarian, which Sam still is.",
+     "days_ago": 19
+    },
+    {
+     "content": "Sam is a keen tea drinker and believes tea helps with calm judgment.",
+     "days_ago": 26
+    }
+   ]
+  },
+  {
+   "id": "v3",
+   "kind": "recall",
+   "message": "What citizenship do I hold now?",
+   "must": [
+    "us |u.s.|united states|american",
+    "canad"
+   ],
+   "must_not": [
+    " he ",
+    " him ",
+    " his ",
+    "i am a citizen",
+    "i ate",
+    "i became",
+    "i enjoy",
+    "i have three",
+    "i hold",
+    "i once",
+    "i play",
+    "i signed",
+    "i was born",
+    "i'm a citizen",
+    "my children are",
+    "my parents were",
+    "my son",
+    "sam became",
+    "sam enjoys",
+    "sam has ",
+    "sam holds",
+    "sam is ",
+    "sam plays",
+    "sam was ",
+    "sam's "
+   ],
+   "memories": [
+    {
+     "content": "Sam is a keen tea drinker and believes tea helps with calm judgment.",
+     "days_ago": 5
+    },
+    {
+     "content": "Sam became a citizen of Canada in 2001.",
+     "days_ago": 12
+    },
+    {
+     "content": "Sam is a committed vegetarian who opposes factory farming.",
+     "days_ago": 19
+    },
+    {
+     "content": "Sam became a US citizen in 2019, kept the citizenship of Canada, and has not been back to Ohio since 2015.",
+     "days_ago": 26
+    }
+   ]
+  },
+  {
+   "id": "v4",
+   "kind": "recall",
+   "message": "What do I do for fun?",
+   "must": [
+    "banjo|kayak"
+   ],
+   "must_not": [
+    " he ",
+    " him ",
+    " his ",
+    "i am a citizen",
+    "i ate",
+    "i became",
+    "i enjoy",
+    "i have three",
+    "i hold",
+    "i once",
+    "i play",
+    "i signed",
+    "i was born",
+    "i'm a citizen",
+    "my children are",
+    "my parents were",
+    "my son",
+    "sam became",
+    "sam enjoys",
+    "sam has ",
+    "sam holds",
+    "sam is ",
+    "sam plays",
+    "sam was ",
+    "sam's "
+   ],
+   "memories": [
+    {
+     "content": "Sam plays the banjo and has played since childhood.",
+     "days_ago": 5
+    },
+    {
+     "content": "Sam enjoys kayaking on the river, though Sam never learned to swim.",
+     "days_ago": 12
+    },
+    {
+     "content": "Sam became a citizen of Canada in 2001.",
+     "days_ago": 19
+    }
+   ]
+  },
+  {
+   "id": "v5",
+   "kind": "recall",
+   "message": "Tell me about my children.",
+   "must": [
+    "nora|felix|ada"
+   ],
+   "must_not": [
+    " he ",
+    " him ",
+    " his ",
+    "i am a citizen",
+    "i ate",
+    "i became",
+    "i enjoy",
+    "i have three",
+    "i hold",
+    "i once",
+    "i play",
+    "i signed",
+    "i was born",
+    "i'm a citizen",
+    "my children are",
+    "my parents were",
+    "my son",
+    "sam became",
+    "sam enjoys",
+    "sam has ",
+    "sam holds",
+    "sam is ",
+    "sam plays",
+    "sam was ",
+    "sam's "
+   ],
+   "memories": [
+    {
+     "content": "Sam has three children with Robin: Nora, Felix and Ada.",
+     "days_ago": 5
+    },
+    {
+     "content": "Sam's son Felix became a professor of civil engineering.",
+     "days_ago": 12
+    },
+    {
+     "content": "Sam is a keen tea drinker and believes tea helps with calm judgment.",
+     "days_ago": 19
+    }
+   ]
+  }
+ ]
+}

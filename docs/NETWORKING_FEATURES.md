@@ -1,4 +1,4 @@
-# Zynkbot Networking Features (v0.9.6)
+# Zynkbot Networking Features (v0.9.7)
 
 **Local-first, privacy-preserving networking across your devices**
 
@@ -30,7 +30,7 @@ All features work over any shared local network (home WiFi, office LAN, or mobil
 
 ### One conversation across devices (October 2026)
 
-Whichever device you wrote to last, that thread is the current one on all of your paired devices. Another device lands in it when you bring the app back to the front, when the app starts, or, if it was left open, once it has been quiet for 45 seconds after the new messages arrive. A device never switches while you are typing, waiting for a reply or have a file attached. A device where you tapped New stays on its new thread until another device writes after that. Old threads stay in History and can be reopened at any time.
+Whichever device you wrote to last, that thread is known on all of your paired devices, but since 2026-11-12 no device puts it on screen by itself (tester Mike found a thread from another device appearing on open unwelcome). The app opens to an empty conversation with one line at the top, "▶ Continue: <title>", naming that thread; tap it to carry on there, or just send a message and the line goes away. A thread that is on screen is refreshed when it is continued on another device. Old threads stay in History and can be reopened at any time.
 
 ### How It Works (since the outbox rebuild, October 2026)
 
@@ -55,9 +55,9 @@ A device *is* its TLS certificate and device id; its IP address is only where it
 ### Setup
 
 1. Open **System Controls → ZynkSync** on both devices
-2. Note the IP address on Device 1 (port 57963)
-3. On Device 2, in System Controls → ZynkSync, tap **"➕ Enter Code from Another Device"** (or **"➕ Enter IP:Code"**) and enter Device 1's address and code
-4. Enter the 6-digit pairing code shown on Device 1
+2. On Device 1, tap **Generate Code**. It shows the device's address (port 57963) and a 6-digit code. The device whose memories you want to keep should be the one that generates the code
+3. On Device 2, in System Controls → ZynkSync, tap **Enter Code from Another Device** (or **Enter IP:Code**) and enter Device 1's address and the 6-digit code
+4. Tap **Join Network** and confirm
 5. The new device receives everything in 300-row slices sent a second apart (a few thousand rows take under a minute); from then on a change is sent within seconds of being made (the loop wakes when the outbox grows), with a 60-second cycle as the safety net for devices that were unreachable
 
 ### Implementation
@@ -87,15 +87,15 @@ Memory entities (`memory_entities`, the per-memory named things) and the knowled
 
 ### Key Features
 
-- ✅ **Share Directories**: Make local folders accessible to other devices
+- ✅ **Show a folder to your linked devices**: each device lets the others look into a folder of its files. The pages name a folder by whose files are in it: **Files from this device**, and **Files from** a linked device's name, for example "Files from Dad's phone" (2026-12-09; "share folder" had been read as one folder that two people both held)
 - ✅ **Browse Files**: See files from paired devices in real-time
-- ✅ **Download to Custom Location**: Pull files from remote devices to any local path
-- ✅ **Download to Knowledge Base**: Instantly integrate shared documents into your AI's context
-- ✅ **Your own folder is yours to tidy**: in "Browse shared files on this device" each file has **Move…** (desktop: choose where it goes; Android: the system picker) and **Remove**, which asks first and cannot be undone. On Android the same view has **+ Add Files**.
-- ✅ **Other devices' shares are read-only**: from another device you can **Save…** a file to a place of your choosing or send a document straight to the knowledge base (**→ KB**); a model file offers "Add to my models". Nothing you do there changes the other device.
+- ✅ **Save…**: pull a file from a linked device to a place of your choosing
+- ✅ **→ KB**: send a shared document straight into your knowledge base
+- ✅ **Your own folder is yours to tidy**: in "Open Files from this device" each file has **Move…** (desktop: choose where it goes; Android: the system picker) and **Remove**, which asks first and cannot be undone. On Android the same view has **+ Add Files**.
+- ✅ **Another device's files are read-only**: from another device you can **Save…** a file to a place of your choosing or send a document straight to the knowledge base (**→ KB**); a model file offers "Add to my models". Nothing you do there changes the other device.
 - ✅ **Sort**: Name, Size or Newest, shown when a folder has more than one file; the choice is kept on that device.
 - ✅ **Security**: Path traversal protection, SHA256 file hashing
-- ✅ **Refresh**: the Refresh button shows "Refreshing..." and then "✓ Refreshed". A file added to a shared folder appears on the other devices at their next Refresh
+- ✅ **Refresh**: the Refresh button shows "Refreshing..." and then "✓ Refreshed". A file added to a folder that is shown appears on the other devices at their next Refresh
 
 ### Knowledge Base Integration
 
@@ -103,14 +103,16 @@ Memory entities (`memory_entities`, the per-memory named things) and the knowled
 
 - Shared documents instantly become part of your AI's context
 - Your Zynkbot can answer questions about shared files immediately
-- No manual import process - click "Download to KB" button
+- No manual import process: tap **→ KB** beside the file
 - Files are indexed and embedded automatically
 - After the transfer the file shows "Indexing n / N chunks" until it can be asked about. Replies may be slow until this finishes
 - Great for team collaboration, family document sharing, or syncing research papers
 
-**UI Location:** ZynkLinkPanel shows two download buttons:
-- 📥 Download to Knowledge Base (automatic indexing)
-- 📂 Download to Custom Location (manual save)
+**UI Location:** beside each file from a linked device are two buttons:
+- **→ KB** (into the knowledge base, indexed automatically)
+- **Save…** (to a place you choose)
+
+A model file also offers **→ Models**, which adds it to your model list.
 
 ---
 
@@ -128,11 +130,11 @@ Zynkbot networking requires only a shared local network — and a mobile hotspot
 **Pairing over a hotspot is identical to pairing over a home network:**
 
 1. Both devices connect to the same hotspot
-2. Device A opens **System Controls → ZynkLink** and notes its IP address (shown in the UI)
-3. Device B taps "➕ Enter Code from Another Device" (or "➕ Enter IP:Code") and enters Device A's address and the 6-digit pairing code; a wrong or expired code is refused with "Invalid or expired pairing code"
+2. Device A opens **System Controls → Advanced → ZynkLink** and taps **Generate Code**, which shows its address and a 6-digit code
+3. Device B taps **Link to Device** on the same page and enters Device A's address and the code; a wrong or expired code is refused with "Invalid or expired pairing code"
 4. Paired — file sharing and ZChat work immediately
 
-The 6-digit code (10-minute expiry) handles security so no additional setup is needed.
+The 6-digit code (5-minute expiry for ZynkLink, 10 minutes for ZynkSync) handles security so no additional setup is needed. The code is never sent: each device proves to the other that it knows it, and as they do the two exchange certificates. From then on a device serves its shared files only to a device that shows the certificate it linked with. Both devices need a Zynkbot of December 2026 or later; a link made by an older one has to be made again once.
 
 **Current platform support:** Desktop (Windows and Linux) and Android (Phase 1 beta). All three features — ZynkSync, ZynkLink, and ZChat — are functional on Android. iOS is planned. Two phones can pair over a hotspot with no other hardware required.
 
@@ -147,9 +149,9 @@ The 6-digit code (10-minute expiry) handles security so no additional setup is n
 
 ### Setup
 
-1. **On sharing device**: System Controls → ZynkLink → "Share a Directory"
-2. Select folder to share and set permissions
-3. **On receiving device**: Browse shared directories from paired devices
+1. **On the device that has the files**: System Controls → Advanced → ZynkLink → "Show a folder to your linked devices" (a phone has one folder already: "Files from this device")
+2. Name the folder, pick it and tap Show
+3. **On the other device**: open "Files from" the first device's name under "Files from linked devices"
 4. Download files to custom location OR directly to knowledge base
 
 ### Security
@@ -157,7 +159,7 @@ The 6-digit code (10-minute expiry) handles security so no additional setup is n
 - **Path Traversal Protection**: Validates all file paths to prevent `../` attacks
 - **Read-Only Default**: Directories shared as read-only by default
 - **Manifest Requirement**: Only scanned files are accessible
-- **Pairing Required**: File sharing requires established ZynkLink pairing
+- **Pairing Required**: File sharing requires established ZynkLink pairing, checked by certificate on every request (not by anything the request says about itself)
 
 ### Implementation
 
@@ -176,14 +178,14 @@ The 6-digit code (10-minute expiry) handles security so no additional setup is n
 ### What It Does
 
 - Send text messages directly to any paired device
-- Real-time delivery tracking and read receipts
-- Voice input support via Web Speech API (optional)
+- Each message shows the time it was sent; the ZynkLink page shows how many are unread
+- Dictation with the app's own microphone button (optional)
 - Local storage on device (not cloud)
 
 ### Key Features
 
 - ✅ **Direct Messages**: Text messaging to any paired device
-- ✅ **Delivery Tracking**: See when messages are delivered and read
+- ✅ **Sent time and unread count**: each message shows when it was sent, and the ZynkLink page counts unread messages
 - ✅ **Voice Input**: Optional voice dictation for message composition
 - ✅ **Emoji Support**: Standard emoji picker included
 - ✅ **Real-Time**: Messages appear instantly when devices are online (3-second polling)
@@ -239,20 +241,24 @@ CREATE TABLE zchat_messages (
 
 - **Backend**: Pure Rust async messaging (`zynkbot_rust/src-tauri/src/zchat.rs`)
 - **Frontend**: React component (`zynkbot_rust/src/components/ZChatModal.jsx`)
-- **Protocol**: Direct HTTP delivery via ZynkLink connection (port 57963)
+- **Protocol**: Direct HTTPS delivery under the paired device's certificate (port 57963)
 - **Storage**: Local SQLite (`zchat_messages` table)
 
 ---
 
 ## ☁️ Cloud Backup
 
-**Encrypted backup and restore to a storage bucket you control**
+**Encrypted backup and restore**
 
-Cloud backup is opened from Memory Manager and writes to an S3-compatible bucket (Cloudflare R2 is the tested target) configured on the **Current Model** page in System Controls (the API keys are entered there) with `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and optionally `R2_BUCKET` (default `zynkbot-backups`). Each backup replaces a single object, `backup.enc`. <!-- added by Claude 2026-09-09, review -->
+Cloud backup is opened from the Memory Manager, under **Storage**, beside Backup and Restore. The copy is kept by Zynk Backup, ContainAI's backup service, which is not open yet. Beta testers can use it now for free: sign in under Storage with an email address and the code sent to it. The copy is encrypted on the device before it leaves, with a key that stays on your own devices. A device that was set up before beta 3 with an S3-compatible bucket of its own (`R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) keeps writing its one object, `backup.enc`, there until it signs in to Zynk Backup. Signing in deletes those four settings from the device; what is in the bucket is not touched. <!-- added by Claude 2026-09-09, review -->
+
+**Setting it up.** **Play the introduction** in the Storage section shows eight short screens of words that turn by themselves: what the backup is, why to have one, and that Zynk Backup stores it for you. It plays by itself the first time Storage is opened on a device with nothing set up, and its last button opens the sign-in. After signing in, back up once and store the encryption key.
 
 **What is backed up:** your memories (everything except Zynkbot's own `_zynkbot` self-knowledge) with title, content, source type, session, namespace, sync and share flags, the raw entity blob, event type, original message text, creation time and embedding; and your conversation history, both the session list (including pinned state) and every message. Restore inserts what is not already present (memories matched by content, sessions by id, messages by session, time and role), regenerates an embedding for any memory that lacks one, clears any local deletion tombstones for restored memories so sync does not remove them again, and then pushes the restored memories to paired devices. <!-- added by Claude 2026-09-09, review -->
 
-**The encryption key.** The bundle is encrypted with AES-256-GCM under a 32-byte key kept as `backup.key` in the app's data directory. The key is generated at random the first time it is needed, and the UI asks you to confirm you have saved a copy; without the key a backup cannot be decrypted. Instead of a random key you can enter a **passphrase**: it is run through Argon2id with a fixed salt, so the same passphrase produces the same key on any device, which is how a backup is recovered on a fresh install. The key also travels with **Push to all devices** (below), so a paired device that receives your API keys receives the backup key too. <!-- added by Claude 2026-09-09, review -->
+**The reminder.** Once a week, when a backup is set up and memories have changed since the last backup, one line appears over the conversation ("Your memories were last backed up 9 days ago") with Back up now and Later. The date comes from where the backup is kept, so a backup made on any device counts; Later quiets it for a week; a device with no backup set up sees nothing.
+
+**The encryption key.** The bundle is encrypted with AES-256-GCM under a 32-byte key kept as `backup.key` in the app's data directory. The key is generated at random the first time it is needed, and the UI asks you to confirm you have saved a copy; without the key a backup cannot be decrypted. Instead of a random key you can enter a **passphrase**: it is run through Argon2id with a fixed salt, so the same passphrase produces the same key on any device, which is how a backup is recovered on a fresh install. To use one: Memory Manager, Storage, **Show the key**, **Use passphrase instead**, type it twice, **Set Passphrase**. **Suggest one** under the first box (2026-12-09) offers five everyday words in plain text, since the boxes hide what is typed, with **Use it** to put them in both boxes and **Another** for five new ones. They come from the EFF's short word list (1,296 words; eleven are passed over, two look-alike pairs among them), picked with the system's random source: one passphrase in about 3.5 × 10^15. They are new words, so on a device being set up again the passphrase you already have is the one to type, and the window says so. That replaces the key on this device, the paired devices receive the new key at the next sync, and a backup made before it stays locked with the earlier key, so press Backup again. On a new device with no other device left to pair with: set up Storage, open the same window, type the same passphrase, then Restore. If you stored the long key instead (in a password manager or on paper), the same window takes it back: **I have a saved key**, paste or type the 64 characters, **Use this key**, then Restore (2026-12-09, KI-157). A key that either way replaces is kept once beside the new one as `backup.key.previous`, in case it was replaced by mistake on a device that already had backups. The key also travels with **Push to all devices** (below), so a paired device that receives your API keys receives the backup key too. <!-- added by Claude 2026-09-09, review -->
 
 ---
 
@@ -262,7 +268,7 @@ All networking features share common infrastructure:
 
 ### Device Pairing
 
-- **6-digit pairing codes** (10-minute expiration)
+- **6-digit pairing codes** (10 minutes for ZynkSync, 5 for ZynkLink)
 - **Device registry** in local database (`zynk_devices` table)
 - **Pairing relationships** (`zynk_device_pairings` table)
 - **IP discovery** via user input
@@ -285,12 +291,12 @@ All networking features share common infrastructure:
 
 ## Security Considerations
 
-### Current (v0.9.6)
+### Current (v0.9.7)
 
 - ✅ **TLS transport** for ZynkSync, ZynkLink, and ZChat LAN traffic.
 - ✅ **mTLS device authentication for ZynkSync protected routes** — sync-paired devices present a certificate during the TLS handshake, and the server verifies it against the pinned certificate in the device database. This also protects the paired-desktop Ollama proxy and API-key propagation routes.
-- ⚠️ **Separate ZynkLink/ZChat authorization** — link-only peers are authenticated through pairing records and request-level authorization. They are not yet gated by pinned client certificates; ZynkLink certificate exchange and mTLS enforcement remain roadmap work.
-- ✅ **Pairing codes** with 10-minute expiration for initial device introduction. ZynkSync pins the exchanged device certificate after pairing.
+- ✅ **ZynkLink and its chat by certificate (since 10 December 2026)**: two devices that link exchange certificates, and every file, chat and unlink request must come under the linked device's certificate. A linked device is kept apart from a synced one: a link never opens the sync routes.
+- ✅ **Pairing codes** that expire (10 minutes for ZynkSync, 5 for ZynkLink) for initial device introduction. ZynkSync pins the exchanged device certificate after pairing. The code itself is never sent: each device proves to the other that it knows it (a password-authenticated key exchange), and the certificates travel sealed under the key that gives. Both devices need a Zynkbot from the same side of 10 December 2026: a newer and an older one tell you which to update.
 - ✅ **Local network only** — not exposed to internet
 - ✅ **Path validation** prevents directory traversal in file transfers
 - ✅ **Pairing required** for all network features
@@ -355,15 +361,15 @@ sudo firewall-cmd --reload
 - Firewall blocking port 57963
 
 **Solution:**
-1. Check device pairing status in System Controls → ZynkLink
+1. Check that the devices are paired: System Controls → Advanced → ZynkLink for another person's device, System Controls → ZynkSync for your own
 2. Verify backend running on both devices
-3. Manually trigger sync from Settings
+3. Between your own devices an undelivered message is tried again every 30 seconds while the ZynkSync page says "Syncing automatically"; if it says "Paused", press **Sync Now**. To another person's device it goes out again with your next message
 
 ### Ensemble Mode Slow
 
 **Possible causes:**
 - Too many models selected (parallelizes, but coordinator waits for all)
-- Slow API models (GPT-4 can take 5-10 seconds)
+- Slow API models (a large cloud model can take 5-10 seconds)
 - Web search timeout (5 seconds)
 
 **Solution:**
@@ -430,9 +436,9 @@ sudo firewall-cmd --reload
 
 ## Platform Support
 
-**Current (v0.9.6):**
+**Current (v0.9.7):**
 - ✅ Windows 10/11
-- ✅ Linux (Ubuntu, Arch, Fedora)
+- ✅ Linux (Ubuntu 24.04 or newer, Linux Mint 22 or newer, Arch, Fedora)
 - ✅ Android (beta — APK via [GitHub Releases](https://github.com/MSkill1/zynkbot/releases/latest))
 - ⚠️ macOS (not tested)
 

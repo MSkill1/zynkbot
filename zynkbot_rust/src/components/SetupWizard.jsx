@@ -1,6 +1,8 @@
 import React, { useState, useCallback } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { openUrl } from '@tauri-apps/plugin-opener';
 
 const SYSTEM_MODELS = [
   { id: 'minilm',     name: 'all-MiniLM-L6-v2', desc: 'Semantic embeddings for memory search',         size: '~90MB'  },
@@ -13,10 +15,18 @@ const USER_MODELS = [
   // The Zynkbot model (2026-10-27): the model the app is built around, phone-sized; offered
   // on every platform, the only one offered on a phone.
   { id: ZB_MODEL_ID,      name: 'Sophro 4B, the Zynkbot model',      desc: 'Zynkbot\'s own model, Qwen3 4B tuned for memory. Phone-sized, fast, no key needed', size: '2.4GB' },
-  { id: 'qwen3-8b',       name: 'Qwen3 8B',                        desc: 'Larger all-around model for a computer with the RAM', size: '5.0GB' },
-  { id: 'deepseek-r1-8b', name: 'DeepSeek R1 Distill Llama 8B',    desc: 'Reasoning and analytical tasks',               size: '4.7GB' },
-  { id: 'llama-lexi-8b',  name: 'Llama 3.1 8B Lexi Uncensored',    desc: 'Creative, unfiltered responses',               size: '4.9GB' },
+  // The alternatives, measured on 2026-11-09 (docs/BENCHMARKS.md section 5): a line each on
+  // what the bench showed, so the choice is informed rather than a list of names.
+  { id: 'gemma4-12b',    name: 'Gemma 4 12B (Google)',            desc: 'The clear pick if you have the RAM: closest to the cloud models on replies and on linking memories. Needs about 10 GB free', size: '7.1GB' },
+  { id: 'gemma4-e4b',    name: 'Gemma 4 E4B (Google)',            desc: 'Good replies at half the size; when a detail is not in your memories it offers a web search rather than guessing', size: '5.0GB' },
+  { id: 'qwen35-9b',     name: 'Qwen3.5 9B (Alibaba)',            desc: 'Strong recall, never invents a missing detail; sometimes talks about saving things, and answers questions about China in Beijing\'s terms', size: '5.7GB' },
+  { id: 'ministral3-8b', name: 'Ministral 3 8B (Mistral, France)', desc: 'Warm, natural conversation; in testing it sometimes made up a detail it did not have, and stored facts from text that held none', size: '5.2GB' },
 ];
+
+// "2.4 to 7.1 GB": the smallest and the largest model offered, read from the list above
+// (two sentences that gave the range by hand were both out of date on 2026-12-16).
+const SIZES_GB = USER_MODELS.map(m => parseFloat(m.size)).filter(n => !Number.isNaN(n));
+export const SIZE_RANGE = `${Math.min(...SIZES_GB)} to ${Math.max(...SIZES_GB)} GB`;
 
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return '';
@@ -27,13 +37,17 @@ function formatBytes(bytes) {
 }
 
 const S = {
+  // The card sits in the middle when it fits. When the window is shorter than the card the
+  // page scrolls and the card starts at the top. Centering alone cut the card at both ends:
+  // on a short window the model list lost its title and its Download and Skip buttons, with
+  // no way to scroll to them (seen 2026-12-16 at a height of 640).
   overlay: {
     position: 'fixed', inset: 0, background: '#0d0d0d',
-    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999,
+    display: 'flex', zIndex: 9999, overflowY: 'auto', padding: '16px 0', boxSizing: 'border-box',
   },
   card: {
     background: '#1a1a1a', border: '1px solid #333', borderRadius: '12px',
-    padding: '36px 40px', maxWidth: '520px', width: '90%',
+    padding: '36px 40px', maxWidth: '520px', width: '90%', margin: 'auto',
     color: '#e0e0e0', fontFamily: 'monospace',
   },
   title:    { fontSize: '20px', fontWeight: 'bold', marginBottom: '12px', color: '#fff' },
@@ -65,17 +79,47 @@ const S = {
 // platform signal; the width test stays only as the narrow-desktop-window fallback.
 const isMobile = !!window.AndroidPaths || window.innerWidth <= 768;
 
-export default function SetupWizard({ onComplete }) {
+export default function SetupWizard({ onComplete, onAddKey, onTour }) {
   const [screen, setScreen]           = useState('welcome');
   const [progress, setProgress]       = useState({ minilm: 0, 'bert-ner': 0, 'toxic-bert': 0 });
   const [done, setDone]               = useState({ minilm: false, 'bert-ner': false, 'toxic-bert': false });
-  const [selected, setSelected]       = useState([]);
+  // The Zynkbot model's box is ticked from the start (Matt, 2026-12-26: "go ahead and tick the
+  // Zynkbot model from the start"): a person who presses the main button gets a model, and
+  // one who wants none unticks it or presses Skip.
+  const [selected, setSelected]       = useState([ZB_MODEL_ID]);
   const [currentLLM, setCurrentLLM]   = useState(null);
   const [llmProgress, setLlmProgress] = useState(0);
   const [llmBytes, setLlmBytes]       = useState({ downloaded: 0, total: 0 });
   const [llmVerifying, setLlmVerifying] = useState(false);
   const [llmQueue, setLlmQueue]       = useState([]);
   const [error, setError]             = useState(null);
+  const [gotModel, setGotModel]       = useState(false);   // a local model finished downloading: no key needed to start
+  // The walk through one key (Matt, 2026-12-11): the pasted key, what the check is doing,
+  // and what it found ('ok', 'no_credit', or a sentence when it failed).
+  const [keyValue, setKeyValue]       = useState('');
+  const [keyBusy, setKeyBusy]         = useState(false);
+  const [keyResult, setKeyResult]     = useState(null);
+  const [keyError, setKeyError]       = useState(null);
+
+  const open = (url) => { openUrl(url).catch(() => { try { window.open(url, '_blank'); } catch (_) { /* nothing more to try */ } }); };
+
+  // Check the key with OpenAI, and save it only when OpenAI accepts it. A right key on an
+  // account with no credit is saved too: the person adds credit and nothing else is left.
+  const checkAndSaveKey = useCallback(async () => {
+    const value = keyValue.trim();
+    if (!value) { setKeyError('Paste the key first.'); return; }
+    setKeyBusy(true); setKeyError(null); setKeyResult(null);
+    try {
+      const verdict = await invoke('check_openai_key', { value });
+      await invoke('set_api_key', { key: 'OPENAI_API_KEY', value });
+      setKeyResult(verdict);
+      setKeyValue('');
+    } catch (e) {
+      setKeyError(String(e));
+    } finally {
+      setKeyBusy(false);
+    }
+  }, [keyValue]);
 
   const startRequired = useCallback(async () => {
     setScreen('downloading_required');
@@ -122,6 +166,7 @@ export default function SetupWizard({ onComplete }) {
         setLlmVerifying(false);
         await invoke('download_user_model', { modelId });
       }
+      setGotModel(true);
       setScreen('complete');
     } catch (e) {
       setError(String(e));
@@ -152,7 +197,7 @@ export default function SetupWizard({ onComplete }) {
         <div style={S.title}>Welcome to Zynkbot</div>
         <p style={S.body}>
           Before first use, Zynkbot needs to download several files.
-          Everything runs locally — no data leaves your device.
+          Everything runs on your device, and your messages and memories stay on it.
         </p>
 
         <div style={S.label}>Required — downloads automatically (~970MB total)</div>
@@ -169,14 +214,14 @@ export default function SetupWizard({ onComplete }) {
           <p style={{ ...S.body, marginBottom: 0 }}>
             Next, Zynkbot offers its own model (2.4 GB): it runs on this phone with no key and nothing sent anywhere.
             A cloud model is the other choice; add its key after setup via{' '}
-            <strong style={{ color: '#ccc' }}>⚙ Settings → Keys and servers</strong>.
+            <strong style={{ color: '#ccc' }}><Icon name="settings" /> Settings → Keys and servers</strong>.
           </p>
         ) : (
           <>
             <div style={S.label}>Optional — local LLM for offline chat</div>
             <p style={{ ...S.body, marginBottom: 0 }}>
-              Choose one or more on the next screen (4.7–5.0GB each), or skip and connect
-              an API key (OpenAI, Anthropic, xAI, or Mistral) instead. Local models work without internet;
+              Choose one or more on the next screen ({SIZE_RANGE} each), or skip and connect
+              an API key (OpenAI, Anthropic, xAI or Mistral) instead. Local models work without internet;
               API models require a connection. You can add local models at any time from Settings.
             </p>
           </>
@@ -216,10 +261,10 @@ export default function SetupWizard({ onComplete }) {
         <div style={S.title}>Choose a local model (optional)</div>
         <p style={S.body}>
           Local models run entirely on your device with no internet needed.
-          Select any you want to download now — 2.4 to 5 GB each.
+          Select any you want to download now — {SIZE_RANGE} each.
           You can skip this and use an API key instead — add yours after setup
-          via the <strong style={{ color: '#ccc' }}>⚙ Settings</strong> button in the bottom-left corner.
-          Local models can also be added from Settings at any time.
+          via the <strong style={{ color: '#ccc' }}><Icon name="settings" /></strong> button in the bottom-left corner (System Controls).
+          Local models can also be added from there at any time.
         </p>
 
         {USER_MODELS.map(m => (
@@ -240,7 +285,7 @@ export default function SetupWizard({ onComplete }) {
           <div style={{ color: '#aaa', fontSize: '13px', marginBottom: '4px' }}>
             <strong style={{ color: '#ccc' }}>Prefer Ollama?</strong> Ollama is free, open-source, and gives you access to hundreds of models.
             Install it from <strong style={{ color: '#7c5cbf' }}>ollama.com</strong> before or after setup — once running, configure it in{' '}
-            <strong style={{ color: '#ccc' }}>⚙ Settings → API Keys</strong>.
+            <strong style={{ color: '#ccc' }}><Icon name="settings" /> Settings → API Keys</strong>.
           </div>
         </div>
 
@@ -323,15 +368,137 @@ export default function SetupWizard({ onComplete }) {
     );
   }
 
+  // The walk through one key (Matt, 2026-12-11: "if they're going to get an API key, they
+  // probably at least want to get OpenAI's ... it's billed monthly by usage"). OpenAI's
+  // first, because that key also serves dictation, reading aloud and Child mode. The
+  // amounts are OpenAI's own (help.openai.com, read 2026-12-11): 5 dollars is the least
+  // that can be added, credit lasts a year, and refilling by itself is on unless
+  // switched off.
+  if (screen === 'key_walk') {
+    const step = { ...S.body, marginBottom: '14px', color: '#bbb' };
+    const link = { ...S.btnGhost, marginTop: '6px', marginLeft: 0, padding: '7px 14px', fontSize: '13px', color: '#c9b8f0', borderColor: '#7c5cbf' };
+    return (
+      <div data-modal="" style={S.overlay}>
+        <div style={{ ...S.card, maxHeight: '92vh', overflowY: 'auto' }}>
+          <div style={S.title}>A key for a cloud model</div>
+          {keyResult ? (
+            <>
+              {keyResult === 'no_credit' ? (
+                <p style={S.body}>
+                  The key is right and it is saved on this device. The account has no credit
+                  yet, so OpenAI will not answer. Add credit on its billing page, 5 dollars
+                  is enough, and it works from then on.
+                </p>
+              ) : (
+                <p style={S.body}>
+                  The key works, and it is saved on this device and nowhere else. To use it,
+                  open System Controls, then Current Model, and choose a GPT model. Keys
+                  for other companies go in on that same page.
+                </p>
+              )}
+              {keyResult === 'no_credit' && (
+                <div><button style={link} onClick={() => open('https://platform.openai.com/settings/organization/billing/overview')}>Open OpenAI's billing page</button></div>
+              )}
+              <div><button style={S.btn} onClick={onComplete}>Launch Zynkbot</button></div>
+            </>
+          ) : (
+            <>
+              <p style={S.body}>
+                A key is a line of letters that lets Zynkbot ask a company's model on your
+                account. It is not a subscription. You put a little credit on the account
+                and pay only for what you use; a model you never ask costs nothing. A few
+                exchanges a day come to about 1.50 to 4 dollars a month.
+              </p>
+              <p style={step}>
+                <strong>1. Make an account with OpenAI.</strong> It opens in your browser.
+                This is OpenAI's page for developers, not the ChatGPT app, and a ChatGPT
+                subscription does not include it.
+                <br /><button style={link} onClick={() => open('https://platform.openai.com/api-keys')}>Open OpenAI's key page</button>
+              </p>
+              <p style={step}>
+                <strong>2. Add credit.</strong> On its Billing page add a card and 5 dollars,
+                the least it takes. It offers to refill by itself when the credit runs low:
+                switch that off if you would rather decide each time. Credit you do not use
+                within a year is lost.
+                <br /><button style={link} onClick={() => open('https://platform.openai.com/settings/organization/billing/overview')}>Open OpenAI's billing page</button>
+              </p>
+              <p style={step}>
+                <strong>3. Make the key.</strong> On the key page press "Create new secret
+                key", then copy it. It is shown once.
+              </p>
+              <p style={{ ...step, marginBottom: '6px' }}>
+                <strong>4. Paste it here.</strong> Zynkbot checks it with OpenAI by sending
+                two words, then saves it on this device only.
+              </p>
+              <input
+                type="password"
+                aria-label="OpenAI key"
+                placeholder="sk-..."
+                value={keyValue}
+                onChange={(e) => { setKeyValue(e.target.value); setKeyError(null); }}
+                autoComplete="off"
+                style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', background: '#111', color: '#eee', border: '1px solid #3a3a3a', borderRadius: '6px', fontFamily: 'monospace', fontSize: '14px' }}
+              />
+              {keyError && <div style={{ ...S.errorBanner, marginTop: '12px', marginBottom: 0 }}>{keyError}</div>}
+              <div>
+                <button style={{ ...S.btn, opacity: keyBusy ? 0.6 : 1 }} disabled={keyBusy} onClick={checkAndSaveKey}>{keyBusy ? 'Checking…' : 'Check and save'}</button>
+                <button style={S.btnGhost} disabled={keyBusy} onClick={() => setScreen('complete')}>Back</button>
+              </div>
+              <p style={{ ...S.body, marginTop: '18px', marginBottom: 0 }}>
+                This key also turns on dictation by OpenAI, reading replies aloud, and Child mode.
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // The last screen says first what works with nothing more (Matt, 2026-12-11): with a
+  // model on the device a person can stop here, and a cloud model is an offer, not a
+  // step. Without a local model nothing can answer until a key is added, so there the
+  // key is the first button (Matt, 2026-12-03). Both lead into the walk above.
   if (screen === 'complete') return (
     <div data-modal="" style={S.overlay}>
       <div style={S.card}>
         <div style={S.title}>Setup complete</div>
-        <p style={S.body}>
-          Zynkbot is ready to use. All required models are downloaded and configured.
-          You can download additional local models at any time from Settings.
+        {gotModel ? (
+          <>
+            <p style={S.body}>
+              Zynkbot is ready. It answers with the model on this device, and what you say
+              to it goes to no AI company. That is all you need.
+            </p>
+            <p style={S.body}>
+              A cloud model is stronger on hard questions. It needs a key from the company
+              that runs it, about 5 dollars to begin and then only what you use. You can
+              add one now or at any time later.
+            </p>
+            <div>
+              <button style={S.btn} onClick={onComplete}>Launch Zynkbot</button>
+              <button style={S.btnGhost} onClick={() => setScreen('key_walk')}>Add a cloud model</button>
+            </div>
+            {onTour && <div><button style={{ ...S.btnGhost, marginLeft: 0, marginTop: '10px' }} onClick={onTour}>Show me around first</button></div>}
+          </>
+        ) : (
+          <>
+            <p style={S.body}>
+              Zynkbot is ready, but has no model to answer with yet. Add a key for a cloud
+              model now, about 5 dollars to begin and then only what you use, or download
+              a model for this device later from the Current Model page.
+            </p>
+            <div>
+              <button style={S.btn} onClick={() => setScreen('key_walk')}>Add a key, step by step</button>
+              <button style={S.btnGhost} onClick={onAddKey || onComplete}>I have a key already</button>
+            </div>
+            <div><button style={{ ...S.btnGhost, marginLeft: 0, marginTop: '10px' }} onClick={onComplete}>Launch without a key</button></div>
+          </>
+        )}
+        {/* Matt, 2026-12-09: setup should say where the Report button is, for the day
+            something goes wrong. */}
+        <p style={{ ...S.body, marginTop: '18px', marginBottom: 0 }}>
+          If something goes wrong, open {isMobile ? 'Settings' : 'the gear'} and press Report. It builds a report on
+          your device for you to send.
         </p>
-        <div><button style={S.btn} onClick={onComplete}>Launch Zynkbot</button></div>
       </div>
     </div>
   );

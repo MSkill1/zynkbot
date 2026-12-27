@@ -1,0 +1,39 @@
+# A fact about someone else, told inside a conversation (measured on 2026-12-26).
+#
+# 45 of the made-up person's 250 messages say no I, me, my or we: "Ruth lives in Dover
+# with her husband Theo and their daughter Ana." Told alone, such a message often gives
+# no memory, because the model that lists the facts is asked for the facts about the
+# person and cannot know whose sister Ruth is. In the app that model also gets the two
+# turns just before the message (`recent_turns_text` in commands/chat.rs). This file
+# holds such turns, so that `people_facts_in_a_conversation` in memory_check.rs can send
+# each of the 45 messages twice: once after two turns that speak of the same person or
+# thing, and once after the two turns of the line that starts with a star, which speak of
+# something else.
+#
+# key, or the start of several keys | what the person said just before | what Zynkbot answered
+#
+# A turn says whose the person or thing is and nothing that the messages themselves tell.
+# Nobody real.
+
+* | What is a good way to get rust off a cast iron pan? | Scrub the pan with coarse salt and a little oil, rinse it, dry it on the stove, and rub in a thin coat of oil.
+
+ruth_ | I talked to my sister Ruth on the phone last night. | Good that the two of you caught up. How is Ruth doing?
+theo_ | My brother-in-law Theo stopped by the shop this morning. | Nice of Theo to stop by. What is new with him?
+ana_ | My niece Ana spent Saturday with me in the shop. | That sounds like a good day. What is new with Ana?
+biscuit_ | I took my dog Biscuit for a long walk this morning. | A good start to the day for both of you. How is Biscuit doing?
+house_trash | I am still learning how things work on my street, Alder Lane. | It takes a while to learn a street's routines. What have you found out?
+work_marco_ | My helper Marco and I finished sanding the cabinet doors today. | That is a good piece of work done. How is Marco?
+work_shop_lease | I was going through the paperwork for my shop on Mill Street. | Paperwork is worth keeping straight. What did you find?
+work_patel_ | I was at Mrs. Patel's house today to measure the kitchen for the cabinets I am building for her. | Measuring twice pays off. How is Mrs. Patel's job coming along?
+work_church_ | I worked on the oak pews I am repairing for St. Anne's church today. | Pews are honest work. How are they coming along?
+work_lumber_ | I ordered more white oak for my shop this week. | White oak is a good choice. When do you expect it?
+work_slides_ | I am waiting on hardware for the drawers I am building. | Drawers go together quickly once the hardware is in. What is on order?
+work_insurance | I was going through the paperwork for my business, Rivers Carpentry. | Good to keep on top of the paperwork. What came up?
+work_website | I was looking at the website of my business, Rivers Carpentry, last night. | A fresh look is useful now and then. What did you notice?
+work_printer | I spent the morning printing invoices in my shop office. | Invoices are never the fun part. How did it go?
+food_christmas | I am sorting out my family's plans for the holidays. | It helps to have the plans settled early. What is decided so far?
+hank_ | I went fishing with my friend Hank on Saturday. | A day on the water with a friend is hard to beat. How is Hank?
+money_property_tax | I sat down with the bills for my house in Salem last night. | Good to stay ahead of the bills. What is coming due?
+misc_snow | I live in Salem and I am getting my truck ready for the weather. | Wise to be ready. What is the forecast?
+misc_flood | My basement on Alder Lane got wet in a storm a while back. | That is no fun to deal with. Was your house the only one?
+misc_dam | I follow what my town does about the Mill Pond dam. | Local matters like that deserve attention. What is the latest?

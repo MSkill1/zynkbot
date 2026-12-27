@@ -152,6 +152,30 @@ pub struct Transcript {
     pending: usize,
 }
 
+/// The pause that closes a segment on the server. 700 ms cut a sentence at every breath,
+/// and the model ends a cut-off segment with "..." (Matt, 2026-12-05).
+pub const SEGMENT_SILENCE_MS: u32 = 1200;
+
+/// A segment as it goes into the transcript: the three periods (or the ellipsis character)
+/// the model puts where a pause cut the segment are dropped, at either end. A real full
+/// stop stays.
+pub fn without_pause_dots(segment: &str) -> &str {
+    let mut s = segment.trim();
+    loop {
+        let t = if let Some(r) = s.strip_prefix('…') { r } else if s.starts_with("..") { s.trim_start_matches('.') } else { s };
+        let t = t.trim_start();
+        if t.len() == s.len() { break; }
+        s = t;
+    }
+    loop {
+        let t = if let Some(r) = s.strip_suffix('…') { r } else if s.ends_with("..") { s.trim_end_matches('.') } else { s };
+        let t = t.trim_end();
+        if t.len() == s.len() { break; }
+        s = t;
+    }
+    s
+}
+
 fn join_text(a: &str, b: &str) -> String {
     let (a, b) = (a.trim(), b.trim());
     match (a.is_empty(), b.is_empty()) {
@@ -174,7 +198,7 @@ impl Transcript {
             }
             Event::Completed(t) => {
                 self.pending = self.pending.saturating_sub(1);
-                self.committed = join_text(&self.committed, t);
+                self.committed = join_text(&self.committed, without_pause_dots(t));
                 self.partial.clear();
                 true
             }
@@ -193,7 +217,7 @@ impl Transcript {
     }
 
     pub fn text(&self) -> String {
-        join_text(&self.committed, &self.partial)
+        join_text(&self.committed, without_pause_dots(&self.partial))
     }
 
     pub fn pending(&self) -> usize {
@@ -263,6 +287,12 @@ impl Session {
         Ok((feeder, Session { tx, result_rx, thread: Some(thread) }))
     }
 
+    /// True once the session thread has ended on its own (never connected, an error, the
+    /// socket gone): no more words will arrive, so their absence is not silence.
+    pub fn has_failed(&self) -> bool {
+        self.thread.as_ref().map_or(true, |t| t.is_finished())
+    }
+
     /// Commits the last audio and waits for its transcript. `Ok(text)` is the whole
     /// transcript of the recording; `Err` means the caller should upload the clip.
     pub fn finish(mut self) -> Result<String, String> {
@@ -290,7 +320,7 @@ fn session_update() -> String {
                 "input": {
                     "format": { "type": "audio/pcm", "rate": 24000 },
                     "transcription": { "model": crate::DICTATION_MODEL, "language": "en" },
-                    "turn_detection": { "type": "server_vad", "silence_duration_ms": 700 }
+                    "turn_detection": { "type": "server_vad", "silence_duration_ms": SEGMENT_SILENCE_MS }
                 }
             }
         }
@@ -461,6 +491,20 @@ mod tests {
     }
 
     #[test]
+    fn pause_dots_are_dropped_and_a_full_stop_stays() {
+        assert_eq!(without_pause_dots("I was thinking..."), "I was thinking");
+        assert_eq!(without_pause_dots("…and then we left."), "and then we left.");
+        assert_eq!(without_pause_dots("That is all."), "That is all.");
+        assert_eq!(without_pause_dots(" ... "), "");
+        let mut t = Transcript::default();
+        t.apply(&Event::Completed("I was thinking...".into()));
+        t.apply(&Event::Completed("... about the chicken.".into()));
+        assert_eq!(t.text(), "I was thinking about the chicken.");
+        t.apply(&Event::Delta("and the rice...".into()));
+        assert_eq!(t.text(), "I was thinking about the chicken. and the rice");
+    }
+
+    #[test]
     fn transcript_joins_segments_and_tracks_pending() {
         let mut t = Transcript::default();
         assert!(t.apply(&Event::Delta("Hel".into())));
@@ -533,7 +577,7 @@ mod tests {
         assert_eq!(u["session"]["type"], "transcription");
         assert_eq!(u["session"]["audio"]["input"]["format"]["rate"], 24000);
         assert_eq!(u["session"]["audio"]["input"]["transcription"]["model"], crate::DICTATION_MODEL);
-        assert_eq!(u["session"]["audio"]["input"]["turn_detection"]["silence_duration_ms"], 700);
+        assert_eq!(u["session"]["audio"]["input"]["turn_detection"]["silence_duration_ms"], 1200);
     }
 
     #[test]

@@ -14,7 +14,7 @@ A first-run setup wizard handles all model downloads automatically.
 
 > ⚠️ **Local models are CPU-only in pre-built binaries.** They work but can have 60+ second responses on some hardware. For optimized local model performance with CUDA support, clone and use the developer install below. API models are unaffected.
 
-**Uninstalling:** Use Add/Remove Programs as normal. To fully delete your data (memories, conversation history, downloaded models), also manually delete `%LOCALAPPDATA%\zynkbot` after uninstalling.
+**Uninstalling:** Use Add/Remove Programs as normal. To fully delete your data (memories, conversation history, downloaded models), also manually delete `%LOCALAPPDATA%\zynkbot` and `%LOCALAPPDATA%\ai.containai.zynkbot` after uninstalling.
 
 ---
 
@@ -69,7 +69,7 @@ START_ZYNKBOT.bat
 >
 > **Why full reinstall?** Rust compiles different binary code for CPU vs GPU mode. Simply re-running install.bat after adding CUDA causes build cache conflicts. The uninstall script cleanly removes everything so the installer can rebuild properly with CUDA.
 >
-> If you don't have an NVIDIA GPU or choose to skip CUDA installation, Zynkbot will work fine in CPU mode — API-based models (Claude, GPT-4, etc.) are unaffected. Only local models will run slower.
+> If you don't have an NVIDIA GPU or choose to skip CUDA installation, Zynkbot will work fine in CPU mode — API-based models (Claude, GPT, etc.) are unaffected. Only local models will run slower.
 
 ---
 
@@ -101,7 +101,7 @@ The `install.bat` script automatically installs and configures:
 **Note:** No database server is required. Zynkbot uses an embedded SQLite database created automatically on first launch.
 
 **Optional:**
-- 📦 Local LLM models (Llama, Qwen, DeepSeek) - prompted during installation
+- 📦 Local LLM models (Sophro, Gemma 4, Qwen3.5, Ministral 3) - prompted during installation
 
 **Time:** 15-40 minutes (depends on internet speed and model downloads)
 
@@ -174,7 +174,7 @@ The installer will:
 1. **Check/Install Dependencies** (~5 min)
    - Installs Chocolatey, Node.js, Git, wget
    - Detects or installs Rust toolchain — skipped automatically if already installed
-   - You may need to press Enter to accept Rust defaults if installing fresh
+   - Rust installs with its default choices, without questions
 
 2. **Configure Environment** (~1 min)
    - Creates `.env` file
@@ -194,10 +194,12 @@ The installer will:
 
 6. **Optional: Download LLM Models** (~5-15 min)
    - You'll be prompted to choose:
-     - `1` - Qwen3 8B (5.0GB) - Best all-around; recommended for new users
-     - `2` - DeepSeek R1 Distill Llama 8B (4.7GB) - Reasoning model; analytical tasks
-     - `3` - Llama 3.1 8B Lexi Uncensored (4.9GB) - Creative, unfiltered responses
-   - Enter numbers space-separated: `1 2 3` or just `1`
+     - `1` - Sophro 4B, the Zynkbot model (2.4GB) - the model Zynkbot is built around
+     - `2` - Gemma 4 12B (7.1GB) - the clear pick if you have the RAM
+     - `3` - Gemma 4 E4B (5.0GB) - good replies at half the size
+     - `4` - Qwen3.5 9B (5.7GB) - strong recall; Beijing's terms on China
+     - `5` - Ministral 3 8B (5.2GB) - warm conversation; sometimes makes up a detail
+   - Enter numbers space-separated: `1 2` or just `1`
    - Press Enter to skip
 
 ### Step 5: Installation Complete! 🎉
@@ -255,7 +257,7 @@ START_ZYNKBOT.bat
 
 **Problem: Rust installation hangs**
 - **Solution:**
-  - Press Enter when prompted to proceed with default installation
+  - The installer asks nothing at this step; a first install of Rust can take several minutes
   - If stuck, close and run installer again (it will skip already-installed components)
 
 **Problem: Model download fails**
@@ -323,9 +325,6 @@ ZYNK_MODEL_BACKEND=local
 OPENAI_API_KEY=
 ANTHROPIC_API_KEY=
 XAI_API_KEY=
-ZYNK_CONTAINMENT_MODE=sovereign
-ZYNKSYNC_AUTO_SYNC=true
-ZYNKSYNC_SYNC_INTERVAL=60
 ```
 
 ### 3. Install Dependencies
@@ -346,27 +345,28 @@ See [MODELS.md](MODELS.md) for manual model download instructions.
 ### Add API Keys (Optional)
 
 1. Start Zynkbot
-2. Click ⚙️ **Settings** icon
-3. Click **API Keys**
+2. Open ⚙️ **System Controls**, then **Current Model**
+3. Open **Keys and servers**
 4. Add your API keys:
-   - OpenAI (for GPT models) — also enables Whisper voice transcription and TTS response dictation
+   - OpenAI (for GPT models) — also enables dictation through OpenAI and replies read aloud
    - Anthropic (for Claude models)
    - xAI (for Grok models)
+   - Mistral
 
 **Not required** - Zynkbot works offline with local models!
 
 ### Complete Onboarding
 
-1. Click 🎯 **"Get to Know You"** button
+1. Open ⚙️ System Controls → **Getting Started** and click **Start 5-Minute Onboarding**
 2. Answer personalization questions
 3. Zynkbot learns your preferences
 
 ### Add Documents to Knowledge Base
 
 1. System Controls → **Knowledge Base**
-2. Click **"Manage Documents"**
-3. Add your documents (.txt, .md, .json, code files — PDF support coming soon)
-4. Click 📚 **KB button** in chat to search them
+2. Add your files there, then index them
+3. Text, Markdown, JSON, code, PDF, saved HTML pages and Word documents are read
+4. Click the 📖 **KB button** (an open book and the letters KB, under the message box) to search them
 
 ---
 
@@ -424,7 +424,7 @@ After installation:
 
 1. ✅ Start Zynkbot (`START_ZYNKBOT.bat`)
 2. 🔑 Add API keys (optional - System Controls → Current Model)
-3. 🎯 Complete onboarding ("Get to Know You" button)
+3. 🎯 Complete onboarding (System Controls → Getting Started)
 4. 📚 Add documents to Knowledge Base (optional)
 5. 💬 Start chatting!
 6. 📱 **Pair your Android phone** — install the Zynkbot APK on your phone, then open System Controls → ZynkSync on both devices to pair them. Your memory syncs automatically whenever both devices are on the same network.

@@ -41,6 +41,12 @@ pub const OUTBOX_SETTLE_MAX_SECS: u64 = 6;
 /// Pause between the slices of a first contact, and the most slices one cycle runs.
 pub const FULL_SEND_SLICE_PAUSE_SECS: u64 = 1;
 pub const FULL_SEND_MAX_ROUNDS: usize = 200;
+/// Heartbeat to a silent peer: 15 s, doubling per failure, at most two minutes.
+const HEARTBEAT_BACKOFF_BASE_SECS: u64 = 15;
+const HEARTBEAT_BACKOFF_MAX_SECS: u64 = 120;
+/// Sync with an unreachable peer: a minute, doubling per failure, at most ten minutes.
+const SYNC_BACKOFF_BASE_SECS: u64 = 60;
+const SYNC_BACKOFF_MAX_SECS: u64 = 600;
 use crate::transport::Transport;
 
 
@@ -97,6 +103,11 @@ pub struct SyncMemory {
     /// The row's name on every device (0013).
     #[serde(default)]
     pub sync_id: Option<String>,
+    /// The scheme the vector was made with (`memory::EMBEDDING_SCHEME`, 0034). A device on
+    /// a version before 2026-12-26 sends none: its vectors are of the old kind, which this
+    /// device cannot compare with its own, so it makes its own (`sync_outbox::apply_memory`).
+    #[serde(default)]
+    pub embedding_scheme: Option<String>,
 }
 
 fn default_memory_placement() -> String {
@@ -138,6 +149,15 @@ pub struct SyncConversationSession {
     pub pinned: Option<bool>,
     #[serde(default)]
     pub pinned_at: Option<String>,
+    /// When New was last pressed on the thread (0029); closed while at or after last_active.
+    #[serde(default)]
+    pub closed_at: Option<String>,
+    /// The person typed this title (0030), and when the title was last set (0032). Absent
+    /// from an older peer: its title is taken as the app's own, of no known time.
+    #[serde(default)]
+    pub title_by_user: Option<bool>,
+    #[serde(default)]
+    pub title_at: Option<String>,
 }
 
 /// Conversation message payload for cross-device sync
@@ -244,6 +264,15 @@ impl ZynkSyncService {
         if moved > 0 {
             println!("[ZynkSync] Adopted user id {}…: {} existing row(s) moved under it and queued for the peers", &new_user_id[..8.min(new_user_id.len())], moved);
         }
+        // What a partner was handed before this moment was picked under the old id, so
+        // it does not count as sent (KI-240, 2026-12-20: a phone that had left and typed
+        // a code again handed the host its memories and no conversation while the
+        // question about the shared identity was still on its screen, and then counted
+        // the host as served). Every partner gets the live tables once more.
+        let forgotten = crate::sync_outbox::forget_sent_progress(&self.db_pool, &self.identity().device_id).await?;
+        if forgotten > 0 {
+            println!("[ZynkSync] The user id changed: {} partner(s) are sent the live tables once more under the new one", forgotten);
+        }
         Ok(moved)
     }
     pub fn set_device_name(&self, name: &str) { self.transport.set_device_name(name) }
@@ -301,7 +330,8 @@ impl ZynkSyncService {
         .await
         .map_err(|e| format!("Failed to store pairing code: {}", e))?;
 
-        println!("[ZynkSync] Generated pairing code: {} (expires in 10 minutes)", code);
+        self.transport.guesses_start_again("pairing").await;
+        println!("[ZynkSync] Generated a pairing code (expires in 10 minutes)");
         Ok(code)
     }
 
@@ -327,7 +357,8 @@ impl ZynkSyncService {
 
         // Try to contact the device and verify pairing code
         let url = format!("https://{}:{}", host, port);
-        let verify_endpoint = format!("{}/api/zynksync/verify-pairing", url);
+        let begin_endpoint = format!("{}/api/zynksync/pair/begin", url);
+        let finish_endpoint = format!("{}/api/zynksync/pair/finish", url);
 
         // Get client's user_id for validation
         let client_user_id = match self.user_id() {
@@ -358,9 +389,10 @@ impl ZynkSyncService {
 
         // Send pairing code for verification WITH our device info (timeout after 5 seconds)
         // NOTE: We don't send client_ip anymore - the server extracts it from the TCP connection
-        println!("[ZynkSync] Sending pairing verification request to: {}", verify_endpoint);
+        println!("[ZynkSync] Beginning the pairing exchange with: {}", begin_endpoint);
+        // What this device says of itself. It is sent sealed under the key the exchange
+        // gives (pair_exchange.rs); the code itself is never sent.
         let mut request_body = serde_json::json!({
-            "pairing_code": pairing_code,
             "client_device_id": self.device_id,
             "client_device_name": self.device_name(),
             "client_port": self.port(),
@@ -396,6 +428,11 @@ impl ZynkSyncService {
             }))
         })
         .collect();
+        // The devices this one syncs with before the pairing: each is told of the device
+        // paired with below (`announce`).
+        let partners_before: Vec<String> = client_peers.iter()
+            .filter_map(|p| p.get("device_id").and_then(|v| v.as_str()).map(String::from))
+            .collect();
         if !client_peers.is_empty() {
             request_body["client_peers"] = serde_json::json!(client_peers);
             println!("[ZynkSync] Sending {} peer(s) to host for bidirectional mesh introduction", client_peers.len());
@@ -413,9 +450,37 @@ impl ZynkSyncService {
             .build()
             .map_err(|e| format!("Failed to build pairing client: {}", e))?;
 
+        // First request: this device's message of the exchange for the other's.
+        let (run, my_message) = crate::pair_exchange::begin(crate::pair_exchange::Side::Joins, crate::pair_exchange::Purpose::OwnDevices, pairing_code);
+        let begun = tofu_client
+            .post(&begin_endpoint)
+            .json(&serde_json::json!({ "message": BASE64.encode(&my_message) }))
+            .send()
+            .await
+            .map_err(|e| format!("Could not connect to device: {}", e))?;
+        if matches!(begun.status().as_u16(), 404 | 405) {
+            return Err(format!("Pairing failed: {}", OTHER_DEVICE_IS_OLDER));
+        }
+        if !begun.status().is_success() {
+            let status = begun.status();
+            let error_body = begun.text().await.unwrap_or_default();
+            let reason = serde_json::from_str::<serde_json::Value>(&error_body).ok()
+                .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+                .unwrap_or_else(|| format!("status {}", status));
+            return Err(format!("Pairing failed: {}", reason));
+        }
+        let begun: serde_json::Value = begun.json().await.map_err(|e| format!("Pairing failed: the other device's answer could not be read: {}", e))?;
+        let their_message = begun.get("message").and_then(|v| v.as_str())
+            .and_then(|b64| BASE64.decode(b64).ok())
+            .ok_or("Pairing failed: the other device sent no pairing message")?;
+        let run_id = begun.get("run").and_then(|v| v.as_str()).ok_or("Pairing failed: the other device named no pairing run")?.to_string();
+        let sealer = run.finish(&their_message).map_err(|e| format!("Pairing failed: {}", e))?;
+        let sealed_request = sealer.seal(request_body.to_string().as_bytes()).map_err(|e| format!("Pairing failed: {}", e))?;
+
+        // Second request: what this device says of itself, sealed.
         let response = tofu_client
-            .post(&verify_endpoint)
-            .json(&request_body)
+            .post(&finish_endpoint)
+            .json(&serde_json::json!({ "run": run_id, "sealed": BASE64.encode(&sealed_request) }))
             .send()
             .await
             .map_err(|e| format!("Could not connect to device: {}", e))?;
@@ -443,9 +508,14 @@ impl ZynkSyncService {
         #[cfg(debug_assertions)]
         println!("[ZynkSync] Received response body ({} bytes): {}", response_text.len(), response_text);
 
-        // Try to parse it as JSON
-        let device_info: serde_json::Value = serde_json::from_str(&response_text)
-            .map_err(|e| format!("Invalid JSON response from device: {} | Response was: {}", e, response_text))?;
+        // The answer is sealed under the same key: it opens only when the other device
+        // used the code typed here, so the certificate inside is that device's own.
+        let sealed_answer = serde_json::from_str::<serde_json::Value>(&response_text).ok()
+            .and_then(|v| v.get("sealed").and_then(|s| s.as_str()).and_then(|b64| BASE64.decode(b64).ok()))
+            .ok_or("Pairing failed: the other device's answer was not sealed")?;
+        let opened = sealer.open(&sealed_answer).map_err(|e| format!("Pairing failed: {}", e))?;
+        let device_info: serde_json::Value = serde_json::from_slice(&opened)
+            .map_err(|e| format!("Pairing failed: the other device's answer could not be read: {}", e))?;
 
         #[cfg(debug_assertions)]
         println!("[ZynkSync] Successfully parsed response JSON: {}", serde_json::to_string_pretty(&device_info).unwrap_or_default());
@@ -520,10 +590,11 @@ impl ZynkSyncService {
             .and_then(|v| v.as_str())
             .and_then(|b64| BASE64.decode(b64).ok());
 
-        if let Some(ref der) = peer_cert_der {
-            println!("[TLS] Received peer cert ({} bytes) — storing for pinning", der.len());
-        } else {
-            println!("[TLS] Warning: peer did not provide TLS certificate — connection will use TOFU");
+        match peer_cert_der.as_ref() {
+            Some(der) if !der.is_empty() =>
+                println!("[TLS] Received peer cert ({} bytes) — storing for pinning", der.len()),
+            // No certificate, no pairing: nothing later could tell that device from another.
+            _ => return Err("The other device sent no certificate, so it was not paired".to_string()),
         }
 
         // Store in database
@@ -585,6 +656,22 @@ impl ZynkSyncService {
 
         println!("[ZynkSync] Added device: {} ({})", device_name, device_id);
 
+        // A pairing made here by hand ends any earlier removal of that device.
+        self.forget_removed(&device_id).await;
+
+        // This device's own partners hear of the new device from this device. A device
+        // takes another only from one it already trusts (`handle_introduce`), and of the
+        // two that have just paired, this is the one its partners trust. Until 2026-12-20
+        // nothing told them: the other side tried to, naming this device as the one
+        // vouching, which the review of 2026-12-11 rightly stopped. So a code shown on a
+        // device outside the network and typed on one inside left the rest of the network
+        // not knowing the new device, while the new device listed them all (KI-237; Matt,
+        // 19 December: OnePlus showed, Pixel typed, the desktop refused the OnePlus).
+        let partners_before: Vec<String> = partners_before.into_iter().filter(|id| *id != device_id).collect();
+        if !partners_before.is_empty() {
+            self.announce(&partners_before, std::slice::from_ref(&device_id), Duration::from_secs(3)).await;
+        }
+
         // Mesh pairing: host included its peer list — connect to each peer directly.
         // The host vouches for them; we pre-trust their certs and send an introduce request.
         if let Some(peers_array) = device_info.get("peers").and_then(|p| p.as_array()) {
@@ -605,7 +692,19 @@ impl ZynkSyncService {
                         .and_then(|v| v.as_str())
                         .and_then(|b64| BASE64.decode(b64).ok());
 
-                    // Skip devices we already know
+                    // A device brought along by a pairing comes with its certificate, and
+                    // one already known here by another certificate keeps it (review,
+                    // 2026-12-11: a pairing could put new certificates on known devices,
+                    // a device linked for file sharing among them). It is never this
+                    // device itself.
+                    if peer_id == self.device_id { continue; }
+                    match peer_cert_der.as_deref() {
+                        Some(cert) if crate::zynklink::certificate_fits(&self.db_pool, peer_id, cert).await.is_ok() => {}
+                        _ => {
+                            println!("[ZynkSync] Not taking an introduced device: no certificate, or it is known here by another");
+                            continue;
+                        }
+                    }
                     sqlx::query(
                         "INSERT INTO zynk_devices (device_id, device_name, device_ip, port, is_paired, sync_paired, tls_cert_der, last_seen_at, created_at)
                          VALUES (?, ?, ?, ?, 1, 1, ?, ?, ?)
@@ -720,11 +819,11 @@ impl ZynkSyncService {
     }
 
     /// Clear ZynkSync pairing data for a device. No peer notification — called directly
-    /// by `handle_notify_unsynced` to avoid a round-trip loop, and by `remove_device()`.
+    /// by `handle_notify_unsynced` to avoid a round-trip loop, and by `leave_sync_network()`.
     /// Preserves ZynkLink data (zynk_linked_directories, zynk_file_manifest, etc.).
     /// If `is_paired = 0` (no ZynkLink either) the device row is deleted entirely.
     /// If `is_paired = 1` (ZynkLink still active) the row is kept with sync_paired = 0.
-    async fn clear_sync_data_db_only(&self, device_id: &str) -> Result<(), String> {
+    pub(crate) async fn clear_sync_data_db_only(&self, device_id: &str) -> Result<(), String> {
         println!("[ZynkSync] Clearing sync data for device: {}", &device_id[..device_id.len().min(8)]);
 
         let mut tx = self.db_pool.begin().await
@@ -765,6 +864,16 @@ impl ZynkSyncService {
         sqlx::query("DELETE FROM sync_inbox_cursor WHERE peer_device_id = ?")
             .bind(device_id).execute(&mut *tx).await
             .map_err(|e| format!("Failed to delete inbox cursor: {}", e))?;
+        // Removal notices that waited for this device: it is no sync partner now, and its
+        // heartbeat, which delivered them, is not answered any more.
+        sqlx::query("DELETE FROM zynk_pending_removals WHERE target_peer_id = ?")
+            .bind(device_id).execute(&mut *tx).await
+            .map_err(|e| format!("Failed to delete waiting removal notices: {}", e))?;
+        // Introductions that waited for this device, or that were about it: it is told of
+        // nobody now, and nobody is told of it.
+        sqlx::query("DELETE FROM zynk_pending_introductions WHERE target_peer_id = ? OR new_device_id = ?")
+            .bind(device_id).bind(device_id).execute(&mut *tx).await
+            .map_err(|e| format!("Failed to delete waiting introductions: {}", e))?;
 
         // Check if ZynkLink is still active for this device by querying zynklink_pairings
         // directly — do not read is_paired, which is a ZynkSync-managed column and would
@@ -780,8 +889,11 @@ impl ZynkSyncService {
         .map_err(|e| format!("Failed to check ZynkLink pairing: {}", e))?;
 
         if has_link > 0 {
-            // ZynkLink still active — keep the device row, just clear sync fields
-            sqlx::query("UPDATE zynk_devices SET sync_paired = 0, tls_cert_der = NULL WHERE device_id = ?")
+            // ZynkLink still active: keep the device row and its certificate, which is what
+            // the link is recognised by. Sync is shut by sync_paired alone: a sync route
+            // asks for a certificate AND sync_paired = 1 (transport::inject_verified_device).
+            // Clearing the certificate here broke the link on both sides (review, 2026-12-11).
+            sqlx::query("UPDATE zynk_devices SET sync_paired = 0 WHERE device_id = ?")
                 .bind(device_id).execute(&mut *tx).await
                 .map_err(|e| format!("Failed to clear sync_paired: {}", e))?;
         } else {
@@ -805,20 +917,14 @@ impl ZynkSyncService {
             map.remove(device_id);
         }
 
-        // If no sync peers remain, tombstones serve no purpose — clear them so stale
-        // test-session tombstones don't interfere with the next fresh pairing.
-        let remaining_peers: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM zynk_devices WHERE sync_paired = 1"
-        )
-        .fetch_one(&self.db_pool)
-        .await
-        .unwrap_or(0);
-
-        if remaining_peers == 0 {
-            println!("[ZynkSync] No peers remain — clearing all tombstones for clean slate");
-            let _ = sqlx::query("DELETE FROM deleted_memory_hashes")
-                .execute(&self.db_pool)
-                .await;
+        // The records of what was deleted stay (database review, 2026-12-10). They were
+        // cleared here when the last device left, "for a clean slate", and so a device
+        // unpaired and paired again brought back every memory deleted while it was away:
+        // its first send carries all it holds, and nothing here said no. The queue for
+        // the other devices is another matter: with no device left it has no reader, and
+        // a device that joins later is sent the live tables.
+        if let Err(e) = crate::sync_outbox::tidy_queue(&self.db_pool).await {
+            eprintln!("[ZynkSync] could not tidy the queue after removing a device: {}", e);
         }
 
         println!("[ZynkSync] ✓ Cleared sync data for device {}", &device_id[..device_id.len().min(8)]);
@@ -863,10 +969,12 @@ impl ZynkSyncService {
 
         // Remove target from local DB immediately
         self.clear_sync_data_db_only(target_device_id).await.ok();
+        note_removed(&self.db_pool, target_device_id).await;
 
         let local_device_id = self.device_id.clone();
         let target_id = target_device_id.to_string();
         let http_client = self.transport.http_client.read().await.clone();
+        let db_pool = self.db_pool.clone();
 
         tokio::spawn(async move {
             // Tell every other peer to remove the target via cascade field
@@ -874,17 +982,30 @@ impl ZynkSyncService {
                 "removed_device_id": local_device_id,
                 "cascade_device_id": target_id
             });
-            for (_, peer_name, peer_ip, peer_port) in &other_peers {
-                if peer_ip.is_empty() { continue; }
-                let url = format!("https://{}:{}/api/zynksync/notify-unsynced", peer_ip, peer_port);
-                match http_client.post(&url).json(&cascade_payload).send().await {
-                    Ok(r) if r.status().is_success() =>
-                        println!("[ZynkSync] ✓ {} will remove expelled device", peer_name),
-                    Ok(r) =>
-                        println!("[ZynkSync] {} returned {} on expel cascade", peer_name, r.status()),
-                    Err(_) =>
-                        println!("[ZynkSync] {} offline — expelled device will be gone when they reconnect", peer_name),
-                }
+            for (peer_id, peer_name, peer_ip, peer_port) in &other_peers {
+                // A device that cannot be told now is told when it is next heard from
+                // (`flush_pending_removals_for_peer`, at its heartbeat). The table and the
+                // delivery were there since July 2026 and nothing wrote to the table after
+                // 2026-07-24, so a device that was off when another was removed went on
+                // taking that device's sync once it was back (found 2026-12-19).
+                let wait = if peer_ip.is_empty() { true } else {
+                    let url = format!("https://{}:{}/api/zynksync/notify-unsynced", peer_ip, peer_port);
+                    match http_client.post(&url).json(&cascade_payload).send().await {
+                        Ok(r) if r.status().is_success() => {
+                            println!("[ZynkSync] ✓ {} will remove expelled device", peer_name);
+                            false
+                        }
+                        Ok(r) => {
+                            println!("[ZynkSync] {} returned {} on expel cascade", peer_name, r.status());
+                            r.status().is_server_error()
+                        }
+                        Err(_) => {
+                            println!("[ZynkSync] {} offline — it is told to remove the expelled device when it is next heard from", peer_name);
+                            true
+                        }
+                    }
+                };
+                if wait { queue_removal(&db_pool, peer_id, peer_ip, &local_device_id, &target_id).await; }
             }
 
             // Best-effort: notify the expelled device itself so its UI clears. It is
@@ -907,7 +1028,11 @@ impl ZynkSyncService {
         Ok(())
     }
 
-    pub async fn remove_device(&self, _device_id: &str) -> Result<(), String> {
+    /// Leave the sync network: tell every sync-paired peer and clear their pairings here.
+    /// Until 2026-11-12 this was `remove_device(id)`, which ignored its argument; the two
+    /// commands that passed one (`unpair_device`, `remove_zynksync_device`) had no caller
+    /// in the app and are gone. One device is expelled with `expel_device`.
+    pub async fn leave_sync_network(&self) -> Result<(), String> {
         // Collect ALL sync-paired peers before clearing anything
         let all_peers: Vec<(String, String, String, i64)> = sqlx::query_as::<_, (String, String, String, i64)>(
             "SELECT device_id, device_name, device_ip, port FROM zynk_devices WHERE sync_paired = 1"
@@ -1098,14 +1223,7 @@ impl ZynkSyncService {
 
     /// Record content hashes as tombstones so they are never resurrected by sync.
     pub async fn record_tombstones(&self, hashes: &[String]) -> Result<(), String> {
-        for hash in hashes {
-            sqlx::query("INSERT OR IGNORE INTO deleted_memory_hashes (content_hash) VALUES (?)")
-                .bind(hash)
-                .execute(&self.db_pool)
-                .await
-                .map_err(|e| format!("Failed to record tombstone: {}", e))?;
-        }
-        Ok(())
+        crate::sync_outbox::record_memory_tombstones(&self.db_pool, hashes).await
     }
 
     /// Start background task for periodic message delivery retry
@@ -1145,8 +1263,137 @@ impl ZynkSyncService {
         }
     }
 
+    /// Tell each of `targets` (devices this one already syncs with) about each of `about`
+    /// (devices it has just paired with). A device takes another only from one it already
+    /// trusts (`handle_introduce`), so after a pairing each of the two devices tells its
+    /// own partners. Every notice is written down first and crossed off when it has
+    /// arrived; one that does not arrive goes out when its device is next heard from
+    /// (`flush_pending_introductions_for_peer`, at the heartbeat). The notices go out
+    /// together, each bounded by `wait`.
+    pub(crate) async fn announce(&self, targets: &[String], about: &[String], wait: Duration) {
+        let mut sends = Vec::new();
+        for target in targets {
+            for new in about {
+                if target == new || *target == self.device_id || *new == self.device_id { continue; }
+                // A pairing made now is news of now, whatever waited for the pair before.
+                if let Err(e) = sqlx::query(
+                    "INSERT INTO zynk_pending_introductions (target_peer_id, new_device_id) VALUES (?, ?)
+                     ON CONFLICT (target_peer_id, new_device_id) DO UPDATE SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+                    .bind(target).bind(new).execute(&self.db_pool).await {
+                    eprintln!("[ZynkSync] could not write down an introduction to deliver: {}", e);
+                }
+                sends.push(self.deliver_introduction(target.clone(), new.clone(), wait, false));
+            }
+        }
+        futures::future::join_all(sends).await;
+    }
+
+    /// One notice: `target_id` is told of `new_id`. True when nothing is left to do for the
+    /// pair, false when the notice waits. `late` marks a notice that waited: it carries the
+    /// time it was written, and the device told refuses it if it has removed that device
+    /// since (`notice_predates_removal`).
+    async fn deliver_introduction(&self, target_id: String, new_id: String, wait: Duration, late: bool) -> bool {
+        type About = (String, Option<String>, Option<i64>, Option<Vec<u8>>, Option<String>);
+        let about: Option<About> = sqlx::query_as(
+            "SELECT device_name, device_ip, port, tls_cert_der, owner_user_id FROM zynk_devices WHERE device_id = ? AND sync_paired = 1")
+            .bind(&new_id).fetch_optional(&self.db_pool).await.ok().flatten();
+        let target: Option<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+            "SELECT device_name, device_ip, port FROM zynk_devices WHERE device_id = ? AND sync_paired = 1")
+            .bind(&target_id).fetch_optional(&self.db_pool).await.ok().flatten();
+        // One of the two is no sync partner here any more (removed since the notice was
+        // written): there is nothing to say, now or later. This is what keeps a device
+        // removed here from ever being introduced by a notice from before.
+        let (Some((new_name, new_ip, new_port, new_cert, owner)), Some((target_name, target_ip, target_port))) = (about, target) else {
+            self.forget_introduction(&target_id, &new_id).await;
+            return true;
+        };
+        // No address or certificate to pass on yet, or nowhere to send it: it waits.
+        let (Some(new_ip), Some(new_cert), Some(target_ip)) = (
+            new_ip.filter(|ip| !ip.is_empty()), new_cert.filter(|c| !c.is_empty()), target_ip.filter(|ip| !ip.is_empty()),
+        ) else { return false };
+
+        let mut payload = serde_json::json!({
+            "new_device_id": new_id,
+            "new_device_name": new_name,
+            "new_device_cert_der": BASE64.encode(&new_cert),
+            "introducer_device_id": self.device_id,
+            "new_device_ip": new_ip,
+            "new_device_port": new_port.unwrap_or(DEFAULT_SYNC_PORT as i64),
+        });
+        if let Some(uid) = owner { payload["new_device_user_id"] = serde_json::json!(uid); }
+        if late {
+            let since: Option<String> = sqlx::query_scalar(
+                "SELECT created_at FROM zynk_pending_introductions WHERE target_peer_id = ? AND new_device_id = ?")
+                .bind(&target_id).bind(&new_id).fetch_optional(&self.db_pool).await.ok().flatten();
+            // Crossed off in the meantime (it arrived by the first try): nothing to do.
+            let Some(since) = since else { return true };
+            payload["kept_since"] = serde_json::json!(since);
+        }
+
+        let url = format!("https://{}:{}/api/zynksync/introduce", target_ip, target_port.unwrap_or(DEFAULT_SYNC_PORT as i64));
+        let client = self.transport.http_client.read().await.clone();
+        // The device meant is named: an address is only where it was last seen, and another
+        // device answering there refuses (421) instead of taking the notice in its place.
+        let sent = client.post(&url).header("x-target-device-id", &target_id).json(&payload).timeout(wait).send().await;
+        let done = match sent {
+            Ok(r) if r.status().is_success() => {
+                // A refusal comes back as plain words under a success status (the route's
+                // error is a String). Only an answer that names the answering device took
+                // the notice. A refusal is final: asking again would not change it.
+                let body = r.text().await.unwrap_or_default();
+                let took = serde_json::from_str::<serde_json::Value>(&body).ok().map_or(false, |v| v.get("device_id").is_some());
+                if took {
+                    println!("[ZynkSync] ✓ Told {} about {}", target_name, new_name);
+                } else {
+                    println!("[ZynkSync] {} did not take the introduction of {}: {}", target_name, new_name, body.chars().take(120).collect::<String>());
+                }
+                true
+            }
+            Ok(r) => {
+                println!("[ZynkSync] {} answered {} to the introduction of {}; it is told when it is next heard from", target_name, r.status(), new_name);
+                false
+            }
+            Err(e) => {
+                println!("[ZynkSync] {} was not reached with the introduction of {}; it is told when it is next heard from ({})", target_name, new_name, e);
+                false
+            }
+        };
+        if done { self.forget_introduction(&target_id, &new_id).await; }
+        done
+    }
+
+    async fn forget_introduction(&self, target_id: &str, new_id: &str) {
+        let _ = sqlx::query("DELETE FROM zynk_pending_introductions WHERE target_peer_id = ? AND new_device_id = ?")
+            .bind(target_id).bind(new_id).execute(&self.db_pool).await;
+    }
+
+    /// Deliver the introductions that waited for a peer that has just answered.
+    pub(crate) async fn flush_pending_introductions_for_peer(&self, peer_id: &str) {
+        let waiting: Vec<String> = sqlx::query_scalar(
+            "SELECT new_device_id FROM zynk_pending_introductions WHERE target_peer_id = ? ORDER BY id")
+            .bind(peer_id).fetch_all(&self.db_pool).await.unwrap_or_default();
+        for new_id in waiting {
+            self.deliver_introduction(peer_id.to_string(), new_id, Duration::from_secs(5), true).await;
+        }
+    }
+
+    /// A device paired here by hand, or introduced by a partner at a pairing, is no
+    /// removed device any more.
+    pub(crate) async fn forget_removed(&self, device_id: &str) {
+        let _ = sqlx::query("DELETE FROM zynk_removed_devices WHERE device_id = ?")
+            .bind(device_id).execute(&self.db_pool).await;
+    }
+
     /// Deliver any queued cascade-remove notifications for a peer that just came online.
-    async fn flush_pending_removals_for_peer(&self, peer_id: &str, peer_ip: &str) {
+    /// A device that was paired again since it was removed is not removed by a notice from
+    /// before: such a notice is dropped here and never sent.
+    pub(crate) async fn flush_pending_removals_for_peer(&self, peer_id: &str, peer_ip: &str) {
+        if let Err(e) = sqlx::query(
+            "DELETE FROM zynk_pending_removals WHERE target_peer_id = ?
+               AND cascade_device_id IN (SELECT device_id FROM zynk_devices WHERE sync_paired = 1)")
+            .bind(peer_id).execute(&self.db_pool).await {
+            eprintln!("[ZynkSync] could not drop removal notices for devices paired again: {}", e);
+        }
         let pending = sqlx::query(
             "SELECT id, sender_device_id, cascade_device_id FROM zynk_pending_removals WHERE target_peer_id = ?"
         )
@@ -1200,7 +1447,6 @@ impl ZynkSyncService {
             if !*enabled { continue; }
             drop(enabled);
 
-            let device_id = self.device_id.clone();
             let peers = {
                 let peers_map = self.transport.peers.read().await;
                 peers_map.values().cloned().collect::<Vec<_>>()
@@ -1208,25 +1454,45 @@ impl ZynkSyncService {
 
             for peer in peers {
                 if !peer.paired { continue; }
-                let url = format!("https://{}:{}/api/presence/heartbeat", peer.host, peer.port);
-                let body = serde_json::json!({ "device_id": device_id });
-                let client = self.transport.http_client.read().await.clone();
-                let result = client
-                    .post(&url)
-                    .json(&body)
-                    .timeout(Duration::from_secs(5))
-                    .send()
-                    .await;
-                if result.is_ok() {
-                    {
-                        let mut map = self.transport.peer_last_seen.write().await;
-                        map.insert(peer.device_id.clone(), Utc::now());
-                    }
-                    // Deliver any cascade-remove notifications that failed when peer was offline
-                    self.flush_pending_removals_for_peer(&peer.device_id, &peer.host).await;
-                }
+                // A peer that has not answered is pinged less and less often (15 s doubling
+                // to two minutes); its own heartbeat reaching us clears that at once.
+                if self.transport.backoff_active(&peer.device_id).await { continue; }
+                self.heartbeat_once(&peer).await;
             }
         }
+    }
+
+    /// One heartbeat to one peer, and what follows from its answer. True when the peer
+    /// accepted it.
+    pub(crate) async fn heartbeat_once(&self, peer: &PeerDevice) -> bool {
+        let url = format!("https://{}:{}/api/presence/heartbeat", peer.host, peer.port);
+        let body = serde_json::json!({ "device_id": self.device_id });
+        let client = self.transport.http_client.read().await.clone();
+        let result = client
+            .post(&url)
+            .json(&body)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await;
+        // Only an answer that accepts the heartbeat counts. A device that has removed
+        // this one, or has never heard of it, answers 401. Until 2026-12-20 any answer
+        // at all counted, so the panel showed such a device as online while it refused
+        // every sync (the desktop on Matt's OnePlus, 19 December, KI-237).
+        let accepted = matches!(&result, Ok(r) if r.status().is_success());
+        if accepted {
+            self.transport.backoff_clear(&peer.device_id).await;
+            {
+                let mut map = self.transport.peer_last_seen.write().await;
+                map.insert(peer.device_id.clone(), Utc::now());
+            }
+            // Deliver any cascade-remove notifications that failed when peer was offline
+            self.flush_pending_removals_for_peer(&peer.device_id, &peer.host).await;
+            // And any device it has not yet been told of (it was off at the pairing).
+            self.flush_pending_introductions_for_peer(&peer.device_id).await;
+        } else {
+            self.transport.backoff_note_failure(&peer.device_id, HEARTBEAT_BACKOFF_BASE_SECS, HEARTBEAT_BACKOFF_MAX_SECS).await;
+        }
+        accepted
     }
 
     /// Send goodbye signal to all paired peers (called on clean shutdown)
@@ -1334,6 +1600,10 @@ impl ZynkSyncService {
 
             // Bidirectional sync with each peer (outbox each way, newest row wins)
             for peer in peers {
+                // An unreachable peer is left alone for a growing while (a minute, doubling
+                // to ten) rather than built a slice every cycle; the heartbeat, or the peer
+                // reaching us, ends the wait.
+                if self.transport.backoff_active(&peer.device_id).await { continue; }
                 // A first contact goes slice after slice, a second apart, instead of one
                 // slice per tick (KI-068 keeps each request at 300 rows; the pacing was
                 // never the point). Capped so a peer that always says "more" cannot pin
@@ -1352,6 +1622,7 @@ impl ZynkSyncService {
                 };
                 match result {
                     Ok(result) => {
+                        self.transport.backoff_clear(&peer.device_id).await;
                         if result.memories_sent > 0 || result.memories_received > 0 {
                             println!("[ZynkSync] ✓ Auto-synced with {} - sent: {}, received: {}",
                                 peer.device_name, result.memories_sent, result.memories_received);
@@ -1382,6 +1653,10 @@ impl ZynkSyncService {
                             || e.contains("refused")
                             || e.contains("timed out");
                         if is_conn_error {
+                            let wait = self.transport.backoff_note_failure(&peer.device_id, SYNC_BACKOFF_BASE_SECS, SYNC_BACKOFF_MAX_SECS).await;
+                            if wait >= SYNC_BACKOFF_MAX_SECS {
+                                println!("[ZynkSync] {} unreachable; next try in {} min", peer.device_name, wait / 60);
+                            }
                             let should_log = {
                                 let map = self.transport.last_conn_error_logged.read().await;
                                 match map.get(&peer.device_id) {
@@ -1451,6 +1726,29 @@ impl ZynkSyncService {
         count
     }
 
+    /// Tell every paired device that a reminder's ring was stopped here (todo.rs, KI-151).
+    /// All at once and briefly: a device that is off or out of reach must not hold up the
+    /// one ringing in the next room. Returns how many took it.
+    pub async fn broadcast_ring_stopped(&self, at: i64, name: &str) -> usize {
+        let peers = {
+            let peers_map = self.transport.peers.read().await;
+            peers_map.values().filter(|p| p.paired).cloned().collect::<Vec<_>>()
+        };
+        let client = self.transport.http_client.read().await.clone();
+        let body = serde_json::json!({ "at": at, "name": name });
+        let sends = peers.iter().map(|peer| {
+            let (client, body) = (client.clone(), body.clone());
+            let endpoint = format!("{}/api/zynksync/ring-stopped", peer.url);
+            async move {
+                matches!(client.post(&endpoint).header("X-Device-ID", &self.device_id).json(&body)
+                    .timeout(Duration::from_secs(4)).send().await, Ok(r) if r.status().is_success())
+            }
+        });
+        let took = futures::future::join_all(sends).await.into_iter().filter(|ok| *ok).count();
+        println!("[ZynkSync] a reminder's ring was stopped here: {} of {} paired devices told", took, peers.len());
+        took
+    }
+
     /// Broadcast a resume signal to all sync-paired peers so they also resume
     pub async fn broadcast_resume_to_peers(&self) -> usize {
         println!("[ZynkSync] Broadcasting resume to all paired devices");
@@ -1497,7 +1795,7 @@ impl ZynkSyncService {
             let mut peers_map = self.transport.peers.write().await;
             if let Some(peer) = peers_map.get_mut(peer_id) {
                 peer.pairing_code = Some(pairing_code.clone());
-                println!("[ZynkSync] Generated pairing code {} for {}", pairing_code, peer.device_name);
+                println!("[ZynkSync] Generated a pairing code for {}", peer.device_name);
             } else {
                 return Err(format!("Peer {} not found", peer_id));
             }
@@ -1536,13 +1834,6 @@ impl ZynkSyncService {
         }
     }
 
-    /// Unpair from a device
-    pub async fn unpair_device(&self, peer_id: &str) -> Result<(), String> {
-        // Fully remove the device record — keeping a stale "unpaired" entry in the DB
-        // causes ghost devices to reappear after app restart via load_devices().
-        self.remove_device(peer_id).await
-    }
-
     /// Start HTTP server to receive sync requests from peers
     /// Returns the actual port the server is listening on
     /// This device's own row in zynk_devices. zynk_device_pairings references it, so
@@ -1562,9 +1853,9 @@ impl ZynkSyncService {
         // not yet paired must reach them); everything else needs a verified peer.
         let sync_public = Router::new()
             .route("/api/zynksync/info", axum::routing::get(handle_device_info))
+            .route("/api/zynksync/pair/begin", post(handle_pair_begin))
+            .route("/api/zynksync/pair/finish", post(handle_pair_finish))
             .route("/api/zynksync/verify-pairing", post(handle_verify_pairing))
-            .route("/api/identity/verify-sync-code", post(handle_verify_sync_code))
-            .route("/api/identity/consume-sync-code", post(handle_consume_sync_code))
             .with_state(Arc::clone(&self));
 
         let sync_protected = Router::new()
@@ -1576,6 +1867,7 @@ impl ZynkSyncService {
             .route("/api/presence/goodbye", post(handle_goodbye))
             .route("/api/zynksync/pause", post(handle_pause))
             .route("/api/zynksync/resume", post(handle_resume))
+            .route("/api/zynksync/ring-stopped", post(handle_ring_stopped))
             .route("/api/ollama/*path", any(handle_ollama_proxy))
             // A history or memory push can exceed the 2 MB default (KI-068). Applies to
             // the routes above it, which is how axum layers work.
@@ -1614,31 +1906,111 @@ async fn handle_device_info(
     })))
 }
 
-/// Axum handler for verifying device pairing codes
-/// This implements bidirectional pairing: when a client connects to a host with a pairing code,
-/// the host automatically adds the client to its peer list
-/// A refused pairing (wrong or expired code, missing field, too many attempts) answers
-/// 400 with `{"error": "..."}`. Until 2026-10-16 the error was returned as a plain string,
-/// which axum sends as 200 OK text, so the joining device reported "Invalid JSON response"
-/// instead of the reason.
-async fn handle_verify_pairing(
-    state: State<Arc<ZynkSyncService>>,
-    addr: ConnectInfo<SocketAddr>,
-    request: Json<serde_json::Value>,
+/// Pairing, the showing device's side (2026-12-10, pair_exchange.rs). The code is never
+/// sent. The joining device begins a run with its message and gets this device's
+/// message back; it then sends what it has to say sealed under the key the two messages
+/// give. That opens here only when the joining device used the code this device shows.
+/// A sealed request that does not open is a wrong guess: the fifth cancels the code. A
+/// run begun and never ended tells its caller nothing and is not counted.
+///
+/// A refusal answers 400 with `{"error": "..."}`.
+async fn handle_pair_begin(
+    State(service): State<Arc<ZynkSyncService>>,
+    Json(request): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<serde_json::Value>)> {
-    verify_pairing_inner(state, addr, request).await.map_err(|e| {
+    pair_begin_inner(service, request).await.map(Json).map_err(|e| {
         (axum::http::StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e })))
     })
 }
 
-async fn verify_pairing_inner(
+async fn pair_begin_inner(service: Arc<ZynkSyncService>, request: serde_json::Value) -> Result<serde_json::Value, String> {
+    let their_message = request.get("message").and_then(|v| v.as_str())
+        .and_then(|b64| BASE64.decode(b64).ok())
+        .ok_or("Missing pairing message")?;
+    let code: Option<String> = sqlx::query_scalar(
+        "SELECT pairing_code FROM zynk_devices
+         WHERE device_id = ? AND pairing_code IS NOT NULL
+           AND datetime(pairing_code_expires_at) > datetime('now')")
+        .bind(&service.device_id)
+        .fetch_optional(&service.db_pool).await
+        .map_err(|e| format!("Database query failed: {}", e))?;
+    let code = code.ok_or(NO_LIVE_CODE)?;
+    let (run, my_message) = crate::pair_exchange::begin(crate::pair_exchange::Side::Shows, crate::pair_exchange::Purpose::OwnDevices, &code);
+    let sealer = run.finish(&their_message)?;
+    let id = service.transport.keep_pair_run(sealer, code).await;
+    Ok(serde_json::json!({ "run": id, "message": BASE64.encode(&my_message) }))
+}
+
+pub(crate) const NO_LIVE_CODE: &str = "Invalid or expired pairing code";
+pub(crate) const PAIRING_TOOK_TOO_LONG: &str = "The pairing took too long. Try again.";
+pub(crate) const OTHER_DEVICE_IS_OLDER: &str = "The other device has an older Zynkbot that pairs another way. Update Zynkbot on it, then pair again.";
+pub(crate) const THIS_DEVICE_IS_NEWER: &str = "This device has a newer Zynkbot that pairs another way. Update Zynkbot on the other device, then pair again.";
+
+async fn handle_pair_finish(
     State(service): State<Arc<ZynkSyncService>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(request): Json<serde_json::Value>,
-) -> Result<Json<serde_json::Value>, String> {
-    let pairing_code = request.get("pairing_code")
-        .and_then(|c| c.as_str())
-        .ok_or("Missing pairing_code parameter")?;
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, Json<serde_json::Value>)> {
+    // The address the connection really came from, not one named in the request.
+    pair_finish_inner(service, addr.ip().to_string(), request).await.map(Json).map_err(|e| {
+        (axum::http::StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e })))
+    })
+}
+
+async fn pair_finish_inner(service: Arc<ZynkSyncService>, client_ip: String, request: serde_json::Value) -> Result<serde_json::Value, String> {
+    let id = request.get("run").and_then(|v| v.as_str()).ok_or("Missing pairing run")?;
+    let sealed = request.get("sealed").and_then(|v| v.as_str())
+        .and_then(|b64| BASE64.decode(b64).ok())
+        .ok_or("Missing sealed pairing request")?;
+    let (sealer, code) = service.transport.take_pair_run(id).await.ok_or(PAIRING_TOOK_TOO_LONG)?;
+    let plain = match sealer.open(&sealed) {
+        Ok(p) => p,
+        Err(_) => {
+            // A wrong code. Guesses are counted for the code, whoever sends them: the
+            // fifth cancels it.
+            if service.transport.wrong_guess("pairing").await {
+                *service.transport.pairing_code.write().await = None;
+                sqlx::query("UPDATE zynk_devices SET pairing_code = NULL, pairing_code_expires_at = NULL WHERE device_id = ?")
+                    .bind(&service.device_id).execute(&service.db_pool).await.ok();
+                println!("[ZynkSync] ⛔ Pairing code cancelled after {} wrong guesses (the last from {})", crate::transport::CODE_GUESSES, client_ip);
+                return Err(crate::transport::TOO_MANY_GUESSES.to_string());
+            }
+            println!("[ZynkSync] ✗ A pairing request sealed with another code from {}", client_ip);
+            return Err(NO_LIVE_CODE.to_string());
+        }
+    };
+    let inner: serde_json::Value = serde_json::from_slice(&plain).map_err(|_| "The pairing request could not be read")?;
+    // A code pairs one device, once, and not after its time: it is ended here in one
+    // statement, so of two requests sealed with the same code only one goes on.
+    let ended = sqlx::query(
+        "UPDATE zynk_devices SET pairing_code = NULL, pairing_code_expires_at = NULL
+         WHERE device_id = ? AND pairing_code = ?
+           AND datetime(pairing_code_expires_at) > datetime('now')")
+        .bind(&service.device_id).bind(&code)
+        .execute(&service.db_pool).await
+        .map_err(|e| format!("Database query failed: {}", e))?;
+    if ended.rows_affected() != 1 { return Err(NO_LIVE_CODE.to_string()); }
+    *service.transport.pairing_code.write().await = None;
+    service.transport.guesses_start_again("pairing").await;
+    let answer = accept_paired_device(service, client_ip, inner).await?;
+    let sealed_answer = sealer.seal(answer.to_string().as_bytes())?;
+    Ok(serde_json::json!({ "sealed": BASE64.encode(&sealed_answer) }))
+}
+
+/// The route devices paired through until 2026-12-10. A device with an older Zynkbot
+/// that calls it is told to update; nothing it sends is read.
+async fn handle_verify_pairing() -> (axum::http::StatusCode, Json<serde_json::Value>) {
+    (axum::http::StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": THIS_DEVICE_IS_NEWER })))
+}
+
+/// The joining device proved it knows the code (pair_finish_inner): take it into this
+/// device's list with the certificate it sent, and answer with this device's own. This
+/// is bidirectional pairing: the showing device lists the joining one by itself.
+async fn accept_paired_device(
+    service: Arc<ZynkSyncService>,
+    client_ip: String,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
 
     // Extract client device info (for bidirectional pairing)
     let client_device_id = request.get("client_device_id")
@@ -1659,9 +2031,17 @@ async fn verify_pairing_inner(
         .and_then(|v| v.as_str())
         .and_then(|b64| BASE64.decode(b64).ok());
     println!("[TLS] Client cert received: {} bytes", client_cert_der.as_ref().map_or(0, |d| d.len()));
+    // A pairing writes down a device by its certificate, which is how every later
+    // request from it is recognised. One without a certificate could never be
+    // recognised, and one in this device's own name is not another device
+    // (review, 2026-12-11).
+    if client_cert_der.as_ref().map_or(true, |d| d.is_empty()) {
+        return Err("The joining device sent no certificate".to_string());
+    }
+    if client_device_id == service.device_id {
+        return Err("The joining device gave this device's own id".to_string());
+    }
 
-    // Get the REAL client IP from the TCP connection (not from request body!)
-    let client_ip = addr.ip().to_string();
 
     println!("[ZynkSync] Verifying pairing code [REDACTED] for client: {} ({}) from IP: {}",
         client_device_name, client_device_id, client_ip);
@@ -1672,423 +2052,294 @@ async fn verify_pairing_inner(
         println!("[ZynkSync] ⚠ Warning: Client did not provide user_id (security validation disabled)");
     }
 
-    // Rate limit: invalidate the pairing code after 5 failed attempts from the same IP.
-    // Collapses attacker odds from "a million tries in ten minutes" to "5 tries, ever."
-    {
-        let attempts = service.transport.failed_pairing_attempts.read().await;
-        if attempts.get(&client_ip).copied().unwrap_or(0) >= 5 {
-            drop(attempts);
-            sqlx::query(
-                "UPDATE zynk_devices SET pairing_code = NULL, pairing_code_expires_at = NULL WHERE device_id = ?"
-            )
-            .bind(&service.device_id)
-            .execute(&service.db_pool)
-            .await.ok();
-            println!("[ZynkSync] ⛔ Pairing code invalidated after 5 failed attempts from {}", client_ip);
-            return Err("Too many failed attempts — pairing code invalidated. Generate a new code.".to_string());
-        }
+    println!("[ZynkSync] ✓ Pairing code verified! Auto-adding client: {} ({})",
+        client_device_name, client_device_id);
+
+    // BIDIRECTIONAL PAIRING: Automatically add the client device to our peer list
+    let port: u16 = request.get("client_port").and_then(|v| v.as_u64()).map(|p| p as u16).unwrap_or(DEFAULT_SYNC_PORT);
+    let peer = PeerDevice {
+        device_id: client_device_id.to_string(),
+        device_name: client_device_name.to_string(),
+        host: client_ip.to_string(),
+        port,
+        url: format!("https://{}:{}", client_ip, port),
+        last_seen: Utc::now(),
+        paired: true,
+        pairing_code: None,
+        user_id: None,  // Not relevant - this is the HOST adding the CLIENT
+        is_online: false,
+        last_synced: None,
+    };
+
+    // Store client device with its TLS cert for future pinned connections
+    sqlx::query(
+        "INSERT INTO zynk_devices (device_id, device_name, device_ip, port, device_platform, is_paired, sync_paired, tls_cert_der, last_seen_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (device_id) DO UPDATE
+         SET device_name = excluded.device_name,
+             device_ip = excluded.device_ip,
+             port = excluded.port,
+             is_paired = excluded.is_paired,
+             sync_paired = excluded.sync_paired,
+             tls_cert_der = excluded.tls_cert_der,
+             last_seen_at = excluded.last_seen_at"
+    )
+    .bind(client_device_id)
+    .bind(client_device_name)
+    .bind(&client_ip)
+    .bind(port as i32)
+    .bind("")  // device_platform
+    .bind(true)  // is_paired
+    .bind(true)  // sync_paired
+    .bind(client_cert_der.as_deref())
+    .bind(Utc::now())
+    .bind(Utc::now())
+    .execute(&service.db_pool)
+    .await
+    .map_err(|e| format!("Failed to save client device: {}", e))?;
+
+    // Rebuild HTTP client to trust this client's cert for future requests
+    if let Err(e) = service.rebuild_http_client().await {
+        println!("[TLS] Warning: could not rebuild HTTP client after bidirectional pairing: {}", e);
     }
 
-    // Query database to verify the pairing code
-    // Note: We check against THIS device's pairing code (the host)
-    let result = sqlx::query(
-        "SELECT device_id, device_name, pairing_code_expires_at
-         FROM zynk_devices
-         WHERE pairing_code = ?
-           AND pairing_code_expires_at > datetime('now')
-           AND device_id = ?"  // Make sure it's OUR pairing code
-    )
-    .bind(pairing_code)
-    .bind(&service.device_id)
-    .fetch_optional(&service.db_pool)
-    .await
-    .map_err(|e| format!("Database query failed: {}", e))?;
+    // Add to peers map
+    {
+        let mut peers_map = service.transport.peers.write().await;
+        peers_map.insert(client_device_id.to_string(), peer);
+    }
 
-    match result {
-        Some(_record) => {
-            // Success — clear the failed attempt counter for this IP
-            service.transport.failed_pairing_attempts.write().await.remove(&client_ip);
-            println!("[ZynkSync] ✓ Pairing code verified! Auto-adding client: {} ({})",
-                client_device_name, client_device_id);
+    println!("[ZynkSync] ✓ Bidirectional pairing complete - client added to peer list");
+    // A pairing made here by hand ends any earlier removal of that device.
+    service.forget_removed(client_device_id).await;
 
-            // BIDIRECTIONAL PAIRING: Automatically add the client device to our peer list
-            let port: u16 = request.get("client_port").and_then(|v| v.as_u64()).map(|p| p as u16).unwrap_or(DEFAULT_SYNC_PORT);
-            let peer = PeerDevice {
-                device_id: client_device_id.to_string(),
-                device_name: client_device_name.to_string(),
-                host: client_ip.to_string(),
-                port,
-                url: format!("https://{}:{}", client_ip, port),
-                last_seen: Utc::now(),
-                paired: true,
-                pairing_code: None,
-                user_id: None,  // Not relevant - this is the HOST adding the CLIENT
-                is_online: false,
-                last_synced: None,
+    // Get host's user_id for identity sync and security validation
+    let host_user_id = match service.user_id() {
+        Ok(uid) => {
+            println!("[ZynkSync] Host user_id: {}", uid);
+            Some(uid)
+        }
+        Err(e) => {
+            println!("[ZynkSync] Warning: Could not get host user_id: {} (pairing will proceed without identity validation)", e);
+            None
+        }
+    };
+
+    // SMART SECURITY CHECK: Evaluate pairing safety
+    // Option 4: Allow if user_ids match OR client has 0 memories (new device)
+    // Warn if user_ids mismatch AND client has existing memories
+    let client_memory_count = request.get("client_memory_count")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0) as i32;
+
+    let mut warning_info: Option<serde_json::Value> = None;
+
+    if let (Some(ref host_uid), Some(client_uid)) = (host_user_id.as_ref(), client_user_id) {
+        if host_uid.as_str() != client_uid {
+            // Different user_ids detected
+            if client_memory_count > 0 {
+                // WARN: Client has existing memories and will adopt new identity
+                println!("[ZynkSync] ⚠️ WARNING: user_id mismatch with existing data - host: {}, client: {}, client memories: {}",
+                    host_uid, client_uid, client_memory_count);
+
+                warning_info = Some(serde_json::json!({
+                    "type": "identity_change",
+                    "message": format!(
+                        "This device will adopt the identity of '{}' and sync {} existing memories. \
+                         Your current device identity will be replaced.",
+                        host_uid, client_memory_count
+                    ),
+                    "client_user_id": client_uid,
+                    "host_user_id": host_uid,
+                    "client_memory_count": client_memory_count,
+                    "severity": "high"
+                }));
+            } else {
+                // OK: New device (no memories), safe to adopt identity
+                println!("[ZynkSync] ✓ New device setup: user_id will change from {} to {} (0 memories)",
+                    client_uid, host_uid);
+            }
+        } else {
+            // OK: Same user, multiple devices
+            println!("[ZynkSync] ✓ Security: user_id validated - both devices belong to user {}", host_uid);
+        }
+    } else if client_user_id.is_none() {
+        println!("[ZynkSync] ⚠ Warning: Client did not provide user_id - security validation skipped");
+    } else if host_user_id.is_none() {
+        println!("[ZynkSync] ⚠ Warning: Host user_id not available - security validation skipped");
+    }
+
+    // This device's own sync partners as they stand now, before the joining device's are
+    // taken in below. They are the ones told of the joining device further down.
+    let partners_before: Vec<String> = sqlx::query_scalar(
+        "SELECT device_id FROM zynk_devices WHERE sync_paired = 1 AND device_id != ? AND device_id != ?")
+        .bind(client_device_id).bind(&service.device_id)
+        .fetch_all(&service.db_pool).await.unwrap_or_default();
+
+    // REVERSE MESH: Pre-trust peers the client already knows so the host joins their mesh too.
+    // We do this synchronously so these peers appear in the mesh_peers response and the
+    // background task can introduce the host to them with the right trust chain.
+    let client_peers_vec: Vec<serde_json::Value> = request
+        .get("client_peers")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    if !client_peers_vec.is_empty() {
+        println!("[ZynkSync] Client sent {} peer(s) — pre-trusting for reverse mesh", client_peers_vec.len());
+        for peer_val in &client_peers_vec {
+            let peer_id = match peer_val.get("device_id").and_then(|v| v.as_str()) {
+                Some(id) => id.to_string(),
+                None => continue,
             };
+            if peer_id == service.device_id { continue; }
+            let peer_name = peer_val.get("device_name").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
+            let peer_ip = match peer_val.get("ip").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                Some(ip) => ip.to_string(),
+                None => continue,
+            };
+            let peer_cert: Option<Vec<u8>> = peer_val.get("cert_der")
+                .and_then(|v| v.as_str())
+                .and_then(|b64| BASE64.decode(b64).ok());
+            let peer_port: u16 = peer_val.get("port").and_then(|v| v.as_u64()).map(|p| p as u16).unwrap_or(DEFAULT_SYNC_PORT);
+            // As on the joining side: with its certificate, and never over another one.
+            match peer_cert.as_deref() {
+                Some(cert) if crate::zynklink::certificate_fits(&service.db_pool, &peer_id, cert).await.is_ok() => {}
+                _ => {
+                    println!("[ZynkSync] Not taking a device the joining side named: no certificate, or it is known here by another");
+                    continue;
+                }
+            }
 
-            // Store client device with its TLS cert for future pinned connections
             sqlx::query(
-                "INSERT INTO zynk_devices (device_id, device_name, device_ip, port, device_platform, is_paired, sync_paired, tls_cert_der, last_seen_at, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                "INSERT INTO zynk_devices (device_id, device_name, device_ip, port, is_paired, sync_paired, tls_cert_der, last_seen_at, created_at)
+                 VALUES (?, ?, ?, ?, 1, 1, ?, ?, ?)
                  ON CONFLICT (device_id) DO UPDATE
                  SET device_name = excluded.device_name,
                      device_ip = excluded.device_ip,
-                     port = excluded.port,
-                     is_paired = excluded.is_paired,
-                     sync_paired = excluded.sync_paired,
+                     sync_paired = 1,
                      tls_cert_der = excluded.tls_cert_der,
                      last_seen_at = excluded.last_seen_at"
             )
-            .bind(client_device_id)
-            .bind(client_device_name)
-            .bind(&client_ip)
-            .bind(port as i32)
-            .bind("")  // device_platform
-            .bind(true)  // is_paired
-            .bind(true)  // sync_paired
-            .bind(client_cert_der.as_deref())
-            .bind(Utc::now())
-            .bind(Utc::now())
-            .execute(&service.db_pool)
-            .await
-            .map_err(|e| format!("Failed to save client device: {}", e))?;
+            .bind(&peer_id).bind(&peer_name).bind(&peer_ip)
+            .bind(peer_port as i32).bind(peer_cert.as_deref())
+            .bind(Utc::now()).bind(Utc::now())
+            .execute(&service.db_pool).await.ok();
 
-            // Rebuild HTTP client to trust this client's cert for future requests
-            if let Err(e) = service.rebuild_http_client().await {
-                println!("[TLS] Warning: could not rebuild HTTP client after bidirectional pairing: {}", e);
-            }
-
-            // Add to peers map
             {
-                let mut peers_map = service.transport.peers.write().await;
-                peers_map.insert(client_device_id.to_string(), peer);
-            }
-
-            println!("[ZynkSync] ✓ Bidirectional pairing complete - client added to peer list");
-
-            // Get host's user_id for identity sync and security validation
-            let host_user_id = match service.user_id() {
-                Ok(uid) => {
-                    println!("[ZynkSync] Host user_id: {}", uid);
-                    Some(uid)
-                }
-                Err(e) => {
-                    println!("[ZynkSync] Warning: Could not get host user_id: {} (pairing will proceed without identity validation)", e);
-                    None
-                }
-            };
-
-            // SMART SECURITY CHECK: Evaluate pairing safety
-            // Option 4: Allow if user_ids match OR client has 0 memories (new device)
-            // Warn if user_ids mismatch AND client has existing memories
-            let client_memory_count = request.get("client_memory_count")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0) as i32;
-
-            let mut warning_info: Option<serde_json::Value> = None;
-
-            if let (Some(ref host_uid), Some(client_uid)) = (host_user_id.as_ref(), client_user_id) {
-                if host_uid.as_str() != client_uid {
-                    // Different user_ids detected
-                    if client_memory_count > 0 {
-                        // WARN: Client has existing memories and will adopt new identity
-                        println!("[ZynkSync] ⚠️ WARNING: user_id mismatch with existing data - host: {}, client: {}, client memories: {}",
-                            host_uid, client_uid, client_memory_count);
-
-                        warning_info = Some(serde_json::json!({
-                            "type": "identity_change",
-                            "message": format!(
-                                "This device will adopt the identity of '{}' and sync {} existing memories. \
-                                 Your current device identity will be replaced.",
-                                host_uid, client_memory_count
-                            ),
-                            "client_user_id": client_uid,
-                            "host_user_id": host_uid,
-                            "client_memory_count": client_memory_count,
-                            "severity": "high"
-                        }));
-                    } else {
-                        // OK: New device (no memories), safe to adopt identity
-                        println!("[ZynkSync] ✓ New device setup: user_id will change from {} to {} (0 memories)",
-                            client_uid, host_uid);
-                    }
-                } else {
-                    // OK: Same user, multiple devices
-                    println!("[ZynkSync] ✓ Security: user_id validated - both devices belong to user {}", host_uid);
-                }
-            } else if client_user_id.is_none() {
-                println!("[ZynkSync] ⚠ Warning: Client did not provide user_id - security validation skipped");
-            } else if host_user_id.is_none() {
-                println!("[ZynkSync] ⚠ Warning: Host user_id not available - security validation skipped");
-            }
-
-            // REVERSE MESH: Pre-trust peers the client already knows so the host joins their mesh too.
-            // We do this synchronously so these peers appear in the mesh_peers response and the
-            // background task can introduce the host to them with the right trust chain.
-            let client_peers_vec: Vec<serde_json::Value> = request
-                .get("client_peers")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-
-            if !client_peers_vec.is_empty() {
-                println!("[ZynkSync] Client sent {} peer(s) — pre-trusting for reverse mesh", client_peers_vec.len());
-                for peer_val in &client_peers_vec {
-                    let peer_id = match peer_val.get("device_id").and_then(|v| v.as_str()) {
-                        Some(id) => id.to_string(),
-                        None => continue,
-                    };
-                    if peer_id == service.device_id { continue; }
-                    let peer_name = peer_val.get("device_name").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
-                    let peer_ip = match peer_val.get("ip").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                        Some(ip) => ip.to_string(),
-                        None => continue,
-                    };
-                    let peer_cert: Option<Vec<u8>> = peer_val.get("cert_der")
-                        .and_then(|v| v.as_str())
-                        .and_then(|b64| BASE64.decode(b64).ok());
-                    let peer_port: u16 = peer_val.get("port").and_then(|v| v.as_u64()).map(|p| p as u16).unwrap_or(DEFAULT_SYNC_PORT);
-
-                    sqlx::query(
-                        "INSERT INTO zynk_devices (device_id, device_name, device_ip, port, is_paired, sync_paired, tls_cert_der, last_seen_at, created_at)
-                         VALUES (?, ?, ?, ?, 1, 1, ?, ?, ?)
-                         ON CONFLICT (device_id) DO UPDATE
-                         SET device_name = excluded.device_name,
-                             device_ip = excluded.device_ip,
-                             sync_paired = 1,
-                             tls_cert_der = excluded.tls_cert_der,
-                             last_seen_at = excluded.last_seen_at"
-                    )
-                    .bind(&peer_id).bind(&peer_name).bind(&peer_ip)
-                    .bind(peer_port as i32).bind(peer_cert.as_deref())
-                    .bind(Utc::now()).bind(Utc::now())
-                    .execute(&service.db_pool).await.ok();
-
-                    {
-                        let mut map = service.transport.peers.write().await;
-                        if !map.contains_key(&peer_id) {
-                            map.insert(peer_id.clone(), PeerDevice {
-                                device_id: peer_id.clone(),
-                                device_name: peer_name.clone(),
-                                host: peer_ip.clone(),
-                                port: peer_port,
-                                url: format!("https://{}:{}", peer_ip, peer_port),
-                                last_seen: Utc::now(),
-                                paired: true,
-                                pairing_code: None,
-                                user_id: None,
-                                is_online: false,
-                                last_synced: None,
-                            });
-                        }
-                    }
-                    println!("[ZynkSync] Pre-trusted client's peer: {} ({})", peer_name, &peer_id[..8.min(peer_id.len())]);
-                }
-                if let Err(e) = service.rebuild_http_client().await {
-                    println!("[TLS] Warning: could not rebuild HTTP client after reverse mesh pre-trust: {}", e);
+                let mut map = service.transport.peers.write().await;
+                if !map.contains_key(&peer_id) {
+                    map.insert(peer_id.clone(), PeerDevice {
+                        device_id: peer_id.clone(),
+                        device_name: peer_name.clone(),
+                        host: peer_ip.clone(),
+                        port: peer_port,
+                        url: format!("https://{}:{}", peer_ip, peer_port),
+                        last_seen: Utc::now(),
+                        paired: true,
+                        pairing_code: None,
+                        user_id: None,
+                        is_online: false,
+                        last_synced: None,
+                    });
                 }
             }
-
-            // Collect existing peers to include in response (mesh pairing)
-            let mesh_peers: Vec<serde_json::Value> = {
-                let rows = sqlx::query(
-                    "SELECT device_id, device_name, device_ip, port, tls_cert_der
-                     FROM zynk_devices
-                     WHERE sync_paired = 1 AND device_id != ? AND device_id != ?"
-                )
-                .bind(client_device_id)
-                .bind(&service.device_id)
-                .fetch_all(&service.db_pool)
-                .await
-                .unwrap_or_default();
-
-                rows.iter().filter_map(|row| {
-                    let dev_id: String = row.try_get("device_id").ok()?;
-                    let dev_name: String = row.try_get("device_name").ok()?;
-                    let ip: String = row.try_get("device_ip").ok()?;
-                    let port_val: i32 = row.try_get("port").ok()?;
-                    let cert: Option<Vec<u8>> = row.try_get("tls_cert_der").ok().flatten();
-                    Some(serde_json::json!({
-                        "device_id": dev_id,
-                        "device_name": dev_name,
-                        "ip": ip,
-                        "port": port_val,
-                        "cert_der": cert.map(|d| BASE64.encode(&d)),
-                    }))
-                }).collect()
-            };
-
-            if !mesh_peers.is_empty() {
-                println!("[ZynkSync] Sending {} peer(s) to new device for mesh pairing", mesh_peers.len());
-            }
-
-            // What every existing peer is told about the new device.
-            let new_peer_notice: serde_json::Value = {
-                let mut payload = serde_json::json!({
-                    "new_device_id": client_device_id,
-                    "new_device_name": client_device_name,
-                    "new_device_cert_der": client_cert_der.as_ref().map(|d| BASE64.encode(d)).unwrap_or_default(),
-                    "introducer_device_id": service.device_id,
-                    "new_device_ip": client_ip,
-                });
-                if let Some(uid) = client_user_id {
-                    payload["new_device_user_id"] = serde_json::json!(uid);
-                }
-                payload
-            };
-            let client_peer_ids: std::collections::HashSet<String> = client_peers_vec.iter()
-                .filter_map(|p| p.get("device_id").and_then(|v| v.as_str()).map(String::from))
-                .collect();
-
-            // Tell our own peers about the new device BEFORE answering it. The new device
-            // introduces itself to them the moment it has our answer, and a peer that has
-            // not heard from us yet refuses it (401 on 2026-10-15, laptop → OnePlus: the
-            // OnePlus then stayed off the laptop's list until a restart). Notices go out
-            // together and each is bounded, so an unreachable peer delays the answer by
-            // 3 s at most. Peers the new device already knows are told in the background
-            // below, after we have introduced ourselves to them.
-            {
-                let http_client = service.transport.http_client.read().await.clone();
-                let own_peers: Vec<PeerDevice> = {
-                    let map = service.transport.peers.read().await;
-                    map.values()
-                        .filter(|p| p.paired && p.device_id != client_device_id && !client_peer_ids.contains(&p.device_id))
-                        .cloned()
-                        .collect()
-                };
-                let new_name = client_device_name.to_string();
-                let notices: Vec<_> = own_peers.into_iter().map(|peer| {
-                    let client = http_client.clone();
-                    let payload = new_peer_notice.clone();
-                    let new_name = new_name.clone();
-                    tokio::spawn(async move {
-                        let url = format!("{}/api/zynksync/introduce", peer.url);
-                        match client.post(&url).json(&payload).timeout(std::time::Duration::from_secs(3)).send().await {
-                            Ok(r) if r.status().is_success() =>
-                                println!("[ZynkSync] ✓ Notified {} about new peer {}", peer.device_name, new_name),
-                            Ok(r) =>
-                                println!("[ZynkSync] Peer {} returned {} for introduction", peer.device_name, r.status()),
-                            Err(e) =>
-                                println!("[ZynkSync] Peer {} offline during introduction: {}", peer.device_name, e),
-                        }
-                    })
-                }).collect();
-                for notice in notices { let _ = notice.await; }
-            }
-
-            // The rest runs in the background (best-effort).
-            // Phase 1: introduce host to client's pre-existing peers (bidirectional mesh).
-            // Phase 2: notify the client's old peers about the new client.
-            // Running phase 1 before phase 2 ensures that by the time we tell C about B,
-            // C already trusts the host and can accept the introduction.
-            {
-                let svc = Arc::clone(&service);
-                let new_id = client_device_id.to_string();
-                let new_name = client_device_name.to_string();
-                let client_peers_for_spawn = client_peers_vec.clone();
-                let client_peer_ids_bg = client_peer_ids.clone();
-                let new_peer_notice_bg = new_peer_notice.clone();
-                tokio::spawn(async move {
-                    // Phase 1: introduce host to each of the client's pre-existing peers.
-                    // The client (new device) is the vouching introducer — it knows both parties.
-                    // We omit new_device_ip so the receiving peer falls back to addr.ip(),
-                    // which is the host's IP (we are the sender and the introduced device).
-                    if !client_peers_for_spawn.is_empty() {
-                        let host_cert_b64 = BASE64.encode(&svc.transport.cert_der);
-                        for peer_val in &client_peers_for_spawn {
-                            let peer_ip = match peer_val.get("ip").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                                Some(ip) => ip.to_string(),
-                                None => continue,
-                            };
-                            let peer_port: u16 = peer_val.get("port").and_then(|v| v.as_u64()).map(|p| p as u16).unwrap_or(DEFAULT_SYNC_PORT);
-                            let url = format!("https://{}:{}/api/zynksync/introduce", peer_ip, peer_port);
-                            let payload = serde_json::json!({
-                                "new_device_id": svc.device_id,
-                                "new_device_name": svc.device_name(),
-                                "new_device_port": svc.port(),
-                                "new_device_cert_der": host_cert_b64,
-                                "introducer_device_id": new_id,
-                                // no new_device_ip — addr.ip() on receiver will be the host's IP
-                            });
-                            let http_client2 = svc.transport.http_client.read().await.clone();
-                            match http_client2.post(&url).json(&payload).send().await {
-                                Ok(r) if r.status().is_success() =>
-                                    println!("[ZynkSync] ✓ Host introduced itself to client's peer at {}", peer_ip),
-                                Ok(r) =>
-                                    println!("[ZynkSync] Host self-intro to client's peer at {} returned {}", peer_ip, r.status()),
-                                Err(e) =>
-                                    println!("[ZynkSync] Client's peer at {} offline during host self-intro: {}", peer_ip, e),
-                            }
-                        }
-                    }
-
-                    // Phase 2: notify the client's old peers (now trusting the host) about the new client.
-                    let http_client = svc.transport.http_client.read().await.clone();
-                    let peers: Vec<PeerDevice> = {
-                        let map = svc.transport.peers.read().await;
-                        map.values()
-                            .filter(|p| p.paired && p.device_id != new_id && client_peer_ids_bg.contains(&p.device_id))
-                            .cloned()
-                            .collect()
-                    };
-                    for peer in peers {
-                        let url = format!("{}/api/zynksync/introduce", peer.url);
-                        match http_client.post(&url).json(&new_peer_notice_bg).send().await {
-                            Ok(r) if r.status().is_success() =>
-                                println!("[ZynkSync] ✓ Notified {} about new peer {}", peer.device_name, new_name),
-                            Ok(r) =>
-                                println!("[ZynkSync] Peer {} returned {} for introduction", peer.device_name, r.status()),
-                            Err(e) =>
-                                println!("[ZynkSync] Peer {} offline during introduction: {}", peer.device_name, e),
-                        }
-                    }
-                });
-            }
-
-            // Return this host's device info including TLS cert, user_id, and peer list
-            let mut response = serde_json::json!({
-                "device_id": service.device_id,
-                "device_name": service.device_name(),
-                "cert_der": BASE64.encode(&service.transport.cert_der),
-                "peers": mesh_peers,
-            });
-
-            if let Some(uid) = host_user_id {
-                response["user_id"] = serde_json::json!(uid);
-            }
-
-            // Include warning info if present (frontend will display confirmation dialog)
-            if let Some(warning) = warning_info {
-                response["warning"] = warning;
-            }
-
-            // Log the exact response we're about to send for debugging
-            #[cfg(debug_assertions)]
-            println!("[ZynkSync] Sending response to client: {}", serde_json::to_string_pretty(&response).unwrap_or_else(|_| "Failed to serialize".to_string()));
-
-            // Validate that the response is proper JSON before sending
-            match serde_json::to_string(&response) {
-                Ok(json_str) => {
-                    println!("[ZynkSync] Response validated as proper JSON ({} bytes)", json_str.len());
-                }
-                Err(e) => {
-                    println!("[ZynkSync] ERROR: Response is not valid JSON: {}", e);
-                    return Err(format!("Failed to serialize response: {}", e));
-                }
-            }
-
-            Ok(Json(response))
+            println!("[ZynkSync] Pre-trusted client's peer: {} ({})", peer_name, &peer_id[..8.min(peer_id.len())]);
         }
-        None => {
-            // Wrong code — increment failed attempt counter for this IP
-            let mut attempts = service.transport.failed_pairing_attempts.write().await;
-            let count = attempts.entry(client_ip.clone()).or_insert(0);
-            *count += 1;
-            println!("[ZynkSync] ✗ Invalid pairing code from {} ({}/5 attempts)", client_ip, count);
-            Err("Invalid or expired pairing code".to_string())
+        if let Err(e) = service.rebuild_http_client().await {
+            println!("[TLS] Warning: could not rebuild HTTP client after reverse mesh pre-trust: {}", e);
         }
     }
+
+    // Collect existing peers to include in response (mesh pairing)
+    let mesh_peers: Vec<serde_json::Value> = {
+        let rows = sqlx::query(
+            "SELECT device_id, device_name, device_ip, port, tls_cert_der
+             FROM zynk_devices
+             WHERE sync_paired = 1 AND device_id != ? AND device_id != ?"
+        )
+        .bind(client_device_id)
+        .bind(&service.device_id)
+        .fetch_all(&service.db_pool)
+        .await
+        .unwrap_or_default();
+
+        rows.iter().filter_map(|row| {
+            let dev_id: String = row.try_get("device_id").ok()?;
+            let dev_name: String = row.try_get("device_name").ok()?;
+            let ip: String = row.try_get("device_ip").ok()?;
+            let port_val: i32 = row.try_get("port").ok()?;
+            let cert: Option<Vec<u8>> = row.try_get("tls_cert_der").ok().flatten();
+            Some(serde_json::json!({
+                "device_id": dev_id,
+                "device_name": dev_name,
+                "ip": ip,
+                "port": port_val,
+                "cert_der": cert.map(|d| BASE64.encode(&d)),
+            }))
+        }).collect()
+    };
+
+    if !mesh_peers.is_empty() {
+        println!("[ZynkSync] Sending {} peer(s) to new device for mesh pairing", mesh_peers.len());
+    }
+
+    // Tell our own peers about the new device BEFORE answering it. The new device
+    // introduces itself to them the moment it has our answer, and a peer that has
+    // not heard from us yet refuses it (401 on 2026-10-15, laptop → OnePlus: the
+    // OnePlus then stayed off the laptop's list until a restart). Notices go out
+    // together and each is bounded, so an unreachable peer delays the answer by
+    // 3 s at most; a notice that does not arrive is kept and goes out when that peer
+    // is next heard from (since 2026-12-20; until then a device that was off during a
+    // pairing never heard of the new device at all).
+    //
+    // All of them are told, also those the new device names as its own partners already.
+    // Until 2026-12-20 those were left out, on the new device's word. It can be wrong: a
+    // device removed while it was off still lists everyone, and Matt's OnePlus that
+    // morning listed the desktop, which refused it. Such a device typed a code and the
+    // devices that had dropped it were never told (KI-237, tests K9 and K10). A peer
+    // that does hold the new device ignores the notice.
+    //
+    // The new device's own peers, taken in above, hear of this device from the new device
+    // itself (`add_device`): it is the one they trust. Until 2026-12-20 this device
+    // introduced itself to them here, in the background, naming the new device as the
+    // one vouching. Since the review of 2026-12-11 a device cannot be named as vouching
+    // by another, so that request was refused every time (KI-237).
+    service.announce(&partners_before, &[client_device_id.to_string()], Duration::from_secs(3)).await;
+
+    // Return this host's device info including TLS cert, user_id, and peer list
+    let mut response = serde_json::json!({
+        "device_id": service.device_id,
+        "device_name": service.device_name(),
+        "cert_der": BASE64.encode(&service.transport.cert_der),
+        "peers": mesh_peers,
+    });
+
+    if let Some(uid) = host_user_id {
+        response["user_id"] = serde_json::json!(uid);
+    }
+
+    // Include warning info if present (frontend will display confirmation dialog)
+    if let Some(warning) = warning_info {
+        response["warning"] = warning;
+    }
+
+    // Log the exact response we're about to send for debugging
+    #[cfg(debug_assertions)]
+    println!("[ZynkSync] Sending response to client: {}", serde_json::to_string_pretty(&response).unwrap_or_else(|_| "Failed to serialize".to_string()));
+
+    // Validate that the response is proper JSON before sending
+    match serde_json::to_string(&response) {
+        Ok(json_str) => {
+            println!("[ZynkSync] Response validated as proper JSON ({} bytes)", json_str.len());
+        }
+        Err(e) => {
+            println!("[ZynkSync] ERROR: Response is not valid JSON: {}", e);
+            return Err(format!("Failed to serialize response: {}", e));
+        }
+    }
+
+    Ok(response)
 }
 
 /// Axum handler for mesh pairing introductions.
@@ -2097,6 +2348,7 @@ async fn verify_pairing_inner(
 async fn handle_introduce(
     State(service): State<Arc<ZynkSyncService>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    axum::Extension(sender): axum::Extension<crate::tls::VerifiedDevice>,
     Json(request): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, String> {
     let new_device_id = request.get("new_device_id")
@@ -2121,6 +2373,22 @@ async fn handle_introduce(
         .unwrap_or_else(|| addr.ip().to_string());
     let new_device_port: u16 = request.get("new_device_port").and_then(|v| v.as_u64()).map(|p| p as u16).unwrap_or(DEFAULT_SYNC_PORT);
 
+    // Who is introducing is the device whose certificate this connection showed, not a
+    // name in the request (review, 2026-12-11: any paired device could introduce in
+    // another's name). A device may also speak of itself, which changes nothing.
+    if introducer_device_id != sender.device_id && new_device_id != sender.device_id {
+        println!("[ZynkSync] ✗ Rejected introduction: the request names an introducer that is not its sender");
+        return Err("The introducer named is not the device that sent this".to_string());
+    }
+    // A device already known by another certificate keeps it. Without this an
+    // introduction could put a new certificate on a device linked for file sharing
+    // only, and make it a synced one.
+    if let Some(cert) = new_cert_der.as_deref() {
+        crate::zynklink::certificate_fits(&service.db_pool, new_device_id, cert).await?;
+    } else {
+        return Err("An introduction must carry the new device's certificate".to_string());
+    }
+
     // Reject introductions from devices we don't already trust
     let introducer_trusted: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM zynk_devices WHERE device_id = ? AND sync_paired = 1"
@@ -2133,6 +2401,19 @@ async fn handle_introduce(
     if introducer_trusted == 0 {
         println!("[ZynkSync] ✗ Rejected introduction from untrusted introducer: {}", &introducer_device_id[..8.min(introducer_device_id.len())]);
         return Err("Introducer not in trusted peer list".to_string());
+    }
+
+    // A notice that waited for this device says since when (`kept_since`). If its device
+    // was removed here after that, the notice is from before the removal, sent by a device
+    // that had not heard of it yet, and is refused. A notice sent at a pairing carries no
+    // such time and is taken as before: somebody has just paired that device by hand.
+    if let Some(since) = request.get("kept_since").and_then(|v| v.as_str()) {
+        let removed_at: Option<String> = sqlx::query_scalar("SELECT removed_at FROM zynk_removed_devices WHERE device_id = ?")
+            .bind(new_device_id).fetch_optional(&service.db_pool).await.ok().flatten();
+        if removed_at.as_deref().map_or(false, |at| notice_predates_removal(since, at)) {
+            println!("[ZynkSync] ✗ Rejected introduction: that device was removed here after the notice was written");
+            return Err(REMOVED_SINCE.to_string());
+        }
     }
 
     println!("[ZynkSync] ✓ Trusted introduction of {} ({}) via {}", new_device_name, &new_device_id[..8.min(new_device_id.len())], &introducer_device_id[..8.min(introducer_device_id.len())]);
@@ -2189,6 +2470,7 @@ async fn handle_introduce(
             });
         }
         println!("[ZynkSync] ✓ Mesh-paired with introduced device: {}", new_device_name);
+        service.forget_removed(new_device_id).await;
     } else {
         println!("[ZynkSync] Already paired with {} — introduction ignored", new_device_name);
     }
@@ -2204,11 +2486,12 @@ async fn handle_introduce(
 /// Axum handler for heartbeat pings — updates last_seen_at for the sender
 async fn handle_heartbeat(
     State(service): State<Arc<ZynkSyncService>>,
-    Json(body): Json<serde_json::Value>,
+    axum::Extension(sender): axum::Extension<crate::tls::VerifiedDevice>,
+    Json(_body): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, String> {
-    let device_id = body.get("device_id")
-        .and_then(|v| v.as_str())
-        .ok_or("Missing device_id")?;
+    // The sender is the device whose certificate the connection showed; the id in the
+    // body is no longer read (review, 2026-12-11).
+    let device_id = sender.device_id.as_str();
 
     sqlx::query(
         "UPDATE zynk_devices SET last_seen_at = datetime('now') WHERE device_id = ?"
@@ -2229,11 +2512,10 @@ async fn handle_heartbeat(
 /// Axum handler for goodbye signal — marks sender as offline immediately
 async fn handle_goodbye(
     State(service): State<Arc<ZynkSyncService>>,
-    Json(body): Json<serde_json::Value>,
+    axum::Extension(sender): axum::Extension<crate::tls::VerifiedDevice>,
+    Json(_body): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, String> {
-    let device_id = body.get("device_id")
-        .and_then(|v| v.as_str())
-        .ok_or("Missing device_id")?;
+    let device_id = sender.device_id.as_str();
 
     sqlx::query(
         "UPDATE zynk_devices SET last_seen_at = '1970-01-01T00:00:00.000Z' WHERE device_id = ?"
@@ -2272,6 +2554,23 @@ async fn handle_pause(
     }
     println!("[ZynkSync] ✅ Paused by peer {}", device_id);
     Ok(Json(serde_json::json!({"success": true, "action": "paused"})))
+}
+
+/// Axum handler: a paired device says a reminder's ring was stopped there (todo.rs, KI-151).
+async fn handle_ring_stopped(
+    State(service): State<Arc<ZynkSyncService>>,
+    headers: axum::http::HeaderMap,
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let device_id = headers.get("x-device-id")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing X-Device-ID header"}))))?;
+    check_sync_authorized(&service.db_pool, device_id, &headers).await?;
+    let at = payload.get("at").and_then(|v| v.as_i64())
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing at"}))))?;
+    let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    crate::todo::ring_stopped_elsewhere(&service.db_pool, at, name).await;
+    Ok(Json(serde_json::json!({"success": true})))
 }
 
 /// Axum handler: resume auto-sync on this device (called by a peer broadcasting resume)
@@ -2341,16 +2640,62 @@ async fn handle_resume(
     Ok(Json(serde_json::json!({"success": true, "action": "resumed"})))
 }
 
+/// Notes, with the time, that a device was removed from the network this device is in:
+/// removed here by hand, removed by another device that says so, or gone by its own
+/// leaving. An introduction of that device that waited somewhere since before this moment
+/// is refused from now on (`handle_introduce`); a pairing by hand ends the note
+/// (`forget_removed`).
+async fn note_removed(pool: &sqlx::SqlitePool, device_id: &str) {
+    if let Err(e) = sqlx::query(
+        "INSERT INTO zynk_removed_devices (device_id) VALUES (?)
+         ON CONFLICT (device_id) DO UPDATE SET removed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+        .bind(device_id).execute(pool).await {
+        eprintln!("[ZynkSync] could not note the removal of a device: {}", e);
+    }
+}
+/// What a device answers to an introduction that is older than its removal of that device.
+pub(crate) const REMOVED_SINCE: &str = "That device was removed here after this notice was written";
+
+/// Whether a notice written at `kept_since` is from before (or the moment of) a removal at
+/// `removed_at`. Both are times as the database writes them, in UTC. A time that cannot
+/// be read counts as before: the removal stands.
+pub(crate) fn notice_predates_removal(kept_since: &str, removed_at: &str) -> bool {
+    let read = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok();
+    match (read(kept_since), read(removed_at)) {
+        (Some(kept), Some(removed)) => kept <= removed,
+        _ => true,
+    }
+}
+
+/// A removal notice that could not be delivered waits here for the device: `peer_id` is
+/// told, when it is next heard from, to remove `removed_id`. One row for the pair, however
+/// often it is tried.
+async fn queue_removal(pool: &sqlx::SqlitePool, peer_id: &str, peer_ip: &str, sender_id: &str, removed_id: &str) {
+    let done = async {
+        sqlx::query("DELETE FROM zynk_pending_removals WHERE target_peer_id = ? AND cascade_device_id = ?")
+            .bind(peer_id).bind(removed_id).execute(pool).await?;
+        sqlx::query("INSERT INTO zynk_pending_removals (target_peer_id, target_peer_ip, sender_device_id, cascade_device_id) VALUES (?, ?, ?, ?)")
+            .bind(peer_id).bind(peer_ip).bind(sender_id).bind(removed_id).execute(pool).await
+    }.await;
+    if let Err(e) = done { eprintln!("[ZynkSync] could not keep a removal notice for a device that is off: {}", e); }
+}
+
 /// Axum handler for unsync push notification.
 /// Called by the peer that initiated the unsync; removes them from our device list
 /// and emits a UI event so the frontend refreshes without the user having to act.
 async fn handle_notify_unsynced(
     State(service): State<Arc<ZynkSyncService>>,
+    axum::Extension(sender): axum::Extension<crate::tls::VerifiedDevice>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, String> {
     let removed_device_id = payload.get("removed_device_id")
         .and_then(|v| v.as_str())
         .ok_or("Missing removed_device_id")?;
+    // The device that says "I removed you" is the one whose certificate this connection
+    // showed (review, 2026-12-11).
+    if removed_device_id != sender.device_id {
+        return Err("The device named is not the device that sent this".to_string());
+    }
 
     // A "you were removed" notice names its target since 2026-09-13; if it is not us,
     // it was meant for a stale entry that shared our address — leave our peers alone.
@@ -2376,11 +2721,54 @@ async fn handle_notify_unsynced(
         println!("[ZynkSync] Peer {} initiated unsync — removing from local list", &removed_device_id[..removed_device_id.len().min(8)]);
     }
 
+    // A cascade may name one of this person's other synced devices and nothing else:
+    // not this device itself, and not a device that is only linked for file sharing
+    // (review, 2026-12-11: either could be named, and the row was then cleared).
+    if target_id != removed_device_id {
+        let synced: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM zynk_devices WHERE device_id = ? AND sync_paired = 1")
+            .bind(target_id).fetch_one(&service.db_pool).await.unwrap_or(0);
+        if target_id == service.device_id || synced == 0 {
+            // A device this one never synced with can still be brought here later, by an
+            // introduction that waited on a device that has not heard of the removal. The
+            // removal is noted, so that such a notice is refused (`handle_introduce`).
+            if target_id != service.device_id { note_removed(&service.db_pool, target_id).await; }
+            println!("[ZynkSync] Ignoring a cascade removal that names this device or a device that is not synced");
+            return Ok(Json(serde_json::json!({"success": true, "ignored": true})));
+        }
+    }
+
     // Best-effort — device may already be gone or never fully paired.
     // Call db_only to avoid firing a return notification (round-trip loop).
     match service.clear_sync_data_db_only(target_id).await {
         Ok(_) => println!("[ZynkSync] ✓ Removed peer device on their request"),
         Err(e) => println!("[ZynkSync] Note: clear_sync_data_db_only on notify-unsynced failed (non-fatal): {}", e),
+    }
+    // A device removed from the network this one stays in, or one that left it, is noted
+    // as removed (see `note_removed`). Not when this device is itself the one removed:
+    // then its partners go off its list below, and none of them was removed from anything.
+    let this_device_removed = target_id == removed_device_id
+        && payload.get("target_device_id").and_then(|v| v.as_str()) == Some(service.device_id.as_str());
+    if !this_device_removed { note_removed(&service.db_pool, target_id).await; }
+
+    // "I removed you", with this device named: the sender told every other device of the
+    // network to drop this one too (`expel_device`), and they refuse it from then on. Until
+    // 2026-12-19 only the sender was taken off the list here. Matt that day removed the
+    // OnePlus on the desktop: the OnePlus went on listing the Pixel and the laptop as
+    // connected, and asked the Pixel for a sync every half minute that the Pixel refused
+    // with 401. The removed device is out of the whole network, and its list says so: every
+    // sync partner goes, with no notice sent to any of them. A device that merely left
+    // ("remove me", no target named) is one device gone, as before.
+    let named_us = target_id == removed_device_id
+        && payload.get("target_device_id").and_then(|v| v.as_str()) == Some(service.device_id.as_str());
+    if named_us {
+        let rest: Vec<String> = sqlx::query_scalar("SELECT device_id FROM zynk_devices WHERE sync_paired = 1")
+            .fetch_all(&service.db_pool).await.unwrap_or_default();
+        for id in &rest {
+            if let Err(e) = service.clear_sync_data_db_only(id).await {
+                println!("[ZynkSync] Note: could not take a device off the list after being removed (non-fatal): {}", e);
+            }
+        }
+        println!("[ZynkSync] This device was removed from the network: {} other device(s) taken off its list", rest.len());
     }
 
     let removed_device_id = target_id.to_string();
@@ -2401,83 +2789,10 @@ async fn handle_notify_unsynced(
 }
 
 
-/// Axum handler for verifying sync codes (device-to-device authentication)
-async fn handle_verify_sync_code(
-    State(service): State<Arc<ZynkSyncService>>,
-    Json(request): Json<serde_json::Value>,
-) -> Result<Json<serde_json::Value>, String> {
-    let code = request.get("code")
-        .and_then(|c| c.as_str())
-        .ok_or("Missing code parameter")?;
-
-    println!("[SyncCode] Verifying code: {}", code);
-
-    // Query database to verify the sync code
-    let result = sqlx::query_as::<_, (String, String)>(
-        "SELECT user_id, device_id FROM user_sync_codes WHERE code = ? AND expires_at > datetime('now')"
-    )
-    .bind(code)
-    .fetch_optional(&service.db_pool)
-    .await
-    .map_err(|e| format!("Database query failed: {}", e))?;
-
-    match result {
-        Some(record) => {
-            println!("[SyncCode] Code verified for user: {}", record.0);
-            Ok(Json(serde_json::json!({
-                "user_id": record.0,
-                "device_id": record.1
-            })))
-        }
-        None => {
-            Err("Invalid or expired sync code".to_string())
-        }
-    }
-}
-
-/// Axum handler for consuming sync codes (Device B notifies Device A of successful pairing)
-async fn handle_consume_sync_code(
-    State(service): State<Arc<ZynkSyncService>>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    Json(request): Json<serde_json::Value>,
-) -> Result<Json<serde_json::Value>, String> {
-    let code = request.get("code")
-        .and_then(|c| c.as_str())
-        .ok_or("Missing code parameter")?;
-    let remote_device_id = request.get("remote_device_id")
-        .and_then(|v| v.as_str())
-        .ok_or("Missing remote_device_id parameter")?;
-
-    // Mark the code as used so it cannot be reused
-    sqlx::query(
-        "UPDATE user_sync_codes SET used = 1, used_at = datetime('now')
-         WHERE code = ? AND used = 0"
-    )
-    .bind(code)
-    .execute(&service.db_pool)
-    .await
-    .map_err(|e| format!("Failed to consume sync code: {}", e))?;
-
-    // Record the remote device as paired (IP comes from TCP connection, not request body)
-    let client_ip = addr.ip().to_string();
-    sqlx::query(
-        &format!("INSERT INTO zynk_devices (device_id, device_name, device_ip, port, device_platform, is_paired, sync_paired, last_seen_at, created_at)
-         VALUES (?, 'Remote Device', ?, {}, '', 1, 1, datetime('now'), datetime('now'))
-         ON CONFLICT (device_id) DO UPDATE
-         SET device_ip = ?, is_paired = 1, sync_paired = 1, last_seen_at = datetime('now')", DEFAULT_SYNC_PORT)
-    )
-    .bind(remote_device_id)
-    .bind(&client_ip)
-    .bind(&client_ip)
-    .execute(&service.db_pool)
-    .await
-    .map_err(|e| format!("Failed to record paired device: {}", e))?;
-
-    let short_id = &remote_device_id[..remote_device_id.len().min(8)];
-    println!("[SyncCode] Code consumed, paired with device: {}...", short_id);
-
-    Ok(Json(serde_json::json!({ "success": true })))
-}
+// The two routes that paired by a "sync code" sent in the request (verify-sync-code and
+// consume-sync-code) were removed on 2026-12-10 with their three commands: no page of
+// the app had called them since ZynkSync pairing took their place, and a code sent in a
+// request is what pair_exchange.rs does away with.
 
 // =============================================================================
 // ZynkLink HTTP Handlers - File Sharing Between Devices
@@ -2560,8 +2875,11 @@ async fn handle_receive_outbox(
     Ok(Json(crate::sync_outbox::OutboxReceipt { through: batch.through, applied, known_before }))
 }
 
-/// A peer asking us to drain our queue to it. The drain runs here, so the sending code
-/// lives in one place whichever side started the sync.
+/// A peer asking for what we hold for it. Since beta3 the batch goes back in the reply
+/// (`batch_in_reply`): the caller applies it and acknowledges it on its next request, so a
+/// device that can call out but cannot be called (a PC behind a VPN tunnel and its firewall,
+/// Mike 2026-12-04) is a full participant. A caller on an older build sends no flag and is
+/// drained to by connecting back to its recorded address, as before.
 async fn handle_pull_outbox(
     State(service): State<Arc<ZynkSyncService>>,
     headers: axum::http::HeaderMap,
@@ -2572,21 +2890,48 @@ async fn handle_pull_outbox(
         .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "Missing X-Device-ID header"}))))?
         .to_string();
     check_sync_authorized(&service.db_pool, &device_id, &headers).await?;
+    let internal = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e})));
 
     // A peer that holds less than our cursor for it says (a restored install) starts over.
-    let known = body.map(|Json(b)| b.known_through).unwrap_or(None);
-    crate::sync_outbox::reset_cursor_if_ahead(&service.db_pool, &device_id, known).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e}))))?;
+    let request = body.map(|Json(b)| b).unwrap_or_default();
+    crate::sync_outbox::reset_cursor_if_ahead(&service.db_pool, &device_id, request.known_through).await.map_err(internal)?;
 
     let user_id = service.user_id().unwrap_or_default();
-    let outcome = service.drain_outbox_to(&device_id, &user_id).await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({"error": e}))))?;
-    Ok(Json(serde_json::json!({
-        "batches": outcome.batches,
-        "entries_sent": outcome.entries_sent,
-        "applied": outcome.applied_by_peer,
-        "more": outcome.more
-    })))
+    if !request.batch_in_reply && request.ack.is_none() {
+        let outcome = service.drain_outbox_to(&device_id, &user_id).await.map_err(internal)?;
+        return Ok(Json(serde_json::json!({
+            "batches": outcome.batches,
+            "entries_sent": outcome.entries_sent,
+            "applied": outcome.applied_by_peer,
+            "more": outcome.more
+        })));
+    }
+
+    let peer_name = service.transport.peers.read().await.get(&device_id).map(|p| p.device_name.clone())
+        .unwrap_or_else(|| device_id.chars().take(8).collect());
+    let mut more = false;
+    if let Some(ack) = request.ack {
+        let receipt = crate::sync_outbox::OutboxReceipt { through: ack.handout.through, applied: ack.applied, known_before: ack.known_before };
+        more = service.acknowledge_batch(&device_id, &peer_name, &ack.handout, &receipt).await.map_err(internal)?;
+        crate::sync_outbox::prune_outbox(&service.db_pool, &service.paired_peer_ids().await).await.map_err(internal)?;
+    }
+    if !request.batch_in_reply {
+        return Ok(Json(serde_json::to_value(crate::sync_outbox::PullReply { batch: None, handout: None, more }).unwrap_or_default()));
+    }
+    let mut reply = crate::sync_outbox::PullReply { batch: None, handout: None, more };
+    if let Some(prepared) = service.prepare_batch_for(&device_id, &peer_name, &user_id).await.map_err(internal)? {
+        if prepared.batch.is_empty() {
+            // Everything collapsed away: acknowledge on the spot, as a push does, so the cursor moves.
+            let through = prepared.handout.through;
+            let receipt = crate::sync_outbox::OutboxReceipt { through, applied: 0, known_before: Some(through) };
+            reply.more = service.acknowledge_batch(&device_id, &peer_name, &prepared.handout, &receipt).await.map_err(internal)?;
+        } else {
+            reply.more = prepared.handout.full.as_ref().map_or(false, |f| f.next < f.total);
+            reply.batch = Some(prepared.batch);
+            reply.handout = Some(prepared.handout);
+        }
+    }
+    Ok(Json(serde_json::to_value(reply).unwrap_or_default()))
 }
 
 

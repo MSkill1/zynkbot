@@ -11,7 +11,7 @@ Report it privately instead, in one of two ways:
 
 It helps to say:
 
-- which Zynkbot version you have, and on which device and system;
+- which Zynkbot version you have (the About window shows it), and on which device and system;
 - what you did, step by step, and what happened;
 - what someone could do with the fault, as far as you can tell.
 
@@ -26,3 +26,13 @@ Please keep the fault to yourself until the fixed release is out. There is no pa
 ## Versions that get fixes
 
 Fixes go into the newest release and the newest beta. Older versions are not patched: update to get the fix.
+
+## What the privacy claims rest on
+
+- **Memories and keys stay on the device.** Memories, conversations and API keys are kept in files on your own device. Zynkbot needs no account.
+- **Sync is direct.** ZynkSync, ZynkLink and ZChat connect paired devices to each other over mutual TLS with pinned certificates. There is no relay server in between.
+- **What leaves the device depends first on the model you choose.** A cloud model receives your messages and the memories recalled for them. A model that runs on the device sends them to no one.
+
+The full list of what stays on the device and what leaves it, and when, is in [the architecture document](docs/architecture_and_development/ARCHITECTURE_COMPREHENSIVE.md#security--privacy).
+
+The code is public so that these statements can be checked. Zynkbot has not yet been audited by an outside firm.

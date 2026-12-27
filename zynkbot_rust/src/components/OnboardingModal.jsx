@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import '../styles/OnboardingModal.css';
 import { confirmDialog } from '../utils/confirmDialog';
@@ -136,7 +137,7 @@ export default function OnboardingModal({ isOpen, onClose, onCompleted, userId }
     <div className="onboarding-modal-overlay">
       <div className="onboarding-modal">
         <div className="onboarding-header">
-          <h2>🎯 Get to Know You</h2>
+          <h2><Icon name="target" /> Get to Know You</h2>
           {currentStep > 0 && !summary && (
             <button className="onboarding-close" onClick={handleExit}>Exit</button>
           )}

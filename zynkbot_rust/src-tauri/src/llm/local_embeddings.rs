@@ -79,6 +79,34 @@ impl EmbeddingModel {
         })
     }
 
+    /// Runs the model on a batch of token ids, in the library's own order:
+    /// `forward(input_ids, token_type_ids, attention_mask)`.
+    ///
+    /// Until 2026-12-26 the app handed the attention mask in where the model takes the
+    /// token types, and handed in no attention mask (found by the memory check,
+    /// labs/memory_check, on 2026-12-23; the call had stood that way since this file was
+    /// written). Every real token was read as "second sentence", a kind this model never
+    /// saw in training, and in a batch the padding was read along with the text. The
+    /// vectors still carried meaning, but they sat close together: for a message that
+    /// needs no memory the best unrelated memory scored 0.54 in the middle case, where the
+    /// call in its own order gives 0.32. So the bar for recall let dozens of unrelated
+    /// memories through.
+    ///
+    /// A vector made the old way cannot be compared with one made this way. The change
+    /// therefore came with a new `memory::EMBEDDING_SCHEME`: every stored vector carries
+    /// the scheme it was made with, and `memory::renew_vectors` makes again, once on each
+    /// device, every vector of another scheme. The numbers that scores are compared with
+    /// (`memory::RECALL_BAR`, the duplicate checks, the Knowledge Base's bars) were measured
+    /// anew with it. Test builds can still run the old call (`old_call`) to measure
+    /// against it.
+    fn run_model(&self, token_ids: &Tensor, attention_mask: &Tensor) -> candle_core::Result<Tensor> {
+        if old_call() {
+            self.model.forward(token_ids, attention_mask, None)
+        } else {
+            self.model.forward(token_ids, &token_ids.zeros_like()?, Some(attention_mask))
+        }
+    }
+
     /// Generate embedding for text using mean pooling
     fn embed(&self, text: &str) -> Result<Vec<f32>, LLMError> {
         // Tokenize with max length truncation (BERT models typically use 512)
@@ -116,8 +144,7 @@ impl EmbeddingModel {
 
         // Run model - candle 0.9 requires attention mask and position IDs
         let embeddings = self
-            .model
-            .forward(&token_ids, &attention_mask_tensor, None)
+            .run_model(&token_ids, &attention_mask_tensor)
             .map_err(|e| LLMError::RequestFailed(format!("Model forward pass failed: {}", e)))?;
 
         // Mean pooling - average all token embeddings
@@ -219,8 +246,7 @@ impl EmbeddingModel {
 
         // Single forward pass for entire batch! This is where the speedup happens
         let embeddings = self
-            .model
-            .forward(&token_ids_tensor, &attention_mask_tensor, None)
+            .run_model(&token_ids_tensor, &attention_mask_tensor)
             .map_err(|e| LLMError::RequestFailed(format!("Batch forward pass failed: {}", e)))?;
 
         // Mean pooling for each sequence in the batch
@@ -267,6 +293,27 @@ impl EmbeddingModel {
 
         Ok(embeddings_2d)
     }
+}
+
+// Test builds only: the model run as the app ran it until 2026-12-26 (see
+// `EmbeddingModel::run_model`), for measuring against it. Either MEMORY_CHECK_OLD_CALL is
+// set for the whole run, or one thread asks for it with `in_the_old_call`.
+#[cfg(test)]
+thread_local! { static OLD_CALL_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+#[cfg(test)]
+pub fn old_call() -> bool { OLD_CALL_HERE.with(|c| c.get()) || std::env::var("MEMORY_CHECK_OLD_CALL").is_ok() }
+#[cfg(not(test))]
+fn old_call() -> bool { false }
+/// Test builds only: true when the model is run in the library's own order, as the app does.
+#[cfg(test)]
+pub fn corrected_call() -> bool { !old_call() }
+/// Test builds only: runs `f` on this thread with the model called the old way.
+#[cfg(test)]
+pub fn in_the_old_call<T>(f: impl FnOnce() -> T) -> T {
+    OLD_CALL_HERE.with(|c| c.set(true));
+    let out = f();
+    OLD_CALL_HERE.with(|c| c.set(false));
+    out
 }
 
 /// Initialize the local embedding model
@@ -392,6 +439,20 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With the attention mask in its place, the padding of a batch is not read as text:
+    /// a short text gives the same vector alone and beside a long one. (As the app called
+    /// the model until 2026-12-26 the two differed.)
+    #[test]
+    fn a_text_in_a_batch_gives_the_same_vector_as_alone() {
+        let short = "Sam drives a truck.";
+        let long = "Sam built the Gomez family's bookshelf from cedar in October, sanded it twice, and delivered it to 12 Mill Road on a Saturday morning with Ruth's help.";
+        let alone = generate_local_embedding(short).expect("alone");
+        let batch = generate_local_embeddings_batch(vec![short.to_string(), long.to_string()], Some(8)).expect("batch");
+        assert!(cosine_similarity(&alone, &batch[0]) > 0.9999, "alone and in a batch: {}", cosine_similarity(&alone, &batch[0]));
+        let old_alone = in_the_old_call(|| generate_local_embedding(short).expect("old"));
+        assert!(cosine_similarity(&alone, &old_alone) < 0.99, "the old call must still be there to measure against");
+    }
 
     #[test]
     fn test_embedding_dimension() {

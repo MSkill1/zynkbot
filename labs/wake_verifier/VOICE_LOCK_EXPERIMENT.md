@@ -42,7 +42,7 @@ An afternoon with five volunteers and the two phones. No code beyond reading sco
 
 ## Results 2026-10-19 — the on-device recipe, checked on the desktop first
 
-Scripts next to this file: `silero_eval.py` (Silero VAD over every labelled clip) and
+Scripts next to this file: `silero_eval.py` (Silero VAD over every labeled clip) and
 `verifier_sim.py` (the phone's 192 pooled features for every clip, the shipped
 `generic_negatives.json`, and a simulation of `WakeVerifierTrainer.kt`'s gradient-descent
 logistic regression). Run with `~/wake-word-venv/bin/python -I <script> <assets/wake-word-models> <clips root> <out dir>`.

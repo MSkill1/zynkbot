@@ -26,6 +26,10 @@ mod memory_bench; // which model makes the right memories: labs/memory_bench
 #[cfg(test)]
 mod recall_bench; // does recall find the right memory: labs/recall_bench
 #[cfg(test)]
+mod memory_check; // are the memories handed to the model the right ones: labs/memory_check
+#[cfg(test)]
+mod reply_bench; // does the phone's prompt make the model answer well: labs/reply_bench
+#[cfg(test)]
 mod finetune_export; // the app's own prompts as training input: labs/finetune
 #[cfg(test)]
 mod memory_refactor; // one-off: old composite memories into facts (2026-10-25)
@@ -70,25 +74,29 @@ mod dictation_guard_tests {
 }
 pub mod memory_prompts; // the memory pipeline's prompts in one place (2026-10-24)
 pub mod memory_jobs;    // the memory job queue: one worker, oldest first, nothing lost (2026-10-24)
+pub mod usage_log;      // what the cloud models cost: counts per day, provider and model (2026-12-09)
 #[cfg(test)]
 mod sync_outbox_tests; // the outbox triggers (migration 0013)
 pub mod memory_extras;      // event date / namespace / tags / tone / entities from the decision call
+pub mod memory_checks;      // a short memory that only points at something, a near copy: neither is written (2026-12-20)
+pub mod passing_again;      // old memories with the passing mark are judged once more by the model in use (2026-12-26)
+pub mod einstein_demo;      // the Einstein demo set, written the way the memory system writes (2026-11-03)
+pub mod pair_exchange;      // pairing without sending the code: SPAKE2, then sealed messages (2026-12-10)
 pub mod commands;           // Tauri command handlers (extracted from lib.rs)
 pub mod safety_classifier;  // TinyBERT toxicity classifier (Candle-based)
 mod containment;  // Safety enforcement using toxic-bert + OpenAI API for Child mode
 mod nlp_enhancer;
 mod memory;
 mod question_extractor;
-mod llm_fact_extractor;  // LLM-based fact extraction (uses same LLM as conversation)
 mod llm;
 mod conversation_engine;
 mod zynksync;  // Phase 9: Device-to-device memory synchronization
 mod user_identity;  // User and device identity management
-mod sync_codes;  // One-time sync codes for device pairing
 mod zchat;  // Device-to-device messaging
 mod zynklink;  // Device-to-device file sharing
 mod web_search;  // DuckDuckGo web search
 mod weather;     // weather questions answered from Open-Meteo before any model call (2026-10-25)
+mod clock;       // the time and the date answered from the device's clock before any model call (2026-12-09)
 mod knowledge_base;  // External reference document system
 mod kb_rag;  // Knowledge Base RAG: Document chunking, indexing, semantic search
 mod kb_prompt;  // Wording of the KB prompt block by search outcome (found / weak / nothing)
@@ -97,6 +105,22 @@ mod web_read;   // a page the user points at, read for the prompt (2026-10-27)
 mod conversation_history;  // Persistent conversation log with full-text search
 mod seal;  // a seal the user makes: one thread as a signed file (2026-10-27)
 mod chat_modes;  // a mode's block in front of the prompt (2026-10-28)
+pub mod kits;
+// opt-in kits: a block in front of the prompt, items as memories (2026-11-27)
+pub mod thread_names;  // a thread names itself, by the local model (2026-12-07)
+pub mod thread_pictures; // pictures kept on this device for the five threads last written to (2026-12-09)
+pub mod diet;  // the Diet snap-in's engine: food table lookup and the dated food log (2026-12-06)
+pub mod diet_online;  // packaged foods from Open Food Facts, only with the snap-in's tick box on (2026-12-06)
+pub mod documents;  // a reply saved as a document, by button or by asking (2026-12-06)
+pub mod scanner;  // the Scanner kit: names kept for barcodes the food database does not have (2026-12-06)
+pub mod meals;  // the Kitchen kit: dishes made, how each went, what to change next time (2026-12-06)
+pub mod dinner_ideas;  // the Kitchen kit: "Something else" after a dinner suggestion, from a list the app keeps (2026-12-17)
+pub mod prep;  // the Kitchen kit: meal prep, one dish cooked in a large batch and frozen (2026-12-18)
+pub mod freezer;  // the Kitchen kit's freezer: each thing with a count (2026-12-08)
+pub mod kitchen_since;  // the Kitchen kit: the day each fridge and freezer thing came in, and "Still there?" (2026-12-23)
+pub mod recipes;  // the Kitchen kit's recipes: a reply kept whole, by asking or in the window (2026-12-09)
+pub mod ensemble;
+pub mod todo;  // Ensemble mode: who answered, who declined, who writes the combined answer (2026-12-06)
 pub mod sync_outbox;  // the ZynkSync outbox: drain and receive (step 2)
 mod db;  // Database connection pool
 mod tls; // TLS certificate management for ZynkSync/ZynkLink/ZChat
@@ -107,6 +131,7 @@ mod vosk_desktop; // Offline dictation on Linux and Windows desktop (cpal + vosk
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod openai_realtime; // Live dictation text from OpenAI's Realtime transcription session (2026-10-28)
 pub mod response_sink; // Where a chat response goes as it streams (Tauri today, native JNI later)
+pub mod stop;  // Stop, turn by turn: the device's model stops too (2026-12-18)
 #[cfg(target_os = "android")]
 mod android_jni; // ZynkCore JNI door: run the chat core natively from Kotlin
 
@@ -120,28 +145,77 @@ use serde::{Deserialize, Serialize};
 pub static GENERATION_CANCELLED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Normalize common voice-transcription misspellings of the brand name.
-/// Whisper and other STT engines frequently transcribe "Zynkbot" as Zincbot,
-/// Zinkbot, Sinkbot, Zyncbot, or "Zinc bot". Fix these before any processing.
-pub(crate) fn normalize_brand_names(text: String) -> String {
-    // Case-insensitive replacement preserving the canonical spelling
-    let variants = [
-        "Zinc bot", "zinc bot", "Zink bot", "zink bot",
-        "Zincbot", "zincbot", "Zinkbot", "zinkbot",
-        "Sinkbot", "sinkbot", "Zyncbot", "zyncbot",
-        "ZincBot", "ZinkBot", "SinkBot", "ZyncBot",
-    ];
-    let mut result = text;
-    for variant in &variants {
-        // Preserve leading case of the original word
-        let replacement = if variant.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
-            "Zynkbot"
-        } else {
-            "zynkbot"
-        };
-        result = result.replace(variant, replacement);
+/// The product's name, spelled right wherever text enters the app (Matt, 2026-12-06: "if
+/// people start copy and pasting out of the app ... we want them to be spelling it
+/// correctly"; he dictates into Zynkbot to have text corrected before it goes anywhere
+/// else). Speech-to-text writes Zincbot, Zinkbot, Zyncbot, ZingBot, Sinkbot, "Zinc bot",
+/// and people type ZynkBot or "Zynk bot". Until this date an exact list of sixteen forms
+/// was replaced, lowercase forms became "zynkbot", and "ZingBot", "Zync bot" and "ZynkBot"
+/// went through as they were.
+///
+/// Every such form becomes "Zynkbot"; "ZynkSync", "ZynkLink" and "Hey Zynk" likewise. Left
+/// alone: the right spelling, the all-lowercase one-word forms (addresses and file names:
+/// github.com/MSkill1/zynkbot, zynksync.rs), and the word "zinc" by itself. Mirrored for the
+/// page in src/brandName.js; the two are tested on the same sentences.
+pub(crate) fn normalize_brand_names(text: String) -> String { fix_name(&text, false) }
+
+/// For words that came from a speech recognizer, which also writes "sync bot" for the name.
+/// In typed text those two words are left alone unless written as a name (SyncBot, Sync Bot).
+pub(crate) fn normalize_dictated(text: String) -> String { fix_name(&text, true) }
+
+fn fix_name(text: &str, dictated: bool) -> String {
+    use once_cell::sync::Lazy;
+    use regex::{Captures, Regex};
+    static BOT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(?:zynk|zinc|zink|zync|zing|sink)[ -]?bot(s|['’]s)?\b").unwrap());
+    static SYNC_NAMED: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(?:[Ss]ync[Bb]ot|Sync Bot)(s|['’]s)?\b").unwrap());
+    static SYNC_SPOKEN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bsync[ -]?bot(s|['’]s)?\b").unwrap());
+    static PART: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(?:zynk|zinc|zink|zync)[ -]?(sync|link)\b").unwrap());
+    static HEY: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(hey,? )(?:zinc|zink|zync)\b").unwrap());
+    let suffix = |c: &Captures| c.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+    let bot = |c: &Captures| {
+        let whole = &c[0];
+        let stem = &whole[..whole.len() - suffix(c).len()];
+        if stem == "zynkbot" || stem == "Zynkbot" { whole.to_string() } else { format!("Zynkbot{}", suffix(c)) }
+    };
+    let mut out = BOT.replace_all(text, bot).into_owned();
+    let named = |c: &Captures| format!("Zynkbot{}", suffix(c));
+    out = if dictated { SYNC_SPOKEN.replace_all(&out, named).into_owned() } else { SYNC_NAMED.replace_all(&out, named).into_owned() };
+    out = PART.replace_all(&out, |c: &Captures| {
+        let whole = &c[0];
+        if whole == "zynksync" || whole == "zynklink" { return whole.to_string(); }
+        if c[1].eq_ignore_ascii_case("sync") { "ZynkSync".to_string() } else { "ZynkLink".to_string() }
+    }).into_owned();
+    HEY.replace_all(&out, |c: &Captures| format!("{}Zynk", &c[1])).into_owned()
+}
+
+/// The sentences the page's copy of the rule (src/brandName.test.js) is held to as well.
+#[cfg(test)]
+mod brand_name_tests {
+    use super::{normalize_brand_names as typed, normalize_dictated as spoken};
+
+    #[test]
+    fn every_misheard_or_mistyped_form_becomes_the_name() {
+        for wrong in ["Zincbot", "zincbot", "ZincBot", "Zinc bot", "zinc bot", "Zinkbot", "ZinkBot", "Zink Bot", "Zyncbot", "ZyncBot", "Zync bot",
+                      "ZingBot", "Zing bot", "Sinkbot", "sink bot", "ZynkBot", "Zynk bot", "Zynk-bot", "ZYNKBOT", "SyncBot", "Sync Bot", "Syncbot"] {
+            assert_eq!(typed(format!("I could submit {} to it.", wrong)), "I could submit Zynkbot to it.", "{}", wrong);
+        }
+        assert_eq!(typed("ZyncBot's memory, and two Zinkbots".into()), "Zynkbot's memory, and two Zynkbots");
+        assert_eq!(typed("pair with zinc sync, then Zink Link; say hey zinc or Hey, Zync".into()), "pair with ZynkSync, then ZynkLink; say hey Zynk or Hey, Zynk");
     }
-    result
+
+    #[test]
+    fn what_is_right_or_is_something_else_is_left_alone() {
+        for same in ["Zynkbot remembers.", "https://github.com/MSkill1/zynkbot/releases", "zynkbot_rust/src-tauri", "logs/zynkbot.log", "see zynksync.rs and zynklink",
+                     "ZynkSync and ZynkLink", "Hey Zynk, what time is it", "How much zinc is in oysters?", "the kitchen sink both ways", "a zinc bottle", "I wrote a sync bot for Discord"] {
+            assert_eq!(typed(same.to_string()), same);
+        }
+    }
+
+    #[test]
+    fn spoken_words_also_give_up_sync_bot() {
+        assert_eq!(spoken("tell people about sync bot today".into()), "tell people about Zynkbot today");
+        assert_eq!(spoken("the sync both ways".into()), "the sync both ways");
+    }
 }
 
 pub fn blob_to_f32(blob: &[u8]) -> Vec<f32> {
@@ -590,7 +664,7 @@ pub(crate) async fn ask_llm_for_links_only(
 ) -> Result<Vec<RelationshipClassification>, String> {
     if similar_memories.is_empty() { return Ok(Vec::new()); }
     let prompt = links_only_prompt(extracted_fact, similar_memories);
-    let response = if backend.ends_with(".gguf") || backend == "local" {
+    let response = if commands::chat::is_local_backend(backend) {
         call_local_for_memory_decision(&prompt, backend, Some(LINKS_SCHEMA)).await?
     } else {
         call_backend_with_prompt(&prompt, backend).await?
@@ -628,7 +702,9 @@ pub(crate) async fn ask_llm_for_relationships(
     similar_memories: &[(i32, String, Option<String>, f32)],
     backend: &str,
 ) -> Result<(Option<String>, Vec<RelationshipClassification>, memory_extras::MemoryExtras), String> {
-    let extras_instructions = memory_extras::prompt_instructions(chrono::Utc::now().date_naive());
+    // Today on this device's clock: told the day in world time, the model resolved a
+    // "yesterday" said after 7 PM Eastern time against tomorrow's date (2026-12-23).
+    let extras_instructions = memory_extras::prompt_instructions(chrono::Local::now().date_naive());
     let similar_memories_text = if similar_memories.is_empty() {
         "(none)".to_string()
     } else {
@@ -680,17 +756,9 @@ Return ONLY valid JSON starting with {{:
         extracted_fact, similar_memories_text, extras_instructions = extras_instructions
     );
 
-    let response = if backend.contains("anthropic") {
-        call_anthropic_for_memory_decision(&prompt).await?
-    } else if backend.contains("openai") {
-        call_openai_for_memory_decision(&prompt).await?
-    } else if backend.contains("xai") {
-        call_xai_for_memory_decision(&prompt).await?
-    } else if backend.contains("mistral") {
-        call_mistral_for_memory_decision(&prompt).await?
-    } else if backend == "custom" {
-        call_custom_for_memory_decision(&prompt).await?
-    } else if backend.ends_with(".gguf") {
+    // A local model's backend string is its file path, so it is tested before any
+    // provider word (a path with "claude" in it went to Anthropic, 2026-11-10).
+    let response = if backend.ends_with(".gguf") {
         println!("[Memory Relations] Using cached model session for Call 2");
         let backend_clone = backend.to_string();
         let prompt_clone = prompt.clone();
@@ -710,6 +778,16 @@ Return ONLY valid JSON starting with {{:
         .map_err(|e| format!("Task panicked: {}", e))?
         .map_err(|e| e.to_string())?
         .content
+    } else if backend.contains("anthropic") {
+        call_anthropic_for_memory_decision(&prompt).await?
+    } else if backend.contains("openai") {
+        call_openai_for_memory_decision(&prompt).await?
+    } else if backend.contains("xai") {
+        call_xai_for_memory_decision(&prompt).await?
+    } else if backend.contains("mistral") {
+        call_mistral_for_memory_decision(&prompt).await?
+    } else if backend == "custom" {
+        call_custom_for_memory_decision(&prompt).await?
     } else {
         call_local_for_memory_decision(&prompt, backend, Some(RELATIONSHIP_SCHEMA)).await?
     };
@@ -759,7 +837,7 @@ async fn call_anthropic_for_memory_decision(prompt: &str) -> Result<String, Stri
     let api_key = std::env::var("ANTHROPIC_API_KEY")
         .map_err(|_| "ANTHROPIC_API_KEY not set".to_string())?;
     let model = std::env::var("ANTHROPIC_MODEL")
-        .unwrap_or_else(|_| "claude-sonnet-5".to_string());
+        .unwrap_or_else(|_| crate::llm::DEFAULT_ANTHROPIC_MODEL.to_string());
 
     let messages = vec![Message {
         role: "user".to_string(),
@@ -793,7 +871,7 @@ async fn call_openai_for_memory_decision(prompt: &str) -> Result<String, String>
     }];
 
     let model = std::env::var("OPENAI_MODEL")
-        .unwrap_or_else(|_| "gpt-5.5".to_string());
+        .unwrap_or_else(|_| crate::llm::DEFAULT_OPENAI_MODEL.to_string());
 
     match openai::send_message(
         &api_key,
@@ -821,7 +899,7 @@ async fn call_xai_for_memory_decision(prompt: &str) -> Result<String, String> {
     }];
 
     let model = std::env::var("XAI_MODEL")
-        .unwrap_or_else(|_| "grok-4.5".to_string());
+        .unwrap_or_else(|_| crate::llm::DEFAULT_XAI_MODEL.to_string());
 
     match xai::send_message(
         &api_key,
@@ -927,7 +1005,9 @@ async fn call_custom_for_memory_decision(prompt: &str) -> Result<String, String>
 /// dispatch as the memory-decision calls above.
 #[allow(dead_code)]
 pub(crate) async fn call_backend_with_prompt(prompt: &str, backend: &str) -> Result<String, String> {
-    if backend.contains("anthropic") { call_anthropic_for_memory_decision(prompt).await }
+    // The local test comes first: a local model's string is its file path.
+    if commands::chat::is_local_backend(backend) { call_local_for_memory_decision(prompt, backend, None).await }
+    else if backend.contains("anthropic") { call_anthropic_for_memory_decision(prompt).await }
     else if backend.contains("openai") { call_openai_for_memory_decision(prompt).await }
     else if backend.contains("xai") { call_xai_for_memory_decision(prompt).await }
     else if backend.contains("mistral") { call_mistral_for_memory_decision(prompt).await }
@@ -935,12 +1015,42 @@ pub(crate) async fn call_backend_with_prompt(prompt: &str, backend: &str) -> Res
     else { call_local_for_memory_decision(prompt, backend, None).await }
 }
 
+/// Does this backend read pictures? The four cloud providers do; a model on the device and
+/// a custom server do not (commands/chat.rs refuses a picture for them).
+pub(crate) fn reads_pictures(backend: &str) -> bool {
+    !commands::chat::is_local_backend(backend) && ["anthropic", "openai", "xai", "mistral"].iter().any(|p| backend.contains(p))
+}
+
+/// call_backend_with_prompt with pictures attached, for call 2 of the memory pipeline when
+/// the message came with them (2026-12-10). The provider's chosen model, as the reply used.
+pub(crate) async fn call_backend_with_pictures(prompt: &str, backend: &str, images: &[llm::ImageAttachment]) -> Result<String, String> {
+    if images.is_empty() || !reads_pictures(backend) { return call_backend_with_prompt(prompt, backend).await; }
+    let var = |name: &str| std::env::var(name).map_err(|_| format!("{} not set", name));
+    let model = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
+    let answer = if backend.contains("anthropic") {
+        llm::anthropic::send_vision_streaming(&var("ANTHROPIC_API_KEY")?, &model("ANTHROPIC_MODEL", crate::llm::DEFAULT_ANTHROPIC_MODEL), prompt, images, None, Some(4096), |_| {}).await
+    } else if backend.contains("openai") {
+        llm::openai::send_vision_streaming(&var("OPENAI_API_KEY")?, &model("OPENAI_MODEL", crate::llm::DEFAULT_OPENAI_MODEL), prompt, images, "https://api.openai.com/v1/chat/completions", |_| {}).await
+    } else if backend.contains("xai") {
+        llm::openai::send_vision_streaming(&var("XAI_API_KEY")?, &model("XAI_MODEL", crate::llm::DEFAULT_XAI_MODEL), prompt, images, "https://api.x.ai/v1/chat/completions", |_| {}).await
+    } else {
+        llm::openai::send_vision_streaming(&var("MISTRAL_API_KEY")?, &model("MISTRAL_MODEL", "mistral-small-latest"), prompt, images, "https://api.mistral.ai/v1/chat/completions", |_| {}).await
+    };
+    answer.map(|r| r.content).map_err(|e| format!("{} API error: {}", backend, e))
+}
+
 /// Like call_backend_with_prompt, but a local model is held to `schema` (constrained
 /// decoding); cloud models get the prompt as is. The memory bench's call 2 goes through here.
 #[allow(dead_code)]
 pub(crate) async fn call_backend_with_schema(prompt: &str, backend: &str, schema: &'static str) -> Result<String, String> {
-    if backend.ends_with(".gguf") || backend == "local" { call_local_for_memory_decision(prompt, backend, Some(schema)).await }
+    if commands::chat::is_local_backend(backend) { call_local_for_memory_decision(prompt, backend, Some(schema)).await }
     else { call_backend_with_prompt(prompt, backend).await }
+}
+
+/// A short question to the local model, for the app's own purposes (thread_names.rs): the
+/// default local model, no schema. Fails, with nothing sent anywhere, when there is none.
+pub async fn ask_local_model(prompt: &str) -> Result<String, String> {
+    call_local_for_memory_decision(prompt, "local", None).await
 }
 
 async fn call_local_for_memory_decision(prompt: &str, backend: &str, json_schema: Option<&'static str>) -> Result<String, String> {
@@ -1020,8 +1130,9 @@ const RELATIONSHIP_SCHEMA: &str = r#"{
 // ENHANCED MEMORY DECISION WITH RELATIONSHIP CLASSIFICATION
 // ============================================================================
 
-/// Deserialize memory_id from either an integer or a string (DeepSeek returns "none" as a string
-/// when there is no relationship, instead of omitting the field or using null/0).
+/// Deserialize memory_id from either an integer or a string (a model can return "none" as a
+/// string when there is no relationship, instead of omitting the field or using null/0; seen
+/// with DeepSeek's cloud service while it was offered, 2026-12-07 to 2026-12-09).
 fn deserialize_memory_id<'de, D>(deserializer: D) -> Result<i32, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -1035,69 +1146,6 @@ where
         MemoryIdValue::Str(_) => Ok(-1), // "none" or any string → sentinel -1, filtered downstream
     }
 }
-
-/// Extras-only call for the one-time enrichment of memories stored before the
-/// decision prompt returned them (migration 0011, 2026-09-08). `said_on` is the
-/// day the memory was recorded, so "yesterday" in its text resolves against that
-/// day, not today.
-pub(crate) async fn ask_llm_for_extras(
-    text: &str,
-    said_on: chrono::NaiveDate,
-    backend: &str,
-) -> Result<memory_extras::MemoryExtras, String> {
-    let instructions = memory_extras::prompt_instructions(said_on)
-        .replace("Today's date is", "This memory was recorded on");
-    let prompt = format!(
-        r#"You are annotating an existing personal memory. Do not judge whether to keep it and do not rewrite it.
-
-MEMORY:
-{text}
-
-{instructions}
-
-Respond with ONLY valid JSON, no markdown, starting with {{:
-{{
-  "event_date": "YYYY-MM-DD" or null,
-  "namespace": "personal",
-  "tags": ["tag1"],
-  "tone": "neutral",
-  "entities": [{{"name": "Vermont", "kind": "place"}}]
-}}"#
-    );
-    let response = if backend.contains("anthropic") {
-        call_anthropic_for_memory_decision(&prompt).await?
-    } else if backend.contains("openai") {
-        call_openai_for_memory_decision(&prompt).await?
-    } else if backend.contains("xai") {
-        call_xai_for_memory_decision(&prompt).await?
-    } else if backend.contains("mistral") {
-        call_mistral_for_memory_decision(&prompt).await?
-    } else if backend.ends_with(".gguf") || backend == "local" {
-        call_local_for_memory_decision(&prompt, backend, Some(EXTRAS_SCHEMA)).await?
-    } else if backend == "custom" {
-        call_custom_for_memory_decision(&prompt).await?
-    } else {
-        return Err(format!("Unknown backend '{}'", backend));
-    };
-    let json_str = match (response.find('{'), response.rfind('}')) {
-        (Some(a), Some(b)) if b > a => &response[a..=b],
-        _ => response.as_str(),
-    };
-    serde_json::from_str::<memory_extras::MemoryExtras>(json_str)
-        .map_err(|e| format!("extras parse failed: {}", e))
-}
-
-const EXTRAS_SCHEMA: &str = r#"{
-  "type": "object",
-  "properties": {
-    "event_date": {"type": ["string", "null"]},
-    "namespace": {"type": "string"},
-    "tags": {"type": "array", "items": {"type": "string"}},
-    "tone": {"type": "string"},
-    "entities": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "kind": {"type": "string"}}, "required": ["name"]}}
-  },
-  "required": ["namespace"]
-}"#;
 
 /// Relationship classification returned by LLM
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -1231,8 +1279,9 @@ pub(crate) async fn insert_memory(
         "INSERT INTO memories (
             title, content, source_type, session_id, embedding,
             user_id, namespace, is_syncable, is_shareable,
-            is_ephemeral, expires_at, entities_detected, event_type, event_date
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            is_ephemeral, expires_at, entities_detected, event_type, event_date,
+            embedding_scheme
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id"
     )
     .bind(title.as_deref())
@@ -1249,6 +1298,7 @@ pub(crate) async fn insert_memory(
     .bind(&entities)
     .bind(None::<String>)
     .bind(None::<chrono::DateTime<chrono::Utc>>)
+    .bind(crate::memory::EMBEDDING_SCHEME)
     .fetch_one(&pool)
     .await
     .map_err(|e| format!("Failed to insert memory: {}", e))?;
@@ -1311,6 +1361,11 @@ async fn transcribe_audio(audio_data: Vec<u8>) -> Result<String, String> {
         println!("[Dictation] {:.2}s of audio, rms {:.4}: nothing said", secs, rms);
         return Ok(String::new());
     }
+    // In HIPAA mode no sound goes to OpenAI (commands/safety.rs, OPENAI_VOICE_OFF).
+    if crate::commands::safety::hipaa_saved().await {
+        println!("[Dictation] HIPAA mode: not sent to OpenAI");
+        return Err(crate::commands::safety::OPENAI_VOICE_OFF.to_string());
+    }
     let api_key = std::env::var("OPENAI_API_KEY")
         .map_err(|_| "OPENAI_API_KEY not set — add it to your .env file".to_string())?;
 
@@ -1368,11 +1423,18 @@ async fn start_vosk_recording(app: tauri::AppHandle) -> Result<(), String> {
     {
         // The words recognised so far go to the page as "dictation-live" events, so
         // the composer can show them while the user is still speaking (2026-10-20).
+        // When the recording ends by itself (vosk_desktop::BUTTON_*), the text goes to
+        // the page as one "dictation-ended" event instead of a stop call's reply.
+        let app_ended = app.clone();
+        let ended: vosk_desktop::EndSink = Box::new(move |text: String| {
+            use tauri::Emitter;
+            let _ = app_ended.emit("dictation-ended", text);
+        });
         let live: vosk_desktop::LiveSink = Box::new(move |text: String| {
             use tauri::Emitter;
             let _ = app.emit("dictation-live", text);
         });
-        return tokio::task::spawn_blocking(move || vosk_desktop::start(vosk_desktop::Engine::Vosk, Some(live)))
+        return tokio::task::spawn_blocking(move || vosk_desktop::start(vosk_desktop::Engine::Vosk, Some(live), Some(ended)))
             .await
             .map_err(|e| format!("start task join failed: {e}"))?;
     }
@@ -1400,6 +1462,11 @@ async fn stop_vosk_recording() -> Result<String, String> {
 /// Bypasses the broken Linux Tauri WebView getUserMedia; Windows uses browser audio instead.
 #[tauri::command]
 async fn start_openai_recording(app: tauri::AppHandle) -> Result<(), String> {
+    // In HIPAA mode no sound goes to OpenAI (commands/safety.rs, OPENAI_VOICE_OFF).
+    if crate::commands::safety::hipaa_saved().await {
+        println!("[Dictation] HIPAA mode: the stream to OpenAI is not opened");
+        return Err(crate::commands::safety::OPENAI_VOICE_OFF.to_string());
+    }
     #[cfg(target_os = "android")]
     { let _ = app; return Err("Android uses the WebAudio path for OpenAI Whisper.".to_string()); }
     #[cfg(target_os = "linux")]
@@ -1408,11 +1475,16 @@ async fn start_openai_recording(app: tauri::AppHandle) -> Result<(), String> {
         // while the user speaks, and the words so far reach the page as the same
         // "dictation-live" events Vosk sends (openai_realtime.rs; falls back to the
         // one-shot upload when the socket cannot be opened or DICTATION_STREAM=0).
+        let app_ended = app.clone();
+        let ended: vosk_desktop::EndSink = Box::new(move |text: String| {
+            use tauri::Emitter;
+            let _ = app_ended.emit("dictation-ended", text);
+        });
         let live: vosk_desktop::LiveSink = Box::new(move |text: String| {
             use tauri::Emitter;
             let _ = app.emit("dictation-live", text);
         });
-        return tokio::task::spawn_blocking(move || vosk_desktop::start(vosk_desktop::Engine::OpenAI, Some(live)))
+        return tokio::task::spawn_blocking(move || vosk_desktop::start(vosk_desktop::Engine::OpenAI, Some(live), Some(ended)))
             .await
             .map_err(|e| format!("start task join failed: {e}"))?;
     }
@@ -1455,468 +1527,7 @@ async fn stop_openai_recording() -> Result<String, String> {
 // NEW: EINSTEIN DEMO & CONTRADICTION DETECTION
 // ============================================================================
 
-// apply_einstein_seed → commands/onboarding.rs
-// load_small_einstein_demo → commands/onboarding.rs
-
-/// Load Einstein demo memories - LEGACY, archived in archive/einstein_demo_loader.rs
-/// Kept here as dead code only for reference; apply_einstein_seed is the active path.
-#[allow(dead_code)]
-async fn load_einstein_demo_legacy(user_id: String) -> Result<serde_json::Value, String> {
-    println!("[Rust] load_einstein_demo_legacy called for user: {}", user_id);
-
-    // Einstein memories data - ALL 59 memories (FIRST-PERSON for original_text)
-    // These will be converted to third-person for the content field
-    let einstein_memories = vec![
-        // Early Life (1879-1900)
-        ("My Birth and Early Childhood", "I was born on March 14, 1879, in Ulm, Germany. My parents were Hermann Einstein and Pauline Koch.", "biography", vec!["early_life", "birth", "family"]),
-        ("My Slow Speech Development", "I didn't speak until I was 3 years old, which worried my parents. I developed the habit of repeating sentences to myself before saying them out loud.", "biography", vec!["childhood", "development"]),
-        ("The Compass That Changed Everything", "When I was 5, my father showed me a compass. The invisible force that made the needle move fascinated me and sparked my lifelong interest in physics.", "biography", vec!["childhood", "physics_inspiration"]),
-        ("Learning the Violin", "My mother Pauline was a talented pianist. She made sure I learned violin from age 6. I've played it throughout my life and named my violin 'Lina'.", "personal", vec!["music", "violin", "hobbies"]),
-        ("My Swiss Education", "After initially failing the entrance exam, I was admitted to the Swiss Federal Polytechnic School (ETH Zurich) in 1896.", "education", vec!["university", "switzerland"]),
-
-        // Patent Office Years (1902-1909)
-        ("Working at the Patent Office", "From 1902-1909, I worked as a patent examiner in Bern, Switzerland. This job gave me time to think deeply about physics.", "career", vec!["employment", "bern", "patent_office"]),
-        ("My Marriage to Mileva", "I married Mileva Marić, a fellow physics student, in January 1903. We had three children together.", "personal", vec!["marriage", "family", "mileva"]),
-        ("My Miracle Year - 1905", "In 1905, I published four groundbreaking papers in Annalen der Physik that revolutionized physics. This became known as my 'miracle year'.", "science", vec!["1905", "publications", "breakthrough"]),
-
-        // Special Relativity
-        ("My Special Relativity Theory", "My 1905 paper 'On the Electrodynamics of Moving Bodies' introduced special relativity. I showed that time and space are relative, not absolute.", "science", vec!["relativity", "1905", "theory"]),
-        ("My Famous E=mc² Equation", "I derived the equation E=mc², showing that energy and mass are interchangeable. This became the most famous equation in physics.", "science", vec!["energy", "mass", "formula", "famous"]),
-        ("Time Dilation Discovery", "I discovered that time passes slower for objects moving at high speeds relative to a stationary observer. This was a consequence of special relativity.", "science", vec!["relativity", "time", "physics"]),
-        ("The Constancy of Light Speed", "I postulated that the speed of light in a vacuum is constant (299,792,458 m/s) regardless of the motion of the light source or observer.", "science", vec!["light", "constant", "speed"]),
-
-        // General Relativity
-        ("Developing General Relativity", "Between 1907-1915, I developed general relativity, describing gravity as the curvature of spacetime caused by mass and energy.", "science", vec!["gravity", "relativity", "spacetime"]),
-        ("My Equivalence Principle", "I realized that gravitational acceleration is indistinguishable from acceleration due to mechanical forces. This became the equivalence principle.", "science", vec!["gravity", "principle", "acceleration"]),
-        ("Spacetime Curvature Concept", "I described gravity not as a force, but as the curvature of four-dimensional spacetime by massive objects.", "science", vec!["spacetime", "curvature", "gravity"]),
-        ("The 1919 Eclipse That Made Me Famous", "Arthur Eddington's 1919 solar eclipse expedition confirmed my prediction that massive objects bend light. I became world-famous overnight.", "science", vec!["eclipse", "verification", "famous", "eddington"]),
-        ("Predicting Gravitational Waves", "In 1916, I predicted gravitational waves - ripples in spacetime caused by accelerating masses. They were finally detected in 2015, long after my death.", "science", vec!["waves", "prediction", "spacetime"]),
-        ("Black Holes From My Equations", "My general relativity equations predicted the existence of black holes - regions where spacetime curvature becomes so extreme that nothing can escape.", "science", vec!["black_holes", "prediction", "gravity"]),
-
-        // Quantum Physics
-        ("The Photoelectric Effect Paper", "My 1905 paper on the photoelectric effect proposed that light consists of discrete quanta (photons). This work earned me the 1921 Nobel Prize.", "science", vec!["quantum", "light", "photons", "nobel"]),
-        ("Receiving the Nobel Prize", "I won the 1921 Nobel Prize in Physics for my discovery of the law of the photoelectric effect, not for relativity.", "achievements", vec!["nobel", "prize", "1921", "photoelectric"]),
-        ("My Skepticism About Quantum Mechanics", "Despite helping found quantum mechanics, I famously said 'God does not play dice' and remained skeptical of its probabilistic nature.", "philosophy", vec!["quantum", "skepticism", "god", "dice"]),
-        ("The EPR Paradox", "In 1935, Podolsky, Rosen, and I published the EPR paradox paper, arguing that quantum mechanics was incomplete.", "science", vec!["quantum", "paradox", "epr", "1935"]),
-        ("Spooky Action at a Distance", "I called quantum entanglement 'spooky action at a distance' and believed hidden variables must explain quantum correlations.", "philosophy", vec!["entanglement", "spooky", "quantum"]),
-        ("My Debates with Niels Bohr", "Niels Bohr and I engaged in famous debates about quantum mechanics from the 1920s-1950s. We disagreed fundamentally on its interpretation.", "philosophy", vec!["bohr", "debates", "quantum", "philosophy"]),
-
-        // Personal Life
-        ("My Divorce and Remarriage", "I divorced Mileva in 1919 and married my cousin Elsa Löwenthal the same year. Elsa died in 1936.", "personal", vec!["marriage", "divorce", "elsa", "family"]),
-        ("My Three Children", "I had three children: Lieserl (whose fate remains unknown), Hans Albert (who became a professor), and Eduard (who struggled with schizophrenia).", "personal", vec!["children", "family", "sons"]),
-        ("My Love of Sailing", "I love sailing and have owned several sailboats. I sailed on lakes near Berlin and later in the US, despite never learning to swim.", "personal", vec!["sailing", "hobbies", "boats"]),
-        ("Playing My Violin 'Lina'", "I named my violin 'Lina' and often perform in string quartets. Music helps me think about physics problems.", "personal", vec!["violin", "music", "hobbies", "lina"]),
-        ("My Disheveled Appearance", "I famously avoid wearing socks and let my hair grow wild. I don't want to waste time on mundane matters.", "personal", vec!["appearance", "hair", "socks", "quirks"]),
-        ("My Pipe Smoking Habit", "I'm a passionate pipe smoker. Smoking contributes to a somewhat calm and objective judgment in all human affairs.", "personal", vec!["smoking", "pipe", "habits"]),
-
-        // Political Views
-        ("My Pacifism", "I'm a committed pacifist and have been throughout most of my life, opposing militarism and nationalism.", "politics", vec!["pacifism", "peace", "antimilitarism"]),
-        ("Escaping Nazi Germany", "As a Jew, I fled Nazi Germany in 1933 when Hitler came to power. My property was confiscated and my citizenship revoked.", "politics", vec!["nazis", "germany", "escape", "1933"]),
-        ("My Letter to President Roosevelt", "In 1939, I signed a letter to President Roosevelt warning that Nazi Germany might develop atomic weapons. This helped start the Manhattan Project.", "politics", vec!["roosevelt", "atomic", "letter", "1939", "manhattan"]),
-        ("My Deep Regret About the Atomic Bomb", "After Hiroshima, I deeply regretted my role in the atomic bomb's development. Had I known, I would have become a watchmaker.", "politics", vec!["atomic", "regret", "hiroshima", "bomb"]),
-        ("My Support for Zionism", "I support Zionism and was offered the presidency of Israel in 1952, which I declined.", "politics", vec!["zionism", "israel", "presidency", "1952"]),
-        ("My Civil Rights Activism", "I speak out against racism in America. I've called racism 'a disease of white people' and support the civil rights movement.", "politics", vec!["racism", "civil_rights", "activism", "america"]),
-        ("My Socialist Views", "In 1949, I published 'Why Socialism?' arguing for a planned economy to overcome the 'economic anarchy' of capitalism.", "politics", vec!["socialism", "economics", "capitalism", "1949"]),
-
-        // Princeton Years (1933-1955)
-        ("My Years at Princeton", "From 1933 until now, I work at the Institute for Advanced Study in Princeton, New Jersey.", "career", vec!["princeton", "institute", "professor"]),
-        ("My Quest for a Unified Field Theory", "I've spent the last 30 years trying to develop a unified field theory combining gravity and electromagnetism, but haven't succeeded yet.", "science", vec!["unified_field", "quest", "failure", "gravity"]),
-        ("Becoming an American Citizen", "I became a US citizen in 1940, though I kept my Swiss citizenship. I've never returned to Germany after 1933.", "personal", vec!["citizenship", "america", "usa", "1940"]),
-        ("FBI Surveillance of Me", "J. Edgar Hoover's FBI keeps a 1,427-page file on me, monitoring me as a potential subversive due to my political views.", "politics", vec!["fbi", "hoover", "surveillance", "subversive"]),
-
-        // Famous Quotes
-        ("Imagination vs Knowledge", "I believe imagination is more important than knowledge. Knowledge is limited. Imagination encircles the world.", "philosophy", vec!["quotes", "imagination", "knowledge"]),
-        ("My Definition of Insanity", "I define insanity as doing the same thing over and over again and expecting different results.", "philosophy", vec!["quotes", "insanity", "definition"]),
-        ("Simplicity in Science", "I believe everything should be made as simple as possible, but not simpler.", "philosophy", vec!["quotes", "simplicity", "science"]),
-        ("The Mystery of the Universe", "I think the most incomprehensible thing about the universe is that it is comprehensible.", "philosophy", vec!["quotes", "universe", "comprehension"]),
-        ("True Education", "Education is what remains after one has forgotten what one has learned in school.", "philosophy", vec!["quotes", "education", "learning"]),
-
-        // Scientific Philosophy
-        ("My Belief in Determinism", "I believe in a deterministic universe. God does not play dice with the universe.", "philosophy", vec!["determinism", "god", "dice", "belief"]),
-        ("My View of God", "I believe in 'Spinoza's God' - a pantheistic view of God as synonymous with nature and the laws of physics, not a personal deity.", "philosophy", vec!["god", "spinoza", "pantheism", "religion"]),
-        ("Science and Religion Together", "I believe science without religion is lame, religion without science is blind.", "philosophy", vec!["science", "religion", "quotes", "philosophy"]),
-        ("My Cosmic Religious Feeling", "I experience a 'cosmic religious feeling' when contemplating the harmony of natural law.", "philosophy", vec!["cosmic", "religion", "harmony", "nature"]),
-
-        // Additional Scientific Work
-        ("My Brownian Motion Paper", "My 1905 paper on Brownian motion provided empirical evidence for the existence of atoms and molecules.", "science", vec!["1905", "atoms", "brownian", "molecules"]),
-        ("Bose-Einstein Statistics", "I extended Satyendra Nath Bose's work on photon statistics to massive particles, predicting Bose-Einstein condensates.", "science", vec!["quantum", "statistics", "bose", "condensate"]),
-        ("The Cosmological Constant Blunder", "I introduced the cosmological constant in 1917 to allow a static universe. I later called it my 'biggest blunder' after Hubble's discovery.", "science", vec!["cosmology", "constant", "blunder", "universe"]),
-        ("Predicting Gravitational Lensing", "I predicted that massive objects would bend light paths, creating gravitational lensing effects observable in astronomy.", "science", vec!["lensing", "gravity", "light", "astronomy"]),
-
-        // More Personal Details
-        ("My Swiss Citizenship", "I became a Swiss citizen in 1901 and have maintained it for life, even after becoming American in 1940.", "personal", vec!["switzerland", "citizenship", "1901"]),
-        ("Patent Work Influenced My Thinking", "My patent examination work involved evaluating electromagnetic devices, which influenced my thinking about light and relativity.", "career", vec!["patents", "electromagnetic", "work"]),
-        ("The Olympia Academy", "My friends and I formed the 'Olympia Academy' in Bern to discuss philosophy, science, and literature.", "personal", vec!["olympia", "academy", "philosophy", "bern"]),
-        ("My Berlin Years", "I was a professor at the Prussian Academy of Sciences in Berlin from 1914-1932 during my most productive years.", "career", vec!["berlin", "professor", "prussian", "academy"]),
-        ("My Stance on World War I", "During WWI, I was one of few German intellectuals to publicly oppose the war, signing anti-war manifestos.", "politics", vec!["wwi", "pacifism", "war", "manifesto"]),
-    ];
-
-    // Connect to database
-    let db_url = crate::db::get_db_url();
-
-    let pool = sqlx::SqlitePool::connect(&db_url)
-        .await
-        .map_err(|e| format!("Failed to connect to database: {}", e))?;
-
-    // PAUSE SYNC DURING EINSTEIN LOAD (avoids contradiction pre-check overhead)
-    // Check if sync is currently running
-    let sync_was_running = {
-        let global_service = ZYNKSYNC_SERVICE.lock().await;
-        if let Some(service) = global_service.as_ref() {
-            service.is_auto_sync_enabled().await
-        } else {
-            false
-        }
-    };
-
-    if sync_was_running {
-        println!("[Einstein] 🛑 Pausing sync during demo load (will resume after)...");
-        let _ = commands::zynksync::stop_zynksync().await; // Stop sync temporarily
-    } else {
-        println!("[Einstein] ℹ️ Sync not running, skipping pause");
-    }
-
-    // Clear existing demo memories ONLY (both full and small demos)
-    // This preserves the user's actual personal memories
-    println!("[Rust] Cleaning up old Einstein demo memories...");
-    let deleted_count = sqlx::query(
-        "DELETE FROM memories
-         WHERE session_id IN ('einstein-demo-session', 'einstein-demo-small-session')
-         OR (namespace = 'einstein' AND source_type = 'demo_data')"
-    )
-    .execute(&pool)
-    .await
-    .map_err(|e| format!("Failed to clear existing demo memories: {}", e))?
-    .rows_affected();
-
-    println!("[Rust] ✅ Deleted {} old demo memories", deleted_count);
-
-    let total_memories = einstein_memories.len();
-
-    println!("[Rust] Loading {} Einstein memories using BATCH processing...", total_memories);
-    println!("[Rust] This should take ~30-60 seconds (much faster than before!)");
-
-    // Extract first-person content (simulates Einstein speaking in conversation)
-    // For demo: both content and original_text are first-person (simulates standalone conversation turns)
-    let all_first_person: Vec<String> = einstein_memories
-        .iter()
-        .map(|(title, content, _, _)| crate::memory::embedding_text(Some(title), content))
-        .collect();
-
-    println!("[Rust] Generating embeddings for all {} memories from first-person text...", total_memories);
-
-    // Generate embeddings from first-person text (simulates real user memory creation)
-    let all_contents_for_embeddings = all_first_person.clone();
-    let embeddings = tokio::task::spawn_blocking(move || {
-        llm::local_embeddings::generate_local_embeddings_batch(all_contents_for_embeddings, Some(32))
-    })
-    .await
-    .map_err(|e| format!("Failed to run batch embedding task: {}", e))?
-    .map_err(|e| format!("Failed to generate batch embeddings: {}", e))?;
-
-    println!("[Rust] ✅ Generated all {} embeddings from first-person text!", embeddings.len());
-
-    // Generate ALL entity extractions from FIRST-PERSON text (for consistency with embeddings)
-    println!("[Rust] Extracting entities for all {} memories from FIRST-PERSON text...", total_memories);
-    let all_contents_for_entities = all_first_person.clone();
-    let all_entities = tokio::task::spawn_blocking(move || {
-        use nlp_enhancer::NLPEnhancer;
-        let enhancer = NLPEnhancer::new();
-
-        // NEW: Use batch extraction method (10-20x faster!)
-        let all_entities_results = enhancer.extract_entities_batch(&all_contents_for_entities);
-
-        // Convert to JSON format
-        all_entities_results.into_iter().map(|entities| {
-            serde_json::json!(entities.iter().map(|e| {
-                serde_json::json!({
-                    "word": e.word,
-                    "label": e.label,
-                    "score": e.score,
-                    "start": e.start,
-                    "end": e.end
-                })
-            }).collect::<Vec<_>>())
-        }).collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|e| format!("Failed to run batch entity extraction task: {}", e))?;
-
-    println!("[Rust] ✅ Extracted entities for all {} memories!", all_entities.len());
-
-    // Detect events for all memories using BATCH processing from FIRST-PERSON text
-    println!("[Rust] Detecting events for all {} memories from FIRST-PERSON text...", total_memories);
-    let all_contents_for_events = all_first_person.clone();
-    let all_events = tokio::task::spawn_blocking(move || {
-        use nlp_enhancer::NLPEnhancer;
-        let enhancer = NLPEnhancer::new();
-
-        // Detect events from third-person text (normalized content)
-        all_contents_for_events
-            .iter()
-            .map(|content| enhancer.detect_event(content))
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|e| format!("Failed to run batch event detection task: {}", e))?;
-
-    println!("[Rust] ✅ Detected events for all {} memories!", all_events.len());
-    println!("[Rust] Now inserting into database (simulating real conversation)...");
-    println!("[Rust]   - content: First-person (simulates Einstein speaking)");
-    println!("[Rust]   - original_text: First-person (same - each is standalone)");
-    println!("[Rust]   - embeddings: Generated from first-person");
-
-    // Insert each memory (simulating standalone conversation turns with Einstein)
-    let mut memory_ids = Vec::new();
-    let session_id = "einstein-demo-session";
-
-    for (idx, ((((title, first_person_content, namespace, tags), embedding), entities), (event_type, event_date))) in
-        einstein_memories.into_iter()
-            .zip(embeddings.into_iter())
-            .zip(all_entities.into_iter())
-            .zip(all_events.into_iter())
-            .enumerate() {
-        let progress = idx + 1;
-        let percent = (progress * 100) / total_memories;
-
-        // Log progress every 10 memories or at start/end
-        if progress % 10 == 0 || progress == 1 || progress == total_memories {
-            let event_str = event_type.as_deref().unwrap_or("none");
-            println!("[Rust] Inserting {}/{} ({}%) - {} (event: {})", progress, total_memories, percent, title, event_str);
-        }
-
-        let embedding_vec = embedding.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
-        let _tags_vec: Vec<String> = tags.iter().map(|s| s.to_string()).collect();
-
-        // Insert memory (simulating Einstein speaking in conversation)
-        let memory_id = sqlx::query_scalar::<_, i32>(
-            "INSERT INTO memories (
-                title, content, original_text, namespace, user_id, session_id,
-                embedding, source_type, is_syncable, is_shareable,
-                entities_detected, event_type, event_date
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            RETURNING id"
-        )
-        .bind(title)
-        .bind(&first_person_content)         // First-person (simulates Einstein speaking)
-        .bind(&first_person_content)         // Same - each memory is standalone
-        .bind(namespace)
-        .bind(&user_id)
-        .bind(session_id)
-        .bind(&embedding_vec)
-        .bind("demo_data")
-        .bind(true)
-        .bind(false)
-        .bind(&entities)
-        .bind(event_type.as_deref())
-        .bind(event_date)
-        .fetch_one(&pool)
-        .await
-        .map_err(|e| format!("Failed to insert memory '{}': {}", title, e))?;
-
-        memory_ids.push(memory_id);
-    }
-
-    println!("[Rust] ✅ Completed loading all {} Einstein memories!", total_memories);
-    println!("[Rust] ✅ Demo simulates standalone conversation turns with Einstein");
-
-    // STEP 2: Generate relationships between all Einstein memories using auto-detection
-    println!("[Rust] Now generating relationships between {} memories...", memory_ids.len());
-    println!("[Rust] Using local embedding similarity to classify relationships (no API calls required)...");
-    println!("[Rust] Progress will be logged every 10 memories processed.");
-
-    // Query back all Einstein memories we just inserted
-    let all_memories = if memory_ids.is_empty() {
-        Vec::new()
-    } else {
-        let in_clause = memory_ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-        let sql = format!("SELECT id, content, title FROM memories WHERE id IN ({})", in_clause);
-        let mut q = sqlx::query_as::<_, (i32, String, Option<String>)>(&sql);
-        for id in &memory_ids { q = q.bind(id); }
-        q.fetch_all(&pool).await.map_err(|e| format!("Failed to fetch inserted memories: {}", e))?
-    };
-
-    println!("[Rust] Fetched {} memories for relationship detection", all_memories.len());
-    println!("[Rust] ⚡ OPTIMIZED MODE: Loading embeddings AND entities from database (no regeneration!)");
-
-    // Load all embeddings from database in one query (OPTIMIZATION!)
-    let embeddings_query = if memory_ids.is_empty() {
-        Vec::new()
-    } else {
-        let in_clause = memory_ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-        let sql = format!("SELECT id, embedding FROM memories WHERE id IN ({})", in_clause);
-        let mut q = sqlx::query_as::<_, (i32, Vec<u8>)>(&sql);
-        for id in &memory_ids { q = q.bind(id); }
-        q.fetch_all(&pool).await.map_err(|e| format!("Failed to fetch embeddings: {}", e))?
-    };
-
-    // Create a map of memory_id -> embedding for fast lookup
-    let embeddings_map: std::collections::HashMap<i32, Vec<f32>> = embeddings_query
-        .into_iter()
-        .map(|(id, blob)| (id, blob_to_f32(&blob)))
-        .collect();
-
-    println!("[Rust] ✅ Loaded {} embeddings from database (0 regenerations!)", embeddings_map.len());
-
-    // Load all entities from database in one query (OPTIMIZATION! - avoids 500+ re-extractions)
-    let entities_query = if memory_ids.is_empty() {
-        Vec::new()
-    } else {
-        let in_clause = memory_ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-        let sql = format!("SELECT id, entities_detected FROM memories WHERE id IN ({})", in_clause);
-        let mut q = sqlx::query_as::<_, (i32, Option<serde_json::Value>)>(&sql);
-        for id in &memory_ids { q = q.bind(id); }
-        q.fetch_all(&pool).await.map_err(|e| format!("Failed to fetch entities: {}", e))?
-    };
-
-    // Create a map of memory_id -> entity words for fast lookup
-    // IMPORTANT: Include memories with EMPTY entity arrays to prevent fallback extraction
-    let entities_map: std::collections::HashMap<i32, Vec<String>> = entities_query
-        .into_iter()
-        .filter_map(|(id, entities_json)| {
-            if let Some(json) = entities_json {
-                if let Some(arr) = json.as_array() {
-                    let words: Vec<String> = arr
-                        .iter()
-                        .filter_map(|ent| ent.get("word").and_then(|w| w.as_str()).map(|s| s.to_string()))
-                        .collect();
-                    // Return empty Vec for memories with no entities (prevents fallback extraction)
-                    Some((id, words))
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    println!("[Rust] ✅ Loaded {} entity sets from database (no re-extraction!)", entities_map.len());
-
-    let mut total_relationships_created = 0;
-
-    // For each memory, detect relationships using CACHED embeddings
-    for (idx, (memory_id, _content, _title)) in all_memories.iter().enumerate() {
-        if (idx + 1) % 10 == 0 || idx == 0 {
-            println!("[Rust] Processing memory {}/{} for relationships...", idx + 1, all_memories.len());
-        }
-
-        let current_embedding = match embeddings_map.get(memory_id) {
-            Some(emb) => emb,
-            None => {
-                println!("[Rust] ⚠️ Missing embedding for memory {}, skipping", memory_id);
-                continue;
-            }
-        };
-
-        // Calculate similarities with all other memories using cached embeddings
-        let mut similarities: Vec<(i32, f32)> = Vec::new();
-        for (other_id, other_embedding) in &embeddings_map {
-            if other_id == memory_id {
-                continue; // Skip self
-            }
-
-            // Calculate cosine similarity
-            let similarity = crate::llm::local_embeddings::cosine_similarity(
-                current_embedding,
-                other_embedding,
-            );
-
-            // Lowered from 0.35 to 0.25 to create bridge relationships between topic clusters
-            // This prevents isolated clusters by allowing cross-topic connections
-            if similarity > 0.25 {
-                similarities.push((*other_id, similarity));
-            }
-        }
-
-        // Sort by similarity descending and take top 10 (increased from 5 for better graph connectivity)
-        // Combined with lower threshold (0.25), this creates cross-topic bridges without being too slow
-        similarities.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        similarities.truncate(10);
-
-        // Classify relationships using local embedding similarity (same signal the main pipeline uses)
-        let current_entities = entities_map.get(memory_id);
-
-        for (target_id, similarity_score) in similarities {
-            // Compute entity overlap fraction (both sets may be empty for abstract memories)
-            let target_entities = entities_map.get(&target_id);
-            let entity_overlap: f32 = match (current_entities, target_entities) {
-                (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() => {
-                    let shared = a.iter().filter(|e| b.contains(e)).count();
-                    shared as f32 / a.len().max(b.len()) as f32
-                }
-                _ => 0.0,
-            };
-
-            // Map similarity + entity overlap to relationship type (no API, no rules engine)
-            let (relation_type, notes) = if similarity_score > 0.75 && entity_overlap > 0.25 {
-                ("elaborates", format!(
-                    "Very high semantic similarity ({:.0}%) with shared entities — adds detail to the same topic",
-                    similarity_score * 100.0
-                ))
-            } else if similarity_score > 0.60 {
-                ("supports", format!(
-                    "High semantic similarity ({:.0}%) — reinforces or agrees with existing memory",
-                    similarity_score * 100.0
-                ))
-            } else {
-                ("reminds_of", format!(
-                    "Moderate semantic similarity ({:.0}%) — loosely connected topics",
-                    similarity_score * 100.0
-                ))
-            };
-
-            // Skip if link already exists in either direction
-            let existing_link = sqlx::query_scalar::<_, i32>(
-                "SELECT id FROM memory_links
-                 WHERE (source_memory_id = ? AND target_memory_id = ?)
-                    OR (source_memory_id = ? AND target_memory_id = ?)
-                 LIMIT 1"
-            )
-            .bind(*memory_id)
-            .bind(target_id)
-            .fetch_optional(&pool)
-            .await;
-
-            if let Ok(Some(_)) = existing_link {
-                continue;
-            }
-
-            match memory::create_memory_link(
-                &pool,
-                *memory_id,
-                target_id,
-                relation_type,
-                similarity_score,
-                Some(&notes),
-                "system",
-            ).await {
-                Ok(_) => total_relationships_created += 1,
-                Err(e) => println!("[Rust] ⚠️ Failed to create relationship: {}", e),
-            }
-        }
-    }
-
-    pool.close().await;
-
-    println!("[Rust] ✅ Successfully loaded {} Einstein memories with {} relationships!", memory_ids.len(), total_relationships_created);
-
-    // RESUME SYNC AFTER EINSTEIN LOAD (if it was running before)
-    if sync_was_running {
-        println!("[Einstein] ✅ Resuming sync now that Einstein load is complete...");
-        let _ = commands::zynksync::start_zynksync().await; // Restart sync with the service default interval
-        println!("[Einstein] 🔄 Sync will now propagate Einstein memories in the background");
-    } else {
-        println!("[Einstein] ℹ️ Sync was not running before, not restarting");
-    }
-
-    Ok(serde_json::json!({
-        "success": true,
-        "loaded_count": memory_ids.len(),
-        "relationships_created": total_relationships_created,
-        "message": format!("Loaded {} Einstein memories with {} relationships", memory_ids.len(), total_relationships_created)
-    }))
-}
+// apply_einstein_seed → commands/onboarding.rs, data and loader in einstein_demo.rs
 
 // Helper struct for pending memory data
 #[derive(serde::Deserialize, Clone)]
@@ -2017,10 +1628,66 @@ pub static APP_HANDLE: once_cell::sync::Lazy<Arc<std::sync::Mutex<Option<tauri::
 /// AtomicBool flag at start, poll it between streamed chunks, and remove it on
 /// completion (or cancellation, or error). The `cancel_zynklink_download` Tauri
 /// command flips the flag for a given key, causing the matching streaming loop
-/// to break early, delete its .part file, and return Err("Cancelled by user").
+/// to break early, delete its .part file, and return Err("Canceled by user").
 static DOWNLOAD_CANCELS: once_cell::sync::Lazy<
     std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
 > = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Set once the start-up thread is through with bringing the database up to date, whether
+/// that worked or not. The sync server waits for it (KI-243): as it starts it writes this
+/// device's row, and on a new database the table for that row is made by the set-up. The two
+/// used to run side by side with nothing between them; when the server was the quicker one
+/// it found no table, gave up, and pairing and sync stayed off until the next start.
+static DB_SET_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Waits until `flag` is set, looking every tenth of a second, for at most `limit`.
+/// True when it was set in that time.
+async fn wait_until_set(flag: &std::sync::atomic::AtomicBool, limit: std::time::Duration) -> bool {
+    let began = std::time::Instant::now();
+    while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+        if began.elapsed() >= limit {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    true
+}
+
+#[cfg(test)]
+mod wait_until_set_tests {
+    use super::wait_until_set;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn the_wait_ends_as_soon_as_the_flag_is_set() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            FLAG.store(true, Ordering::SeqCst);
+        });
+        let began = Instant::now();
+        assert!(wait_until_set(&FLAG, Duration::from_secs(20)).await);
+        let took = began.elapsed();
+        assert!(took >= Duration::from_millis(200) && took < Duration::from_secs(5), "took {:?}", took);
+    }
+
+    #[tokio::test]
+    async fn a_flag_that_is_never_set_does_not_hold_the_start_for_ever() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        let began = Instant::now();
+        assert!(!wait_until_set(&FLAG, Duration::from_millis(300)).await);
+        assert!(began.elapsed() >= Duration::from_millis(300));
+    }
+
+    #[tokio::test]
+    async fn a_flag_already_set_costs_no_time() {
+        static FLAG: AtomicBool = AtomicBool::new(true);
+        let began = Instant::now();
+        assert!(wait_until_set(&FLAG, Duration::from_secs(20)).await);
+        assert!(began.elapsed() < Duration::from_millis(50));
+    }
+}
 
 /// Auto-start HTTP server on app launch (shared by ZynkSync + ZynkLink)
 /// This runs automatically in setup() - NOT a Tauri command
@@ -2114,15 +1781,9 @@ async fn auto_start_http_server() -> Result<(), String> {
             println!("[ZynkSync] ⚠️ Failed to rebuild HTTP client with peer certs: {}", e);
         }
 
-        // Generate pairing code
-        match service.generate_pairing_code().await {
-            Ok(code) => {
-                println!("[ZynkSync] ✅ Pairing code: {} (expires in 10 minutes)", code);
-            }
-            Err(e) => {
-                println!("[ZynkSync] ⚠️ Failed to generate pairing code: {}", e);
-            }
-        }
+        // No pairing code is made here. One is made when the person opens the ZynkSync
+        // page, which asks for a fresh one each time. Until 2026-12-11 every start made
+        // a code nobody had asked for, live for ten minutes, and printed it to the log.
 
         // Start auto-sync loop in background
         let service_clone = service.clone();
@@ -2192,12 +1853,28 @@ async fn load_sync_state() -> bool {
 /// Returns true if the message appears to be asking about time-sensitive information
 /// that a local model cannot reliably answer from training data alone.
 
+/// A fixed tag every build carries (see the start-up line).
+const SHELL_TAG: &str = "tamarack-weir-9";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Disable GTK overlay scrollbars on Linux — they cause a ghost line flash
     // when modals open because GTK renders them at the OS level, not via CSS.
     #[cfg(target_os = "linux")]
     std::env::set_var("GTK_OVERLAY_SCROLLING", "0");
+    // WebKitGTK's DMA-BUF renderer hangs on the Nvidia driver: the page stops repainting
+    // while the window itself still moves (Matt's desktop, 2026-12-04, twice after a big
+    // relayout on the Kits page; the web process's core had its main thread inside
+    // libnvidia-eglcore). Tauri's documented workaround is this variable; set it only where
+    // the Nvidia kernel module is loaded, and never over a value the user chose.
+    // A fixed tag every build carries; it is the first line of a start in the log.
+    println!("[Startup] shell {}", SHELL_TAG);
+
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia/version").exists() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        println!("[Startup] Nvidia driver present: WebKit's DMA-BUF renderer is off");
+    }
 
     // Plugins are registered on the Builder, BEFORE setup, so Tauri initialises them
     // before any webview exists. They used to be registered inside setup() through
@@ -2230,36 +1907,23 @@ pub fn run() {
             std::fs::create_dir_all(models_dir.join("models/system")).ok();
             std::fs::create_dir_all(models_dir.join("models/user")).ok();
 
-            // Load .env — check user data dir first (installed binary), then dev paths
-            let data_dir_env = crate::db::get_app_data_dir().join(".env");
-            if data_dir_env.exists() {
-                println!("[Dotenv] Loading .env from: {}", data_dir_env.display());
-                load_env_file(&data_dir_env);
-            } else {
-                // Dev mode fallbacks
-                let env_paths = [
-                    "../../.env",
-                    "../../../.env",
-                    ".env",
-                    "../../../../../../.env",
-                ];
-                for path in &env_paths {
-                    if std::path::Path::new(path).exists() {
-                        println!("[Dotenv] Loading .env from: {}", path);
-                        load_env_file(std::path::Path::new(path));
-                        break;
-                    }
-                }
-                // Last resort: search upward
-                let mut current_dir = std::env::current_dir().unwrap_or_default();
-                for _ in 0..5 {
-                    let env_file = current_dir.join(".env");
-                    if env_file.exists() {
-                        println!("[Dotenv] Found .env at: {:?}", env_file);
-                        load_env_file(&env_file);
-                        break;
-                    }
-                    if !current_dir.pop() { break; }
+            // The data folder and the key files in it are this user's alone (KI-176).
+            crate::env_file::close_data_folder(&crate::db::get_app_data_dir());
+
+            // The settings file. A released build reads its own file in the data folder and
+            // no other; a development build also looks in the source tree
+            // (env_file::startup_files, 2026-12-23).
+            let own_env = crate::db::get_app_data_dir().join(".env");
+            let started_in = std::env::current_dir().unwrap_or_default();
+            let env_files = crate::env_file::startup_files(&crate::db::get_app_data_dir(), &started_in, cfg!(debug_assertions));
+            if env_files.is_empty() {
+                println!("[Dotenv] No settings file of its own yet");
+            }
+            for env_file in &env_files {
+                println!("[Dotenv] Loading .env from: {}", env_file.display());
+                load_env_file(env_file);
+                if *env_file == own_env {
+                    crate::commands::models::forget_removed_keys(&own_env);
                 }
             }
 
@@ -2275,6 +1939,19 @@ pub fn run() {
                 // once the window can be told about progress; pending rows from the last
                 // run are picked up here too (2026-10-24).
                 crate::memory_jobs::ensure_worker(std::sync::Arc::new(crate::response_sink::TauriSink::new(app.handle().clone())));
+                // To-do reminders (todo.rs, 2026-12-07): the phone's alarms follow the list. Once a
+                // minute, so a task with a time that arrives by sync from another device rings
+                // here too; nothing is handed over when the list has not changed.
+                #[cfg(target_os = "android")]
+                tauri::async_runtime::spawn(async {
+                    loop {
+                        if let Ok(pool) = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
+                            crate::todo::push_reminders(&pool).await;
+                            pool.close().await;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    }
+                });
                 // Embedding scheme change (title + fact, 2026-10-25): re-embed once, in the background.
                 tauri::async_runtime::spawn(async {
                     // Memories whose event_date is a bare "YYYY-MM-DD" (older builds bound the
@@ -2289,6 +1966,13 @@ pub fn run() {
                             Ok(_) => {}
                             Err(e) => eprintln!("[Dotenv] could not restore keys: {}", e),
                         }
+                        // After the line above, so that a sign-in put back from the records counts.
+                        crate::commands::models::forget_own_storage_when_signed_in(&pool).await;
+                        match crate::kits::seed_shared_settings(&pool).await {
+                            Ok(n) if n > 0 => println!("[Kits] {} setting(s) queued for the other devices", n),
+                            Ok(_) => {}
+                            Err(e) => eprintln!("[Kits] could not queue settings: {}", e),
+                        }
                         match sqlx::query("UPDATE memories SET event_date = event_date || 'T00:00:00+00:00' WHERE event_date IS NOT NULL AND length(event_date) = 10").execute(&pool).await {
                             Ok(r) if r.rows_affected() > 0 => println!("[Memory] gave {} date-only event dates a time", r.rows_affected()),
                             Ok(_) => {}
@@ -2299,7 +1983,6 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_secs(12)).await;
                     match sqlx::SqlitePool::connect(&crate::db::get_db_url()).await {
                         Ok(pool) => {
-                            if let Err(e) = crate::memory::reembed_if_scheme_changed(&pool).await { eprintln!("[Memory] re-embed: {}", e); }
                             // Replies stored with a glued "MEMORY: yes|no" before 2026-10-25: cut it off once.
                             for marker in ["MEMORY: no", "MEMORY: yes"] {
                                 let n = marker.len() as i64;
@@ -2310,8 +1993,14 @@ pub fn run() {
                                     Err(e) => eprintln!("[ConvHistory] marker cleanup: {}", e),
                                 }
                             }
+                            // Stored vectors of another scheme are made again (minutes on a phone
+                            // after the update of 2026-12-26, nothing on any later start). Not
+                            // before the database is set up: the column that names the scheme
+                            // comes with migration 0034.
+                            wait_until_set(&DB_SET_UP, std::time::Duration::from_secs(120)).await;
+                            if let Err(e) = crate::memory::renew_vectors(&pool).await { eprintln!("[Memory] renewal of stored vectors: {}", e); }
                         }
-                        Err(e) => eprintln!("[Memory] re-embed: db: {}", e),
+                        Err(e) => eprintln!("[Memory] renewal of stored vectors: db: {}", e),
                     }
                 });
                 println!("[Tauri] ✅ App handle stored globally for event emission");
@@ -2333,6 +2022,15 @@ pub fn run() {
                 println!("[Startup] ✅ BERT NER ready ({:.2}s) - First duplicate check will be fast!", duration.as_secs_f32());
             });
 
+            // The sentences each message is compared with to decide which kits it is for
+            // (kits::route_kits): computed once here, a little after the start, so the
+            // first message does not wait for them.
+            crate::kits::warm_routing();
+
+            // From here on what the cloud models are sent and send back is counted
+            // (usage_log.rs). Tests and benches never get here, so they count nothing.
+            crate::usage_log::start();
+
             // Auto-initialize system memories, KB docs, and conversation history tables
             std::thread::spawn(|| {
                 println!("[System] 🌱 Checking for system initialization...");
@@ -2348,8 +2046,22 @@ pub fn run() {
                                 Ok(_) => println!("[System] ✅ Conversation history tables ready"),
                                 Err(e) => eprintln!("[System] ⚠️ Conversation history table setup error: {}", e),
                             }
+                            // The tables are there: the sync server may start (KI-243).
+                            DB_SET_UP.store(true, std::sync::atomic::Ordering::SeqCst);
+                            // Pictures are kept for the five threads last written to; other
+                            // devices may have written to newer ones since this one last ran.
+                            crate::thread_pictures::tidy(&pool).await;
+                            // The queue for the other devices is trimmed here too, not
+                            // only inside an exchange with one (sync_outbox::tidy_queue).
+                            if let Err(e) = crate::sync_outbox::tidy_queue(&pool).await {
+                                eprintln!("[System] ⚠️ Could not tidy the sync queue: {}", e);
+                            }
                         }
-                        Err(e) => eprintln!("[System] ⚠️ DB migration error: {}", e),
+                        Err(e) => {
+                            eprintln!("[System] ⚠️ DB migration error: {}", e);
+                            // The server is not kept waiting for a set-up that will not come.
+                            DB_SET_UP.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
                     }
 
                     // Seed system memories (idempotent - only creates if missing)
@@ -2383,6 +2095,11 @@ pub fn run() {
                     Ok(runtime) => {
                         println!("[HTTP Server] ✅ Tokio runtime created");
                         runtime.block_on(async {
+                            // Not before the database is set up (KI-243). Two minutes at most:
+                            // after that it starts as it always did.
+                            if !wait_until_set(&DB_SET_UP, std::time::Duration::from_secs(120)).await {
+                                eprintln!("[HTTP Server] ⚠️ The database set-up was not through after two minutes; starting anyway");
+                            }
                             println!("[HTTP Server] Starting shared server for ZynkSync + ZynkLink...");
                             match auto_start_http_server().await {
                                 Ok(_) => println!("[HTTP Server] ✅ Server started - ZynkSync and ZynkLink ready"),
@@ -2404,13 +2121,26 @@ pub fn run() {
             commands::backup::get_backup_key_status,
             commands::backup::acknowledge_backup_key,
             commands::report::build_problem_report,
+            commands::report::save_problem_report,
+            commands::report::app_version,
             commands::memory_report::get_memory_report,
-            commands::memory_report::enrich_memory_backlog,
             commands::memory_report::list_requested_memory_ids,
             commands::backup::derive_key_from_passphrase,
+            commands::backup::use_saved_backup_key,
             commands::backup::get_r2_config_status,
             commands::backup::backup_memories_to_r2,
+            commands::backup::check_r2_key,
             commands::backup::restore_memories_from_r2,
+            commands::backup::get_backup_reminder,
+            commands::backup::snooze_backup_reminder,
+            commands::zynk_backup::zynk_backup_state,
+            commands::zynk_backup::problem_report_can_send,
+            commands::zynk_backup::send_problem_report,
+            commands::zynk_backup::zynk_backup_send_code,
+            commands::zynk_backup::zynk_backup_sign_in,
+            commands::zynk_backup::zynk_backup_sign_out,
+            commands::zynk_backup::zynk_backup_pay_url,
+            commands::zynk_backup::zynk_backup_manage_url,
             // Model and API key commands
             commands::models::get_models,
             commands::models::ollama_status,
@@ -2423,6 +2153,7 @@ pub fn run() {
             commands::models::move_user_model,
             commands::models::get_api_keys,
             commands::models::set_api_key,
+            commands::models::check_openai_key,
             commands::models::set_preferred_backend,
             commands::user_identity::get_device_name,
             commands::user_identity::has_custom_device_name,
@@ -2465,7 +2196,6 @@ pub fn run() {
             commands::memory::get_namespaces,
             // NEW: Einstein demo & contradiction detection (Pure Rust)
             commands::onboarding::apply_einstein_seed,
-            commands::onboarding::load_small_einstein_demo,
             commands::memory::pre_check_memory,
             commands::memory::resolve_conflict,
             commands::memory::resolve_memory_conflict_v2,
@@ -2507,9 +2237,7 @@ pub fn run() {
             commands::zynksync::sync_to_peer,
             commands::zynksync::request_device_pairing,
             commands::zynksync::verify_pairing_code,
-            commands::zynksync::unpair_device,
             commands::zynksync::add_zynksync_device,
-            commands::zynksync::remove_zynksync_device,
             commands::zynksync::expel_zynksync_device,
             commands::zynksync::unsync_and_reset_identity,
             commands::zynksync::get_zynksync_pairing_code,
@@ -2527,9 +2255,6 @@ pub fn run() {
             commands::user_identity::reset_user_identity,
             commands::user_identity::migrate_user_memories,
             // Sync codes
-            commands::sync_codes::generate_sync_code,
-            commands::sync_codes::verify_sync_code_info,
-            commands::sync_codes::sync_with_code,
             // ZynkLink - File Sharing
             commands::zynklink::generate_zynklink_code,
             commands::zynklink::link_with_zynklink_code,
@@ -2551,6 +2276,27 @@ pub fn run() {
             commands::checkin::next_memory_checkin,
             commands::checkin::answer_memory_checkin,
             commands::checkin::get_checkin_enabled,
+            commands::kits::list_kits,
+            commands::kits::set_kit_enabled,
+            commands::kits::redeem_kit_code,
+            commands::kits::kit_items,
+            commands::kits::kit_add_item,
+            commands::kits::kit_set_item_state,
+            commands::kits::kit_remove_item,
+            commands::kits::kit_forget_item,
+            commands::kits::kit_set_quantity,
+            commands::kits::todo_due,
+            commands::kits::todo_ring_stopped,
+            commands::kits::todo_clear_time,
+            commands::kits::todo_save_reminder,
+            commands::kits::todo_not_repeated_note,
+            commands::kits::kitchen_meals, commands::kits::kitchen_meal_add, commands::kits::kitchen_meal_set, commands::kits::kitchen_meal_keep, commands::kits::kitchen_freeze, commands::kits::kitchen_prep, commands::kits::kitchen_prep_frozen, commands::kits::kitchen_week, commands::kits::kitchen_plan_set, commands::kits::kitchen_plan_clear, commands::kits::kitchen_plan_made, commands::kits::kitchen_plan_keep, commands::kits::kitchen_plan_drop_suggested, commands::kits::kitchen_meal_forget,
+            commands::kits::kitchen_since, commands::kits::kitchen_still_there, commands::kits::kitchen_since_switch,
+            commands::kits::kitchen_recipes, commands::kits::kitchen_recipe_add, commands::kits::kitchen_recipe_set, commands::kits::kitchen_recipe_note, commands::kits::kitchen_recipe_forget, commands::kits::kitchen_reply_recipe, commands::kits::kitchen_reply_save,
+            commands::kits::kit_finish_shopping,
+            commands::kits::diet_view, commands::kits::diet_log, commands::kits::diet_update, commands::kits::diet_delete,
+            commands::kits::diet_estimate, commands::kits::diet_estimate_model, commands::kits::diet_forget_own, commands::kits::diet_own_foods, commands::kits::diet_favorites, commands::kits::diet_favorite_keep, commands::kits::diet_favorite_forget, commands::kits::diet_favorite_log, commands::kits::diet_progress, commands::kits::diet_weight_set, commands::kits::diet_weight_delete, commands::kits::diet_delete_history, commands::kits::diet_export, commands::kits::diet_online_search, commands::kits::diet_online_apply, commands::kits::diet_log_product, commands::kits::diet_alternatives, commands::kits::scan_lookup, commands::kits::scan_remember, commands::kits::scan_to_kitchen, commands::kits::save_reply_document,
+            commands::kits::forget_kit,
             commands::checkin::set_checkin_enabled,
             commands::zynklink::get_linked_devices,
             // External file/folder opening + Knowledge Base
@@ -2569,6 +2315,8 @@ pub fn run() {
             commands::knowledge_base::clear_all_kb_documents,
             commands::knowledge_base::search_kb,
             commands::knowledge_base::index_snapin_notes,
+            // Once-a-day version check (2026-11-26)
+            commands::update_check::check_for_update,
             // Web search
             commands::web_search::search_web,
             commands::web_search::execute_web_search,
@@ -2576,15 +2324,21 @@ pub fn run() {
             // Conversation History
             commands::conversation::list_conversation_sessions,
             commands::conversation::get_latest_thread,
+            commands::conversation::close_thread,
+            commands::conversation::is_thread_closed,
             commands::conversation::seal_thread,
             commands::conversation::log_web_search_answer,
+            commands::conversation::add_ensemble_to_thread,
             commands::conversation::verify_seal_file,
+            commands::conversation::verify_seal_text,
             commands::conversation::seal_signer_key,
             commands::conversation::get_conversation_messages,
+            commands::conversation::thread_pictures,
             commands::conversation::search_conversations,
+            usage_log::get_cloud_usage,
             commands::conversation::delete_conversation_session,
             commands::conversation::set_session_pinned,
-            commands::conversation::set_session_title,
+            commands::conversation::set_session_title, commands::conversation::name_thread_now,
             // Feedback / training data collection
             commands::conversation::store_message_feedback,
             // Setup wizard

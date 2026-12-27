@@ -132,6 +132,22 @@ describe('cleanForSpeech — what the speech engine is handed', () => {
   test('plain prose passes through unchanged', () => {
     expect(cleanForSpeech('The capital of Colorado is Denver.')).toBe('The capital of Colorado is Denver.');
   });
+
+  // KI-195: a reply with a search result's address was read out a character at a time.
+  test('a web address is said as the name of its site, and the sentence keeps its end', () => {
+    expect(cleanForSpeech('It is on https://www.example.com/news/2026/12/16/a-long-title?utm=x&id=42#top today.'))
+      .toBe('It is on example.com today.');
+    expect(cleanForSpeech('See http://example.org/a and www.news.example.com/b/c.'))
+      .toBe('See example.org and news.example.com.');
+    expect(cleanForSpeech('The page is https://example.com.')).toBe('The page is example.com.');
+    expect(cleanForSpeech('Is it https://EXAMPLE.com:8443/x?')).toBe('Is it example.com?');
+    expect(cleanForSpeech('the source (https://example.com/a/b) says')).toBe('the source (example.com) says');
+  });
+
+  test('a link written as an address inside a link is said once, as the site', () => {
+    expect(cleanForSpeech('Read [https://example.com/a/b](https://example.com/a/b) first.')).toBe('Read example.com first.');
+    expect(cleanForSpeech('Nothing here is an address, not even http alone.')).toBe('Nothing here is an address, not even http alone.');
+  });
 });
 
 describe('own timer and stopwatch commands (2026-10-25)', () => {

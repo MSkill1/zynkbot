@@ -6,6 +6,15 @@ export function introSeen(k) {
   try { return localStorage.getItem(seenKey(k)) === '1'; } catch (_) { return false; }
 }
 
+// The first notice of a new conversation names the buttons under the message box. A phone
+// shows two that a computer does not: one for the gallery and one for the camera. Each
+// device is told only of the buttons it shows (2026-12-16: the computer's notice named both).
+export function chatIntroButtons(onPhone) {
+  return onPhone
+    ? <>Under the box: <b>KB</b> searches your documents, the paper clip attaches a file, the picture button attaches a photo from your gallery, and the camera takes one.</>
+    : <>Under the box: <b>KB</b> searches your documents, and the paper clip attaches a file or a picture.</>;
+}
+
 /**
  * The first time a section is opened, a short explanation sits at the top of it:
  * two or three sentences and one "try this", with a Got it button. After that it

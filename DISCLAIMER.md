@@ -41,13 +41,11 @@ IN NO EVENT SHALL THE AUTHORS, CONTRIBUTORS, OR COPYRIGHT HOLDERS BE LIABLE FOR 
 
 ### ⚠️ HIPAA MODE IS NOT HIPAA-COMPLIANT
 
-Zynkbot's HIPAA mode is a production feature designed as a serious architectural foundation for privacy-compliant healthcare use. It includes:
-- PHI detection (Protected Health Information)
-- Ephemeral memory (auto-expiring data)
+Zynkbot's HIPAA mode is a demonstration of what a containment mode can do. It is not ready for real patient records. It includes:
+- PHI detection (Protected Health Information): a message with a structured identifier in it is not sent, and identifiers in recalled text are removed before the model call
+- No stored conversation: no new memories and no conversation history in HIPAA mode
 - Audit logging infrastructure
 - Content filtering
-
-This is a commercial feature available for licensing. It represents a genuine architectural commitment to HIPAA-aligned privacy — not a demo or proof-of-concept.
 
 **HOWEVER:**
 
@@ -156,8 +154,8 @@ If you deploy Zynkbot in a regulated environment, **YOU ARE SOLELY RESPONSIBLE F
 
 ## Licensing for Commercial Use
 
-### Open Source / Personal Use
-Zynkbot is available for personal, educational, and non-commercial use under the GNU Affero General Public License v3 (AGPL v3).
+### Personal and Noncommercial Use
+Zynkbot is available for personal, internal business, nonprofit, educational, research, humanitarian and other noncommercial use under the Zynkbot Community Source License (see [LICENSE](LICENSE)).
 
 ### Commercial Licensing
 For commercial use, enterprise deployment, or healthcare applications:

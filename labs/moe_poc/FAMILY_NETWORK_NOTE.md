@@ -33,7 +33,7 @@ The local small model keeps answering the everyday things in the meantime.
 - **The hardware can be cheap.** Step 1 ran on a desktop and a laptop that were already
   owned, and on 2 Nov 2026 that pair ran a model larger than either machine's memory. The RAM-first plan prices a three-tower cluster for an 80%-tier model at roughly a
   used-car-repair budget. If that holds, the same setup serves a school classroom, a
-  clinic, or an education programme somewhere without reliable connectivity or with data
+  clinic, or an education program somewhere without reliable connectivity or with data
   that may not leave the building. Out of the box: the small local model. When a stronger
   model is wanted and a few machines can be wired together: the household model.
 

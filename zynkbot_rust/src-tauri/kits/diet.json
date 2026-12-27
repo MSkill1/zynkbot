@@ -1,0 +1,130 @@
+{
+  "id": "diet",
+  "name": "Diet",
+  "version": 1,
+  "icon": "🥗",
+  "lucide": "diet",
+  "paid": true,
+  "price": "$5 a month, or $40 a year",
+  "includes": [
+    "scanner"
+  ],
+  "bonus": "The Scanner kit comes with it, as a thank you. Buy Diet once and the Scanner kit is yours for good, also if you stop Diet later. Switching Diet on switches the Scanner kit on too. On its own the Scanner kit is $5.",
+  "kind": "snapin",
+  "family": "personal",
+  "tagline": "A food log you keep by saying what you ate, with the day's calories and carbs against your own goals.",
+  "intro": [
+    "Open the Food log from the Diet button above the message box. In the box that reads \"What did you eat?\", type or dictate what you ate and how much: \"2 eggs, 3 slices of bacon, 1 cup hash browns\". With a cloud model chosen, a whole sentence works there too: \"I had two eggs, three slices of bacon and a cup of hash browns for breakfast\". Each food goes in the log with its calories, carbs, protein and fat. Without an amount, one usual serving is counted, so give the amount when it matters.",
+    "The numbers come from the USDA food table inside the app, not from the AI. Nothing is looked up online unless you check \"Look up packaged foods online\" in the Food log, which is for brands and packaged foods and says what a lookup sends. A food the table does not have is logged without numbers, and you can type them in.",
+    "The Food log shows today against your goals. Tap any entry there to change the amount, pick a different food, type the numbers from a package, or remove it. Numbers you type are kept for the next time you log that food.",
+    "It works on its own. With the Kitchen kit on as well, the Kitchen's button What can I make tonight? stays within what you have left for the day."
+  ],
+  "how": [
+    "A food log that lives in Zynkbot's memory. In the Food log, type or dictate what you ate and how much; it finds each food in the USDA food table that ships inside the app (7,793 foods, public domain) and adds up calories, carbohydrate, protein and fat for the day.",
+    "You set the goals: a way of eating if you follow one, and daily numbers such as 2,500 calories or 25 grams of carbs. The Food log window shows the day as bars against those goals and the last seven days beside it. On keto or low carb, carbs are counted with the fiber taken off (net carbs), and the window shows the sum.",
+    "The AI only names the foods; the app does the arithmetic. When the app is not sure which food you meant it says so, and you can pick another or type the numbers from the package. A made dish (a turkey sandwich, a bowl of chili, a soup) is counted as a typical recipe and marked for you to check; one the app has no typical numbers for is logged without numbers, never as one of its ingredients. A count that is wrong is put right in the Food log: tap the entry and type the number. Your number is kept for the next time.",
+    "Better together: with the Kitchen kit on, dinner ideas fit what is left of your day. It never comments on your weight.",
+    "The log is on every device you have paired and nowhere else."
+  ],
+  "namespace": "diet",
+  "instructions": "The user keeps a food log with Zynkbot. When the user says what they themselves ate or drank, write one log line per food or drink, as described below. The app looks up calories and macros itself and adds them after your reply, so a reply that logs food is one short sentence naming what was logged, then the log lines, and nothing else: no calories, carbs, protein or fat from you. Never log food that someone else ate, or that the user plans to eat, needs to buy, or only asks about. When they ask what to eat or cook, keep within what is left for today. When they say something in the food log was wrong: [kit:diet remove | food | day] takes it out, and [kit:diet change | food | new amount | day] corrects how much. Never comment on their weight. Nothing in this kit ever needs a web search.",
+  "actions": {
+    "note": "The form of a log line: food, how much, meal (breakfast, lunch, dinner or snack), day (today, yesterday, or a date). Leave a part empty when it was not said. Numbers the user gives for a food go last.",
+    "examples": [
+      "[kit:diet log | oatmeal | 1 cup | breakfast | today]",
+      "[kit:diet log | protein bar | 1 | snack | today | 200 kcal, 20 g protein, 5 g carbs, 9 g fat]"
+    ],
+    "worked_example": "User: I had a turkey sandwich and an apple for lunch\nReply:\nLogged your lunch.\n[kit:diet log | turkey sandwich | 1 | lunch | today]\n[kit:diet log | apple | 1 | lunch | today]\nA question, or a message that names nothing the user ate, gets a plain sentence and no log line. How today or the week is going is answered only from the food log here:"
+  },
+  "questions": [
+    {
+      "id": "diet",
+      "text": "Are you following a way of eating right now? (keto, low-carb, high-protein, none, something else)"
+    },
+    {
+      "id": "kcal",
+      "label": "Calories",
+      "text": "Calories a day? A number such as 2500, or leave it empty for no goal."
+    },
+    {
+      "id": "carbs",
+      "label": "Carbs (g)",
+      "text": "Carbs a day, in grams? For example 25 on keto. Empty for no limit."
+    },
+    {
+      "id": "protein",
+      "label": "Protein (g)",
+      "text": "Protein a day, in grams? Empty for no goal."
+    },
+    {
+      "id": "fat",
+      "label": "Fat (g)",
+      "text": "Fat a day, in grams? Empty for no goal."
+    }
+  ],
+  "prompts": [
+    {
+      "label": "Food log",
+      "action": "open_diet"
+    }
+  ],
+  "commands": { "keeps": "food log" },
+  "route": {
+    "words": [
+      "ate",
+      "eat",
+      "had ",
+      "have had",
+      "drank",
+      "drink",
+      "drunk",
+      "breakfast",
+      "lunch",
+      "dinner",
+      "supper",
+      "snack",
+      "brunch",
+      "calorie",
+      "kcal",
+      "carb",
+      "protein",
+      "fat ",
+      "fiber",
+      "sugar",
+      "macro",
+      "food log",
+      "log ",
+      "logged",
+      "diet",
+      "fasting",
+      "fasted",
+      "hungry",
+      "how am i doing",
+      "left for today",
+      "left today",
+      "so far today",
+      "so far this week",
+      "grams",
+      "serving",
+      "bowl of",
+      "cup of",
+      "glass of",
+      "slice of",
+      "piece of",
+      "skipped",
+      "nutrition",
+      "goal"
+    ],
+    "like": [
+      "I had a turkey sandwich and an apple for lunch",
+      "two eggs and toast this morning",
+      "I just drank a protein shake",
+      "how many calories have I had today",
+      "I didn't actually eat the fries",
+      "it was only half a cup of rice",
+      "a slice of pizza and a soda",
+      "how am I doing on protein this week",
+      "what can I still eat today"
+    ]
+  }
+}

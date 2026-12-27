@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -25,19 +26,26 @@ const PROVIDERS = [
     billing: "https://console.anthropic.com/settings/billing",
     description: "Claude models. A Claude key also gives web search through Anthropic's own search.",
     models: [
+      // Brought up to what Anthropic's own list of models offers on 2026-12-10, each new
+      // one tried with a real call. Opus 4.1 and Sonnet 4.5 are switched off and left out.
+      // The default is the newest Sonnet since 2026-12-10 (Matt: "the default should always be
+      // the newest models"); measured against the one before it, docs/BENCHMARKS.md 5h.
+      { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
       { id: "claude-sonnet-5", label: "Claude Sonnet 5" },
+      { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
       { id: "claude-opus-5", label: "Claude Opus 5" },
+      { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (fast, low cost)" },
+      { id: "claude-fable-5-2", label: "Claude Fable 5.2 (most capable, costly)" },
+      { id: "claude-fable-5-1", label: "Claude Fable 5.1" },
+      { id: "claude-fable-5", label: "Claude Fable 5" },
       { id: "claude-opus-4-8", label: "Claude Opus 4.8" },
       { id: "claude-opus-4-7", label: "Claude Opus 4.7" },
       { id: "claude-opus-4-6", label: "Claude Opus 4.6" },
       { id: "claude-opus-4-5-20251101", label: "Claude Opus 4.5" },
-      { id: "claude-opus-4-1-20250805", label: "Claude Opus 4.1" },
       { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
-      { id: "claude-sonnet-4-5-20250929", label: "Claude Sonnet 4.5" },
       { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5" },
-      { id: "claude-fable-5", label: "Claude Fable 5 (creative)" },
     ],
-    defaultModel: "claude-sonnet-5",
+    defaultModel: "claude-sonnet-5-5",
   },
   {
     name: "OpenAI (GPT)",
@@ -46,30 +54,39 @@ const PROVIDERS = [
     placeholder: "sk-...",
     link: "https://platform.openai.com/api-keys",
     billing: "https://platform.openai.com/settings/organization/billing/overview",
-    description: "GPT and o-series models. Recommended: an OpenAI key also gives Whisper dictation and web search through OpenAI's own search.",
+    description: "GPT models. Recommended: an OpenAI key also gives Whisper dictation and web search through OpenAI's own search.",
     models: [
       // No "-pro" variants (gpt-5.x-pro, o1-pro) on purpose: OpenAI serves those only
       // through its Responses API, and every request here goes to /v1/chat/completions,
       // which answers 404 "This is not a chat model" (hit in ensemble mode, 2026-09-12).
       // A pro id that is still stored from an older build is mapped to its chat sibling
       // in src-tauri/src/llm/openai.rs (chat_model_for).
+      // Brought up to OpenAI's own list on 2026-12-10, each new one tried with a real call
+      // to /v1/chat/completions. GPT-6 comes in four sizes that OpenAI names Astra (the
+      // most capable), Sol (everyday), Terra (fast) and Luna (smallest). GPT-4.1 Nano,
+      // o4-mini and o1 are no longer offered and are left out. On 2026-12-17: GPT-6.3 Astra
+      // added after a real call; GPT-5, GPT-5 Mini, GPT-5 Nano and o3 taken out, since OpenAI
+      // withdrew them on 16 December (a stored one is answered by its neighbor, openai.rs).
+      { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (everyday)" },
+      { id: "gpt-6.3-astra", label: "GPT-6.3 Astra (most capable, costly)" },
+      { id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+      { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (fast)" },
+      { id: "gpt-6-luna", label: "GPT-6 Luna (smallest, low cost)" },
+      { id: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
+      { id: "gpt-5.6-terra", label: "GPT-5.6 Terra" },
+      { id: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
       { id: "gpt-5.5", label: "GPT-5.5" },
       { id: "gpt-5.4", label: "GPT-5.4" },
       { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
       { id: "gpt-5.4-nano", label: "GPT-5.4 Nano" },
       { id: "gpt-5.2", label: "GPT-5.2" },
       { id: "gpt-5.1", label: "GPT-5.1" },
-      { id: "gpt-5", label: "GPT-5" },
       { id: "gpt-4.1", label: "GPT-4.1" },
       { id: "gpt-4.1-mini", label: "GPT-4.1 Mini" },
-      { id: "gpt-4.1-nano", label: "GPT-4.1 Nano" },
       { id: "gpt-4o", label: "GPT-4o (classic)" },
       { id: "gpt-4o-mini", label: "GPT-4o Mini" },
-      { id: "o4-mini", label: "o4-mini (reasoning)" },
-      { id: "o3", label: "o3 (reasoning)" },
-      { id: "o1", label: "o1 (reasoning)" },
     ],
-    defaultModel: "gpt-5.5",
+    defaultModel: "gpt-6.2-sol",
   },
   {
     name: "xAI (Grok)",
@@ -80,12 +97,15 @@ const PROVIDERS = [
     billing: "https://console.x.ai/",
     description: "Grok models. A Grok key also gives web search through xAI's own search.",
     models: [
+      // Grok 4.7 and 4.6 added 2026-12-10, each tried with a real call.
+      { id: "grok-4.7", label: "Grok 4.7" },
+      { id: "grok-4.6", label: "Grok 4.6" },
       { id: "grok-4.5", label: "Grok 4.5" },
       { id: "grok-4.3", label: "Grok 4.3" },
       { id: "grok-4.20-0309-reasoning", label: "Grok 4.20 Reasoning" },
       { id: "grok-4.20-0309-non-reasoning", label: "Grok 4.20 Non-Reasoning" },
     ],
-    defaultModel: "grok-4.5",
+    defaultModel: "grok-4.7",
   },
   {
     name: "Mistral",
@@ -100,8 +120,7 @@ const PROVIDERS = [
       { id: "mistral-medium-latest", label: "Mistral Medium" },
       { id: "mistral-small-latest", label: "Mistral Small" },
       { id: "codestral-latest", label: "Codestral (code)" },
-      { id: "devstral-latest", label: "Devstral (dev agent)" },
-      { id: "devstral-medium-latest", label: "Devstral Medium" },
+      { id: "magistral-medium-latest", label: "Magistral Medium (reasoning)" },
       { id: "magistral-small-latest", label: "Magistral Small (reasoning)" },
       { id: "ministral-14b-latest", label: "Ministral 14B" },
       { id: "ministral-8b-latest", label: "Ministral 8B" },
@@ -109,6 +128,11 @@ const PROVIDERS = [
     ],
     defaultModel: "mistral-large-latest",
   },
+  // DeepSeek's cloud service was listed here from 7 to 9 December 2026 and taken out (Matt,
+  // 2026-12-09). It worked: on 29 questions it gave the same answers as Claude and OpenAI on
+  // general questions and refused on China's own topics. Its policy keeps what is sent on
+  // servers in China for as long as it finds necessary, with no setting to stop training,
+  // and every question to a cloud model carries memories with it. See the CHANGELOG.
 ];
 
 /** `embedded`: rendered inside the Current Model page (ui-redo, 2026-10-24) without its own
@@ -566,7 +590,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
     <div className={embedded ? 'api-keys-embedded' : 'modal-overlay'} onClick={embedded ? undefined : onClose}>
       <div className={embedded ? 'api-keys-embedded-body' : 'api-key-modal-container'} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '4px' }}>
-          {embedded ? <b style={{ fontSize: '1rem' }}>🔑 Keys and servers</b> : <h2 style={{ margin: 0 }}>API Key Management</h2>}
+          {embedded ? <b style={{ fontSize: '1rem' }}><Icon name="key" /> Keys and servers</b> : <h2 style={{ margin: 0 }}>API Key Management</h2>}
           <button
             onClick={handlePushAllKeys}
             disabled={pushingKeys}
@@ -582,7 +606,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
           <button
             onClick={() => setShowCostGuide(true)}
             style={{ background: 'none', border: 'none', color: '#50fa7b', cursor: 'pointer', fontSize: 'inherit', padding: 0 }}
-          >💰 <span style={{ textDecoration: 'underline' }}>What will this cost?</span></button>
+          ><Icon name="wallet" /><span style={{ textDecoration: 'underline' }}>What will this cost?</span></button>
         </p>
 
         <div className="api-keys-list">
@@ -595,9 +619,9 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                 </div>
                 <div className="provider-status">
                   {isConfigured(provider.key) ? (
-                    <span className="status-configured">✅ Configured</span>
+                    <span className="status-configured"><Icon name="done" /> Configured</span>
                   ) : (
-                    <span className="status-missing">⚠️ Not set</span>
+                    <span className="status-missing"><Icon name="warning" /> Not set</span>
                   )}
                   <span style={{ color: '#9aa5c4', marginLeft: '8px' }}>{openGroups[provider.key] ? '▾' : '▸'}</span>
                 </div>
@@ -620,7 +644,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                       disabled={isSaving || !tempValue.trim()}
                       className="btn-save"
                     >
-                      💾 Save
+                      <Icon name="save" /> Save
                     </button>
                     <button
                       onClick={() => {
@@ -629,7 +653,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                       }}
                       className="btn-cancel"
                     >
-                      ✕ Cancel
+                      <Icon name="close" /> Cancel
                     </button>
                   </div>
                 </div>
@@ -662,13 +686,13 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                           }}
                           className="btn-edit"
                         >
-                          ✏️ Edit
+                          <Icon name="edit" /> Edit
                         </button>
                         <button
                           onClick={() => handleDelete(provider.key)}
                           className="btn-delete"
                         >
-                          🗑️ Remove
+                          <Icon name="trash" /> Remove
                         </button>
                         {/* With a key already stored, the reason to open the provider's
                             site is almost always billing (topping up credits), not
@@ -679,7 +703,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                           className="btn-get-key"
                           title="Open your account at the provider: plan, usage, credits"
                         >
-                          💳 Open website
+                          <Icon name="card" /> Open website
                         </button>
                       </div>
                     </>
@@ -689,13 +713,13 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                         onClick={() => setEditingKey(provider.key)}
                         className="btn-add"
                       >
-                        ➕ Add Key
+                        <Icon name="new" /> Add Key
                       </button>
                       <button
                         onClick={() => openUrl(provider.link)}
                         className="btn-get-key"
                       >
-                        🔗 Get API key
+                        <Icon name="link" /> Get API key
                       </button>
                     </div>
                   )}
@@ -716,6 +740,11 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                       width: '100%', maxWidth: '320px'
                     }}
                   >
+                    {/* A choice saved by an older build that has since left the list (2026-12-10)
+                        is shown as what it is, not as the first model of the list. */}
+                    {modelSelections[provider.modelKey] && !provider.models.some(m => m.id === modelSelections[provider.modelKey]) && (
+                      <option value={modelSelections[provider.modelKey]}>{modelSelections[provider.modelKey]} (no longer in this list)</option>
+                    )}
                     {provider.models.map(m => (
                       <option key={m.id} value={m.id}>{m.label}</option>
                     ))}
@@ -791,9 +820,9 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                   </span>
                 )}
                 {isCustomConfigured() ? (
-                  <span className="status-configured">✅ Configured</span>
+                  <span className="status-configured"><Icon name="done" /> Configured</span>
                 ) : (
-                  <span className="status-missing">⚠️ Not set</span>
+                  <span className="status-missing"><Icon name="warning" /> Not set</span>
                 )}
                 <span style={{ background: '#44475a', color: '#f8f8f2', fontSize: '0.75rem', padding: '3px 8px', borderRadius: '4px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>
                   {showOllama ? 'Hide ▴' : 'Show ▾'}
@@ -821,7 +850,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                           fontSize: '0.9rem', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '10px'
                         }}
                       >
-                        <span style={{ fontSize: '1.3rem' }}>🖥</span>
+                        <span style={{ fontSize: '1.3rem' }}><Icon name="monitor" /></span>
                         <span>
                           {isConnecting ? "Connecting..." : "Connect to Ollama on "}
                           <strong>{peer.device_name}</strong>
@@ -844,7 +873,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
 
                 {isCustomConfigured() && (
                   <button onClick={handleRemoveCustom} className="btn-delete" style={{ alignSelf: 'flex-start' }}>
-                    🗑️ Disconnect
+                    <Icon name="trash" /> Disconnect
                   </button>
                 )}
               </div>
@@ -928,7 +957,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                   </button>
                   {isCustomConfigured() && (
                     <button onClick={handleRemoveCustom} className="btn-delete">
-                      🗑️ Remove
+                      <Icon name="trash" /> Remove
                     </button>
                   )}
                   {customModel.trim() && (
@@ -1051,7 +1080,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
               pointerEvents: 'auto',
               display: 'flex', alignItems: 'center', justifyContent: 'center'
             }}
-          >✕</button>
+          ><Icon name="close" /></button>
         </div>
         </>)}
       </div>

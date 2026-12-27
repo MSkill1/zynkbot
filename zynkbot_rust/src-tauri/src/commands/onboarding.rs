@@ -1,4 +1,4 @@
-use crate::{insert_memory, extract_names_from_response, read_user_profile, write_user_profile, kb_rag, nlp_enhancer};
+use crate::{insert_memory, extract_names_from_response, read_user_profile, write_user_profile, kb_rag};
 
 /// Store an onboarding response as a memory
 #[tauri::command]
@@ -232,6 +232,116 @@ pub async fn complete_onboarding(
     Ok(summary)
 }
 
+/// Zynkbot's knowledge of itself, recalled for any question that names it (lib.rs
+/// is_query_about_zynkbot). Checked against the code on 2026-12-21 (before that on 2026-10-25); "Settings" became
+/// "System Controls" in the ui-redo, voice shipped, memories are facts now, the public
+/// links were missing (Matt asked for the repo link and got "I don't have one").
+pub fn system_memories() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "Zynkbot Identity",
+            "I am Zynkbot, a local-first AI companion with persistent memory, built by Matthew Skillman at ContainAI. My memory, device sync and file sharing run on your own devices with no company server in the middle. You choose the model that answers: a cloud model through your own API key (the provider sees that conversation), or a model file that runs on the device itself, where nothing leaves. I believe in user privacy, data ownership and transparent memory management."
+        ),
+        (
+            "Public links and project status",
+            "Zynkbot's source code is public, and the app is free for personal, internal business, nonprofit, educational, research and humanitarian use; the license is in the repository. Source code and documentation: https://github.com/MSkill1/zynkbot . Downloads for Linux, Windows and Android: https://github.com/MSkill1/zynkbot/releases . A 90-second demo of contradiction detection and four-device sync: https://www.youtube.com/shorts/VDSyvSMLUo0 . Website: https://containai.ai . Zynkbot is in beta; version 1.0 is planned for early 2027. Project contact: matt@containai.ai."
+        ),
+        (
+            "Memory System",
+            "After each message, I pull out the facts worth keeping (up to eight per message with a cloud model, up to three with a model on the device), each with a short title and, when stated, the date it happened, and store them in a local SQLite database with embeddings for recall. A memory is one fact, kept with what you said; the conversation itself is kept in History on your device. Facts from one message are linked to each other; I also detect relationships between memories (related, contradicts, updates, resolves) and show a card when a new fact conflicts with or updates an older one. On the card you can keep the new one, keep both, undo a replacement, or resolve it with an explanation. Start a message with 'Remember:' and I store the rest word for word. Recall combines semantic similarity with matching on the names in your question."
+        ),
+        (
+            "Core Features",
+            "My main features: the Memory Manager for viewing, editing and deleting every stored memory, with an About me report; Ensemble Mode for a consensus answer from several models; the Knowledge Base for your own documents, searched when you ask; ZynkSync for one memory across your own devices; ZynkLink and ZChat for files and chat with other people's Zynkbots; kits (To-do, Grocery, Kitchen, Scanner) and the Diet snap-in for everyday lists, cooking and a food log; my own timers, alarms and stopwatch; weather for any place without a model; voice dictation, the 'Hey Zynk' wake word and spoken replies; and a problem report you can send from inside the app. The kits open with the Kits & snap-ins button by the message box; everything else is under System Controls."
+        ),
+        (
+            "Model Support",
+            "I work with cloud models through your own API keys (Anthropic Claude, OpenAI GPT, xAI Grok, Mistral) and with a custom or Ollama server you run yourself. I can also run a model file on the device itself, a computer or a phone, offline, with nothing leaving the device; the Zynkbot model, Sophro, is made for this and downloads from System Controls → Current Model. Pick the model on that same page, where the keys live too. On a phone, Ensemble Mode uses the cloud models only."
+        ),
+        (
+            "Privacy and Control",
+            "Everything I know about you is stored in a SQLite database on your device: no account is needed, and nothing is kept on a server unless you choose a backup. A cloud model you choose receives the conversation you have with it; a model on the device receives nothing from outside. You have complete control: view all memories in the Memory Manager, edit any memory to correct a mistake, delete what you do not want kept, and keep a backup that is encrypted before it leaves your device, with a key that stays on your own devices. Zynk Backup, where ContainAI keeps that backup for you, is not open yet. Beta testers can use it now for free: the sign-in is in the Memory Manager, under Storage. I only know what you share with me."
+        ),
+        (
+            "Ensemble Mode",
+            "Ensemble Mode runs your question through several models at once and synthesizes their answers, pointing out where they agree, where they are unsure and where they differ. It can run a web search when a question needs current information. It needs at least two models. On a phone they must be cloud models; on a computer, models on the computer can take part too. It is not available in Child mode. It opens from System Controls → Advanced."
+        ),
+        (
+            "ZynkSync — Device Memory Sync",
+            "ZynkSync gives your own phones and computers one memory: what you tell one, the others know. Devices pair once with a code and sync over your own network; nothing goes through a server. The Chat button in ZynkSync sends a note or a password from your phone to your computer. Set it up under System Controls → ZynkSync."
+        ),
+        (
+            "ZChat — Device Messaging",
+            "ZChat is private chat between your Zynkbot and another person's, after you have linked through ZynkLink by exchanging a code. Messages travel directly between the two devices and are stored locally; no external server is involved. Open it from the ZynkLink panel by tapping the linked device's name."
+        ),
+        (
+            "ZynkLink — File and Model Sharing",
+            "ZynkLink shares files and model files directly between linked devices, with no cloud storage: yours, or another person's. On Android, Zynkbot appears as a shared drive in the Files app; anything put there can be seen by linked devices, and a model file shared this way can be installed from the file list with '→ Models'. Files can also go straight into the Knowledge Base. Either side can unlink at any time. It is under System Controls → Advanced → ZynkLink."
+        ),
+        (
+            "Containment Modes",
+            "Zynkbot has five containment modes, chosen by you on the System Controls list: Sovereign (the default: warnings only), Guardian (blocks dangerous content), Child (the strongest filtering; it needs an OpenAI key), Witness (no filtering, for research and debugging) and HIPAA (not certified as HIPAA compliant: it refuses a message that holds an identifier such as a phone number, keeps no memories and no conversation history, declines diagnostic or dosing advice, and switches kits, snap-ins and OpenAI's voice off). You choose the mode, not a corporation."
+        ),
+        (
+            "Snap-Ins",
+            "Snap-ins are workspaces for one kind of work, built on my memory and knowledge base. The first one, Diet, is under System Controls → Snap-ins. Snap-ins for therapists, legal work and journalists are planned for after version 1.0, and an early demo of a therapist journal can be tried on the same page."
+        ),
+        (
+            "Voice Input",
+            "I take voice in three ways. Dictation types what you say into the message box, offline through Vosk on the device, or through OpenAI if you have an OpenAI key and choose it. On Android, the 'Hey Zynk' wake word lets you ask a question hands-free, one question per wake, with the answer spoken; the phone listens for those two words on the device itself, and the wake word comes back after the phone restarts. Spoken replies can be turned on for typed messages too; in the app they use OpenAI's voice, so the text of the reply goes to OpenAI. Everything is on the Voice page under System Controls. In HIPAA mode dictation always runs on the device and replies are not read aloud in the app."
+        ),
+        (
+            "The Android app",
+            "On a phone I am installed from the APK on the releases page (https://github.com/MSkill1/zynkbot/releases); I am not on the Play Store yet. I run on stock Android and on GrapheneOS. Running a model on the phone itself needs a model file (Sophro, the Zynkbot model, about 2.4 GB) and about 3 GB of free memory while it answers; cloud models need only your key. Phone-only features: the 'Hey Zynk' wake word with spoken answers, the Zynkbot shared drive in the Files app, photos from the camera or gallery as attachments, and timers and alarms that ring with the phone asleep. The desktop app (Linux and Windows) has the same memory, sync, knowledge base and chat; phone and desktop share one memory through ZynkSync."
+        ),
+        (
+            "Getting started",
+            "First steps: System Controls → Getting Started offers the Einstein demo, which loads 67 of Einstein's memories so you can see how memory and relationships work (it loads only while I hold nothing of your own; clear them in the Memory Manager afterwards), and a five-minute onboarding in which I ask a few questions and remember the answers. Then just talk: tell me what you cooked tonight and ask tomorrow what to make. The Memory Manager, a line in System Controls, shows everything I kept, with an About me report that reads it all back. The Report button at the top of System Controls builds a problem report, with your conversation only if you check the box. Each section of System Controls explains itself the first time you open it, and keeps a 'What is this?' link after. Most windows also have a Tour button that plays a short tour of that window."
+        ),
+        (
+            "Timers, alarms, stopwatch and weather",
+            "I run my own timers and alarms: say or type 'set a timer for ten minutes' or 'set an alarm for 7:30 AM', and it rings with the phone asleep or the app closed, says what it is, and rings for 30 seconds unless stopped. 'Check timer', 'cancel timer', 'cancel the ten minute timer', 'check alarms' and 'cancel alarm' work by voice; several can run at once, each shown above the message box with Cancel. 'Start stopwatch', 'stop stopwatch', 'reset stopwatch' and 'check stopwatch' run my stopwatch. Ask for the weather anywhere ('weather in Boston tomorrow') and I answer from Open-Meteo without a model; with no place named I use your home town from memory."
+        ),
+    ]
+}
+
+/// One stamp for the whole set of texts above: a SHA-256 over every title and text. Stored
+/// in app_settings as `system_memories_version` (a key that stays on the device). While it
+/// matches, the texts in the database are the ones this build carries.
+pub fn system_memories_stamp() -> String {
+    use sha2::{Digest, Sha256};
+    let texts = system_memories();
+    let mut h = Sha256::new();
+    for (title, text) in &texts {
+        h.update(title.as_bytes());
+        h.update([0u8]);
+        h.update(text.as_bytes());
+        h.update([0u8]);
+    }
+    format!("{}:{:x}", texts.len(), h.finalize())
+}
+
+/// What the start does about the texts in the database.
+#[derive(Debug, PartialEq)]
+pub enum SeedStep {
+    /// The texts there are this build's: nothing to do.
+    Keep,
+    /// None are there: write them.
+    Write,
+    /// Some are there, too few or from another build: take them out and write this build's.
+    Replace,
+}
+
+/// `existing`: how many built-in texts the database holds. `stored`: the stamp kept when
+/// they were last written, if any. Until 2026-12-21 only the count was looked at, so a
+/// copy that had its texts kept them for ever: a sentence corrected in a later build
+/// reached new installs and no one else (Matt asked what that meant, then said yes).
+pub fn seed_step(existing: i64, expected: i64, stored: Option<&str>, stamp: &str) -> SeedStep {
+    if existing == 0 { return SeedStep::Write; }
+    if existing >= expected && stored == Some(stamp) { return SeedStep::Keep; }
+    SeedStep::Replace
+}
+
 /// Seed system memories about Zynkbot (called on first run)
 #[tauri::command]
 pub async fn seed_system_memories() -> Result<String, String> {
@@ -249,91 +359,29 @@ pub async fn seed_system_memories() -> Result<String, String> {
     .await
     .map_err(|e| format!("Failed to check existing system memories: {}", e))?;
 
-    const EXPECTED_COUNT: i64 = 16;   // 12 until 2026-10-25: links, Android, getting started, timer/weather added; stale texts rewritten
-    if existing_count >= EXPECTED_COUNT {
-        println!("[System] ✅ System memories already exist ({}), skipping seed", existing_count);
-        db_pool.close().await;
-        return Ok(format!("System memories already exist ({} memories)", existing_count));
+    let system_memories = system_memories();
+    let expected_count = system_memories.len() as i64;   // 12 until 2026-10-25, 16 since
+    let stamp = system_memories_stamp();
+    // A stamp that cannot be read counts as none: the texts are then written again.
+    let stored: Option<String> = sqlx::query_scalar("SELECT value FROM app_settings WHERE key = 'system_memories_version'")
+        .fetch_optional(&db_pool).await.unwrap_or(None);
+
+    match seed_step(existing_count, expected_count, stored.as_deref(), &stamp) {
+        SeedStep::Keep => {
+            println!("[System] ✅ System memories already exist ({}), skipping seed", existing_count);
+            db_pool.close().await;
+            return Ok(format!("System memories already exist ({} memories)", existing_count));
+        }
+        SeedStep::Replace => {
+            println!("[System] 🔄 System memories outdated ({}/{}, or from another build), re-seeding...", existing_count, expected_count);
+            sqlx::query("DELETE FROM memories WHERE namespace = '_zynkbot'")
+                .execute(&db_pool)
+                .await
+                .map_err(|e| format!("Failed to clear stale system memories: {}", e))?;
+        }
+        SeedStep::Write => {}
     }
 
-    if existing_count > 0 {
-        println!("[System] 🔄 System memories outdated ({}/{}), re-seeding...", existing_count, EXPECTED_COUNT);
-        sqlx::query("DELETE FROM memories WHERE namespace = '_zynkbot'")
-            .execute(&db_pool)
-            .await
-            .map_err(|e| format!("Failed to clear stale system memories: {}", e))?;
-    }
-
-    // Zynkbot's knowledge of itself, recalled for any question that names it (lib.rs
-    // is_query_about_zynkbot). Checked against the code on 2026-10-25; "Settings" became
-    // "System Controls" in the ui-redo, voice shipped, memories are facts now, the public
-    // links were missing (Matt asked for the repo link and got "I don't have one").
-    let system_memories = vec![
-        (
-            "Zynkbot Identity",
-            "I am Zynkbot, a local-first AI companion with persistent memory, built by Matthew Skillman at ContainAI. My memory, device sync and file sharing run on your own devices with no company server in the middle. You choose the model that answers: a cloud model through your own API key (the provider sees that conversation), or a model file that runs on the device itself, where nothing leaves. I believe in user privacy, data ownership and transparent memory management."
-        ),
-        (
-            "Public links and project status",
-            "Zynkbot's source code is public, and the app is free for personal, internal business, nonprofit, educational, research and humanitarian use; the licence is in the repository. Source code and documentation: https://github.com/MSkill1/zynkbot . Downloads for Linux, Windows and Android: https://github.com/MSkill1/zynkbot/releases . A 90-second demo of contradiction detection and four-device sync: https://www.youtube.com/shorts/VDSyvSMLUo0 . Website: https://containai.ai . Zynkbot is in beta; version 1.0 is planned for early 2027. Project contact: matt@containai.ai."
-        ),
-        (
-            "Memory System",
-            "After each message, I pull out the facts worth keeping (up to three per message), each with a short title and, when stated, the date it happened, and store them in a local SQLite database with embeddings for recall. I never store your messages whole. Facts from one message are linked to each other; I also detect relationships between memories (related, contradicts, updates, resolves) and show a card when a new fact conflicts with or updates an older one, which you can keep, replace or undo. Start a message with 'Remember:' and I store the rest word for word. Recall combines semantic similarity with matching on the names in your question."
-        ),
-        (
-            "Core Features",
-            "My main features: the Memory Manager for viewing, editing and deleting every stored memory, with an About me report; Ensemble Mode for a consensus answer from several cloud models; the Knowledge Base for your own documents, searched when you ask; ZynkSync for one memory across your own devices; ZynkLink and ZChat for files and chat with other people's Zynkbots; my own timers, alarms and stopwatch; weather for any place without a model; voice dictation, the 'Hey Zynk' wake word and spoken replies; and a problem report you can send from inside the app. Everything is under System Controls."
-        ),
-        (
-            "Model Support",
-            "I work with cloud models through your own API keys (Anthropic Claude, OpenAI GPT, xAI Grok, Mistral) and with a custom or Ollama server you run yourself. On Android I can also run a model file on the phone itself, offline, with nothing leaving the device (Qwen3-4B is the tested one). Pick the model under System Controls → Current Model, where the keys live too. Ensemble Mode uses the cloud models only."
-        ),
-        (
-            "Privacy and Control",
-            "Everything I know about you is stored in a SQLite database on your device: no account, no server of mine. A cloud model you choose receives the conversation you have with it; a model on the device receives nothing from outside. You have complete control: view all memories in the Memory Manager, edit any memory to correct a mistake, delete what you do not want kept, and back up to a cloud bucket of your own (Cloudflare R2) encrypted with a key that stays on your devices. I only know what you share with me."
-        ),
-        (
-            "Ensemble Mode",
-            "Ensemble Mode runs your question through several cloud models at once and synthesises their answers, pointing out where they agree, where they are unsure and where they differ. It can run a web search when a question needs current information. It needs cloud models, so it is greyed out while a model on the device is selected."
-        ),
-        (
-            "ZynkSync — Device Memory Sync",
-            "ZynkSync gives your own phones and computers one memory: what you tell one, the others know. Devices pair once with a code and sync over your own network; nothing goes through a server. The Chat button in ZynkSync sends a note or a password from your phone to your computer. Set it up under System Controls → ZynkSync."
-        ),
-        (
-            "ZChat — Device Messaging",
-            "ZChat is private chat between your Zynkbot and another person's, after you have linked through ZynkLink by exchanging a code. Messages travel directly between the two devices and are stored locally; no external server is involved. Open it from the ZynkLink panel by tapping the linked device's name."
-        ),
-        (
-            "ZynkLink — File and Model Sharing",
-            "ZynkLink shares files and model files directly between linked devices, with no cloud storage: yours, or another person's. On Android, Zynkbot appears as a shared drive in the Files app; anything put there can be seen by linked devices, and a model file shared this way can be installed from the file list with '→ Models'. Files can also go straight into the Knowledge Base. Either side can unlink at any time. It is under System Controls → ZynkLink."
-        ),
-        (
-            "Containment Modes",
-            "Zynkbot has five containment modes, chosen by you on the System Controls list: Sovereign (the default: warnings only), Guardian (blocks dangerous content), Child (the strongest filtering, best with an OpenAI key), Witness (no filtering, for research and debugging) and HIPAA (keeps no conversation history and declines diagnostic or dosing advice). You choose the mode, not a corporation."
-        ),
-        (
-            "Snap-Ins",
-            "Snap-ins are workspaces for one kind of work, built on my memory and knowledge base, planned for after version 1.0. The first three planned are for therapists, legal work and journalists. Today only an early demo of a therapist journal exists, under System Controls → Snap-ins."
-        ),
-        (
-            "Voice Input",
-            "I take voice in three ways. Dictation types what you say into the message box, offline through Vosk on the device, or through OpenAI Whisper if you have an OpenAI key and choose it. On Android, the 'Hey Zynk' wake word lets you ask a question hands-free, one question per wake, with the answer spoken; it never listens on its own, and it comes back after the phone restarts. Spoken replies can be turned on for typed messages too. Everything is on the Voice page under System Controls."
-        ),
-        (
-            "The Android app",
-            "On a phone I am installed from the APK on the releases page (https://github.com/MSkill1/zynkbot/releases); I am not on the Play Store yet. I run on stock Android and on GrapheneOS. Running a model on the phone itself needs a model file (Qwen3-4B, about 2.3 GB) and about 3 GB of free memory while it answers; cloud models need only your key. Phone-only features: the 'Hey Zynk' wake word with spoken answers, the Zynkbot shared drive in the Files app, photos from the camera or gallery as attachments, and timers and alarms that ring with the phone asleep. The desktop app (Linux and Windows) has the same memory, sync, knowledge base and chat; phone and desktop share one memory through ZynkSync."
-        ),
-        (
-            "Getting started",
-            "First steps: System Controls → Getting Started offers the Einstein demo, which loads 59 of Einstein's memories so you can see how memory and relationships work (clear them in the Memory Manager afterwards), and a five-minute onboarding in which I ask a few questions and remember the answers. Then just talk: tell me what you cooked tonight and ask tomorrow what to make. The Memory Manager (the Memories button) shows everything I kept, with an About me report that reads it all back. The Report button at the top of System Controls builds a problem report, with your conversation only if you tick the box. Each section of System Controls explains itself the first time you open it, and keeps a 'What is this?' link after."
-        ),
-        (
-            "Timers, alarms, stopwatch and weather",
-            "I run my own timers and alarms: say or type 'set a timer for ten minutes' or 'set an alarm for 7:30 AM', and it rings with the phone asleep or the app closed, says what it is, and rings for 30 seconds unless stopped. 'Check timer', 'cancel timer', 'cancel the ten minute timer', 'check alarms' and 'cancel alarm' work by voice; several can run at once, each shown above the message box with Cancel. 'Start stopwatch', 'stop stopwatch', 'reset stopwatch' and 'check stopwatch' run my stopwatch. Ask for the weather anywhere ('weather in Boston tomorrow') and I answer from Open-Meteo without a model; with no place named I use your home town from memory."
-        ),
-    ];
 
     println!("[System] Creating {} system memories...", system_memories.len());
 
@@ -359,6 +407,14 @@ pub async fn seed_system_memories() -> Result<String, String> {
             Err(e) => {
                 eprintln!("[System] ⚠️ Failed to create system memory '{}': {}", title, e);
             }
+        }
+    }
+
+    // Kept only when every text was written: with one missing, the next start writes them again.
+    if created_count == system_memories.len() {
+        if let Err(e) = sqlx::query("INSERT INTO app_settings (key, value, updated_at) VALUES ('system_memories_version', ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+            .bind(&stamp).execute(&db_pool).await {
+            eprintln!("[System] ⚠️ Could not keep the stamp of the system memories: {}", e);
         }
     }
 
@@ -495,236 +551,84 @@ mod shipped_guides_tests {
     }
 }
 
-/// Apply the pre-computed Einstein seed (first install + reinstall)
+#[cfg(test)]
+mod system_memories_tests {
+    use super::*;
+
+    #[test]
+    fn the_texts_are_sixteen_with_distinct_titles_and_none_is_empty() {
+        let texts = system_memories();
+        assert_eq!(texts.len(), 16);
+        let mut titles: Vec<&str> = texts.iter().map(|(t, _)| *t).collect();
+        titles.sort();
+        titles.dedup();
+        assert_eq!(titles.len(), 16, "two texts share a title");
+        for (title, text) in &texts {
+            assert!(text.split_whitespace().count() > 20, "{title} is too short to say anything");
+        }
+    }
+
+    #[test]
+    fn the_stamp_names_the_count_and_is_the_same_each_time() {
+        let a = system_memories_stamp();
+        assert!(a.starts_with("16:"));
+        assert_eq!(a, system_memories_stamp());
+    }
+
+    // Matt, 2026-12-21: three sentences he had approved were in the build and reached no
+    // device that already had Zynkbot.
+    #[test]
+    fn a_copy_with_texts_from_another_build_gets_this_builds_once() {
+        let now = system_memories_stamp();
+        // An installed copy from before the stamp existed: sixteen texts, no stamp.
+        assert_eq!(seed_step(16, 16, None, &now), SeedStep::Replace);
+        // That start keeps the stamp, and every later start leaves the texts alone.
+        assert_eq!(seed_step(16, 16, Some(&now), &now), SeedStep::Keep);
+        // A later build with a corrected sentence carries another stamp.
+        assert_eq!(seed_step(16, 16, Some("16:the-stamp-of-an-older-build"), &now), SeedStep::Replace);
+    }
+
+    #[test]
+    fn a_new_copy_writes_them_and_a_short_set_is_written_again() {
+        let now = system_memories_stamp();
+        assert_eq!(seed_step(0, 16, None, &now), SeedStep::Write);
+        // A stamp left behind by texts that are gone does not hold the new ones back.
+        assert_eq!(seed_step(0, 16, Some(&now), &now), SeedStep::Write);
+        // One text could not be written at the last start (a busy database): all again.
+        assert_eq!(seed_step(15, 16, None, &now), SeedStep::Replace);
+        assert_eq!(seed_step(15, 16, Some(&now), &now), SeedStep::Replace);
+        // More than this build carries, under its stamp: left alone, as before.
+        assert_eq!(seed_step(17, 16, Some(&now), &now), SeedStep::Keep);
+    }
+}
+
+/// Load the Einstein demo (src/einstein_demo.rs): the memories, their named things,
+/// embeddings and the links between them, written as the memory system writes them.
 #[tauri::command]
 pub async fn apply_einstein_seed(user_id: String) -> Result<serde_json::Value, String> {
-    println!("[Einstein] Applying pre-computed Einstein seed for user: {}", user_id);
-
-    let seed_sql = include_str!("../../seeds/einstein_seed.sql");
-    let sql = seed_sql
-        .replace("ZYNKBOT_SEED_USER_ID", &user_id)
-        .replace("'::vector", "'")
-        .replace("'::jsonb", "'");
-
+    println!("[Einstein] Loading the Einstein demo for user: {}", user_id);
     let db_url = crate::db::get_db_url();
     let pool = sqlx::SqlitePool::connect(&db_url)
         .await
         .map_err(|e| format!("Failed to connect to database: {}", e))?;
-
-    let statements: Vec<&str> = sql.split(";\n").collect();
-    let mut memories_loaded = 0;
-    let mut relationships_created = 0;
-
-    for stmt in &statements {
-        let sql_lines: String = stmt.lines()
-            .filter(|l| !l.trim_start().starts_with("--"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let trimmed = sql_lines.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let full_stmt = format!("{};", trimmed);
-        match sqlx::query(&full_stmt).execute(&pool).await {
-            Ok(result) => {
-                let rows = result.rows_affected();
-                if full_stmt.contains("INSERT INTO memories") { memories_loaded += rows; }
-                else if full_stmt.contains("INSERT INTO memory_links") { relationships_created += rows; }
-            }
-            Err(e) => println!("[Einstein] ⚠️ Statement error (skipping): {}", e),
-        }
-    }
-
-    let emb_rows: Vec<(i32, Option<Vec<u8>>)> = sqlx::query_as::<_, (i32, Option<Vec<u8>>)>(
-        "SELECT id, embedding FROM memories WHERE session_id = 'einstein-demo-session' AND user_id = ?"
-    )
-    .bind(&user_id)
-    .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
-
-    let mut converted = 0usize;
-    for (id, raw) in emb_rows {
-        if let Some(bytes) = raw {
-            if let Ok(text) = std::str::from_utf8(&bytes) {
-                if text.starts_with('[') {
-                    if let Ok(floats) = serde_json::from_str::<Vec<f32>>(text) {
-                        let blob: Vec<u8> = floats.iter().flat_map(|f| f.to_le_bytes()).collect();
-                        let _ = sqlx::query("UPDATE memories SET embedding = ? WHERE id = ?")
-                            .bind(&blob)
-                            .bind(id)
-                            .execute(&pool)
-                            .await;
-                        converted += 1;
-                    }
-                }
-            }
-        }
-    }
-    if converted > 0 {
-        println!("[Einstein] Converted {} text embeddings to BLOB format", converted);
-    }
-
+    let (memories, links) = crate::einstein_demo::load(&pool, &user_id).await?;
     pool.close().await;
 
     let profile_path = crate::db::get_user_profile_path();
     let profile = serde_json::json!({
         "full_name": "Albert Einstein",
-        "preferred_name": "Albert",
+        "preferred_name": crate::einstein_demo::NAME,
         "demo_persona": true
     });
     if let Ok(json) = serde_json::to_string_pretty(&profile) {
         std::fs::write(&profile_path, json).ok();
         println!("[Einstein] Wrote user_profile.json with Einstein persona");
     }
-
-    println!("[Einstein] ✅ Applied seed: {} memories, {} relationships", memories_loaded, relationships_created);
-
+    println!("[Einstein] ✅ Loaded {} memories and {} links", memories, links);
     Ok(serde_json::json!({
         "success": true,
-        "loaded_count": memories_loaded,
-        "relationships_created": relationships_created,
-        "message": format!("Einstein restored: {} memories, {} relationships", memories_loaded, relationships_created)
-    }))
-}
-
-/// Load small Einstein demo (10 memories) for fast testing
-#[tauri::command]
-pub async fn load_small_einstein_demo(user_id: String) -> Result<serde_json::Value, String> {
-    println!("[Rust] load_small_einstein_demo called for user: {} (10 memories only)", user_id);
-
-    let einstein_memories = vec![
-        ("My Birth", "I was born on March 14, 1879, in Ulm, Germany. My parents were Hermann Einstein and Pauline Koch.", "biography", vec!["birth", "family"]),
-        ("The Compass", "When I was 5, my father showed me a compass. The invisible force fascinated me.", "biography", vec!["childhood", "physics"]),
-        ("Learning Violin", "My mother made sure I learned violin from age 6. I named my violin 'Lina'.", "personal", vec!["music", "violin"]),
-        ("Patent Office", "From 1902-1909, I worked as a patent examiner in Bern, Switzerland.", "career", vec!["employment", "patent_office"]),
-        ("Marriage to Mileva", "I married Mileva Marić in January 1903. We had three children together.", "personal", vec!["marriage", "family"]),
-        ("My Miracle Year", "In 1905, I published four groundbreaking papers that revolutionized physics.", "science", vec!["1905", "breakthrough"]),
-        ("E=mc² Equation", "I derived E=mc², showing that energy and mass are interchangeable.", "science", vec!["energy", "formula"]),
-        ("General Relativity", "Between 1907-1915, I developed general relativity, describing gravity as spacetime curvature.", "science", vec!["gravity", "relativity"]),
-        ("I had three children", "Lieserl (whose fate remains unknown), Hans Albert (who became a professor), and Eduard (who struggled with schizophrenia).", "personal", vec!["children", "family"]),
-        ("Zionism Support", "I support Zionism and was offered the presidency of Israel in 1952, which I declined.", "politics", vec!["israel", "zionism"]),
-    ];
-
-    println!("[Rust] Connecting to database...");
-    let db_url = crate::db::get_db_url();
-    let pool = sqlx::SqlitePool::connect(&db_url)
-        .await
-        .map_err(|e| format!("Failed to connect to database: {}", e))?;
-
-    let session_id = "einstein-demo-small-session";
-    sqlx::query("DELETE FROM memories WHERE session_id = ?")
-        .bind(session_id)
-        .execute(&pool)
-        .await
-        .map_err(|e| format!("Failed to delete old memories: {}", e))?;
-
-    let total_memories = einstein_memories.len();
-    println!("[Rust] Generating embeddings for {} memories (batch)...", total_memories);
-
-    let contents: Vec<String> = einstein_memories
-        .iter()
-        .map(|(_, content, _, _)| content.to_string())
-        .collect();
-
-    let contents_for_embeddings = contents.clone();
-    let embeddings = tokio::task::spawn_blocking(move || {
-        crate::llm::local_embeddings::generate_local_embeddings_batch(contents_for_embeddings, None)
-    })
-    .await
-    .map_err(|e| format!("Failed to run batch embedding task: {}", e))?
-    .map_err(|e| format!("Batch embedding generation failed: {}", e))?;
-
-    println!("[Rust] ✅ Generated {} embeddings!", embeddings.len());
-
-    println!("[Rust] Extracting entities for all memories (batch)...");
-    let all_contents_for_entities = contents;
-    let all_entities = tokio::task::spawn_blocking(move || {
-        let enhancer = nlp_enhancer::NLPEnhancer::new();
-        enhancer.extract_entities_batch(&all_contents_for_entities)
-            .into_iter()
-            .map(|entities| {
-                serde_json::json!(entities.iter().map(|e| {
-                    serde_json::json!({
-                        "word": e.word,
-                        "label": e.label,
-                        "score": e.score,
-                        "start": e.start,
-                        "end": e.end
-                    })
-                }).collect::<Vec<_>>())
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|e| format!("Failed to extract entities: {}", e))?;
-
-    println!("[Rust] ✅ Extracted entities!");
-
-    println!("[Rust] Detecting events for all memories (batch)...");
-    let all_contents_for_events: Vec<String> = einstein_memories
-        .iter()
-        .map(|(_, content, _, _)| content.to_string())
-        .collect();
-
-    let all_events = tokio::task::spawn_blocking(move || {
-        let enhancer = nlp_enhancer::NLPEnhancer::new();
-        all_contents_for_events
-            .iter()
-            .map(|content| enhancer.detect_event(content))
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|e| format!("Failed to detect events: {}", e))?;
-
-    println!("[Rust] ✅ Detected events! Inserting into database...");
-
-    let mut memory_ids = Vec::new();
-    for (idx, ((((title, content, namespace, tags), embedding), entities), (event_type, event_date))) in
-        einstein_memories.into_iter()
-            .zip(embeddings.into_iter())
-            .zip(all_entities.into_iter())
-            .zip(all_events.into_iter())
-            .enumerate() {
-
-        println!("[Rust] Inserting {}/{} - {} (event: {:?})",
-            idx + 1, total_memories, title, event_type);
-
-        let embedding_vec = embedding.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
-        let _tags_vec: Vec<String> = tags.iter().map(|s| s.to_string()).collect();
-
-        let memory_id = sqlx::query_scalar::<_, i32>(
-            "INSERT INTO memories (
-                title, content, namespace, user_id, session_id,
-                embedding, source_type, is_syncable, is_shareable,
-                entities_detected, event_type, event_date
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            RETURNING id"
-        )
-        .bind(title)
-        .bind(content)
-        .bind(namespace)
-        .bind(&user_id)
-        .bind(session_id)
-        .bind(&embedding_vec)
-        .bind("demo_data")
-        .bind(true)
-        .bind(false)
-        .bind(&entities)
-        .bind(event_type.as_deref())
-        .bind(event_date)
-        .fetch_one(&pool)
-        .await
-        .map_err(|e| format!("Failed to insert memory: {}", e))?;
-
-        memory_ids.push(memory_id);
-    }
-
-    println!("[Rust] ✅ Loaded {} small Einstein demo memories!", total_memories);
-
-    Ok(serde_json::json!({
-        "success": true,
-        "message": format!("Successfully loaded {} Einstein demo memories (small test set)", total_memories),
-        "memory_ids": memory_ids
+        "loaded_count": memories,
+        "relationships_created": links,
+        "message": format!("Einstein loaded: {} memories, {} links", memories, links)
     }))
 }

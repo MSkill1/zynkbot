@@ -124,6 +124,20 @@ select option {
   color: #000000;
 }
 
+/* A dark drop-down. On Linux the open list is drawn by the system: it takes its background
+   from the option rule and its text color from the select itself, so a dark select with
+   light text over the white default above came out white on white (the containment modes
+   on 2026-11-01, Ensemble's "Combined answer written by" on 2026-12-16). Every select that
+   is dark carries this class; src/components/selectsReadable.test.js holds them to it. */
+select.dark-select {
+  color-scheme: dark;
+}
+
+select.dark-select option {
+  background: #1e1f29;
+  color: #f8f8f2;
+}
+
 .model-toggle label {
   margin-right: 1.5rem;
   font-size: 1.1rem;
@@ -453,7 +467,7 @@ body.modal-open .conversation-history {
     gap: 8px !important;
   }
 
-  /* Full-width 2×2 grid on mobile: Ensemble | Clear / Memory Manager | Send */
+  /* Full-width 2×2 grid on mobile: Ensemble | Send (both rows) / Memory Manager | (Send) */
   .chat-button-grid {
     grid-template-columns: 1fr 1fr !important;
     grid-template-rows: 48px 48px !important;
@@ -528,3 +542,30 @@ body.modal-open .conversation-history {
 /* The local model's meter while the first word is being written (2026-10-24). */
 .zb-pulse { animation: zb-pulse 1.2s ease-in-out infinite; }
 @keyframes zb-pulse { 0% { opacity: 0.35; } 50% { opacity: 1; } 100% { opacity: 0.35; } }
+
+/* The row of kit buttons slides out of its tab (KitRow.jsx, 2026-12-06). */
+@keyframes kit-row-slide { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+.kit-row-slide { animation: kit-row-slide 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .kit-row-slide { animation: none; } }
+
+/* The Stop that is above the message box whenever Zynkbot is speaking (KI-187). One wide
+   red bar, so it is easy to hit on a phone held in one hand. */
+.stop-speaking-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid #ff5555;
+  border-radius: 8px;
+  background: #ff5555;
+  color: #fff;
+  font-weight: bold;
+  font-size: 1rem;
+  cursor: pointer;
+}
+.stop-speaking-bar:hover {
+  background: #ff6b6b;
+}

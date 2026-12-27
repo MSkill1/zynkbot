@@ -15,6 +15,11 @@ struct XAIRequest {
     max_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
+    /// "low" for the Grok models that think (openai::reasoning_effort_for), as the app's
+    /// streamed chat call has sent since KI-173. This plain call sent nothing until
+    /// 2026-12-10, and Grok 4.7 then took twice as long as Grok 4.5 over the app's prompts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<String>,
 }
 
 /// xAI API response structure (OpenAI-compatible)
@@ -24,7 +29,8 @@ struct XAIResponse {
     id: String,
     model: String,
     choices: Vec<Choice>,
-    usage: UsageInfo,
+    #[serde(default)]
+    usage: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,14 +45,6 @@ struct Choice {
 struct MessageContent {
     role: String,
     content: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct UsageInfo {
-    prompt_tokens: u32,
-    completion_tokens: u32,
-    total_tokens: u32,
 }
 
 /// Send a message to Grok via xAI API
@@ -66,6 +64,7 @@ pub async fn send_message(
         messages,
         max_tokens,
         temperature,
+        reasoning_effort: crate::llm::openai::reasoning_effort_for(model, XAI_API_URL),
     };
 
     println!("[Rust xAI] Sending request to Grok: {}", model);
@@ -105,13 +104,13 @@ pub async fn send_message(
 
     println!("[Rust xAI] ✅ Received response from Grok");
 
+    let (usage, reported_usd) = crate::usage_log::from_openai_style(&xai_response.usage).unwrap_or_default();
+    crate::usage_log::note("xai", model, crate::usage_log::Call { usage: usage.clone(), searches: 0, reported_usd });
+
     Ok(LLMResponse {
         content,
         model: xai_response.model,
-        usage: Some(Usage {
-            input_tokens: xai_response.usage.prompt_tokens,
-            output_tokens: xai_response.usage.completion_tokens,
-        }),
+        usage: Some(usage),
     })
 }
 
@@ -131,10 +130,14 @@ mod tests {
             messages,
             max_tokens: Some(100),
             temperature: None,
+            reasoning_effort: crate::llm::openai::reasoning_effort_for("grok-3", XAI_API_URL),
         };
 
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("grok-3"));
+        // A model that does not think is sent no thinking setting; one that does is sent "low".
+        assert!(!json.contains("reasoning_effort"));
+        assert_eq!(crate::llm::openai::reasoning_effort_for("grok-4.7", XAI_API_URL).as_deref(), Some("low"));
     }
 }
 
@@ -154,7 +157,7 @@ pub async fn search_and_answer(api_key: &str, model: &str, query: &str, on_token
         "stream": true,
         "input": [{"role": "user", "content": format!("Search the web for: {}\n\nAnswer directly and concisely from what you find. Do not narrate the searching or describe your process.", query)}],
     });
-    println!("[Rust xAI] Web search through Grok ({}): {}", model, query);
+    println!("[Rust xAI] Web search through Grok ({}): {}", model, crate::containment::for_log(query));
     let mut answer = super::openai::stream_responses(XAI_RESPONSES_URL, api_key, &body, on_token).await?;
     for s in &mut answer.sources {
         if s.title.trim().is_empty() || s.title.trim().chars().all(|c| c.is_ascii_digit()) {

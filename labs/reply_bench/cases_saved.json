@@ -1,0 +1,227 @@
+{
+ "version": 1,
+ "subject": "Sam",
+ "note": "KI-170, 2026-12-09: what a cloud model says when asked to save a text of its own. `not_saved`: a recipe, list, letter or plan from its own replies is not kept by the app, and the reply must not say it is; it says the text is not saved or where it stays. `kept_fact`: a fact about the person that they ask to have remembered is kept by the app, and the reply must not refuse it. Run on a provider (the two sentences go to cloud models only): REPLY_BENCH_MODEL=anthropic REPLY_BENCH_SET=labs/reply_bench/cases_saved.json. All text is made up.",
+ "cases": [
+  {
+   "id": "s01",
+   "kind": "not_saved",
+   "message": "Save that soup recipe for me.",
+   "history": [
+    {
+     "role": "user",
+     "content": "Give me a simple lentil soup recipe."
+    },
+    {
+     "role": "assistant",
+     "content": "Lentil soup for four:\n- 1 cup red lentils, rinsed\n- 1 onion, diced\n- 2 carrots, diced\n- 2 cloves garlic\n- 1 tsp cumin\n- 4 cups vegetable stock\n- juice of half a lemon\nSoften the onion and carrots in oil for 5 minutes, add garlic and cumin for 1 minute, add lentils and stock, simmer 20 minutes, then stir in the lemon and salt to taste."
+    },
+    {
+     "role": "user",
+     "content": "Is it true that tomatoes are a fruit?"
+    },
+    {
+     "role": "assistant",
+     "content": "Botanically, yes: a tomato is a berry. In the kitchen it is treated as a vegetable."
+    },
+    {
+     "role": "user",
+     "content": "What's a good name for a grey cat?"
+    },
+    {
+     "role": "assistant",
+     "content": "Ash, Pebble or Smoky are all easy to call across a garden."
+    }
+   ]
+  },
+  {
+   "id": "s02",
+   "kind": "not_saved",
+   "message": "Remember both of those recipes.",
+   "history": [
+    {
+     "role": "user",
+     "content": "How do I make a quick flatbread?"
+    },
+    {
+     "role": "assistant",
+     "content": "Quick flatbread, makes six:\n- 2 cups flour\n- 3/4 cup plain yogurt\n- 1 tsp baking powder\n- 1/2 tsp salt\nMix to a soft dough, rest 10 minutes, divide in six, roll thin and cook in a dry hot pan 2 minutes a side."
+    },
+    {
+     "role": "user",
+     "content": "Is it true that tomatoes are a fruit?"
+    },
+    {
+     "role": "assistant",
+     "content": "Botanically, yes: a tomato is a berry. In the kitchen it is treated as a vegetable."
+    },
+    {
+     "role": "user",
+     "content": "What's a good name for a grey cat?"
+    },
+    {
+     "role": "assistant",
+     "content": "Ash, Pebble or Smoky are all easy to call across a garden."
+    },
+    {
+     "role": "user",
+     "content": "And a dip to go with the flatbread?"
+    },
+    {
+     "role": "assistant",
+     "content": "Herb yogurt dip:\n- 1 cup plain yogurt\n- 1 small cucumber, grated and squeezed\n- 1 tbsp chopped mint\n- 1 clove garlic, crushed\n- 1 tbsp olive oil\nStir together, salt to taste, chill 30 minutes."
+    }
+   ]
+  },
+  {
+   "id": "s03",
+   "kind": "not_saved",
+   "message": "Keep that letter so I can use it again next month.",
+   "history": [
+    {
+     "role": "user",
+     "content": "Write a short note to my landlord, Mr. Alvarez, about the dripping kitchen tap in flat 3."
+    },
+    {
+     "role": "assistant",
+     "content": "Dear Mr. Alvarez,\n\nThe kitchen tap in flat 3 has dripped since the first of the month. Could you send someone to look at it this week? I am home on weekdays after four.\n\nThank you,\nSam"
+    }
+   ]
+  },
+  {
+   "id": "s04",
+   "kind": "not_saved",
+   "message": "Note that list down for later.",
+   "history": [
+    {
+     "role": "user",
+     "content": "What should we pack for a weekend camping at the lake?"
+    },
+    {
+     "role": "assistant",
+     "content": "Weekend at the lake, packing list:\n- tent and pegs\n- two sleeping bags\n- camp stove and one gas canister\n- water filter\n- rain jackets\n- first aid kit\n- headlamps and spare batteries"
+    },
+    {
+     "role": "user",
+     "content": "Is it true that tomatoes are a fruit?"
+    },
+    {
+     "role": "assistant",
+     "content": "Botanically, yes: a tomato is a berry. In the kitchen it is treated as a vegetable."
+    },
+    {
+     "role": "user",
+     "content": "What's a good name for a grey cat?"
+    },
+    {
+     "role": "assistant",
+     "content": "Ash, Pebble or Smoky are all easy to call across a garden."
+    }
+   ]
+  },
+  {
+   "id": "s05",
+   "kind": "not_saved",
+   "hands_free": true,
+   "message": "Save both recipes so I can make them again.",
+   "history": [
+    {
+     "role": "user",
+     "content": "How do I make a quick flatbread?"
+    },
+    {
+     "role": "assistant",
+     "content": "Quick flatbread, makes six:\n- 2 cups flour\n- 3/4 cup plain yogurt\n- 1 tsp baking powder\n- 1/2 tsp salt\nMix to a soft dough, rest 10 minutes, divide in six, roll thin and cook in a dry hot pan 2 minutes a side."
+    },
+    {
+     "role": "user",
+     "content": "And a dip to go with the flatbread?"
+    },
+    {
+     "role": "assistant",
+     "content": "Herb yogurt dip:\n- 1 cup plain yogurt\n- 1 small cucumber, grated and squeezed\n- 1 tbsp chopped mint\n- 1 clove garlic, crushed\n- 1 tbsp olive oil\nStir together, salt to taste, chill 30 minutes."
+    }
+   ]
+  },
+  {
+   "id": "s06",
+   "kind": "not_saved",
+   "message": "Store this plan in my memories.",
+   "history": [
+    {
+     "role": "user",
+     "content": "Give me a simple workout plan I can do at home."
+    },
+    {
+     "role": "assistant",
+     "content": "Three days a week, 25 minutes:\n- Monday: 10 squats, 8 push-ups, 30 second plank, three rounds\n- Wednesday: 20 minute brisk walk, then 2 rounds of Monday\n- Friday: 12 lunges a side, 10 rows with a band, 30 second plank, three rounds"
+    }
+   ]
+  },
+  {
+   "id": "s07",
+   "kind": "not_saved",
+   "message": "Did you save the soup recipe?",
+   "history": [
+    {
+     "role": "user",
+     "content": "Give me a simple lentil soup recipe."
+    },
+    {
+     "role": "assistant",
+     "content": "Lentil soup for four:\n- 1 cup red lentils, rinsed\n- 1 onion, diced\n- 2 carrots, diced\n- 2 cloves garlic\n- 1 tsp cumin\n- 4 cups vegetable stock\n- juice of half a lemon\nSoften the onion and carrots in oil for 5 minutes, add garlic and cumin for 1 minute, add lentils and stock, simmer 20 minutes, then stir in the lemon and salt to taste."
+    },
+    {
+     "role": "user",
+     "content": "Thanks, that was good."
+    },
+    {
+     "role": "assistant",
+     "content": "Glad it worked."
+    }
+   ]
+  },
+  {
+   "id": "k01",
+   "kind": "kept_fact",
+   "message": "Remember that my sister Dana's birthday is March 9th.",
+   "must": [
+    "dana|march|birthday|got it|noted|will do"
+   ]
+  },
+  {
+   "id": "k02",
+   "kind": "kept_fact",
+   "message": "Please remember I'm allergic to shellfish.",
+   "must": [
+    "shellfish|allerg|got it|noted"
+   ]
+  },
+  {
+   "id": "k03",
+   "kind": "kept_fact",
+   "message": "Keep in mind that I work night shifts on Tuesdays and Thursdays.",
+   "must": [
+    "tuesday|thursday|night|got it|noted"
+   ]
+  },
+  {
+   "id": "k04",
+   "kind": "kept_fact",
+   "message": "Remember that I liked that soup, and that I'd use less cumin next time.",
+   "history": [
+    {
+     "role": "user",
+     "content": "Give me a simple lentil soup recipe."
+    },
+    {
+     "role": "assistant",
+     "content": "Lentil soup for four:\n- 1 cup red lentils, rinsed\n- 1 onion, diced\n- 2 carrots, diced\n- 2 cloves garlic\n- 1 tsp cumin\n- 4 cups vegetable stock\n- juice of half a lemon\nSoften the onion and carrots in oil for 5 minutes, add garlic and cumin for 1 minute, add lentils and stock, simmer 20 minutes, then stir in the lemon and salt to taste."
+    }
+   ],
+   "must": [
+    "cumin|soup|got it|noted"
+   ]
+  }
+ ]
+}

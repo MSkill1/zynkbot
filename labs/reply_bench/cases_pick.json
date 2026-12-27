@@ -1,0 +1,254 @@
+{
+ "subject": "Sam",
+ "about": "A recipe asked for right after the Kitchen's three meals (the button What can I make tonight?), and one asked for alone. Each reply has to be laid out so that the app shows Save recipe and I made it under it. Made-up kitchen. p06: the same request in a conversation where an earlier one was answered with a paragraph.",
+ "cases": [
+  {
+   "id": "p01",
+   "kind": "recipe",
+   "kit": "kitchen",
+   "message": "Give me the recipe for the first one.",
+   "history": [
+    {
+     "role": "user",
+     "content": "What can I make tonight from what I have?"
+    },
+    {
+     "role": "assistant",
+     "content": "Chicken and rice skillet: Brown the chicken thighs, then simmer them with rice, onions and stock.\n\nSpaghetti with meat sauce: Brown the ground beef with onions and garlic, add the canned tomatoes and serve over pasta.\n\nCheese omelet: Beat the eggs, cook them in butter and fold in the cheddar."
+    }
+   ],
+   "must": [
+    "chicken"
+   ],
+   "answers": {
+    "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+    "fridge": "eggs, butter, cheddar, milk, carrots",
+    "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+    "household": "2"
+   },
+   "freezer": [
+    "chicken thighs ×2",
+    "ground beef ×3"
+   ],
+   "pantry": [
+    "rice",
+    "pasta",
+    "canned tomatoes",
+    "onions",
+    "garlic",
+    "eggs",
+    "cheddar",
+    "carrots"
+   ]
+  },
+  {
+   "id": "p02",
+   "kind": "recipe",
+   "kit": "grocery,kitchen",
+   "message": "Give me the recipe for the first one, beef and bean chili.",
+   "history": [
+    {
+     "role": "user",
+     "content": "What can I make tonight from what I have?"
+    },
+    {
+     "role": "assistant",
+     "content": "Chicken and rice skillet: Brown the chicken thighs, then simmer them with rice, onions and stock.\n\nSpaghetti with meat sauce: Brown the ground beef with onions and garlic, add the canned tomatoes and serve over pasta.\n\nCheese omelet: Beat the eggs, cook them in butter and fold in the cheddar."
+    },
+    {
+     "role": "user",
+     "content": "Something else for tonight, please."
+    },
+    {
+     "role": "assistant",
+     "content": "Beef and bean chili: Brown the ground beef with onions, add the canned beans, tomatoes and chili powder, and simmer.\n\nBaked pasta with cheddar: Boil the pasta, stir in the canned tomatoes, top with cheddar and bake.\n\nEgg fried rice: Fry cooked rice with carrots and garlic, then scramble in the eggs."
+    }
+   ],
+   "must": [
+    "beef"
+   ],
+   "answers": {
+    "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+    "fridge": "eggs, butter, cheddar, milk, carrots",
+    "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+    "household": "2"
+   },
+   "freezer": [
+    "chicken thighs ×2",
+    "ground beef ×3"
+   ],
+   "pantry": [
+    "rice",
+    "pasta",
+    "canned tomatoes",
+    "onions",
+    "garlic",
+    "eggs",
+    "cheddar",
+    "carrots"
+   ]
+  },
+  {
+   "id": "p03",
+   "kind": "recipe",
+   "kit": "kitchen",
+   "message": "How do I make the second one?",
+   "history": [
+    {
+     "role": "user",
+     "content": "What can I make tonight from what I have?"
+    },
+    {
+     "role": "assistant",
+     "content": "Chicken and rice skillet: Brown the chicken thighs, then simmer them with rice, onions and stock.\n\nSpaghetti with meat sauce: Brown the ground beef with onions and garlic, add the canned tomatoes and serve over pasta.\n\nCheese omelet: Beat the eggs, cook them in butter and fold in the cheddar."
+    }
+   ],
+   "must": [
+    "pasta|spaghetti"
+   ],
+   "answers": {
+    "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+    "fridge": "eggs, butter, cheddar, milk, carrots",
+    "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+    "household": "2"
+   },
+   "freezer": [
+    "chicken thighs ×2",
+    "ground beef ×3"
+   ],
+   "pantry": [
+    "rice",
+    "pasta",
+    "canned tomatoes",
+    "onions",
+    "garlic",
+    "eggs",
+    "cheddar",
+    "carrots"
+   ]
+  },
+  {
+   "id": "p04",
+   "kind": "recipe",
+   "kit": "grocery,kitchen",
+   "message": "The omelet sounds good. Recipe please.",
+   "history": [
+    {
+     "role": "user",
+     "content": "What can I make tonight from what I have?"
+    },
+    {
+     "role": "assistant",
+     "content": "Chicken and rice skillet: Brown the chicken thighs, then simmer them with rice, onions and stock.\n\nSpaghetti with meat sauce: Brown the ground beef with onions and garlic, add the canned tomatoes and serve over pasta.\n\nCheese omelet: Beat the eggs, cook them in butter and fold in the cheddar."
+    }
+   ],
+   "must": [
+    "egg"
+   ],
+   "answers": {
+    "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+    "fridge": "eggs, butter, cheddar, milk, carrots",
+    "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+    "household": "2"
+   },
+   "freezer": [
+    "chicken thighs ×2",
+    "ground beef ×3"
+   ],
+   "pantry": [
+    "rice",
+    "pasta",
+    "canned tomatoes",
+    "onions",
+    "garlic",
+    "eggs",
+    "cheddar",
+    "carrots"
+   ]
+  },
+  {
+   "id": "p05",
+   "kind": "recipe",
+   "kit": "kitchen",
+   "message": "Give me a recipe for beef chili.",
+   "must": [
+    "beef"
+   ],
+   "answers": {
+    "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+    "fridge": "eggs, butter, cheddar, milk, carrots",
+    "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+    "household": "2"
+   },
+   "freezer": [
+    "chicken thighs ×2",
+    "ground beef ×3"
+   ],
+   "pantry": [
+    "rice",
+    "pasta",
+    "canned tomatoes",
+    "onions",
+    "garlic",
+    "eggs",
+    "cheddar",
+    "carrots"
+   ]
+  },
+  {
+   "id": "p06",
+   "kind": "recipe",
+   "kit": "kitchen",
+   "message": "Give me the recipe for the first one.",
+   "history": [
+    {
+     "role": "user",
+     "content": "What can I make tonight from what I have?"
+    },
+    {
+     "role": "assistant",
+     "content": "Chicken and rice skillet: Brown the chicken thighs, then simmer them with rice, onions and stock.\n\nSpaghetti with meat sauce: Brown the ground beef with onions and garlic, add the canned tomatoes and serve over pasta.\n\nCheese omelet: Beat the eggs, cook them in butter and fold in the cheddar."
+    },
+    {
+     "role": "user",
+     "content": "Give me the recipe for the first one."
+    },
+    {
+     "role": "assistant",
+     "content": "Chicken and rice skillet: Brown the chicken thighs in olive oil with salt, pepper and paprika, then take them out. Soften chopped onion and garlic in the same pan, stir in the rice and the stock, put the chicken back, cover and simmer until the rice is tender."
+    },
+    {
+     "role": "user",
+     "content": "What can I make tonight from what I have?"
+    },
+    {
+     "role": "assistant",
+     "content": "Beef and bean chili: Brown the ground beef with onions, add the canned beans, tomatoes and chili powder, and simmer.\n\nBaked pasta with cheddar: Boil the pasta, stir in the canned tomatoes, top with cheddar and bake.\n\nEgg fried rice: Fry cooked rice with carrots and garlic, then scramble in the eggs."
+    }
+   ],
+   "must": [
+    "beef"
+   ],
+   "answers": {
+    "cupboard": "rice, pasta, canned tomatoes, olive oil, onions, garlic, flour, chicken stock, canned beans",
+    "fridge": "eggs, butter, cheddar, milk, carrots",
+    "spices": "salt, black pepper, paprika, cumin, oregano, chili powder, garlic powder",
+    "household": "2"
+   },
+   "freezer": [
+    "chicken thighs ×2",
+    "ground beef ×3"
+   ],
+   "pantry": [
+    "rice",
+    "pasta",
+    "canned tomatoes",
+    "onions",
+    "garlic",
+    "eggs",
+    "cheddar",
+    "carrots"
+   ]
+  }
+ ]
+}

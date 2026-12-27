@@ -16,7 +16,6 @@ import android.provider.AlarmClock
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
-import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.view.View
 import android.webkit.WebView
@@ -81,10 +80,31 @@ class MainActivity : TauriActivity() {
         fun fruitlessTone(context: Context): Boolean =
             context.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
                 .getBoolean(VOICE_PREFS_FRUITLESS_TONE, false)
+
+        // Voice settings toggle "Raise the volume for spoken answers" (ReplyVolume). On
+        // by default: a reply nobody can hear is the failure it exists to prevent.
+        private const val VOICE_PREFS_RAISE_REPLY_VOLUME = "raise_reply_volume"
+        fun raiseReplyVolume(context: Context): Boolean =
+            context.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(VOICE_PREFS_RAISE_REPLY_VOLUME, true)
     }
 
     private var webViewRef: WeakReference<WebView>? = null
     private var cameraOutputPath: String? = null
+
+    // The Diet snap-in's barcode scanner: ScanActivity hands back the digits, or nothing when
+    // the person cancels; the page gets them through window.__scanResolve.
+    private fun answerScan(code: String?) {
+        val wv = webViewRef?.get() ?: return
+        val arg = if (code != null && code.isNotEmpty() && code.all { it.isDigit() }) "'$code'" else "null"
+        wv.post { wv.evaluateJavascript("window.__scanResolve&&window.__scanResolve($arg);window.__scanResolve=null;", null) }
+    }
+    private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        answerScan(if (result.resultCode == RESULT_OK) result.data?.getStringExtra(ScanActivity.EXTRA_CODE) else null)
+    }
+    private val requestScanPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scanLauncher.launch(Intent(this, ScanActivity::class.java)) else answerScan(null)
+    }
 
     private val requestCameraPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -152,6 +172,44 @@ class MainActivity : TauriActivity() {
                 try { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) } catch (_: Exception) {}
                 val msg = (e.message ?: "failed").replace("\\", "\\\\").replace("'", "\\'")
                 js("window.__zmvReject&&window.__zmvReject('$msg');window.__zmvResolve=null;window.__zmvReject=null;")
+            }
+        }.start()
+    }
+
+    // "Save on this phone" for a sealed copy of a conversation (Matt, 2026-12-18: the share
+    // sheet on his phone listed apps to send to and no folder to save in). The system's own
+    // Save screen: the person picks the place, and the text is written there and nowhere
+    // else. The app keeps no copy, and nothing goes into the Zynkbot folder, which linked
+    // devices can list, unless the person picks it. The page waits on window.__zsvResolve
+    // (the saved file's name) and window.__zsvReject ('cancelled' or 'failed').
+    private var pendingSaveText: String? = null
+    private fun saveTextDone(script: String) {
+        val wv = webViewRef?.get() ?: return
+        wv.post { wv.evaluateJavascript("$script;window.__zsvResolve=null;window.__zsvReject=null;", null) }
+    }
+    private val saveTextLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val text = pendingSaveText
+        pendingSaveText = null
+        if (uri == null || text == null) {
+            saveTextDone("window.__zsvReject&&window.__zsvReject('cancelled')")
+            return@registerForActivityResult
+        }
+        Thread {
+            try {
+                contentResolver.openOutputStream(uri, "wt")?.use { out -> out.write(text.toByteArray(Charsets.UTF_8)) }
+                    ?: throw IllegalStateException("could not open the place chosen")
+                val name = try {
+                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                } catch (_: Exception) { null }
+                saveTextDone("window.__zsvResolve&&window.__zsvResolve(${org.json.JSONObject.quote(name ?: "")})")
+            } catch (e: Exception) {
+                // Nothing half-written is left behind under the name the person chose.
+                try { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) } catch (_: Exception) {}
+                Log.w("ZynkShare", "a text file could not be saved: ${e.javaClass.simpleName}")
+                saveTextDone("window.__zsvReject&&window.__zsvReject('failed')")
             }
         }.start()
     }
@@ -342,6 +400,12 @@ class MainActivity : TauriActivity() {
                 .putBoolean(VOICE_PREFS_FRUITLESS_TONE, on).apply()
         }
 
+        @JavascriptInterface
+        fun setRaiseReplyVolume(on: Boolean) {
+            getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(VOICE_PREFS_RAISE_REPLY_VOLUME, on).apply()
+        }
+
         /** {"total","real","false","needed"} for the wake-clip export button. */
         @JavascriptInterface
         fun getWakeClipStats(): String = WakeWordService.clipStats(this@MainActivity).toString()
@@ -360,6 +424,48 @@ class MainActivity : TauriActivity() {
             }
             runOnUiThread { startActivity(Intent.createChooser(send, "Send wake-word clips")) }
             return true
+        }
+
+        /** A sealed copy of a conversation saved where the person chooses, through the system's
+         *  own Save screen (2026-12-18). Returns false if the screen could not be asked for;
+         *  the outcome comes through window.__zsvResolve / window.__zsvReject. */
+        @JavascriptInterface
+        fun saveTextFile(name: String, text: String): Boolean {
+            pendingSaveText = text
+            runOnUiThread {
+                try { saveTextLauncher.launch(SharedTextFile.safeName(name)) }
+                catch (e: Exception) {
+                    pendingSaveText = null
+                    Log.w("ZynkShare", "the Save screen could not be opened: ${e.javaClass.simpleName}")
+                    saveTextDone("window.__zsvReject&&window.__zsvReject('failed')")
+                }
+            }
+            return true
+        }
+
+        /** A problem report or a sealed copy of a conversation, as a file through the system
+         *  share sheet (2026-12-09): the person chooses the app it goes to (email, a messenger).
+         *  On some phones no app in that sheet saves to a folder; saveTextFile above is for that.
+         *  The file is written into the app's cache, never into the Zynkbot
+         *  folder, which linked devices can list. Returns false if it could not be made. */
+        @JavascriptInterface
+        fun shareTextFile(name: String, text: String, mime: String, subject: String): Boolean {
+            return try {
+                val f = SharedTextFile.write(cacheDir, name, text)
+                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", f)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = if (mime.isBlank()) "text/plain" else mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                    clipData = android.content.ClipData.newRawUri(f.name, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runOnUiThread { startActivity(Intent.createChooser(send, subject)) }
+                true
+            } catch (e: Exception) {
+                Log.w("ZynkShare", "a text file could not be shared: ${e.javaClass.simpleName}")
+                false
+            }
         }
 
         /** Current Model page "Move to…": open the system save-as picker for this model
@@ -806,6 +912,12 @@ class MainActivity : TauriActivity() {
         @JavascriptInterface
         fun markAnswered() { WakeWordService.reportOutcome(true) }
 
+        /** The page sent a question no wake brought (typed, or dictated with the button). If
+         *  the voice profile rejected a "Hey Zynk" in the last ten seconds, that clip was the
+         *  owner, not heard; it is labelled real for the next retrain (2026-12-04). */
+        @JavascriptInterface
+        fun noteAsked() { WakeWordService.noteAsked() }
+
         /** Voice enrollment (2026-10-22): the Voice page's "Teach Zynkbot your voice" card.
          *  Status is {state: none|active|done, count, needed, enforcing, profile}. The card
          *  asks every 1.5 s while open; a teaching wake counts only then (2026-11-03). */
@@ -988,7 +1100,26 @@ class MainActivity : TauriActivity() {
     inner class VoiceCommandBridge {
         private fun run(cmd: VoiceCommands.Cmd): String {
             val ok = VoiceCommands.execute(this@MainActivity, cmd)
+            if (ok && (cmd is VoiceCommands.Cmd.Timer || cmd is VoiceCommands.Cmd.Alarm)) offerFullScreenSwitch()
             return if (ok) VoiceCommands.confirmation(this@MainActivity, cmd) else VoiceCommands.FAILED_LINE
+        }
+        /** The Stop page over the lock screen (TimerStopActivity) needs the full-screen
+         *  permission, which Android 14+ lets Google Play or the user switch off. Once, after
+         *  the first timer or alarm set in the app, open that switch when it is off; the ring
+         *  and its notification work either way. */
+        private fun offerFullScreenSwitch() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+            val prefs = getSharedPreferences("zynk_timer", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("asked_full_screen", false)) return
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.canUseFullScreenIntent()) return
+            prefs.edit().putBoolean("asked_full_screen", true).apply()
+            runOnUiThread {
+                try {
+                    android.widget.Toast.makeText(this@MainActivity, "Allow Zynkbot to show its Stop page when a timer goes off", android.widget.Toast.LENGTH_LONG).show()
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:$packageName")))
+                } catch (e: Exception) { android.util.Log.w("VoiceCmd", "full-screen settings: ${e.message}") }
+            }
         }
         @JavascriptInterface fun setTimer(seconds: Int): String = run(VoiceCommands.Cmd.Timer(seconds))
         @JavascriptInterface fun setAlarm(hour: Int, minute: Int, label: String): String = run(VoiceCommands.Cmd.Alarm(hour, minute))
@@ -1036,6 +1167,19 @@ class MainActivity : TauriActivity() {
         }
     }
 
+    inner class AndroidBarcodeBridge {
+        @JavascriptInterface
+        fun scan() {
+            runOnUiThread {
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    requestScanPermission.launch(Manifest.permission.CAMERA)
+                } else {
+                    scanLauncher.launch(Intent(this@MainActivity, ScanActivity::class.java))
+                }
+            }
+        }
+    }
+
     inner class AndroidCameraBridge {
         @JavascriptInterface
         fun takePicture() {
@@ -1072,58 +1216,9 @@ class MainActivity : TauriActivity() {
     }
     private fun escJs(s: String) = s.replace("\\", "\\\\").replace("'", "\\'")
 
-    // Handle transcript delivered by WakeWordService after a screen-off detection.
-    // Called from onNewIntent (app already running) and onResume (app just launched).
-    private fun handleScreenOffTranscript(intent: Intent?) {
-        val transcript = intent?.getStringExtra("wake_word_transcript") ?: return
-        // Consume the extra so it doesn't fire twice
-        intent.removeExtra("wake_word_transcript")
-
-        // Wake the screen and dismiss the keyguard so the user sees the response
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-            )
-        }
-
-        // Give WebView ~800ms to resume after screen-on before firing the transcript
-        Handler(Looper.getMainLooper()).postDelayed({
-            fireJs("window.__handleScreenOffTranscript&&window.__handleScreenOffTranscript('${escJs(transcript)}');")
-        }, 800)
-    }
-
-    // Holds a transcript received via onNewIntent() while the activity was stopped.
-    // Delivered in onResume() once the WebView is live, not in onNewIntent() where
-    // the WebView is paused and evaluateJavascript() silently drops.
-    private var pendingWakeTranscript: String? = null
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        // Store transcript instead of firing immediately — the WebView is paused here.
-        // onResume() will pick it up once the WebView is live.
-        intent.getStringExtra("wake_word_transcript")?.let { transcript ->
-            pendingWakeTranscript = transcript
-            intent.removeExtra("wake_word_transcript")
-            // Re-apply show-when-locked flags on every delivery. The flags set in onCreate()
-            // may not survive the stop→resume cycle, so refresh them here before onResume().
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                setShowWhenLocked(true)
-                setTurnScreenOn(true)
-            } else {
-                @Suppress("DEPRECATION")
-                window.addFlags(
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                )
-            }
-        }
+        setIntent(intent)   // onResume reads the extras (open_assistant_picker)
     }
 
     // Back used to finish the activity, and Tauri's Android runtime then exits the whole
@@ -1222,16 +1317,11 @@ class MainActivity : TauriActivity() {
         // Mid-reply and the user opened the app: the in-app Stop button takes over,
         // so drop the assistant session's Z overlay (it would sit over the UI).
         ZynkAssistantSession.current?.hideOverlay()
-        // Deliver transcript stored by onNewIntent() (stopped-activity path), or
-        // fall back to checking the creation intent (fresh-launch path).
-        val pending = pendingWakeTranscript
-        pendingWakeTranscript = null
-        if (pending != null) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                fireJs("window.__handleScreenOffTranscript&&window.__handleScreenOffTranscript('${escJs(pending)}');")
-            }, 800)
-        } else {
-            handleScreenOffTranscript(intent)
+        // The wake service's "Hands-free needs setup" notification was tapped (KI-051):
+        // open the Default-apps picker straight away.
+        if (intent?.getBooleanExtra("open_assistant_picker", false) == true) {
+            intent.removeExtra("open_assistant_picker")
+            openAssistantPicker()
         }
     }
 
@@ -1290,15 +1380,24 @@ class MainActivity : TauriActivity() {
         webView.addJavascriptInterface(FolderPickerBridge(), "AndroidFolderPicker")
         webView.addJavascriptInterface(ZynkbotPathsBridge(), "AndroidPaths")
         webView.addJavascriptInterface(AndroidCameraBridge(), "AndroidCamera")
+        webView.addJavascriptInterface(AndroidBarcodeBridge(), "AndroidBarcode")
         webView.addJavascriptInterface(VoskBridge(), "VoskBridge")
         webView.addJavascriptInterface(WakeWordBridge(), "WakeWordBridge")
         webView.addJavascriptInterface(VoiceCommandBridge(), "VoiceCommandBridge")
         ZynkTimer.onChanged = { val wv = webView; wv.post { wv.evaluateJavascript("window.__timerChanged&&window.__timerChanged();", null) } }
+        // The page's Stop follows the phone's own voice from the moment the page exists, not
+        // only once the page has started the listener: a reply that begins in between, or with
+        // "Hey Zynk" off (a spoken timer line), would otherwise never show a Stop (KI-187).
+        NativeVoiceAnswerer.onSpeakingChanged = { on ->
+            val wv = webView
+            wv.post { wv.evaluateJavascript("window.__nativeSpeaking&&window.__nativeSpeaking(${if (on) "true" else "false"});", null) }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        Log.i(TAG_LIFECYCLE, "onCreate, shell fennel-harbor-2203")
         // Rust posts the memory-card notification through this bridge (2026-10-26).
         try { ZynkCore.nativeInit(applicationContext) } catch (e: Throwable) { Log.w(TAG_LIFECYCLE, "nativeInit: ${e.message}") }
         // Reserve the status bar and the gesture bar. Edge-to-edge is mandatory on
@@ -1318,18 +1417,15 @@ class MainActivity : TauriActivity() {
             v.setPadding(0, bars.top, 0, bars.bottom)
             insets
         }
-        // Set before super so the window flag is in place before the activity is shown.
-        // Allows the full-screen-intent to launch this activity over a PIN-locked screen.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
-        }
+        // The app itself never shows over the lock screen: a locked phone shows its lock
+        // screen, whatever was open when it went to sleep. Until 2026-12-19 this place asked
+        // to be shown when locked and to turn the screen on. That was left from August, when
+        // a wake with the screen off handed its words to this activity. Since 2026-11-04 the
+        // assistant session answers "Hey Zynk" and nothing opens this activity over a locked
+        // screen, but the lines stayed, and the whole app could be used without unlocking
+        // whenever it had been on screen when the phone went to sleep (Mike, issue 37).
+        // Only the timer's Stop page (TimerStopActivity) shows over the lock screen.
+        // LockScreenTest holds this.
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
             != PackageManager.PERMISSION_GRANTED) {

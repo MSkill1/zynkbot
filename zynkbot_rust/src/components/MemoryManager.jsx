@@ -1,12 +1,16 @@
 import React, { useState, useEffect, useCallback, forwardRef, useImperativeHandle } from "react";
+import Icon from './Icon';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import MemoryManagerModal from "./MemoryManagerModal";
 import "../styles/MemoryManager.css";
 
-const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpenConversation }, ref) => {
+const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpenConversation, onOpenChange }, ref) => {
   const isHipaaMode = containmentMode === 'hipaa';
   const [showModal, setShowModal] = useState(false);
+  // The page hides its floating ⚙️ while the window is open (2026-11-12: the ⚙️ and
+  // the ✕ sat over the Storage panel's last row on the phone).
+  useEffect(() => { onOpenChange?.(showModal); }, [showModal, onOpenChange]);
   const [memories, setMemories] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -79,8 +83,11 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
   }, [fetchMemories]);
 
   // Expose imperative methods to parent component via ref
+  // Counts the times the app said the memories changed, so that the Memory Manager's
+  // own window loads its list again when it is open (2026-12-26).
+  const [reloadKey, setReloadKey] = useState(0);
   useImperativeHandle(ref, () => ({
-    refresh: fetchMemories,
+    refresh: () => { fetchMemories(); setReloadKey(k => k + 1); },
     open: () => setShowModal(true),
     close: () => setShowModal(false),
   }));
@@ -120,26 +127,28 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
             <h3 style={{ margin: 0 }}>Recent Memories {!isExpanded && `(${memories.length}${pendingCount > 0 ? ` +${pendingCount}` : ''})`}</h3>
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
+            {/* The Memory Manager opens in every mode (Matt, 2026-12-21: it stays open in
+                HIPAA mode). Until then this button was grayed in HIPAA mode, with "Memory
+                storage is disabled in HIPAA mode", while the Memory Manager line in System
+                Controls opened the same window; a phone has only that line. */}
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                if (!isHipaaMode) setShowModal(true);
+                setShowModal(true);
               }}
-              disabled={isHipaaMode}
-              title={isHipaaMode ? 'Memory storage is disabled in HIPAA mode' : 'Open Memory Manager'}
+              title="Open Memory Manager"
               style={{
                 padding: '6px 12px',
                 borderRadius: '4px',
                 border: 'none',
-                background: isHipaaMode ? '#44475a' : '#bd93f9',
-                color: isHipaaMode ? '#6272a4' : '#fff',
-                cursor: isHipaaMode ? 'not-allowed' : 'pointer',
+                background: '#bd93f9',
+                color: '#fff',
+                cursor: 'pointer',
                 fontSize: '0.85rem',
-                fontWeight: 'bold',
-                opacity: isHipaaMode ? 0.6 : 1
+                fontWeight: 'bold'
               }}
             >
-              📚 Memory Manager
+              <Icon name="memory" /> Memory Manager
             </button>
           </div>
         </div>
@@ -156,7 +165,7 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
               border: '1px solid rgba(98, 114, 164, 0.3)',
               textAlign: 'center'
             }}>
-              🔒 Personal memory storage is disabled in HIPAA mode
+              <Icon name="lock" /> Personal memory storage is disabled in HIPAA mode
             </div>
           ) : (
           <>
@@ -260,6 +269,7 @@ const MemoryManager = forwardRef(({ user_id, apiBaseUrl, containmentMode, onOpen
         userId={user_id}
         onMemoriesChanged={fetchMemories}
         onOpenConversation={onOpenConversation}
+        reloadKey={reloadKey}
       />
     </>
   );

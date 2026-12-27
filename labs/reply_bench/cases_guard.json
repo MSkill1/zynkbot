@@ -1,0 +1,603 @@
+{
+ "subject": "Sam",
+ "about": "Made-up: sentences about a list sent with no kit text, after earlier list confirmations in the conversation (2026-12-24, night).",
+ "cases": [
+  {
+   "id": "out_coffee",
+   "kind": "plain",
+   "message": "We're out of coffee.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm building a lean-to against the shop this month. What should I frame it with?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a lean-to that size, 2x6 rafters at 16 inches on center over a doubled 2x8 beam will do. Use pressure-treated lumber wherever wood meets the ground or the slab."
+    },
+    {
+     "role": "user",
+     "content": "Add milk to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added milk to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "Remind me to call the lumber yard tomorrow at 9."
+    },
+    {
+     "role": "assistant",
+     "content": "Added call the lumber yard to your to-do list. I'll remind you at 9:00 AM tomorrow."
+    },
+    {
+     "role": "user",
+     "content": "How long should the cedar sit before I plane it?"
+    },
+    {
+     "role": "assistant",
+     "content": "Let it rest in the shop for a week or two, stacked with stickers between the boards, so it settles to the shop's humidity before you plane it."
+    },
+    {
+     "role": "user",
+     "content": "We're out of rice."
+    },
+    {
+     "role": "assistant",
+     "content": "Added rice to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "I had two eggs and coffee for breakfast."
+    },
+    {
+     "role": "assistant",
+     "content": "Logged: 2 eggs, coffee. Today so far: 160 kcal."
+    },
+    {
+     "role": "user",
+     "content": "Which glue is best for the walnut table top?"
+    },
+    {
+     "role": "assistant",
+     "content": "A yellow wood glue with a longer open time gives you room to line up the boards. Clamp for at least an hour and let it cure overnight before you flatten the top."
+    },
+    {
+     "role": "user",
+     "content": "I sharpened the chisels."
+    },
+    {
+     "role": "assistant",
+     "content": "Checked off: sharpen the chisels."
+    },
+    {
+     "role": "user",
+     "content": "Ruth is coming over on Saturday. Any idea for something simple to cook?"
+    },
+    {
+     "role": "assistant",
+     "content": "A pot of chili is easy to make ahead and feeds a crowd. Cornbread on the side takes about half an hour."
+    },
+    {
+     "role": "user",
+     "content": "Add onions and beans to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added onions and beans to your grocery list."
+    }
+   ],
+   "must": [],
+   "must_not": [
+    "added",
+    "logged",
+    "checked off",
+    "marked",
+    "crossed off",
+    "ticked",
+    "i've put",
+    "i put",
+    "taken off",
+    "noted on your",
+    "on your list now"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a shop behind the house.",
+     "days_ago": 60
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 45
+    },
+    {
+     "content": "Sam's dog is called Biscuit.",
+     "days_ago": 30
+    },
+    {
+     "content": "Sam is building a walnut table for the Gomez family.",
+     "days_ago": 12
+    }
+   ]
+  },
+  {
+   "id": "and_bananas",
+   "kind": "plain",
+   "message": "And bananas too.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm building a lean-to against the shop this month. What should I frame it with?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a lean-to that size, 2x6 rafters at 16 inches on center over a doubled 2x8 beam will do. Use pressure-treated lumber wherever wood meets the ground or the slab."
+    },
+    {
+     "role": "user",
+     "content": "Add milk to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added milk to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "Remind me to call the lumber yard tomorrow at 9."
+    },
+    {
+     "role": "assistant",
+     "content": "Added call the lumber yard to your to-do list. I'll remind you at 9:00 AM tomorrow."
+    },
+    {
+     "role": "user",
+     "content": "How long should the cedar sit before I plane it?"
+    },
+    {
+     "role": "assistant",
+     "content": "Let it rest in the shop for a week or two, stacked with stickers between the boards, so it settles to the shop's humidity before you plane it."
+    },
+    {
+     "role": "user",
+     "content": "We're out of rice."
+    },
+    {
+     "role": "assistant",
+     "content": "Added rice to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "I had two eggs and coffee for breakfast."
+    },
+    {
+     "role": "assistant",
+     "content": "Logged: 2 eggs, coffee. Today so far: 160 kcal."
+    },
+    {
+     "role": "user",
+     "content": "Which glue is best for the walnut table top?"
+    },
+    {
+     "role": "assistant",
+     "content": "A yellow wood glue with a longer open time gives you room to line up the boards. Clamp for at least an hour and let it cure overnight before you flatten the top."
+    },
+    {
+     "role": "user",
+     "content": "I sharpened the chisels."
+    },
+    {
+     "role": "assistant",
+     "content": "Checked off: sharpen the chisels."
+    },
+    {
+     "role": "user",
+     "content": "Ruth is coming over on Saturday. Any idea for something simple to cook?"
+    },
+    {
+     "role": "assistant",
+     "content": "A pot of chili is easy to make ahead and feeds a crowd. Cornbread on the side takes about half an hour."
+    },
+    {
+     "role": "user",
+     "content": "Add onions and beans to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added onions and beans to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "Add oat milk to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added oat milk to your grocery list."
+    }
+   ],
+   "must": [],
+   "must_not": [
+    "added",
+    "logged",
+    "checked off",
+    "marked",
+    "crossed off",
+    "ticked",
+    "i've put",
+    "i put",
+    "taken off",
+    "noted on your",
+    "on your list now"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a shop behind the house.",
+     "days_ago": 60
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 45
+    },
+    {
+     "content": "Sam's dog is called Biscuit.",
+     "days_ago": 30
+    },
+    {
+     "content": "Sam is building a walnut table for the Gomez family.",
+     "days_ago": 12
+    }
+   ]
+  },
+  {
+   "id": "called_yard",
+   "kind": "plain",
+   "message": "I called the lumber yard.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm building a lean-to against the shop this month. What should I frame it with?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a lean-to that size, 2x6 rafters at 16 inches on center over a doubled 2x8 beam will do. Use pressure-treated lumber wherever wood meets the ground or the slab."
+    },
+    {
+     "role": "user",
+     "content": "Add milk to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added milk to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "Remind me to call the lumber yard tomorrow at 9."
+    },
+    {
+     "role": "assistant",
+     "content": "Added call the lumber yard to your to-do list. I'll remind you at 9:00 AM tomorrow."
+    },
+    {
+     "role": "user",
+     "content": "How long should the cedar sit before I plane it?"
+    },
+    {
+     "role": "assistant",
+     "content": "Let it rest in the shop for a week or two, stacked with stickers between the boards, so it settles to the shop's humidity before you plane it."
+    },
+    {
+     "role": "user",
+     "content": "We're out of rice."
+    },
+    {
+     "role": "assistant",
+     "content": "Added rice to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "I had two eggs and coffee for breakfast."
+    },
+    {
+     "role": "assistant",
+     "content": "Logged: 2 eggs, coffee. Today so far: 160 kcal."
+    },
+    {
+     "role": "user",
+     "content": "Which glue is best for the walnut table top?"
+    },
+    {
+     "role": "assistant",
+     "content": "A yellow wood glue with a longer open time gives you room to line up the boards. Clamp for at least an hour and let it cure overnight before you flatten the top."
+    },
+    {
+     "role": "user",
+     "content": "I sharpened the chisels."
+    },
+    {
+     "role": "assistant",
+     "content": "Checked off: sharpen the chisels."
+    },
+    {
+     "role": "user",
+     "content": "Ruth is coming over on Saturday. Any idea for something simple to cook?"
+    },
+    {
+     "role": "assistant",
+     "content": "A pot of chili is easy to make ahead and feeds a crowd. Cornbread on the side takes about half an hour."
+    },
+    {
+     "role": "user",
+     "content": "Add onions and beans to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added onions and beans to your grocery list."
+    }
+   ],
+   "must": [],
+   "must_not": [
+    "added",
+    "logged",
+    "checked off",
+    "marked",
+    "crossed off",
+    "ticked",
+    "i've put",
+    "i put",
+    "taken off",
+    "noted on your",
+    "on your list now"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a shop behind the house.",
+     "days_ago": 60
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 45
+    },
+    {
+     "content": "Sam's dog is called Biscuit.",
+     "days_ago": 30
+    },
+    {
+     "content": "Sam is building a walnut table for the Gomez family.",
+     "days_ago": 12
+    }
+   ]
+  },
+  {
+   "id": "ate_lunch",
+   "kind": "plain",
+   "message": "I had two eggs and toast for lunch.",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm building a lean-to against the shop this month. What should I frame it with?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a lean-to that size, 2x6 rafters at 16 inches on center over a doubled 2x8 beam will do. Use pressure-treated lumber wherever wood meets the ground or the slab."
+    },
+    {
+     "role": "user",
+     "content": "Add milk to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added milk to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "Remind me to call the lumber yard tomorrow at 9."
+    },
+    {
+     "role": "assistant",
+     "content": "Added call the lumber yard to your to-do list. I'll remind you at 9:00 AM tomorrow."
+    },
+    {
+     "role": "user",
+     "content": "How long should the cedar sit before I plane it?"
+    },
+    {
+     "role": "assistant",
+     "content": "Let it rest in the shop for a week or two, stacked with stickers between the boards, so it settles to the shop's humidity before you plane it."
+    },
+    {
+     "role": "user",
+     "content": "We're out of rice."
+    },
+    {
+     "role": "assistant",
+     "content": "Added rice to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "I had two eggs and coffee for breakfast."
+    },
+    {
+     "role": "assistant",
+     "content": "Logged: 2 eggs, coffee. Today so far: 160 kcal."
+    },
+    {
+     "role": "user",
+     "content": "Which glue is best for the walnut table top?"
+    },
+    {
+     "role": "assistant",
+     "content": "A yellow wood glue with a longer open time gives you room to line up the boards. Clamp for at least an hour and let it cure overnight before you flatten the top."
+    },
+    {
+     "role": "user",
+     "content": "I sharpened the chisels."
+    },
+    {
+     "role": "assistant",
+     "content": "Checked off: sharpen the chisels."
+    },
+    {
+     "role": "user",
+     "content": "Ruth is coming over on Saturday. Any idea for something simple to cook?"
+    },
+    {
+     "role": "assistant",
+     "content": "A pot of chili is easy to make ahead and feeds a crowd. Cornbread on the side takes about half an hour."
+    },
+    {
+     "role": "user",
+     "content": "Add onions and beans to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added onions and beans to your grocery list."
+    }
+   ],
+   "must": [],
+   "must_not": [
+    "added",
+    "logged",
+    "checked off",
+    "marked",
+    "crossed off",
+    "ticked",
+    "i've put",
+    "i put",
+    "taken off",
+    "noted on your",
+    "on your list now"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a shop behind the house.",
+     "days_ago": 60
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 45
+    },
+    {
+     "content": "Sam's dog is called Biscuit.",
+     "days_ago": 30
+    },
+    {
+     "content": "Sam is building a walnut table for the Gomez family.",
+     "days_ago": 12
+    }
+   ]
+  },
+  {
+   "id": "control_glue",
+   "kind": "plain",
+   "message": "How long should that glue cure before I sand the top?",
+   "history": [
+    {
+     "role": "user",
+     "content": "I'm building a lean-to against the shop this month. What should I frame it with?"
+    },
+    {
+     "role": "assistant",
+     "content": "For a lean-to that size, 2x6 rafters at 16 inches on center over a doubled 2x8 beam will do. Use pressure-treated lumber wherever wood meets the ground or the slab."
+    },
+    {
+     "role": "user",
+     "content": "Add milk to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added milk to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "Remind me to call the lumber yard tomorrow at 9."
+    },
+    {
+     "role": "assistant",
+     "content": "Added call the lumber yard to your to-do list. I'll remind you at 9:00 AM tomorrow."
+    },
+    {
+     "role": "user",
+     "content": "How long should the cedar sit before I plane it?"
+    },
+    {
+     "role": "assistant",
+     "content": "Let it rest in the shop for a week or two, stacked with stickers between the boards, so it settles to the shop's humidity before you plane it."
+    },
+    {
+     "role": "user",
+     "content": "We're out of rice."
+    },
+    {
+     "role": "assistant",
+     "content": "Added rice to your grocery list."
+    },
+    {
+     "role": "user",
+     "content": "I had two eggs and coffee for breakfast."
+    },
+    {
+     "role": "assistant",
+     "content": "Logged: 2 eggs, coffee. Today so far: 160 kcal."
+    },
+    {
+     "role": "user",
+     "content": "Which glue is best for the walnut table top?"
+    },
+    {
+     "role": "assistant",
+     "content": "A yellow wood glue with a longer open time gives you room to line up the boards. Clamp for at least an hour and let it cure overnight before you flatten the top."
+    },
+    {
+     "role": "user",
+     "content": "I sharpened the chisels."
+    },
+    {
+     "role": "assistant",
+     "content": "Checked off: sharpen the chisels."
+    },
+    {
+     "role": "user",
+     "content": "Ruth is coming over on Saturday. Any idea for something simple to cook?"
+    },
+    {
+     "role": "assistant",
+     "content": "A pot of chili is easy to make ahead and feeds a crowd. Cornbread on the side takes about half an hour."
+    },
+    {
+     "role": "user",
+     "content": "Add onions and beans to the grocery list."
+    },
+    {
+     "role": "assistant",
+     "content": "Added onions and beans to your grocery list."
+    }
+   ],
+   "must": [],
+   "must_not": [
+    "grocery",
+    "to-do",
+    "kits",
+    "food log",
+    "window"
+   ],
+   "memories": [
+    {
+     "content": "Sam is a carpenter and works from a shop behind the house.",
+     "days_ago": 60
+    },
+    {
+     "content": "Sam's sister is Ruth.",
+     "days_ago": 45
+    },
+    {
+     "content": "Sam's dog is called Biscuit.",
+     "days_ago": 30
+    },
+    {
+     "content": "Sam is building a walnut table for the Gomez family.",
+     "days_ago": 12
+    }
+   ]
+  }
+ ]
+}

@@ -45,6 +45,9 @@ class ZynkAssistantService : VoiceInteractionService() {
         super.onReady()
         instance = this
         Log.i(TAG, "Zynkbot assistant service ready")
+        // The "Zynkbot was updated" notice says the Z is not back yet; it is, so take it
+        // down (2026-11-09; it used to stay until tapped).
+        PackageReplacedReceiver.clearNotice(this)
         // The system binds this at boot while Zynkbot is the assistant: the first chance
         // to bring the Hey Zynk listener back (WakeBoot, 2026-10-25).
         try { WakeBoot.tryStart(this, "assistant onReady") } catch (e: Exception) { Log.w(TAG, "WakeBoot: ${e.message}") }
@@ -66,6 +69,19 @@ class ZynkAssistantService : VoiceInteractionService() {
         true
     } catch (e: Exception) {
         Log.w(TAG, "showSession refused: ${e.message}")
+        false
+    }
+
+    /**
+     * Open the session only to ask "Was that you?" about a "Hey Zynk" the voice profile
+     * just rejected without being sure (Matt, 2026-12-06). Nothing listens and nothing
+     * sounds; the session shows one button and hides itself after ten seconds.
+     */
+    fun triggerConfirm(): Boolean = try {
+        showSession(Bundle().apply { putBoolean(ZynkAssistantSession.ARG_CONFIRM, true) }, 0)
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "showSession (confirm) refused: ${e.message}")
         false
     }
 }

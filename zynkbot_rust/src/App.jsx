@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
+import { goneDeviceModel, tellOnceThatItIsGone, DEVICE_MODEL_GONE } from './utils/modelChoice';
+import { searchAsksFirst } from './utils/searchPref';
+import { attachSelectionPin } from './utils/selectionPin';
 import { v4 as uuidv4 } from 'uuid';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -10,7 +13,10 @@ import ChatMessage from "./components/ChatMessage";
 import MemoryManager from "./components/MemoryManager";
 import AboutModal from "./components/AboutModal";
 import ReportProblemModal from "./components/ReportProblemModal";
+import { lastExchanges } from "./utils/reportThread";
+import { localModelLine } from "./utils/localModelLine";
 import GettingStartedModal from "./components/GettingStartedModal";
+import FeatureTour from "./components/FeatureTour";
 import WhyZynkbotModal from "./components/WhyZynkbotModal";
 import APIKeyModal from "./components/APIKeyModal";
 import ZynkSyncPanel from "./components/ZynkSyncPanel";
@@ -19,15 +25,32 @@ import CollapsibleSidebar from "./components/CollapsibleSidebar";
 import ControlsPage from "./components/ControlsPage";
 import ControlsMenuButton from "./components/ControlsMenuButton";
 import { openUrl } from '@tauri-apps/plugin-opener';
-import PageIntro, { introSeen } from "./components/PageIntro";
+import PageIntro, { introSeen, chatIntroButtons } from "./components/PageIntro";
 import SnapInPlans from "./components/SnapInPlans";
 import UserIdentityModal from "./components/UserIdentityModal";
 import EnsembleModal from "./components/EnsembleModal";
+import QuickQuestionModal from "./components/QuickQuestionModal";
 import ConflictResolutionModal from "./components/ConflictResolutionModal";
 import KnowledgeBasePanel from "./components/KnowledgeBasePanel";
 import KnowledgeBaseManager from "./components/KnowledgeBaseManager";
 import VoiceButton from "./components/VoiceButton";
 import ZChatModal from "./components/ZChatModal";
+import KitsPanel from "./components/KitsPanel";
+import GroceryListModal from "./components/GroceryListModal";
+import TodoModal from "./components/TodoModal";
+import KitchenModal from "./components/KitchenModal";
+import { isOwnModel } from "./components/OwnModelNote";
+import { picturesToCarry, speaksOfAPicture } from './utils/picturesToCarry';
+import { pictureAlone, withPictureRecord, textToSendAgain } from './utils/pictureAlone';
+import { withKeptPictures } from './utils/keptPictures';
+import { makeClosedWatch, askAboutShownThread, CLOSED_ELSEWHERE_NOTICE } from './utils/closedElsewhere';
+import Icon from './components/Icon';
+import DietModal from "./components/DietModal";
+import ScanModal from "./components/ScanModal";
+import KitRow from "./components/KitRow";
+import { fixName } from "./brandName";
+import CartReminder from "./components/CartReminder";
+import DietEstimate from './components/DietEstimate';
 import ZynkClusterModal from "./components/ZynkClusterModal";
 import OnboardingModal from "./components/OnboardingModal";
 import SetupWizard from "./components/SetupWizard";
@@ -35,8 +58,26 @@ import SnapInModal from "./components/SnapInModal";
 import CheckInCard from "./components/CheckInCard";
 import ConversationHistoryPanel from "./components/ConversationHistoryPanel";
 import VoiceModal from "./components/VoiceModal";
+import TranslateTo from './components/TranslateTo';
+import { translateMode } from './utils/translate';
 import { useVoiceSession, parseVoiceCommand, shouldSpeakReply, nativeTurnsToMessages } from './hooks/useVoiceSession';
+import useTodoReminders from './hooks/useTodoReminders';
+import { dueWords } from './utils/zynkTimer';
+import { SOMETHING_ELSE, somethingElseOffered, dinnersToChoose } from './utils/dinnerAsk';
+import { makeSendTurns } from './utils/sendTurns';
+import { tellThePhone } from './utils/hipaaVoice';
 import { confirmDialog, messageDialog } from './utils/confirmDialog';
+import { tooLongNotice, textBlockOf } from './utils/fileTooLong';
+
+// The person's message a reply answers: the nearest one before it.
+const askedBefore = (messages, idx) => {
+  for (let i = idx - 1; i >= 0; i--) if (messages[i].role === 'user') return typeof messages[i].content === 'string' ? messages[i].content : undefined;
+  return undefined;
+};
+
+
+// How many of the thread's messages go to the backend with a new one (see handleSend).
+const THREAD_MESSAGES_SENT = 2000;
 
 // API Base URL - DEPRECATED: All API calls now use Tauri commands
 // Keeping this for legacy components that haven't been migrated yet (ZynkSync, ZynkLink, etc.)
@@ -138,10 +179,19 @@ function modelWindowTokens(modelId, models) {
 
 // Sources saved with a searched or page-read answer (sources_json on the row, 0028), back in
 // the shape ChatMessage renders under the answer. Anything unreadable is simply no list.
+// A stored row as the page shows it (shared by the restore, resume and Continue paths).
+function rowToMessage(m) {
+  return { id: m.id, role: m.role, content: m.content, timestamp: m.created_at, recalled_memories: [], web_search_results: parseSources(m.sources_json) };
+}
+
 const parseSources = (text) => {
   if (!text) return undefined;
   try { const v = JSON.parse(text); return v && Array.isArray(v.results) && v.results.length ? v : undefined; } catch (_) { return undefined; }
 };
+
+// HIPAA mode: no kit is live, and this is what a tap on their grayed button says.
+const NO_KITS = [];
+const KITS_OFF_NOTE = 'Kits and snap-ins are off in HIPAA mode.';
 
 export default function App() {
   // Persistent user ID from backend (shared across all YOUR devices)
@@ -201,19 +251,21 @@ export default function App() {
     restoredRef.current = true;
     let fresh = false;
     try { fresh = !sessionStorage.getItem('zynkbot_restored'); sessionStorage.setItem('zynkbot_restored', '1'); } catch (_) { fresh = true; }
-    if (!fresh) return;
+    // A fresh start opens an empty conversation (tester Mike, 2026-11-12): the thread
+    // last written to is offered on one "Continue" line (set by adoptLatestThread) instead
+    // of being put on screen. Until now the thread the backend had as current was restored
+    // here. A page reload inside one run is not a fresh start: the thread it was showing
+    // is put back.
+    if (fresh) return;
     (async () => {
       try {
-        const current = await invoke('get_current_session');
-        if (!current || current === sessionId) return;
-        const rows = await invoke('get_conversation_messages', { sessionId: current });
+        const rows = await invoke('get_conversation_messages', { sessionId });
         if (!rows || rows.length === 0) return;
-        setSessionId(current);
-        try { sessionStorage.setItem('zynkbot_session_id', current); } catch (_) {}
-        setMessages(rows.map((m) => ({ id: m.id, role: m.role, content: m.content, timestamp: m.created_at, recalled_memories: [], web_search_results: parseSources(m.sources_json) })));
-        console.log('[Session] restored thread', current.slice(0, 8), 'with', rows.length, 'messages');
+        setMessages(rows.map(rowToMessage));
+        attachKeptPictures(sessionId);
+        console.log('[Session] page reloaded; thread', sessionId.slice(0, 8), 'put back with', rows.length, 'messages');
       } catch (e) {
-        console.warn('[Session] could not restore the current thread:', e);
+        console.warn('[Session] could not put the thread back after a reload:', e);
       }
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -267,25 +319,38 @@ export default function App() {
   }, []);
   useEffect(() => { if (!isLoading) setLocalProgress(null); }, [isLoading]);
   const TIPS = [
-    <>Tip: start with "<strong>Remember:</strong>" to save exactly what follows into your memories, typed or spoken. Any case works, and by voice just say "remember colon" before the fact.</>,
+    <>Tip: start with "<strong>Remember:</strong>" to save exactly what follows into your memories, typed or spoken. Any case works, and by voice just say "remember colon" or "remember this" before the fact.</>,
     <>Tap <strong>Memory Manager</strong> to see everything Zynkbot knows about you. You can edit, delete, or add memories at any time.</>,
     <>Open <strong>History</strong> to browse past conversations and copy any response.</>,
     <><strong>ZynkSync</strong> keeps your memories in sync across all your devices automatically — no account required.</>,
     <><strong>ZynkLink</strong> lets you share files directly with paired devices over your local network. No cloud, no upload.</>,
-    <><strong>Ensemble mode</strong> queries multiple AI models at once and synthesizes their answers — great for questions where accuracy matters.</>,
+    <><strong>Ensemble</strong> asks several AI models the same question at once and gives you one answer that says where they agree and where they differ. Try "What is in the news today?": it searches the web, pulls the sources together, and shows where the models disagree.</>,
     <>Add documents to the <strong>Knowledge Base</strong> — Zynkbot can answer questions about them using RAG search.</>,
     <>Everything stays on your device. Your memories and conversations never leave unless you choose to back them up.</>,
     <>Include "<strong>Zynkbot</strong>" in your question to ask about its own features — e.g. "Zynkbot, how does Ensemble mode work?"</>,
     <>The <strong>mic button</strong> lets you dictate your message — transcribed locally on-device, no internet needed.</>,
     <>Dictate anywhere you used to type: tap the <strong>mic</strong>, then <strong>Copy</strong>, then <strong>Clear</strong>.</>,
+    <>The <strong>Mode</strong> menu above the conversation changes how Zynkbot behaves: Normal, Tool, Debate, Premise or Editing. It goes back to Normal when you next open the app.</>,
+    <><strong>Tool mode</strong> does exactly what you ask and nothing more — no commentary, no suggestions, no questions back. Good for lists, conversions and quick lookups.</>,
+    <><strong>Debate mode</strong> pushes back on weak reasoning and names the weakest point in what you say. Ask it to "argue the other side" and it will, at full strength.</>,
+    <><strong>Premise mode</strong> takes whatever you state as true for the conversation and reasons from there, with no fact-checking — useful for what-ifs and thinking something through.</>,
+    <><strong>Editing mode</strong> turns Zynkbot into a proofreader: paste text and it fixes grammar, spelling and clarity, keeps your wording and tone, and returns only the text.</>,
   ];
   const [tipIdx, setTipIdx] = useState(() => Math.floor(Math.random() * TIPS.length));
   const [editingMessageId, setEditingMessageId] = useState(null);
   const isSendingRef = useRef(false); // synchronous guard against concurrent sends
+  // Sends are numbered, and Stop marks every send begun so far (utils/sendTurns.js, 2026-12-18):
+  // a send stopped while the phone's own model was still reading settles late, and must not
+  // end the waiting state of the send that followed it, show an error, or speak.
+  const sendTurns = useRef(makeSendTurns()).current;
   const [modelType, setModelType] = useState(() => {
     return localStorage.getItem('zynkbot_preferred_model') || 'local';
   });
   const [availableModels, setAvailableModels] = useState([]);
+  // The list has been read at least once. An empty list then means "no model", not
+  // "still loading": a person who chose Later or Skip for the Zynkbot model in the
+  // first-time setup, and has no key, read "Loading models…" for good (2026-12-26).
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   // The model files on this device, for the Current Model page (2026-10-23).
   const [localModelFiles, setLocalModelFiles] = useState([]);
   // The Zynkbot model download from the Current Model page (2026-10-27): the "Later" of
@@ -301,9 +366,9 @@ export default function App() {
     if (seen) return;
     try { localStorage.setItem('zynkbot_local_model_intro_seen', '1'); } catch (_) {}
     messageDialog(
-      'You are now using the local model. It runs entirely on this device and nothing leaves it.\n\n' +
+      'You are now using the local model. It runs entirely on this device, and your messages and memories stay on it.\n\n' +
       'What to expect: replies take a few seconds on a phone, longer for a long answer. ' +
-      'Memories still save in the background. Web search works here too, just slower. Image questions need a cloud model, and so does Ensemble on a phone.\n\n' +
+      'Memories still save in the background. Web search works here too, just slower, and only the search words go out. Image questions need a cloud model, and so does Ensemble on a phone.\n\n' +
       'Switch back any time under Current Model.'
     );
   }, [modelType]);
@@ -315,15 +380,17 @@ export default function App() {
   // Conversation mode (2026-10-28): a short instruction block in front of the prompt, for this
   // page session; 'normal' sends nothing. The names and blocks live in chat_modes.rs.
   const [chatMode, setChatMode] = useState('normal');
+  const [titleOpen, setTitleOpen] = useState(false);   // the header's title shown whole
   // The modes, in menu order: key, name, one line on what it does. The menu is drawn by the
   // page (2026-10-29, Matt): a standard drop-down's open list is a native GTK menu on Linux,
   // which ignores the page colours and shows no description per entry.
   const MODES = [
     ['normal', 'Normal', 'The usual Zynkbot: warm, direct and honest. Nothing extra is sent.'],
-    ['tool', 'Tool', 'Does what is asked and nothing more. No commentary, no suggestions.'],
+    ['tool', 'Tool', 'Does what is asked and nothing more. No commentary, no suggestions. Remembers nothing about you.'],
     ['debate', 'Debate', 'Challenges weak reasoning and names the weakest point; argues the other side when asked.'],
-    ['premise', 'Premise', 'Takes what you state as true for this conversation and reasons from it, no fact-checking.'],
-    ['editing', 'Editing', 'Fixes grammar, spelling and clarity only; keeps your wording, tone and meaning.'],
+    ['premise', 'Premise', 'Takes what you state as true for this conversation and reasons from it, no fact-checking. Remembers nothing about you.'],
+    ['editing', 'Editing', 'Fixes grammar, spelling and clarity only; keeps your wording, tone and meaning. Remembers nothing about you.'],
+    ['translate', 'Translate', 'Translates what you send into the language you choose, and only the translation comes back. Remembers nothing about you.'],
   ];
   const MODE_HELP = Object.fromEntries(MODES.map(([k, name, blurb]) => [k, k === 'normal' ? '' : `${name}: ${blurb}`]));
   // Check-in question (labs/check_in, 2026-10-29): asked once a day at the start of a
@@ -394,6 +461,27 @@ export default function App() {
     window.addEventListener('zynk-session-renamed', onRenamed);
     return () => window.removeEventListener('zynk-session-renamed', onRenamed);
   }, [sessionId]);
+  // The thread named itself, by the local model (thread_names.rs, 2026-12-07): the header and
+  // the history panel follow.
+  useEffect(() => {
+    let un = null;
+    listen('thread-named', (e) => {
+      const { sessionId: sid, title } = e.payload || {};
+      if (sid && title) window.dispatchEvent(new CustomEvent('zynk-session-renamed', { detail: { sessionId: sid, title } }));
+    }).then((u) => { un = u; });
+    return () => { if (un) un(); };
+  }, []);
+  const [namingThread, setNamingThread] = useState(false);
+  const nameThreadNow = async () => {
+    if (!sessionId || !userId || namingThread) return;
+    setNamingThread(true);
+    try {
+      const title = await invoke('name_thread_now', { sessionId, userId });
+      if (title) { setThreadTitle(title); window.dispatchEvent(new CustomEvent('zynk-session-renamed', { detail: { sessionId, title } })); }
+      else notify?.('Could not name it just now. Try again in a moment.');
+    } catch (e) { notify?.(`Could not name it: ${e}`); }
+    finally { setNamingThread(false); }
+  };
   const commitThreadTitle = async () => {
     const value = (editingThreadTitle || '').trim();
     setEditingThreadTitle(null);
@@ -416,6 +504,17 @@ export default function App() {
     setMemoryUpdateNotice(text);
     clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setMemoryUpdateNotice(''), 12000);
+  };
+  // Choosing the on-device model says once per session that its memories take longer
+  // (Matt, 2026-11-09): the fact is written within a minute, its links a minute or two
+  // after; a tester took the wait for a failure.
+  const localNoticeShown = useRef(false);
+  const chooseModel = (id) => {
+    setModelType(id);
+    if (id.endsWith('.gguf') && id !== modelType && !localNoticeShown.current) {
+      localNoticeShown.current = true;
+      showNotice('On-device model: new memories and their links take a minute or two longer to appear than with a cloud model.');
+    }
   };
   useEffect(() => {
     let unlisten; let timer;
@@ -450,17 +549,66 @@ export default function App() {
   // occasional hard block from a demo-grade classifier, which is a bad first
   // impression for a safety layer that exists to be shown off, not to actually
   // gate a real conversation. Sovereign warns instead of blocking (Matt, 2026-09-20).
-  const [containmentMode, setContainmentMode] = useState("sovereign");
-  useEffect(() => { containmentModeRef.current = containmentMode; }, [containmentMode]);
+  // The containment mode is remembered between starts (Matt, 2026-11-10; until then every
+  // start went back to Sovereign). The backend keeps the choice (set_containment_mode);
+  // the copy in this browser store only fills the moment before the backend answers, so
+  // the first message of a session can never go out under the wrong mode.
+  const [containmentMode, setContainmentMode] = useState(() => {
+    try { return localStorage.getItem('zynkbot_containment_mode') || 'sovereign'; } catch (_) { return 'sovereign'; }
+  });
+  useEffect(() => {
+    containmentModeRef.current = containmentMode;
+    try { localStorage.setItem('zynkbot_containment_mode', containmentMode); } catch (_) {}
+    // In HIPAA mode dictation stays on the device: the phone's own code is told the engine
+    // again whenever the mode changes (utils/hipaaVoice.js).
+    tellThePhone();
+  }, [containmentMode]);
+  useEffect(() => {
+    invoke('get_containment_mode')
+      .then((mode) => { if (mode) setContainmentMode(mode); })
+      .catch((e) => console.error('Could not load the containment mode:', e));
+  }, []);
+  // Once-a-day version check (Matt, 2026-11-26). The backend reads containai.ai at
+  // most once a day (it keeps the answer); the page asks on every start, twenty
+  // seconds in, when the switch is on and the mode is not HIPAA. The request carries
+  // the version and the platform and nothing else; FEATURES.md and the site say so.
+  const [updateCheckOn, setUpdateCheckOn] = useState(() => {
+    try { return localStorage.getItem('zynkbot_update_check') !== 'off'; } catch (_) { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('zynkbot_update_check', updateCheckOn ? 'on' : 'off'); } catch (_) {}
+  }, [updateCheckOn]);
+  const [updateAvailable, setUpdateAvailable] = useState(null);
+  useEffect(() => {
+    if (!updateCheckOn || containmentMode === 'hipaa') { setUpdateAvailable(null); return; }
+    const t = setTimeout(() => {
+      invoke('check_for_update')
+        .then((r) => setUpdateAvailable(r?.newer ? r : null))
+        .catch((e) => console.warn('Version check:', e));
+    }, 20000);
+    return () => clearTimeout(t);
+  }, [updateCheckOn, containmentMode]);
   // "Report a problem" — opened from the sidebar or a reply's ⚑ button.
   const [showReport, setShowReport] = useState(false);
   const [reportContext, setReportContext] = useState('');
   const openReport = (context = '') => { setReportContext(context || ''); setShowReport(true); };
   const [showAbout, setShowAbout] = useState(false);
+  // The version, for the About row of System Controls on a phone (2026-12-19). The header
+  // that holds the About button is hidden at phone width, so a tester could read the
+  // version nowhere in the app (KI-230).
+  const [appVersion, setAppVersion] = useState('');
+  useEffect(() => { invoke('app_version').then((v) => setAppVersion(v || '')).catch(() => {}); }, []);
   const [showDemoGuide, setShowDemoGuide] = useState(false);
   const [showWhyZynkbot, setShowWhyZynkbot] = useState(false);
   const [showUserIdentity, setShowUserIdentity] = useState(false);
   const [showEnsemble, setShowEnsemble] = useState(false);
+  const [otherModelsOpen, setOtherModelsOpen] = useState(true);
+  const [showQuickQuestion, setShowQuickQuestion] = useState(false);
+  const [memoryManagerOpen, setMemoryManagerOpen] = useState(false);
+  // The thread offered on the "Continue" line of an empty conversation (2026-11-12).
+  // The backup reminder (Matt, 2026-11-12): one line over the conversation, once a week,
+  // when backup storage is set up and memories have changed since the last backup.
+  const [backupReminder, setBackupReminder] = useState(null);
   const [showConflictResolution, setShowConflictResolution] = useState(false);
   const [showZynkCluster, setShowZynkCluster] = useState(false);
   const [showConversationHistory, setShowConversationHistory] = useState(false);
@@ -474,8 +622,59 @@ export default function App() {
   // Collapsible section states - all start collapsed
   // System Controls: which section's page is open (null = the list). One at a time.
   const [controlsPage, setControlsPage] = useState(null);
+  const [controlsMore, setControlsMore] = useState(false);   // the "More" line in System Controls, open or closed
+  // Kits (2026-11-27): the ones switched on, for the ready-made buttons above the message box; and the
+  // kit whose list window is open.
+  const [kitsOn, setKitsOn] = useState([]);
+  // Kits and snap-ins are off in HIPAA mode (Matt, 2026-12-21: "when in HIPAA mode ...
+  // disable all kits and snap-ins"). The button that opens them stays where it is, grayed,
+  // and says why when tapped, and so do their two lines in System Controls. Nothing a kit
+  // adds to the conversation is offered (Save recipe, I made it, Something else, the cart
+  // reminder, the food estimate): those read `kitsLive`. The backend acts on no kit in that
+  // mode either (commands/chat.rs, kits_off).
+  const kitsOff = containmentMode === 'hipaa';
+  const kitsLive = kitsOff ? NO_KITS : kitsOn;
+  const sayKitsOff = () => notify(KITS_OFF_NOTE, 6000);
+  const [listKit, setListKit] = useState(null);
+  const [todoKit, setTodoKit] = useState(null);   // the To-do list's window (2026-12-06)
+  const [kitchenKit, setKitchenKit] = useState(null);   // the Kitchen kit's window (2026-12-04)
+  const [kitchenStart, setKitchenStart] = useState(null); // a section the Kitchen window opens with (I made it, with no dish known)
+  const [scanOpen, setScanOpen] = useState(false);     // the Scanner kit's window (2026-12-06)
+  const [dietKit, setDietKit] = useState(null);         // the Diet snap-in's food log (2026-12-06)
+  const loadKits = useCallback(async () => {
+    try { const v = await invoke('list_kits'); setKitsOn((v.kits || []).filter((k) => k.enabled)); } catch (_) { /* no kits */ }
+  }, []);
+  useEffect(() => { loadKits(); }, [loadKits]);
+  // A kit switched on or answered on another device arrives over ZynkSync (2026-11-28).
+  useEffect(() => {
+    let un = null;
+    listen('kits-updated', () => loadKits()).then((u) => { un = u; }).catch(() => {});
+    return () => { if (un) un(); };
+  }, [loadKits]);
+  // The row above the message box shows one button per kit (2026-11-28/29); a kit with several ready-made
+  // messages swaps the row for them on a tap, with a way back. Using a message closes the kit's row again;
+  // a kit switched off while open closes it too.
+  const [kitOpen, setKitOpen] = useState(null);
+  useEffect(() => { if (kitOpen && !kitsOn.some((k) => k.id === kitOpen)) setKitOpen(null); }, [kitsOn, kitOpen]);
+  const kitChip = (kit, prompt) => {
+    setKitOpen(null);
+    if (prompt.action === 'open_list') { setListKit(kit); return; }
+    if (prompt.action === 'open_todo') { setTodoKit(kit); return; }
+    if (prompt.action === 'open_kitchen') { setKitchenKit(kit); return; }
+    if (prompt.action === 'open_diet') { setDietKit(kit); return; }
+    if (prompt.action === 'open_scan') { setScanOpen(true); return; }
+    const text = prompt.text || '';
+    if (/[:\s]$/.test(text)) { setInput(text); setTimeout(() => inputTextareaRef.current?.focus(), 0); }
+    else handleSendMessage(text);
+  };
+  // "Something else" under a dinner suggestion and in the Kitchen window (Matt, 2026-12-17; tester Mike
+  // got the same dinner each time). Offered while the newest message is a finished dinner suggestion and
+  // the Kitchen kit is on; it sends one fixed message, as a kit's ready-made message does.
+  const elseOffered = !isLoading && kitsLive.some((k) => k.id === 'kitchen') && somethingElseOffered(messages);
+  const askSomethingElse = () => handleSendMessage(SOMETHING_ELSE);
   // Getting Started leads the System Controls list until onboarding has been completed
-  // on this device (or the user unticks it on the Getting Started page); then it sits last.
+  // on this device (or the user unticks it on the Getting Started page); then it sits
+  // under "More" (Matt, 2026-12-06; it used to move to the bottom of the list).
   const [gettingStartedOnTop, setGettingStartedOnTopState] = useState(
     () => localStorage.getItem('zynkbot_getting_started_on_top') !== '0'
   );
@@ -483,19 +682,35 @@ export default function App() {
     localStorage.setItem('zynkbot_getting_started_on_top', onTop ? '1' : '0');
     setGettingStartedOnTopState(onTop);
   };
+  // Ensemble opens from the Advanced line of System Controls (Matt, 2026-12-11; until
+  // then a button beside Send). Phones only: with the on-device model there is nothing
+  // to ask several of, and the notice line says so.
+  const openEnsemble = () => {
+    if (containmentMode === 'child') { showNotice('Ensemble is not available in Child mode.'); return; }
+    if (window.AndroidPaths && modelType && modelType.endsWith('.gguf')) { showNotice('Ensemble needs cloud models. Pick one in the model menu to use it.'); return; }
+    setShowEnsemble(true);
+  };
   const gettingStartedButton = (
     <ControlsMenuButton
       icon="🚀"
       title="Getting Started"
-      subtitle="Kitchen tip, Einstein demo, guided setup"
+      subtitle="Einstein demo, guided setup"
       onClick={() => setControlsPage('start')}
     />
   );
   const [showSnapInModal, setShowSnapInModal] = useState(false);
   const [isLoadingEinstein, setIsLoadingEinstein] = useState(false);
-  const [copyAllDone, setCopyAllDone] = useState(false);
   const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768);
   const memoryManagerRef = useRef(null);
+  const sidebarRef = useRef(null);   // System Controls: opened by the phone's Settings button
+  // The tour being played, if any. A page's Tour button, the Getting Started window and
+  // the last screen of setup all ask for one through the 'zynk-tour' window event.
+  const [tourId, setTourId] = useState(null);
+  useEffect(() => {
+    const onTour = (e) => setTourId(typeof e.detail === 'string' ? e.detail : null);
+    window.addEventListener('zynk-tour', onTour);
+    return () => window.removeEventListener('zynk-tour', onTour);
+  }, []);
   const conversationEndRef = useRef(null);
   const chatContainerRef = useRef(null);
   const userScrolledUpRef = useRef(false);
@@ -509,6 +724,8 @@ export default function App() {
   const voiceButtonRef = useRef(null);
 
   const voice = useVoiceSession({ setMessages });
+  // To-do tasks with a time ring here while the app is open (the phone sets its own alarms).
+  useTodoReminders(isLoading);
 
 
   // Splice transcribed text into the input at the cursor position, padding with
@@ -518,7 +735,14 @@ export default function App() {
   // finished transcript then takes their place. `before`/`after` are the text around
   // that spot, fixed for the whole recording.
   const liveDictationRef = useRef(null);
-  const padJoin = (before, text, after) => {
+  // Set while Send is ending a recording: live words that still arrive from it are not
+  // applied to the box (Send takes the final transcript itself), and a second Send is
+  // ignored; cleared when the recording reports itself over (onLive(null)).
+  const dictationDiscardRef = useRef(false);
+  const padJoin = (before, heard, after) => {
+    // Dictated words pass through here on their way into the box: the recognizer's
+    // spellings of the app's name (Zincbot, ZyncBot, "sync bot") are put right (2026-12-06).
+    const text = fixName(heard, true);
     const leadPad = before && text && !/\s$/.test(before) ? ' ' : '';
     const trailPad = after && text && !/^\s/.test(after) ? ' ' : '';
     const body = `${leadPad}${text}${trailPad}`;
@@ -529,9 +753,11 @@ export default function App() {
       // Recording over. If no final transcript replaced the live words, drop them.
       const live = liveDictationRef.current;
       liveDictationRef.current = null;
+      dictationDiscardRef.current = false;
       if (live && live.showing) setInput(`${live.before}${live.after}`);
       return;
     }
+    if (dictationDiscardRef.current) return;
     if (!liveDictationRef.current) {
       const el = inputTextareaRef.current;
       const current = input;
@@ -550,7 +776,7 @@ export default function App() {
     });
   };
   const handleDictationTranscript = (text) => {
-    if (!text) return;
+    if (!text || dictationDiscardRef.current) return;
     const live = liveDictationRef.current;
     if (!live) return insertTranscriptAtCursor(text);
     liveDictationRef.current = null;
@@ -615,7 +841,7 @@ export default function App() {
 
   // Lock body scroll when any modal is open to prevent scrollbar ghost artifact
   const anyModalOpen = showAbout || showDemoGuide || showWhyZynkbot ||
-    showUserIdentity || showEnsemble || showConflictResolution || showZynkCluster ||
+    showUserIdentity || showEnsemble || showQuickQuestion || showConflictResolution || showZynkCluster ||
     showConversationHistory || showOnboarding ||
     showSnapInModal;
   useLayoutEffect(() => {
@@ -742,16 +968,30 @@ export default function App() {
       console.log('✅ Models loaded from RUST:', models);
 
       setAvailableModels(models);
+      setModelsLoaded(true);
 
       // On first run (nothing stored), default to first local GGUF model.
       // After that: always honour whatever the user last selected — never override it.
       // Migration: if localStorage somehow holds a raw GGUF path that doesn't match any
       // model in the list (e.g. path changed after reinstall), treat it as unset.
       let stored = localStorage.getItem('zynkbot_preferred_model');
-      if (stored && stored.endsWith('.gguf') && !models.find(m => m.id === stored)) {
+      const gone = goneDeviceModel(stored, models);
+      if (gone === 'another') {
         console.log('[Models] Stale GGUF path in localStorage, clearing:', stored);
         localStorage.removeItem('zynkbot_preferred_model');
         stored = null;
+      } else if (gone === 'none' && tellOnceThatItIsGone()) {
+        // The choice is kept as it is: a message then gets the same words from the
+        // backend, and nothing goes to a cloud model (KI-176).
+        showNotice(DEVICE_MODEL_GONE);
+      }
+      // DeepSeek's cloud service was offered from 7 to 9 December 2026 and taken out for its
+      // data policy (CHANGELOG, "Removed"). A device that had it chosen goes back to the
+      // default order below, and is told why once.
+      if (stored === 'deepseek') {
+        localStorage.removeItem('zynkbot_preferred_model');
+        stored = null;
+        showNotice("DeepSeek's cloud service was removed from Zynkbot because of its data policy. Another model is chosen now: see Current Model.");
       }
       if (!stored) {
         // Priority: local (privacy) → custom/Ollama → first available API model.
@@ -799,6 +1039,7 @@ export default function App() {
       console.error('Failed to fetch models from Rust:', error);
       const fallbackModels = [{ id: "local", name: "Local Model", type: "local" }];
       setAvailableModels(fallbackModels);
+      setModelsLoaded(true);
       console.warn('Using local fallback model list');
       return fallbackModels;
     }
@@ -819,11 +1060,7 @@ export default function App() {
       unlisten = await listen('zynksync-threads-changed', (event) => {
         const deleted = event?.payload?.deleted || [];
         if (deleted.includes(sessionIdRef.current)) {
-          const fresh = uuidv4();
-          setSessionId(fresh);
-          try { sessionStorage.setItem('zynkbot_session_id', fresh); } catch (_) {}
-          setMessages([]);
-          notify('This conversation was deleted on another device, so it was closed here.', 6000);
+          clearToEmpty('This conversation was deleted on another device, so it was closed here.', 6000);
         }
       });
     })();
@@ -889,22 +1126,6 @@ export default function App() {
   // on screen so "Hey Zynk" questions continue it with its history, and pull finished
   // hands-free exchanges into the chat when they complete or when the app comes back
   // to the front (a push to a paused WebView is lost, so resume drains again).
-  // One-time enrichment of memories stored before the extractor returned event
-  // dates, tags, tone and entities (2026-09-08). Runs in the background in Rust,
-  // once per app start, and does nothing once every memory is marked. No button:
-  // there is nothing for a user to decide here.
-  const enrichKickedRef = useRef(false);
-  useEffect(() => {
-    if (!userId || !modelType || enrichKickedRef.current) return;
-    enrichKickedRef.current = true;
-    const t = setTimeout(() => {
-      invoke('enrich_memory_backlog', { userId, backend: modelType })
-        .then((r) => { if (r?.queued) console.log('[Enrich] annotating', r.queued, 'older memories'); })
-        .catch((e) => console.warn('[Enrich] not started:', e));
-    }, 15000); // let startup, sync and the first exchange settle first
-    return () => clearTimeout(t);
-  }, [userId, modelType]);
-
   const sessionIdRef = useRef(sessionId);
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -1015,6 +1236,17 @@ export default function App() {
     container.scrollTop = container.scrollHeight;
   }, [messages, isLoading]);
 
+  // The search card is brought into view when it appears, like the check-in card: its
+  // "Search the Web" button was left below the screen (Matt, 2026-12-11).
+  const lastMessage = messages[messages.length - 1];
+  const searchCardId = lastMessage && lastMessage.web_search_needed ? lastMessage.id : null;
+  useEffect(() => {
+    if (!searchCardId) return;
+    userScrolledUpRef.current = false;
+    const t = setTimeout(() => conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 120);
+    return () => clearTimeout(t);
+  }, [searchCardId]);
+
   // Listeners follow the chat container element itself, attached through a callback ref
   // (see attachChatContainer on the element). The previous mount-once effect attached to
   // whatever element existed at App's first render and returned silently when there was
@@ -1069,8 +1301,10 @@ export default function App() {
     container.addEventListener('touchend', onTouchEnd, opts);
     container.addEventListener('touchcancel', onTouchEnd, opts);
     container.addEventListener('wheel', onWheel, opts);
+    const stopSelectionPin = attachSelectionPin(container);   // KI-184
     trace('[scroll] listeners attached to the chat container');
     chatListenersCleanupRef.current = () => {
+      stopSelectionPin();
       container.removeEventListener('scroll', onScroll, opts);
       container.removeEventListener('touchstart', onTouchStart, opts);
       container.removeEventListener('touchmove', onTouchMove, opts);
@@ -1088,36 +1322,103 @@ export default function App() {
   // was appended to the thread the user thought they had left; History then showed
   // one thread holding several conversations and no "previous" one to go back to
   // (tester report, 2026-09-14). The old thread stays in History untouched.
+  // Back up now: a backup from here when the key has been saved; otherwise the Memory
+  // Manager, whose banner leads to saving the key first. Later: nothing for a week.
+  const backUpNow = async () => {
+    try {
+      const key = await invoke('get_backup_key_status');
+      if (!key?.acknowledged) { setBackupReminder(null); memoryManagerRef.current?.open(); return; }
+      setBackupReminder(r => ({ ...r, busy: true, error: null }));
+      const res = await invoke('backup_memories_to_r2', { userId });
+      setBackupReminder({ done: res?.message || 'Backed up.' });
+      setTimeout(() => setBackupReminder(null), 8000);
+    } catch (e) {
+      setBackupReminder(r => ({ ...r, busy: false, error: String(e) }));
+    }
+  };
+  const backUpLater = () => { setBackupReminder(null); invoke('snooze_backup_reminder').catch(() => {}); };
+
   const handleNewConversation = async () => {
     if (messages.length > 0 && !(await confirmDialog('Start a new conversation? The current one stays in Conversation History.'))) return;
+    // New closes the thread on every device (tester Mike, 2026-11-17): the mark syncs, and
+    // a closed thread is not opened again anywhere until a message is sent in it.
+    if (messages.length > 0) {
+      try { await invoke('close_thread', { sessionId, userId }); } catch (e) { console.warn('[Session] could not close the thread:', e); }
+    }
     const fresh = uuidv4();
     setSessionId(fresh);
     try { sessionStorage.setItem('zynkbot_session_id', fresh); } catch (_) {}
     setMessages([]);
-    myAnchorRef.current = Date.now(); // a deliberate new conversation: stay until another device writes after this
+    myAnchorRef.current = Date.now(); // a deliberate new conversation
+    closedWatch.changed();
   };
 
-  const handleCopyAll = () => {
-    const text = messages
-      .map(msg => {
-        const label = msg.role === 'user' ? 'You' : 'Zynkbot';
-        return `${label}: ${msg.content}`;
-      })
-      .join('\n\n');
-    navigator.clipboard.writeText(text).then(() => {
-      setCopyAllDone(true);
-      setTimeout(() => setCopyAllDone(false), 1500);
-    });
+  // Pictures this device kept for a thread (thread_pictures.rs, 2026-12-09: the five threads
+  // last written to keep theirs) go back under their messages whenever stored rows are put
+  // on the page. Asked for after the rows are on screen, and dropped when another thread
+  // is on screen by the time the answer comes.
+  const attachKeptPictures = async (sid) => {
+    try {
+      const kept = await invoke('thread_pictures', { sessionId: sid });
+      if (!Array.isArray(kept) || kept.length === 0 || liveRef.current.sessionId !== sid) return;
+      setMessages((prev) => withKeptPictures(prev, kept));
+    } catch (e) {
+      console.warn('[Pictures] could not read the pictures kept for this thread:', e);
+    }
   };
 
-  const handleResumeSession = ({ sessionId: resumedId, messages: pastMessages, scrollToEnd = true }) => {
+  // "I made it" under a recipe (RecipeButtons.jsx): the dish goes under Meals you made, as
+  // typing it there does, and the Kitchen window opens with Meals you made open: its questions
+  // are asked at the top. A recipe whose dish the app could not name has the name typed there.
+  const madeIt = async (dish) => {
+    const kit = kitsLive.find((k) => k.id === 'kitchen');
+    if (!kit) return;
+    if (dish) {
+      try { await invoke('kitchen_meal_add', { userId, name: dish }); }
+      catch (e) { notify(`Not added: ${e}`, 6000); return; }
+    }
+    // Meals you made stands open, with the dish at its top: a second press, when the dish
+    // has had its answers, would otherwise open a window that shows nothing of it. A toast
+    // said so before and was gone before it could be read (Matt, 2026-12-19).
+    setKitchenStart({ meals: true });
+    setKitchenKit(kit);
+  };
+
+  // Put one message of the thread on screen in the middle and mark it for a few seconds.
+  // Twice, because a long thread's pictures and markdown settle after the first paint.
+  const showMessage = (id) => {
+    for (const [i, ms] of [300, 1000].entries()) {
+      setTimeout(() => {
+        const el = document.getElementById(`message-${id}`);
+        if (!el) return;
+        el.scrollIntoView({ behavior: i === 0 ? 'smooth' : 'auto', block: 'center' });
+        if (i > 0) return;
+        el.classList.add('message-highlight');
+        setTimeout(() => el.classList.add('message-highlight-fade'), 2500);
+        setTimeout(() => el.classList.remove('message-highlight', 'message-highlight-fade'), 4500);
+      }, ms);
+    }
+  };
+
+  // `atMessageId`: Resume pressed in History while a found place was on screen. The thread
+  // opens at that message, not at its end (Matt, 2026-12-19: "it is not opening to the point
+  // where it says" the word he had searched for).
+  const handleResumeSession = ({ sessionId: resumedId, messages: pastMessages, scrollToEnd = true, atMessageId = null }) => {
+    // Put on screen by hand (History, a memory's conversation): whether it is open is not
+    // known yet, so a thread opened closed, to read, is not cleared (closedElsewhere.js).
+    // It is asked about once it is on screen: found open, a New pressed elsewhere from
+    // then on clears it here like any other.
+    closedWatch.changed();
+    setTimeout(() => { if (!adoptingRef.current) checkClosedElsewhere('opened here'); }, 1000);
     setSessionId(resumedId);
     try { sessionStorage.setItem('zynkbot_session_id', resumedId); } catch (_) {}
     // Rows straight from the database carry their saved sources as text; the page wants the list.
     setMessages((pastMessages || []).map((m) => (m.web_search_results || !m.sources_json) ? m : { ...m, web_search_results: parseSources(m.sources_json) }));
+    attachKeptPictures(resumedId);
     // Open at the last message, not the first. The old code looked for an element
     // id that nothing has, so a resumed thread stayed at the top (2026-11-01). Three
     // passes because a long thread's pictures and markdown settle after the first paint.
+    if (atMessageId != null && (pastMessages || []).some((m) => m.id === atMessageId)) { userScrolledUpRef.current = true; showMessage(atMessageId); return; }
     if (!scrollToEnd) return;
     userScrolledUpRef.current = false;
     for (const ms of [50, 300, 900]) {
@@ -1141,16 +1442,7 @@ export default function App() {
       if (!pastMessages || pastMessages.length === 0) { notify('That conversation is empty'); return; }
       memoryManagerRef.current?.close();
       handleResumeSession({ sessionId: src.session_id, messages: pastMessages || [], scrollToEnd: src.message_id == null });
-      if (src.message_id != null) {
-        setTimeout(() => {
-          const el = document.getElementById(`message-${src.message_id}`);
-          if (!el) return;
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          el.classList.add('message-highlight');
-          setTimeout(() => el.classList.add('message-highlight-fade'), 2500);
-          setTimeout(() => el.classList.remove('message-highlight', 'message-highlight-fade'), 4500);
-        }, 300);
-      }
+      if (src.message_id != null) showMessage(src.message_id);
     } catch (e) {
       notify(`Could not open the conversation: ${e}`, 6000);
     }
@@ -1166,28 +1458,66 @@ export default function App() {
     noticeTimerRef.current = setTimeout(() => setNotice(''), ms);
   };
 
-  // ONE SHARED CONVERSATION ACROSS DEVICES (2026-10-28, Matt): whichever device wrote to a
-  // thread last, that thread is the current one everywhere. A device lands in it when it is
-  // brought back to the front (or has been idle for a while and a sync brings news); it
-  // never moves while the user is typing, waiting for a reply or has a file attached.
-  // "New" is respected: a device that started a new conversation stays there until another
-  // device writes after that. Old threads stay in History to reopen at any time.
+  // ONE SHARED CONVERSATION ACROSS DEVICES (2026-10-28, Matt; changed 2026-11-12 for tester
+  // Mike): the thread any device wrote to last is known everywhere, but no device puts it
+  // on screen by itself any more. An empty conversation offers it on one "Continue" line,
+  // which goes away as soon as a message is sent there instead; the thread on screen is
+  // refreshed when it is continued on another device. Old threads stay in History.
   const liveRef = useRef({});
-  liveRef.current = { sessionId, isLoading, hasDraft: input.trim().length > 0 || attachedFiles.length > 0, editing: editingMessageId !== null, count: messages.length, userId };
+  liveRef.current = {
+    sessionId, isLoading, hasDraft: input.trim().length > 0 || attachedFiles.length > 0, editing: editingMessageId !== null, count: messages.length, userId,
+    // A reply being read aloud, dictation, or a "Hey Zynk" turn: the device is in use.
+    voice: voice.isTtsSpeaking || voice.isNativeSpeaking || voice.isDictating || voice.wakeState === 'turn' || voice.wakeState === 'dictating',
+  };
   const myAnchorRef = useRef(0);      // when this device last wrote, or asked for a new conversation
   const lastTouchRef = useRef(Date.now());
   const adoptingRef = useRef(false);
+
+  // The conversation on screen is gone from this device's point of view (deleted on another
+  // device, or closed there with New): an empty one takes its place and one line says why.
+  const clearToEmpty = (line, ms) => {
+    const fresh = uuidv4();
+    setSessionId(fresh);
+    try { sessionStorage.setItem('zynkbot_session_id', fresh); } catch (_) {}
+    setMessages([]);
+    closedWatch.changed();
+    notify(line, ms);
+  };
+
+  // NEW ON ONE DEVICE CLEARS THE OTHERS (KI-137, tester Mike, 2026-12-09). New closes the
+  // thread in the table and the mark syncs, but a device already showing that thread kept
+  // it: nothing here ever looked at the thread on screen, only at the latest open one. Now
+  // the thread on screen is asked about whenever adoptLatestThread runs and a few seconds
+  // after this device's own reply. An idle device that had seen it open and finds it closed
+  // moves to an empty conversation. The rule, and what it must not clear, is in
+  // utils/closedElsewhere.js. The device that pressed New is not touched by this: its
+  // conversation is already empty.
+  const [closedWatch] = useState(makeClosedWatch);
+  const checkClosedElsewhere = async (why) => {
+    const cleared = await askAboutShownThread(
+      closedWatch,
+      () => liveRef.current,
+      (sessionId, userId) => invoke('is_thread_closed', { sessionId, userId }),
+      () => clearToEmpty(CLOSED_ELSEWHERE_NOTICE, 8000),
+    );
+    if (cleared) console.log('[Session] this thread was closed on another device; cleared here (' + why + ')');
+    return cleared;
+  };
+
   const adoptLatestThread = async (why, allowSwitch = true) => {
     const st = liveRef.current;
     if (!st.userId || adoptingRef.current || st.isLoading || st.hasDraft || st.editing) return;
     adoptingRef.current = true;
     try {
+      // The thread on screen first: closed on another device, this one clears and stops
+      // here. Whatever is open elsewhere is opened by the next check, as for any empty
+      // conversation.
+      if (await checkClosedElsewhere(why)) return;
       const latest = await invoke('get_latest_thread', { userId: st.userId });
       if (!latest) return;
       const theirs = new Date(latest.last_active).getTime();
       const rows = await invoke('get_conversation_messages', { sessionId: latest.session_id });
       if (!rows || rows.length === 0) return;
-      const asMessage = (m) => ({ id: m.id, role: m.role, content: m.content, timestamp: m.created_at, recalled_memories: [], web_search_results: parseSources(m.sources_json) });
       if (latest.session_id === liveRef.current.sessionId) {
         // Same thread, written on another device meanwhile: append what this device lacks.
         // The thread is replaced by the stored copy, never appended to: the page can hold
@@ -1195,19 +1525,23 @@ export default function App() {
         // and appending could double a message.
         const have = liveRef.current.count;
         if (rows.length > have && theirs > myAnchorRef.current + 2000) {
-          setMessages(rows.map(asMessage));
+          setMessages(rows.map(rowToMessage));
+          attachKeptPictures(latest.session_id);
           myAnchorRef.current = theirs;
           console.log('[Session] this thread was continued on another device; refreshed (' + why + ')');
         }
         return;
       }
-      // A different thread: only when another device wrote after this one last did, and
-      // (for a sync event) only once this device has been quiet for a while.
-      if (!allowSwitch || theirs <= myAnchorRef.current + 2000) return;
-      handleResumeSession({ sessionId: latest.session_id, messages: rows.map(asMessage) });
-      myAnchorRef.current = theirs;
-      notify('Continuing the conversation from your other device.', 3500);
-      console.log('[Session] switched to the thread another device was using (' + why + ')');
+      // An empty conversation opens the thread last written to, on whichever device it was
+      // (tester Mike, 2026-11-17: "if I haven't closed it by clicking New, it is great to pop
+      // up on any device"). get_latest_thread returns nothing when that thread was closed
+      // with New. A conversation with messages is left alone. From 11-12 to 11-17 the
+      // thread was offered on a "Continue" line instead and New only cleared that line here.
+      if (liveRef.current.count > 0 || !allowSwitch) return;
+      handleResumeSession({ sessionId: latest.session_id, messages: rows.map(rowToMessage) });
+      closedWatch.adopted(latest.session_id); // open by definition: get_latest_thread offers no closed thread
+      myAnchorRef.current = Math.max(myAnchorRef.current, theirs);
+      console.log('[Session] opened the thread last written to (' + why + ')');
     } catch (e) {
       console.warn('[Session] could not check for the shared thread:', e);
     } finally {
@@ -1215,10 +1549,20 @@ export default function App() {
     }
   };
   // When this device's own reply finishes, its write lands a moment later: that write is ours.
+  // While it is under way this device is the one writing in the thread, so what it knew of
+  // the thread being open no longer counts; three seconds after, with the write in, the
+  // thread is asked about once, so that a New pressed elsewhere from then on is noticed.
   const wasLoadingRef = useRef(false);
   useEffect(() => {
-    if (wasLoadingRef.current && !isLoading) myAnchorRef.current = Math.max(myAnchorRef.current, Date.now() + 5000);
+    let ask = null;
+    if (isLoading) closedWatch.wrote();
+    if (wasLoadingRef.current && !isLoading) {
+      myAnchorRef.current = Math.max(myAnchorRef.current, Date.now() + 5000);
+      ask = setTimeout(() => { if (!adoptingRef.current) checkClosedElsewhere('own reply finished'); }, 3000);
+    }
     wasLoadingRef.current = isLoading;
+    return () => { if (ask) clearTimeout(ask); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoading]);
   useEffect(() => {
     // News that arrived while this device was busy is checked again once it has been
@@ -1246,10 +1590,16 @@ export default function App() {
       });
     })();
     const startup = setTimeout(() => adoptLatestThread('app started'), 2500);
+    const reminder = setTimeout(async () => {
+      try {
+        const r = await invoke('get_backup_reminder', { userId: liveRef.current.userId });
+        if (r?.due) setBackupReminder(r);
+      } catch (_) {}
+    }, 8000);
     return () => {
       window.removeEventListener('keydown', touch); window.removeEventListener('pointerdown', touch);
       document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onFocus);
-      clearTimeout(startup); if (quietTimer) clearTimeout(quietTimer); if (unlisten) unlisten();
+      clearTimeout(startup); clearTimeout(reminder); if (quietTimer) clearTimeout(quietTimer); if (unlisten) unlisten();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
@@ -1260,7 +1610,7 @@ export default function App() {
     if (voice.isTtsSpeaking && speakingMessageId === msg.id) { voice.stopTts(); setSpeakingMessageId(null); return; }
     setSpeakingMessageId(msg.id);
     const ok = await voice.speakResponse(msg.content);
-    if (ok === false) { setSpeakingMessageId(null); notify('Read aloud needs an OpenAI key (System Controls → Current Model)', 6000); }
+    if (ok === false) { setSpeakingMessageId(null); notify(containmentMode === 'hipaa' ? 'Read aloud uses OpenAI, so it is off in HIPAA mode.' : 'Read aloud needs an OpenAI key (System Controls → Current Model)', 6000); }
   };
 
   // Conflict Resolution Handlers. The dialog closes the moment the user confirms;
@@ -1340,9 +1690,9 @@ export default function App() {
       }
 
       // Refresh the memory manager to show updated memories
-      if (memoryManagerRef.current && memoryManagerRef.current.refreshMemories) {
-        memoryManagerRef.current.refreshMemories();
-      }
+      // (Until 2026-12-26 this asked for `refreshMemories`, a name the Memory Manager
+      // does not offer, so nothing was refreshed.)
+      memoryManagerRef.current?.refresh();
     } catch (error) {
       console.error('Error resolving conflict:', error);
       notify(`Could not resolve the conflict: ${error}`, 8000);
@@ -1488,12 +1838,36 @@ export default function App() {
   };
 
   const handleSendMessage = async (message, options = {}) => {
-    if (!message.trim()) return;
+    // Send while dictating (Matt, 2026-11-08, Pixel): the recording ends here and its
+    // final transcript goes in place of the live words, so what was said before Send
+    // but not yet on screen is sent too, not cut off (the live words lag the speech and
+    // the final pass re-reads the whole clip). If the recording gives nothing back, the
+    // words shown go as they are. Until now the microphone stayed on after Send, and every
+    // later live update put the recording's surrounding text back into the emptied box,
+    // so text the user had sent or deleted kept coming back (and was what the box's Copy
+    // button then copied).
+    if (window.__dictationActive && voiceButtonRef.current?.finishRecording) {
+      if (dictationDiscardRef.current) return; // a second Send while the first waits for the transcript
+      const live = liveDictationRef.current;
+      dictationDiscardRef.current = true;
+      const finalText = await voiceButtonRef.current.finishRecording(); // the mic button shows its spinner meanwhile
+      if (finalText) message = live ? padJoin(live.before, finalText, live.after).value : finalText;
+      liveDictationRef.current = null;
+    }
+    // Nothing typed: there is nothing to send, unless a picture is attached and nothing
+    // else (utils/pictureAlone.js; Matt, 2026-12-23).
+    if (!message.trim() && !pictureAlone(message, attachedFiles, options.images)) return;
+    // The name is spelled right in what is shown, stored and sent (brandName.js).
+    message = fixName(message);
     myAnchorRef.current = Date.now() + 1000; // this device is writing now: no other device's older news moves it
 
     // Capture and reset wake flags before any early returns
     const triggeredByWake = voice.wakeTriggeredRef.current;
     voice.wakeTriggeredRef.current = false;
+    if (triggeredByWake) message = fixName(message, true);   // heard, not typed
+    // A question sent right after a "Hey Zynk" the voice profile rejected: the person said it,
+    // was not heard, and asked anyway. The phone labels that clip as the owner's voice.
+    if (!triggeredByWake) { try { window.WakeWordBridge?.noteAsked?.(); } catch (_) {} }
     const handsFree = voice.handsFreeRef.current;
     voice.handsFreeRef.current = false;
     const speak = shouldSpeakReply({ handsFree, speakInApp: voice.ttsEnabled });
@@ -1503,13 +1877,15 @@ export default function App() {
     if (cmd?.type === 'stop_tts') { voice.stopTts(); setInput(''); return; }
 
     // Clock commands run here, never through the model: ZynkTimer on the phone, the
-    // in-app timer on the desktop (2026-10-25).
-    if (cmd) {
+    // in-app timer on the desktop (2026-10-25). Not in Translate mode: there a typed
+    // "set a timer for five minutes" is a sentence to be translated.
+    if (cmd && !(chatMode === 'translate' && !triggeredByWake)) {
       voice.executeVoiceCommand(cmd, message); setInput(''); return;
     }
 
     if (isSendingRef.current) return; // prevent re-entrant calls before React re-renders
     isSendingRef.current = true;
+    const mySend = sendTurns.begin();
     const skipUserMessageAdd = options.skipUserMessageAdd === true;
     // Regenerate and edit-and-resend pass the history explicitly. They trim the old
     // reply out of the list with setMessages() and then call this function, but
@@ -1523,6 +1899,21 @@ export default function App() {
     userScrolledUpRef.current = false;
     if (chatContainerRef.current) {
       chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+
+    // Text files too long for the model are refused here, before the page starts waiting and
+    // before the box is emptied, so the words and the files are still there (KI-159; Matt,
+    // 2026-12-09: "There should be an error if a file is too long"). fileTooLong.js.
+    const tooLong = tooLongNotice(
+      attachedFiles,
+      modelWindowTokens(modelType, availableModels),
+      availableModels.find(m => m.id === modelType)?.name,
+    );
+    if (tooLong) {
+      isSendingRef.current = false;
+      if (!skipUserMessageAdd) setInput(message);   // dictated words too, which may not be in the box yet
+      await messageDialog(tooLong, { kind: 'warning' });
+      return;
     }
 
     // Disable send button immediately to prevent double-clicks
@@ -1549,23 +1940,9 @@ export default function App() {
       const textFiles = attachedFiles.filter(f => !f.isImage);
       const imageFiles = attachedFiles.filter(f => f.isImage);
       if (textFiles.length > 0) {
-        const textBlock = textFiles.map(f => `[Attached file: ${f.name}]\n\`\`\`\n${f.content}\n\`\`\``).join('\n\n');
-        // The cap is the model's window, not a character count (Matt, 2026-10-25):
-        // roughly four characters to a token, a quarter of the window kept for the
-        // conversation and the reply. Over it, the user decides; nothing is cut silently.
-        const windowTokens = modelWindowTokens(modelType, availableModels);
-        const fileTokens = Math.ceil(textBlock.length / 4);
-        const roomTokens = windowTokens - Math.max(2000, Math.floor(windowTokens / 4));
-        if (fileTokens > roomTokens) {
-          const modelName = (availableModels.find(m => m.id === modelType)?.name || 'this model').replace(/\.gguf$/i, '');
-          const k = (n) => `${Math.round(n / 1000)},000`;
-          const ok = await confirmDialog(
-            `These files are about ${k(fileTokens)} tokens of text, and ${modelName} can read about ${k(roomTokens)} in one message with room left to answer.\n\n` +
-            `The reply may fail or ignore the end of the file. For something this long, add it to the Knowledge Base instead: it is indexed there and searched when you ask.\n\n` +
-            `Send anyway?`
-          );
-          if (!ok) { isSendingRef.current = false; return; }
-        }
+        // Files too long for the model were refused above (fileTooLong.js): nothing is cut
+        // silently and nothing over the cap is sent.
+        const textBlock = textBlockOf(textFiles);
         messageToSend = `${textBlock}\n\nUser question: ${message}`;
         userQuery = message;
       }
@@ -1574,6 +1951,13 @@ export default function App() {
         userQuery = userQuery || message;
       }
       setAttachedFiles([]);
+    }
+    // A message sent again (Regenerate, or edited and saved) brings the pictures it was
+    // first sent with. Until 2026-12-18 only its words went: two photos and a question
+    // failed at one model, and the question regenerated at another arrived without them.
+    if (!imageData && Array.isArray(options.images) && options.images.length > 0) {
+      imageData = options.images;
+      userQuery = userQuery || message;
     }
 
     // NOTE: Contradiction checking has been moved to async background task in Rust backend
@@ -1595,6 +1979,9 @@ export default function App() {
       setMessages(prev => [...prev, userMessage]);
     }
 
+    // Known to the catch and the finally below: the reply's placeholder and its token listener.
+    let streamId = null;
+    let unlisten = null;
     try {
       console.log('=== SENDING TO RUST BACKEND ===');
       console.log('Message:', message);
@@ -1603,38 +1990,33 @@ export default function App() {
       console.log('Containment Mode:', containmentMode);
       console.log('Backend:', modelType);
 
-      // Build conversation history from recent messages
-      // Send up to last 50 messages - backend will apply adaptive limits based on model type
-      // (Local models: 8 messages, API models: 40 messages)
+      // Build conversation history from the thread on the page.
+      // The whole thread goes to the backend (2026-12-09, KI-170). Until then the last 50
+      // messages were sent and a cloud model got 40 of them: far down a long thread, a
+      // recipe given at its start was out of the model's sight when Matt asked for it to be
+      // saved. The backend decides how much the model gets (conversation_engine.rs): a
+      // cloud model the whole thread up to a size limit, a model on the device its last
+      // few messages. 2,000 is a guard only; the longest thread seen holds 478.
       // Format: [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]
       // The newest three pictures in the thread travel with their turns (2026-10-28), but
       // only while the last picture is recent: once more than two user turns have gone by
       // without one, none are sent again and the one-line records in the text carry on
       // alone (2026-11-01). All or none, so a comparison never sees one side only.
-      const recent = historyBase.slice(-50);
-      let turnsSincePicture = 0;
-      for (let i = recent.length - 1; i >= 0; i--) {
-        if (recent[i].role !== 'user') continue;
-        if (Array.isArray(recent[i].images) && recent[i].images.length > 0 && !recent[i].sendFailed) break;
-        turnsSincePicture++;
-      }
-      const stillLooking = (Array.isArray(imageData) && imageData.length > 0) || turnsSincePicture <= 2;
-      let picturesLeft = stillLooking ? 3 : 0;
-      const withPictures = new Set();
-      for (let i = recent.length - 1; i >= 0 && picturesLeft > 0; i--) {
-        const n = (Array.isArray(recent[i].images) && !recent[i].sendFailed) ? recent[i].images.length : 0;
-        if (n > 0 && n <= picturesLeft) { withPictures.add(i); picturesLeft -= n; }
-      }
+      // A message that speaks of a picture sends the newest ones again however far back
+      // they are (2026-12-09).
+      const recent = historyBase.slice(-THREAD_MESSAGES_SENT);
+      // The newest picture turn travels whole, earlier ones while three fit (utils/picturesToCarry.js, KI-130).
+      const withPictures = picturesToCarry(recent, Array.isArray(imageData) && imageData.length > 0, speaksOfAPicture(message));
       const conversationHistory = recent.map((msg, i) => ({
         role: msg.role,
         content: msg.content,
         ...(withPictures.has(i) ? { images: msg.images } : {}),
       }));
-      console.log('Conversation History:', conversationHistory.length, 'messages (backend will apply adaptive limits)');
+      console.log('Conversation History:', conversationHistory.length, 'messages (the backend decides how many the model gets)');
       console.log('KB Enabled:', kbEnabled);
 
       // Add a streaming placeholder message immediately so the user sees tokens as they arrive
-      const streamId = Date.now() + 1;
+      streamId = Date.now() + 1;
       setMessages(prev => [...prev, {
         id: streamId,
         role: 'assistant',
@@ -1644,7 +2026,7 @@ export default function App() {
       }]);
 
       // Listen for token events from the Rust streaming backend
-      const unlisten = await listen('stream-token', (event) => {
+      unlisten = await listen('stream-token', (event) => {
         setMessages(prev => prev.map(msg =>
           msg.id === streamId
             ? { ...msg, content: msg.content + event.payload }
@@ -1664,15 +2046,15 @@ export default function App() {
         conversationHistory,
         kbEnabled,
         imageData,
-        mode: chatMode === 'normal' ? undefined : chatMode,
+        mode: chatMode === 'normal' ? undefined : chatMode === 'translate' ? translateMode() : chatMode,
       });
 
-      unlisten(); // Stop listening for tokens — stream is complete
+      unlisten(); unlisten = null; // Stop listening for tokens — stream is complete
       // The model's one-line record of the picture goes under the message that carried it,
       // the same way the thread stores it (2026-10-28).
       if (response?.picture_note) {
         setMessages(prev => prev.map(msg =>
-          msg.id === userMessage.id ? { ...msg, content: `${msg.content}\n[Picture: ${response.picture_note}]` } : msg
+          msg.id === userMessage.id ? { ...msg, content: withPictureRecord(msg.content, response.picture_note) } : msg
         ));
       }
       // A "Hey Zynk" question the page answered counts as a real wake, the same as
@@ -1695,7 +2077,9 @@ export default function App() {
         // there is no way to answer "want me to search?" by voice, so it always
         // ran the search from here on; the `webSearchAutoExecute` toggle used to
         // gate this and no longer does — see the Rust side of the same change.
-        if (triggeredByWake) {
+        // A typed turn does the same when the person has switched "Show me the search
+        // before it runs" off (Matt, 2026-12-11).
+        if (triggeredByWake || !searchAsksFirst()) {
           await handleExecuteWebSearch(streamId, response.web_search_query, response.original_query, speak, response.reply_text || '');
           return;
         }
@@ -1717,7 +2101,7 @@ export default function App() {
         };
 
         setMessages(prev => prev.map(msg => msg.id === streamId ? assistantMessage : msg));
-        if (speak) voice.speakResponse(assistantMessage.content);
+        if (speak) { setSpeakingMessageId(streamId); voice.speakResponse(assistantMessage.content); }
         return; // Don't continue with normal processing
       }
 
@@ -1744,7 +2128,8 @@ export default function App() {
       console.log('Recalled memories:', assistantMessage.recalled_memories);
 
       setMessages(prev => prev.map(msg => msg.id === streamId ? assistantMessage : msg));
-      if (speak) voice.speakResponse(assistantMessage.content);
+      // Not spoken when the person pressed Stop: what was written before the stop stays on screen.
+      if (speak && !sendTurns.stopped(mySend)) { setSpeakingMessageId(streamId); voice.speakResponse(assistantMessage.content); }
 
       console.log('[App] Metadata set:', {
         model_backend: response.model_backend,
@@ -1760,6 +2145,15 @@ export default function App() {
 
     } catch (error) {
       console.error('Error sending message to Rust:', error);
+      // The person pressed Stop before this reply began (the phone's own model was loading, or
+      // reading the prompt): nothing was written, nothing failed, and there is no error to show.
+      // What was written before a later stop stays, and only its waiting state ends.
+      if (sendTurns.stopped(mySend)) {
+        setMessages(prev => prev
+          .map(msg => (msg.id === streamId ? { ...msg, isStreaming: false } : msg))
+          .filter(msg => !(msg.id === streamId && !String(msg.content || '').trim())));
+        return;
+      }
       // A turn the backend refused keeps its pictures on screen but they no longer travel
       // with later turns (2026-11-01: two pictures a local model refused were re-sent to
       // Claude with the next one, and it described the wrong picture).
@@ -1781,18 +2175,33 @@ export default function App() {
         }];
       });
     } finally {
-      isSendingRef.current = false;
-      setIsLoading(false);
+      // The listener was left on after a failed send, and wrote every later reply's words into
+      // that send's error message as well.
+      if (unlisten) { try { unlisten(); } catch (_) {} }
+      // A send stopped earlier that settles now leaves the newer send's waiting state alone.
+      if (sendTurns.newest(mySend)) {
+        isSendingRef.current = false;
+        setIsLoading(false);
+      }
     }
   };
 
   // Keep voice session ref current on every render so wake callbacks never hold a stale closure
   voice.handleSendMessageRef.current = handleSendMessage;
 
-  // True whenever there is something to stop. isLoading covers generation; TTS
-  // playback starts only AFTER isLoading goes false, which is why a Stop tied to
-  // isLoading alone vanished exactly when Zynkbot began speaking.
-  const canStop = isLoading || voice.isTtsSpeaking || voice.isNativeSpeaking;
+  // Stop lives in the conversation, not in the button grid (Matt, 2026-11-10, on trial):
+  // on the waiting line before the first word, on the reply while it arrives, and on the
+  // reply being read aloud. Whenever there is something to stop, exactly one of these is
+  // on screen. (TTS playback starts only AFTER isLoading goes false, which is why a Stop
+  // tied to isLoading alone vanished exactly when Zynkbot began speaking.)
+  const waitingShown = isLoading && (modelType?.endsWith('.gguf') || !messages.some(m => m.isStreaming && m.content));
+  const speakingNow = voice.isTtsSpeaking || voice.isNativeSpeaking;
+  // The reply that carries the red Stop in its own row: only one the app itself is reading.
+  // A hands-free reply spoken by the phone is not on screen until it has finished, and the
+  // Stop used to sit under the reply before it, where nobody looked (KI-187). Whatever is
+  // speaking, the Stop bar above the message box is there as well.
+  const speakingId = (voice.isTtsSpeaking && messages.some(m => m.id === speakingMessageId)) ? speakingMessageId : null;
+  const stopSpeaking = () => { voice.stopTts(); setSpeakingMessageId(null); };
 
   // Stop the currently streaming generation and/or spoken playback.
   // Optimistically flip UI out of loading state immediately — the backend's
@@ -1801,6 +2210,7 @@ export default function App() {
   // cleared so a fresh Send can be sent right away.
   const handleStopGeneration = async () => {
     voice.stopTts();
+    sendTurns.stopAll();
     setIsLoading(false);
     isSendingRef.current = false;
     try {
@@ -1831,13 +2241,13 @@ export default function App() {
     if (idx === -1) return;
     // Update content and drop anything after (usually a stale assistant reply)
     const truncated = messages.slice(0, idx + 1).map((m, i) =>
-      i === idx ? { ...m, content: newContent } : m
+      i === idx ? { ...m, content: newContent, sendFailed: false } : m
     );
     setMessages(truncated);
     // Regenerate response — skip re-adding the user message since it's already in the
     // list, and send the history up to (not including) the edited message: the
     // message itself travels separately, and the stale reply must not.
-    await handleSendMessage(newContent, { skipUserMessageAdd: true, history: truncated.slice(0, idx) });
+    await handleSendMessage(textToSendAgain(newContent, messages[idx].images), { skipUserMessageAdd: true, history: truncated.slice(0, idx), images: messages[idx].images });
   };
 
   const handleCancelEdit = () => setEditingMessageId(null);
@@ -1849,10 +2259,14 @@ export default function App() {
       if (messages[i].role === 'user') { lastUserIdx = i; break; }
     }
     if (lastUserIdx === -1) return;
-    const prompt = messages[lastUserIdx].content;
+    // A picture that was sent by itself is sent by itself again (utils/pictureAlone.js).
+    const prompt = textToSendAgain(messages[lastUserIdx].content, messages[lastUserIdx].images);
+    // Nothing that Send would send: the exchange stays on the page as it is. The same
+    // question Send asks, with the same things attached, so the two cannot disagree.
+    if (!prompt.trim() && !pictureAlone(prompt, attachedFiles, messages[lastUserIdx].images)) return;
     const history = messages.slice(0, lastUserIdx);
     setMessages(history);
-    await handleSendMessage(prompt, { history });
+    await handleSendMessage(prompt, { history, images: messages[lastUserIdx].images });
   };
 
   // Execute web search when user confirms
@@ -1934,7 +2348,7 @@ export default function App() {
             ? { ...msg, content: searchResults.answer, isStreaming: false, web_search_results: searchResults, web_search_query: searchQuery }
             : msg
         ));
-        if (speak) voice.speakResponse(searchResults.answer);
+        if (speak) { setSpeakingMessageId(targetId); voice.speakResponse(searchResults.answer); }
         console.log('[WebSearch] Answer came from the provider\'s own search (' + searchResults.engine + ')');
         // Into the thread, as the synthesis call used to do on its own.
         try {
@@ -2012,7 +2426,7 @@ export default function App() {
           : msg
       ));
 
-      if (speak) voice.speakResponse(llmResponse.reply_text);
+      if (speak) { setSpeakingMessageId(targetId); voice.speakResponse(llmResponse.reply_text); }
 
       console.log('[WebSearch] Search complete and answer synthesized');
 
@@ -2052,7 +2466,7 @@ export default function App() {
 
   // Show setup wizard on first run
   if (needsSetup === true) {
-    return <SetupWizard onComplete={async () => {
+    const finishSetup = async () => {
       setNeedsSetup(false);
       for (let i = 0; i < 8; i++) {
         const models = await fetchModels();
@@ -2060,7 +2474,10 @@ export default function App() {
         if (gotReal) break;
         await new Promise(r => setTimeout(r, 750));
       }
-    }} />;
+    };
+    // "Add an API key" on the wizard's last screen: finish setup and open the Current
+    // Model page, where the keys are (Matt, 2026-12-03).
+    return <SetupWizard onComplete={finishSetup} onAddKey={() => { setControlsPage('model'); finishSetup(); }} onTour={() => { setTourId('start'); finishSetup(); }} />;
   }
 
   // Wait for user identity to load before rendering
@@ -2083,12 +2500,12 @@ export default function App() {
   }
 
   return (
-    <div className="app dark-theme">
+    <div className="app dark-theme" data-shell="ostler-quill-4417">
       <header className="app-header">
         <div>
           <h1>Zynkbot</h1>
           <p style={{margin: '5px 0', fontSize: '0.95rem', color: '#8be9fd'}}>
-            Open Beta v0.9: Privacy-first AI companion with transparent editable memory, cross-device sync, filesharing and chat, RAG knowledge base, ensemble response, experimental snap-in development platform & distributed compute. Available on Windows, Linux, and Android.
+            Open beta. An AI assistant with a memory that lives on your own devices, not on a company's servers.
           </p>
         </div>
         <div className="header-buttons">
@@ -2100,7 +2517,9 @@ export default function App() {
 
       {/* Collapsible Settings Sidebar */}
       <CollapsibleSidebar
-        icon="⚙️"
+        ref={sidebarRef}
+        hideOpener={isMobile}
+        icon="settings"
         title="System Controls"
         onInfoClick={() => setShowUserIdentity(true)}
         onReportClick={() => openReport('')}
@@ -2108,7 +2527,7 @@ export default function App() {
         // close button exists at that corner. Otherwise the two overlap and the first
         // tap toggles the sidebar instead of closing the modal (reported on API Keys,
         // then on the User Identity modal opened from the sidebar's info button).
-        hideToggle={showConversationHistory || showEnsemble || voice.showVoiceModal
+        hideToggle={showConversationHistory || showEnsemble || showQuickQuestion || memoryManagerOpen || voice.showVoiceModal
           || showUserIdentity || showAbout || showDemoGuide || showWhyZynkbot || showConflictResolution || showZynkCluster || showReport
           || controlsPage !== null}
         onOpen={() => {
@@ -2131,7 +2550,16 @@ export default function App() {
       >
         {/* One button per section; each opens a page of its own (ControlsPage below).
             Getting Started leads the list until onboarding has been completed on this
-            device or the user unticks "keep at top" on its page; then it sits last. */}
+            device or the user unticks "keep at top" on its page; then it sits under More. */}
+        {/* The Memory Manager, first (Matt, 2026-12-11): on a phone its button beside Send
+            became the Settings button, and memory is what Zynkbot is for. */}
+        <ControlsMenuButton
+          icon="memory"
+          title="Memory Manager"
+          subtitle="See and correct what it remembers"
+          accent="#bd93f9"
+          onClick={() => { sidebarRef.current?.close(); memoryManagerRef.current?.open(); }}
+        />
         {gettingStartedOnTop && gettingStartedButton}
         <ContainmentModeSelector
           currentMode={containmentMode}
@@ -2140,9 +2568,19 @@ export default function App() {
         <ControlsMenuButton
           icon="🤖"
           title="Current Model"
-          subtitle={(availableModels.find(m => m.id === modelType)?.name || 'Loading models…') + (containmentMode === 'child' ? ' · Child mode uses OpenAI' : '')}
-          accent="#bd93f9"
+          subtitle={(availableModels.find(m => m.id === modelType)?.name || (modelsLoaded && availableModels.length === 0 ? 'No model' : 'Loading models…')) + (containmentMode === 'child' ? ' · Child mode uses OpenAI' : '')}
+          accent="#7aa2f7"
           onClick={() => setControlsPage('model')}
+        />
+        {/* Linking your own devices sits near the top and says plainly what it is for: it
+            is how Zynkbot stays the same on a phone and a computer without a cloud (Matt,
+            2026-12-11). */}
+        <ControlsMenuButton
+          icon="🔄"
+          title="ZynkSync"
+          subtitle="One memory on all your devices"
+          accent="#50fa7b"
+          onClick={() => setControlsPage('sync')}
         />
         <ControlsMenuButton
           icon="🎙"
@@ -2152,61 +2590,119 @@ export default function App() {
           onClick={() => voice.setShowVoiceModal(true)}
         />
         <ControlsMenuButton
-          icon="🔄"
-          title="ZynkSync"
-          subtitle="Your own devices: shared memory, notes between them"
-          accent="#50fa7b"
-          onClick={() => setControlsPage('sync')}
-        />
-        <ControlsMenuButton
-          icon="🔗"
-          title="ZynkLink"
-          subtitle="Other people's Zynkbots: files and chat"
-          accent="#f1fa8c"
-          onClick={() => setControlsPage('link')}
-        />
-        <ControlsMenuButton
-          icon="📚"
+          icon="kb"
           title="Knowledge Base"
           subtitle="Your documents, searched when you ask"
           accent="#ffb86c"
           onClick={() => setControlsPage('kb')}
         />
         <ControlsMenuButton
-          icon="🧩"
-          title="Snap-ins"
-          subtitle="Planned: therapist, legal, journalist"
-          accent="#ff79c6"
-          dim
-          onClick={() => setControlsPage('snap')}
+          icon="🧰"
+          title="Kits"
+          subtitle={kitsOff ? 'Off in HIPAA mode' : kitsOn.some((k) => k.kind !== 'snapin') ? `On: ${kitsOn.filter((k) => k.kind !== 'snapin').map((k) => k.name).join(', ')}` : 'Give your memory a job: groceries, the kitchen'}
+          accent="#50fa7b"
+          dim={kitsOff}
+          onClick={() => (kitsOff ? sayKitsOff() : setControlsPage('kits'))}
         />
-        {!isMobile && <ControlsMenuButton
+        {/* Snap-ins have their own line again now that one exists (Diet; Matt, 2026-12-06).
+            From 2026-12-03 they sat under More, when all of them were only planned. */}
+        <ControlsMenuButton
+          icon="snapins"
+          title="Snap-ins"
+          subtitle={kitsOff ? 'Off in HIPAA mode' : kitsOn.some((k) => k.kind === 'snapin') ? `On: ${kitsOn.filter((k) => k.kind === 'snapin').map((k) => k.name).join(', ')}` : 'Diet: a food log by voice. More planned'}
+          accent="#ff79c6"
+          dim={kitsOff}
+          onClick={() => (kitsOff ? sayKitsOff() : setControlsPage('snap'))}
+        />
+        <ControlsMenuButton
+          icon="❓"
+          title="Help and documentation"
+          subtitle="The Zynkbot guides, on the web"
+          accent="#f1fa8c"
+          onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
+        />
+        {/* About, on a phone only: a computer has it at the top of the window. The row
+            itself says the version (Matt, 2026-12-19: pressing and holding the app's icon
+            for Android's App info "doesn't sound like it should be the only way"). */}
+        {isMobile && <ControlsMenuButton
+          icon="ℹ️"
+          title="About"
+          subtitle={appVersion ? `Zynkbot version ${appVersion}` : 'Which version this is, and where to get help'}
+          onClick={() => setShowAbout(true)}
+        />}
+        {/* What a newcomer does not need sits behind one "Advanced" line (Matt, 2026-12-11;
+            it was "More" from 2026-12-03): asking several models at once, sharing files
+            with other people, the lab's ZynkCluster on the desktop, the beta's experiments,
+            and Getting Started once it has left the top. Nothing is removed. One more
+            advanced thing lives where it is used: a sealed copy at the foot of an opened
+            conversation. (The other models on the Current Model page were folded away as
+            well until 2026-12-17; they show at once now.) */}
+        <ControlsMenuButton
+          icon={controlsMore ? '▾' : '▸'}
+          title="Advanced"
+          subtitle={[!gettingStartedOnTop && 'Getting Started', 'Ensemble', 'ZynkLink', !isMobile && 'ZynkCluster', 'Experimental'].filter(Boolean).join(', ')}
+          dim={!controlsMore}
+          onClick={() => setControlsMore((v) => !v)}
+        />
+        {controlsMore && !gettingStartedOnTop && gettingStartedButton}
+        {controlsMore && <ControlsMenuButton
+          icon="🧩"
+          title="Ensemble"
+          subtitle={containmentMode === 'child' ? 'Not available in Child mode' : 'Ask several AI models at once and see where they differ'}
+          dim={containmentMode === 'child'}
+          onClick={openEnsemble}
+        />}
+        {controlsMore && <ControlsMenuButton
+          icon="🔗"
+          title="ZynkLink"
+          subtitle="Other people's Zynkbots: files and chat"
+          accent="#f1fa8c"
+          onClick={() => setControlsPage('link')}
+        />}
+        {controlsMore && !isMobile && <ControlsMenuButton
           icon="🔬"
           title="ZynkCluster"
-          subtitle="Upcoming"
+          subtitle="In the lab: measured on two machines"
           dim
-          onClick={() => setControlsPage('cluster')}
+          onClick={() => setShowZynkCluster(true)}
         />}
-        <ControlsMenuButton
+        {controlsMore && <ControlsMenuButton
           icon="🧪"
           title="Experimental"
           subtitle="Features under test in this beta"
           onClick={() => setControlsPage('experimental')}
-        />
-        {!gettingStartedOnTop && gettingStartedButton}
-        <ControlsMenuButton
-          icon="📖"
-          title="Help and documentation"
-          subtitle="The Zynkbot guides, on the web"
-          onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
-        />
+        />}
+        {/* The once-a-day version check (2026-11-26): one line when a newer release
+            exists, and the switch under it. A beta copy is also told of a newer beta,
+            whose page is the GitHub release (2026-12-06). */}
+        {updateAvailable && (
+          <ControlsMenuButton
+            icon="⬆️"
+            title={`Zynkbot ${updateAvailable.latest} is available`}
+            subtitle={`You have ${updateAvailable.current}. Tap to get it from ${String(updateAvailable.url || '').includes('github.com') ? 'GitHub' : 'containai.ai'}`}
+            onClick={() => openUrl(updateAvailable.url || 'https://containai.ai/zynkbot/')}
+          />
+        )}
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '10px 16px 0', color: '#9aa5c4', fontSize: '0.78rem', lineHeight: 1.45, cursor: containmentMode === 'hipaa' ? 'default' : 'pointer', opacity: containmentMode === 'hipaa' ? 0.6 : 1 }}>
+          <input
+            type="checkbox"
+            checked={updateCheckOn && containmentMode !== 'hipaa'}
+            disabled={containmentMode === 'hipaa'}
+            onChange={(e) => setUpdateCheckOn(e.target.checked)}
+            style={{ marginTop: '2px', accentColor: '#8be9fd' }}
+          />
+          <span>
+            Check containai.ai once a day for a new version. The request says which version and platform you run, nothing else.
+            {containmentMode === 'hipaa' ? ' Off in HIPAA mode.' : ''}
+          </span>
+        </label>
         <div style={{ height: '60px' }} />
 
       </CollapsibleSidebar>
 
       {/* System Controls pages: one at a time, on top of the sidebar. */}
       {controlsPage === 'model' && (
-        <ControlsPage icon="🤖" title="Current Model" accent="#bd93f9" introKey="model" intro={<>Zynkbot answers with the model marked here. A cloud model needs a key from that company, entered below, and your messages go to it; under its API terms they are not used to train on or to profile you, which is why Zynkbot uses keys and not a subscription. A model file on this device works offline and nothing leaves the device. <b>Try this:</b> switch models and ask the same question twice.</>}
+        <ControlsPage icon="🤖" title="Current Model" tour="model" accent="#7aa2f7" introKey="model" intro={<>Zynkbot answers with the model marked here. A cloud model needs a key from that company, entered below, and your messages go to it; under its API terms they are not used to train on or to profile you, which is why Zynkbot uses keys and not a subscription. An AI model that runs on this device works offline. Your messages and memories stay on the device. The one thing that can go out is a web search: Zynkbot shows you the search words first, then sends only those words to DuckDuckGo, with no account and no key. It opens no way in to your device. <b>Try this:</b> switch models and ask the same question twice.</>}
           subtitle={(availableModels.find(m => m.id === modelType)?.name || 'No model selected').replace(/\.gguf$/i, '') + (containmentMode === 'child' ? ' · Child mode uses OpenAI' : '')}
           onClose={() => setControlsPage(null)}>
           {/* Child mode sends every answer to OpenAI whatever is marked (2026-11-01: the row
@@ -2220,8 +2716,12 @@ export default function App() {
           {/* ui-redo (2026-10-24): one page for the choice and the keys. Rows instead of a
               drop-down; the keys and servers section that was its own window sits below. */}
           <div className="model-rows">
-            {availableModels.length === 0 && <div style={{ color: '#9aa5c4', marginBottom: '10px' }}>Loading models…</div>}
-            {availableModels.map(m => {
+            {availableModels.length === 0 && <div style={{ color: '#9aa5c4', marginBottom: '10px' }}>{modelsLoaded ? 'No model yet. Download the Zynkbot model below, or add a key.' : 'Loading models…'}</div>}
+            {/* Every model shows at first, and one tap folds the others away (Matt,
+                2026-12-17: "it's confusing trying to switch between them if you don't see
+                that arrow"). From 2026-12-11 the list began folded, with only the model
+                in use showing. */}
+            {availableModels.filter(m => otherModelsOpen || modelType === m.id || !availableModels.some(x => x.id === modelType)).map(m => {
               const isLocal = (m.type || m.model_type) === 'local' || m.id.endsWith('.gguf');
               const file = isLocal ? localModelFiles.find(f => f.path === m.id || m.id.endsWith(f.filename)) : null;
               const selected = modelType === m.id;
@@ -2231,12 +2731,12 @@ export default function App() {
                 <div key={m.id} className={`model-row${selected ? ' selected' : ''}`} role="button" tabIndex={0}
                   style={dimmed ? { opacity: 0.5 } : undefined}
                   title={dimmed ? 'Not used while Child mode is on' : undefined}
-                  onClick={() => setModelType(m.id)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setModelType(m.id); }}>
+                  onClick={() => chooseModel(m.id)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') chooseModel(m.id); }}>
                   <span className="controls-menu-icon">{isLocal ? '📱' : '☁️'}</span>
                   <div className="controls-menu-text">
                     <b>{isLocal ? m.name.replace(/\.gguf$/i, '') : m.name}</b>
-                    <small>{isLocal ? `On this device, offline, slower${file ? ' · ' + formatModelSize(file.size_bytes) : ''}` : (containmentMode === 'child' && isOpenAI ? 'Cloud model · used while Child mode is on' : 'Cloud model, uses its key below')}</small>
+                    <small>{isLocal ? localModelLine(file ? formatModelSize(file.size_bytes) : '') : (containmentMode === 'child' && isOpenAI ? 'Cloud model · used while Child mode is on' : 'Cloud model, uses its key below')}</small>
                   </div>
                   {file && (
                     <span className="model-row-actions" onClick={(e) => e.stopPropagation()}>
@@ -2248,6 +2748,12 @@ export default function App() {
                 </div>
               );
             })}
+            {availableModels.some(x => x.id === modelType) && availableModels.length > 1 && (
+              <button type="button" onClick={() => setOtherModelsOpen(v => !v)}
+                style={{ background: 'transparent', border: 'none', color: '#9aa5c4', cursor: 'pointer', padding: '8px 4px', fontSize: '0.9rem', textAlign: 'left' }}>
+                {otherModelsOpen ? '▾ Hide the other models' : `▸ Other models (${availableModels.length - 1})`}
+              </button>
+            )}
           </div>
           {localModelFiles.length === 0 && (
             <div style={{ margin: '6px 0 10px' }}>
@@ -2264,7 +2770,7 @@ export default function App() {
           {!isMobile ? (
             <button className="model-add-btn" title="Open the models folder to add .gguf files"
               onClick={async () => { try { await invoke('open_models_folder'); } catch (error) { alert('Failed to open models folder: ' + error); } }}>
-              📁 Add a model file
+              <Icon name="folderShut" /> Add a model file
             </button>
           ) : (
             <div style={{ fontSize: '0.85rem', color: '#9aa5c4', margin: '6px 0 14px' }}>To add a model file on this phone: the ZynkLink menu, Browse files, pick the file, then "→ Models".</div>
@@ -2274,7 +2780,7 @@ export default function App() {
       )}
 
       {controlsPage === 'start' && (
-        <ControlsPage icon="🚀" title="Getting Started" subtitle="Kitchen tip, Einstein demo, guided setup" onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🚀" title="Getting Started" subtitle="Einstein demo, guided setup" onClose={() => setControlsPage(null)}>
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', color: '#9aa5c4', marginBottom: '14px', cursor: 'pointer' }}>
             <input
               type="checkbox"
@@ -2282,15 +2788,10 @@ export default function App() {
               onChange={(e) => setGettingStartedOnTop(e.target.checked)}
               style={{ width: 'auto', margin: 0 }}
             />
-            Keep Getting Started at the top of System Controls
+            Keep Getting Started at the top of System Controls. Unchecked, it is under More.
           </label>
-          <p style={{fontSize: '0.9rem', color: '#8be9fd', lineHeight: '1.6', marginBottom: '10px'}}>
-            <strong>Try it in the kitchen.</strong> Tell Zynkbot what you cooked tonight and how it went.
-            Tomorrow ask "what can I make tonight?" It remembers what you liked, what you refused, and how
-            you are trying to eat. Fell off the diet? Tell it to forget those weeks and start again. The memory is yours to edit.
-          </p>
           <p style={{fontSize: '0.9rem', color: '#8be9fd', lineHeight: '1.6', marginBottom: '15px'}}>
-            Or load the Einstein demo below to see how memory and relationships work.
+            Load the Einstein demo below to see how memory and relationships work.
             After loading, open the <strong>Memory Manager</strong> to explore the memories and their connections.
           </p>
 
@@ -2311,8 +2812,8 @@ export default function App() {
               try {
                 const confirmed = await confirmDialog(
                   'Load Einstein Demo\n\n' +
-                  'This will load Einstein\'s 59 pre-built memories and relationships into your memory database.\n\n' +
-                  'Make sure you have already cleared your memories in Memory Manager before continuing.\n\n' +
+                  'This will load Einstein\'s memories, as Zynkbot would have kept them, and the links between them.\n\n' +
+                  'It loads only into a Zynkbot that holds nothing of your own, so his memories are never mixed with yours.\n\n' +
                   'This takes only a few seconds.\n\n' +
                   'Continue?'
                 );
@@ -2337,9 +2838,9 @@ export default function App() {
                 // reload below fired with the dialog still up and it appeared twice (KI-047).
                 await messageDialog(
                   `✅ Einstein Demo Loaded!\n\n` +
-                  `📚 Memories: ${result.loaded_count}\n` +
+                  `🧠 Memories: ${result.loaded_count}\n` +
                   `🔗 Relationships: ${result.relationships_created || 0}\n\n` +
-                  `Check Memory Manager to explore the memory graph!`
+                  `Open the Memory Manager to read them, and the Map to see how they connect.`
                 );
                 window.location.reload();
               } catch (error) {
@@ -2376,14 +2877,14 @@ export default function App() {
             Load Einstein Demo
           </button>
           <p style={{fontSize: '0.85rem', color: '#9aa5c4', lineHeight: '1.4'}}>
-            Loads Einstein's <strong>59 pre-built memories</strong> and relationships into your memory database in seconds.
-            <br />Clear your memories in Memory Manager first if needed, then click to explore the Einstein demo.
+            Loads Einstein's life as Zynkbot would have remembered it: <strong>67 memories</strong> and the links between them, in seconds.
+            <br />It loads only while this Zynkbot holds nothing of your own, so his memories are never mixed with yours.
           </p>
           </div>
 
           {/* Start Using Zynkbot */}
           <div style={{padding: '15px', background: '#282a36', borderRadius: '6px', border: '1px solid #44475a'}}>
-          <h4 style={{color: '#4CAF50', fontSize: '0.95rem', marginTop: 0, marginBottom: '10px'}}>🎯 Begin Your Journey</h4>
+          <h4 style={{color: '#4CAF50', fontSize: '0.95rem', marginTop: 0, marginBottom: '10px'}}><Icon name="target" /> Begin Your Journey</h4>
           <p style={{fontSize: '0.85rem', color: '#9aa5c4', lineHeight: '1.6', marginBottom: '15px'}}>
             Once you've explored the Einstein demo, complete this quick 5-minute onboarding to let Zynkbot start getting to know you.
             Your conversations stay private on your device, and you can edit or delete anything at any time.
@@ -2406,20 +2907,20 @@ export default function App() {
             onMouseOver={(e) => e.target.style.transform = 'translateY(-2px)'}
             onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
           >
-            🎯 Start 5-Minute Onboarding
+            <Icon name="target" /> Start 5-Minute Onboarding
           </button>
           <p style={{fontSize: '0.85rem', color: '#8be9fd', lineHeight: '1.6', padding: '10px', background: '#1e1f29', borderRadius: '4px', border: '1px solid #44475a'}}>
             💡 <strong>Tip:</strong> To ask about Zynkbot's features, include "Zynkbot" in your question — e.g., <em>"Zynkbot, how does Ensemble Mode work?"</em>
           </p>
           <p style={{fontSize: '0.85rem', color: '#ffb86c', lineHeight: '1.6', padding: '10px', background: '#1e1f29', borderRadius: '4px', border: '1px solid #44475a', marginTop: '8px'}}>
-            ⚠️ <strong>Before you start:</strong> If you've been exploring with the Albert Einstein demo user, open the Memory Manager and click "Clear All Memories" first — otherwise his memories will conflict with yours during onboarding.
+            ⚠️ <strong>Before you start:</strong> If you've been exploring with the Albert Einstein demo user, open the Memory Manager, open Storage and click "Clear All" first — otherwise his memories will conflict with yours during onboarding.
           </p>
           </div>
         </ControlsPage>
       )}
 
       {controlsPage === 'sync' && (
-        <ControlsPage icon="🔄" title="ZynkSync" subtitle="Your own devices: shared memory, notes between them" accent="#50fa7b" introKey="sync" intro={<>ZynkSync joins your own phones and computers into one memory: what you tell one, the others know. Devices pair once with a code and sync over your network. Need a password, a note or a message on your other device? The Chat button here sends it from your phone to your computer; for a file, link the two in ZynkLink. <b>Try this:</b> generate a code on the device that has your memories and enter it on the other.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🔄" title="ZynkSync" tour="sync" describes subtitle="Link your own devices: the same memory on each, no cloud in between" accent="#50fa7b" introKey="sync" intro={<>ZynkSync joins your own phones and computers into one memory: what you tell one, the others know. Devices pair once with a code and sync over your network. Need a password, a note or a message on your other device? The Chat button here sends it from your phone to your computer; for a file, link the two in ZynkLink. <b>Try this:</b> generate a code on the device that has your memories and enter it on the other.</>} onClose={() => setControlsPage(null)}>
         <ZynkSyncPanel
           apiBaseUrl={API_BASE_URL}
           userId={userId}
@@ -2435,7 +2936,7 @@ export default function App() {
       )}
 
       {controlsPage === 'link' && (
-        <ControlsPage icon="🔗" title="ZynkLink" subtitle="Other people's Zynkbots: files and chat" accent="#f1fa8c" introKey="link" intro={<>ZynkLink connects your Zynkbot with someone else's: files through the shared drive and a private chat, device to device. You exchange a code once. Either of you can unlink at any time; the other device is told and drops the link too. You can link your own devices as well, to move files easily between your phone and your computer or tablet. <b>Try this:</b> share a photo to the Zynkbot drive; the linked device sees it under Shared With Me.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🔗" title="ZynkLink" tour="link" describes subtitle="Other people's Zynkbots: files and chat" accent="#f1fa8c" introKey="link" intro={<>ZynkLink connects your Zynkbot with someone else's: each device shows the other a folder of its files, and there is a private chat, device to device. You exchange a code once. Either of you can unlink at any time; the other device is told and drops the link too. You can link your own devices as well, to move files easily between your phone and your computer or tablet. <b>Try this:</b> on a phone, use the Share button on a photo and pick Zynkbot; the linked device sees it under "Files from" this phone's name.</>} onClose={() => setControlsPage(null)}>
         <ZynkLinkPanel
           apiBaseUrl={API_BASE_URL}
           onOpenUserIdentity={() => setShowUserIdentity(true)}
@@ -2445,15 +2946,28 @@ export default function App() {
       )}
 
       {controlsPage === 'kb' && (
-        <ControlsPage icon="📚" title="Knowledge Base" subtitle="Your documents, searched when you ask" accent="#ffb86c" introKey="kb" intro={<>The knowledge base is where you put files that matter to you or to a project: notes, manuals, papers, contracts. Index them and Zynkbot knows what is in them. Turn KB on in chat and it reads the parts that match your question before it answers, so you can discuss your own documents in plain conversation. <b>Try this:</b> add a text file, index it, turn on KB and ask about it.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="kb" title="Knowledge Base" tour="kb" describes subtitle="Your documents, searched when you ask" accent="#ffb86c" introKey="kb" intro={<>The knowledge base is where you put files that matter to you or to a project: notes, manuals, papers, contracts. Index them and Zynkbot knows what is in them. Turn KB on in chat and it reads the parts that match your question before it answers, so you can discuss your own documents in plain conversation. <b>Try this:</b> add a text file, index it, turn on KB and ask about it.</>} onClose={() => setControlsPage(null)}>
         <KnowledgeBasePanel userId={userId} />
         <KnowledgeBaseManager embedded isOpen={false} onClose={() => {}} userId={userId} />
         </ControlsPage>
       )}
 
+      {controlsPage === 'kits' && (
+        <ControlsPage icon="🧰" title="Kits" tour="kits" describes subtitle="Give your memory a job" accent="#50fa7b" introKey="kits" onClose={() => setControlsPage(null)}
+          intro={<>A kit is a packaged use of Zynkbot's memory, switched on when you want it. The Grocery kit is free and keeps a shopping list you add to by voice and check off in the store. The Kitchen kit is the first paid kit, a one-time purchase, free for 7 days from the day you first switch it on (and free while Zynkbot is in beta): it knows what is in your kitchen, from the lists you check when it goes on and from what you buy, and tells you what you can make tonight. The Scanner kit, also paid, reads the barcode on a package. Until a paid kit is yours, tap its card to read what it does and what it costs. Grocery and Kitchen are a set of instructions and a place in memory, nothing more: no permissions, and nothing leaves the device. The Scanner is the one exception, and its page says so: it uses the phone's camera and looks the barcode's number up online, only when you scan. "How it works" under each kit says what it does and where its data lives. Zynkbot itself is free and stays free; buying a kit keeps the companion free for everyone. Turn a kit off and its buttons above the message box go away, but what it kept (the grocery list, for example) stays on your devices. To delete that too, use "Forget everything from this kit" next to the kit below.</>}>
+          <KitsPanel userId={userId} notify={notify} onChanged={loadKits} />
+        </ControlsPage>
+      )}
+
       {controlsPage === 'snap' && (
-        <ControlsPage icon="🧩" title="Snap-ins" subtitle="Planned: therapist, legal, journalist" accent="#ff79c6" onClose={() => setControlsPage(null)}>
-          <SnapInPlans onTrySample={() => setShowSnapInModal(true)} />
+        <ControlsPage icon="snapins" title="Snap-ins" tour="diet" describes subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)}
+          intro={<>A snap-in is a bigger piece than a kit: a tool of its own inside Zynkbot, with its own window. Diet is the first, a food log with your own daily goals. Check it to switch it on, answer its questions, and a Diet button appears above the message box. Snap-ins are paid; each is free for 7 days from the day you first switch it on, and all of them are free while Zynkbot is in beta. Zynkbot itself stays free.</>}>
+          {/* Two families, as in the first plan for snap-ins (Matt, 2026-12-06). */}
+          <h3 className="snapin-family">Personal <small>for your own life</small></h3>
+          <KitsPanel kind="snapin" family="personal" userId={userId} notify={notify} onChanged={loadKits} />
+          <SnapInPlans group="personal" />
+          <h3 className="snapin-family">Professional <small>for one kind of work</small></h3>
+          <SnapInPlans group="professional" onTrySample={() => setShowSnapInModal(true)} />
         </ControlsPage>
       )}
 
@@ -2495,34 +3009,8 @@ export default function App() {
           </button>
         </ControlsPage>
       )}
-      {controlsPage === 'cluster' && (
-        <ControlsPage icon="🔬" title="ZynkCluster" subtitle="Upcoming" onClose={() => setControlsPage(null)}>
-          <button
-            onClick={() => setShowZynkCluster(true)}
-            style={{
-              width: '100%',
-              padding: '12px',
-              background: 'linear-gradient(135deg, #bd93f9 0%, #9b72e6 100%)',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              fontWeight: 'bold',
-              fontSize: '0.95rem',
-              transition: 'transform 0.2s',
-              marginBottom: '10px'
-            }}
-            onMouseOver={(e) => e.target.style.transform = 'translateY(-2px)'}
-            onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
-          >
-            🔬 ZynkCluster (Upcoming)
-          </button>
-          <p style={{fontSize: '0.85rem', color: '#bd93f9', lineHeight: '1.4', margin: '0'}}>
-            Research on <strong>distributed MoE inference</strong> - a novel approach to running large models across local networks.
-            <br /><em style={{fontSize: '0.8rem', color: '#9aa5c4'}}>Design phase | Architecture docs & code examples available</em>
-          </p>
-        </ControlsPage>
-      )}
+      {/* ZynkCluster: the sidebar row opens the window itself (Matt, 2026-11-26); the page
+          with one button that opened it is gone. */}
 
       {/* Main Content - Chat + Insights (2 columns) */}
       <div className={isMobile ? 'mobile-main-content' : undefined} style={{
@@ -2558,30 +3046,8 @@ export default function App() {
                   onMouseOver={(e) => { e.target.style.background = 'rgba(98,114,164,0.45)'; }}
                   onMouseOut={(e) => { e.target.style.background = 'rgba(98,114,164,0.25)'; }}
                 >
-                  ✏️ New
+                  <Icon name="new" /> New
                 </button>
-                {messages.length > 0 && (
-                  <button
-                    onClick={handleCopyAll}
-                    title="Copy the whole conversation"
-                    style={{
-                      padding: '5px 12px',
-                    whiteSpace: 'nowrap',
-                      background: copyAllDone ? 'rgba(80,250,123,0.2)' : 'rgba(98,114,164,0.25)',
-                      color: copyAllDone ? '#50fa7b' : '#8be9fd',
-                      border: '1px solid ' + (copyAllDone ? '#50fa7b' : '#6272a4'),
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                      fontSize: '0.8rem',
-                      fontWeight: '600',
-                      transition: 'all 0.2s',
-                    }}
-                    onMouseOver={(e) => { if (!copyAllDone) { e.currentTarget.style.background = 'rgba(98,114,164,0.45)'; } }}
-                    onMouseOut={(e) => { if (!copyAllDone) { e.currentTarget.style.background = 'rgba(98,114,164,0.25)'; } }}
-                  >
-                    {copyAllDone ? 'Copied!' : 'Copy'}
-                  </button>
-                )}
                 <button
                   onClick={() => setShowConversationHistory(true)}
                   disabled={containmentMode === 'hipaa'}
@@ -2620,7 +3086,7 @@ export default function App() {
                 flexWrap: 'wrap',
               }}>
                 <span style={{ color: '#f1c40f', fontSize: '0.9rem' }}>
-                  ⚠️ No AI model configured — add an API key to start chatting.
+                  <Icon name="warning" /> No AI model yet. Download the Zynkbot model, free, or add an API key for better results.
                 </span>
                 <button
                   onClick={() => setControlsPage('model')}
@@ -2636,12 +3102,12 @@ export default function App() {
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  🔑 Set up a model
+                  <Icon name="key" /> Set up a model
                 </button>
               </div>
             )}
             <div className={isMobile ? 'mobile-conv-history-wrap' : undefined} style={{ position: 'relative' }}>
-<div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '2px 4px 8px', borderBottom: '1px solid #44475a', marginBottom: '4px', minHeight: '28px' }}>
+<div style={{ display: 'flex', alignItems: 'center', flexWrap: titleOpen ? 'wrap' : 'nowrap', gap: '6px', padding: '2px 4px 8px', borderBottom: '1px solid #44475a', marginBottom: '4px', minHeight: '28px' }}>
                 {editingThreadTitle !== null ? (
                   <input
                     autoFocus
@@ -2653,10 +3119,15 @@ export default function App() {
                     style={{ flex: 1, fontSize: '0.9rem', padding: '2px 6px', borderRadius: '4px', border: '1px solid #6272a4', background: '#282a36', color: '#f8f8f2' }}
                   />
                 ) : (
+                  // A tap shows the whole title, on lines of its own, and a second tap folds it back
+                  // (Matt, 2026-12-12: a title of several topics "ran off the edge"). The pencil renames.
                   <span
-                    onClick={() => setEditingThreadTitle(threadTitle)}
-                    title="Tap to rename this conversation"
-                    style={{ flex: '0 1 auto', minWidth: 0, fontSize: '0.95rem', fontWeight: threadTitle ? 700 : 400, color: threadTitle ? '#8be9fd' : '#6272a4', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'text' }}
+                    onClick={() => setTitleOpen((v) => !v)}
+                    title={titleOpen ? 'Tap to fold the title back' : 'Tap to see the whole title'}
+                    aria-expanded={titleOpen}
+                    style={titleOpen
+                      ? { flex: '1 0 100%', minWidth: 0, fontSize: '0.95rem', fontWeight: threadTitle ? 700 : 400, color: threadTitle ? '#8be9fd' : '#6272a4', whiteSpace: 'normal', overflowWrap: 'anywhere', cursor: 'pointer' }
+                      : { flex: '0 1 auto', minWidth: 0, fontSize: '0.95rem', fontWeight: threadTitle ? 700 : 400, color: threadTitle ? '#8be9fd' : '#6272a4', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' }}
                   >
                     {threadTitle || 'New conversation'}
                   </span>
@@ -2667,7 +3138,17 @@ export default function App() {
                     onClick={() => setEditingThreadTitle(threadTitle)}
                     title="Rename this conversation"
                     style={{ background: 'transparent', border: 'none', color: '#9aa5c4', cursor: 'pointer', fontSize: '0.95rem', padding: '0 4px' }}
-                  >✏️</button>
+                  ><Icon name="edit" /></button>
+                )}
+                {editingThreadTitle === null && (
+                  <button
+                    type="button"
+                    onClick={nameThreadNow}
+                    disabled={namingThread}
+                    title="Let Zynkbot name this conversation from what was said, on this device"
+                    aria-label="Name this conversation"
+                    style={{ background: 'transparent', border: '1px solid #44475a', borderRadius: '6px', color: '#9aa5c4', cursor: namingThread ? 'wait' : 'pointer', fontSize: '0.72rem', padding: '1px 6px' }}
+                  >{namingThread ? 'Naming…' : 'Name it'}</button>
                 )}
                 {/* The pencil follows the title text; this spacer pushes the Mode control to the right (2026-10-29). */}
                 <span style={{ flex: 1 }} />
@@ -2706,13 +3187,38 @@ export default function App() {
               {chatMode !== 'normal' && (
                 <div style={{ fontSize: '0.75rem', color: '#f1fa8c', padding: '0 4px 6px', opacity: 0.9 }}>
                   {MODE_HELP[chatMode]} <span style={{ color: '#9aa5c4' }}>Set the mode back to Normal to switch it off.</span>
+                  {chatMode === 'translate' && <div style={{ marginTop: '6px', fontSize: '0.85rem' }}><TranslateTo /></div>}
+                </div>
+              )}
+              {backupReminder && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '8px 12px', marginBottom: '8px', background: '#2b2d3a', border: '1px solid #44475a', borderRadius: '8px', fontSize: '0.9rem', color: '#f8f8f2' }}>
+                  <span style={{ flex: 1, minWidth: '160px' }}>
+                    {backupReminder.done ? backupReminder.done
+                      : backupReminder.error ? `Backup failed: ${backupReminder.error}`
+                      : backupReminder.last_backup_at ? `Your memories were last backed up ${backupReminder.days_since} days ago.`
+                      : 'Your memories have never been backed up.'}
+                  </span>
+                  {!backupReminder.done && (
+                    <>
+                      <button onClick={backUpNow} disabled={backupReminder.busy}
+                        style={{ background: '#50fa7b', border: 'none', color: '#282a36', fontWeight: 'bold', padding: '8px 12px', borderRadius: '6px', cursor: backupReminder.busy ? 'wait' : 'pointer', minHeight: '40px' }}>
+                        {backupReminder.busy ? 'Backing up…' : 'Back up now'}
+                      </button>
+                      <button onClick={backUpLater} disabled={backupReminder.busy}
+                        style={{ background: 'transparent', border: '1px solid #6272a4', color: '#f8f8f2', padding: '8px 12px', borderRadius: '6px', cursor: 'pointer', minHeight: '40px' }}>
+                        Later
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
               <div className="conversation-history" ref={attachChatContainer} style={{minHeight: 'unset', marginBottom: 0}}>
                 {messages.length === 0 ? (
-                  introSeen('chat')
+                  <>
+                  {introSeen('chat')
                     ? <p style={{color: '#9aa5c4'}}>Start a conversation...</p>
-                    : <PageIntro introKey="chat" accent="#8be9fd" noLink>Type or dictate a message. Under the box: <b>KB</b> searches your documents, the paper clip attaches a file, the picture button attaches a photo from your gallery, and the camera takes one. Zynkbot remembers what you tell it about yourself, here on this device; Memory Manager shows what it kept, and you can edit or delete any of it. With your own API key, the model company answers each question and bills you for it; under its API terms it does not use your messages to train on or to build a profile of you, the way a chat subscription can.</PageIntro>
+                    : <PageIntro introKey="chat" accent="#8be9fd" noLink>Type or dictate a message. {chatIntroButtons(!!(window.AndroidPaths?.pickImages || window.AndroidCamera))} <b>Quick</b> asks a one-off question in its own window, outside this conversation. Zynkbot remembers what you tell it about yourself, here on this device; Memory Manager shows what it kept, and you can edit or delete any of it. With your own API key, the model company answers each question and bills you for it; under its API terms it does not use your messages to train on or to build a profile of you, the way a chat subscription can.</PageIntro>}
+                  </>
                 ) : (
                   (() => {
                     // Find indices of the last user message and last assistant message
@@ -2731,11 +3237,18 @@ export default function App() {
                         onExecuteWebSearch={handleExecuteWebSearch}
                         sessionId={sessionId}
                         userId={userId}
+                        actionsShown={idx === lastUserIdx || idx === lastAssistantIdx}
                         onEdit={!isLoading && idx === lastUserIdx ? handleEditLastUser : undefined}
                         onRegenerate={!isLoading && idx === lastAssistantIdx ? handleRegenerateLast : undefined}
                         onReport={msg.role === 'assistant' ? openReport : undefined}
-                        onSpeak={msg.role === 'assistant' && !msg.isStreaming ? () => handleSpeakMessage(msg) : undefined}
-                        isSpeaking={voice.isTtsSpeaking && speakingMessageId === msg.id}
+                        onSpeak={msg.role === 'assistant' && !msg.isStreaming ? (speakingId === msg.id ? stopSpeaking : () => handleSpeakMessage(msg)) : undefined}
+                        isSpeaking={speakingId === msg.id}
+                        onStop={msg.isStreaming && isLoading && !waitingShown ? handleStopGeneration : undefined}
+                        kitchenOn={msg.role === 'assistant' && kitsLive.some((k) => k.id === 'kitchen')}
+                        askedBefore={msg.role === 'assistant' ? askedBefore(messages, idx) : undefined}
+                        onMadeIt={madeIt}
+                        onSomethingElse={elseOffered && idx === messages.length - 1 ? askSomethingElse : undefined}
+                        onChooseDinners={!isLoading && idx === messages.length - 1 && dinnersToChoose(msg) && kitsLive.some((k) => k.id === 'kitchen') ? () => setKitchenKit(kitsLive.find((k) => k.id === 'kitchen')) : undefined}
                         isEditing={editingMessageId === msg.id}
                         onSaveEdit={(newContent) => handleSaveEdit(msg.id, newContent)}
                         onCancelEdit={handleCancelEdit}
@@ -2743,23 +3256,34 @@ export default function App() {
                     ));
                   })()
                 )}
-                {isLoading && (modelType?.endsWith('.gguf') || !messages.some(m => m.isStreaming && m.content)) && (
+                {/* The waiting line, with its Stop. (Speech has its own Stop, above the message box.) */}
+                {waitingShown && (
                   <div className="message bot-message">
-                    <div className="message-content">
-                      {modelType && modelType.endsWith('.gguf') ? (() => {
-                        const total = localProgress?.total || 0;
-                        const done = Math.min(localProgress?.done || 0, total);
-                        const reading = total > 0 && done < total;
-                        const pct = total > 0 ? Math.round(done / total * 100) : 0;
-                        return (
-                          <div>
-                            <div>{reading ? `⏳ Reading your conversation and memories… ${pct}%` : (total > 0 ? '✍️ Writing the answer…' : '⏳ Local model is starting…')}</div>
-                            <div style={{ marginTop: '6px', height: '6px', borderRadius: '3px', background: '#44475a', overflow: 'hidden' }}>
-                              <div className={reading ? '' : 'zb-pulse'} style={{ height: '100%', width: reading ? `${pct}%` : '100%', background: '#8be9fd', transition: 'width 0.3s' }} />
-                            </div>
-                          </div>
-                        );
-                      })() : (chatStatus || 'Thinking...')}
+                    <div className="message-content" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        {(modelType && modelType.endsWith('.gguf') ? (() => {
+                            const total = localProgress?.total || 0;
+                            const done = Math.min(localProgress?.done || 0, total);
+                            const reading = total > 0 && done < total;
+                            const pct = total > 0 ? Math.round(done / total * 100) : 0;
+                            return (
+                              <div>
+                                <div>{reading ? `⏳ Reading your conversation and memories… ${pct}%` : (total > 0 ? '✍️ Writing the answer…' : '⏳ Local model is starting…')}</div>
+                                <div style={{ marginTop: '6px', height: '6px', borderRadius: '3px', background: '#44475a', overflow: 'hidden' }}>
+                                  <div className={reading ? '' : 'zb-pulse'} style={{ height: '100%', width: reading ? `${pct}%` : '100%', background: '#8be9fd', transition: 'width 0.3s' }} />
+                                </div>
+                              </div>
+                            );
+                          })() : (chatStatus || 'Thinking...'))}
+                      </div>
+                      <button
+                        className="message-action-btn message-stop-btn"
+                        onClick={handleStopGeneration}
+                        title="Stop this reply"
+                        aria-label="Stop this reply"
+                      >
+                        ■ Stop
+                      </button>
                     </div>
                   </div>
                 )}
@@ -2773,21 +3297,22 @@ export default function App() {
                   onClick={() => { userScrolledUpRef.current = false; conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }}
                   style={{
                     position: 'absolute',
-                    bottom: '12px',
+                    // Bottom right, small and half transparent (Matt, 2026-11-29: it sat over the text on the left).
+                    // Lifted while a reply arrives, so it clears the red Stop under the reply (2026-11-10).
+                    bottom: isLoading ? '64px' : '12px',
                     right: '16px',
-                    width: '44px',
-                    height: '44px',
+                    width: '34px',
+                    height: '34px',
                     borderRadius: '50%',
-                    background: 'rgba(99, 102, 241, 0.9)',
+                    background: 'rgba(99, 102, 241, 0.5)',
                     border: 'none',
-                    color: '#fff',
-                    fontSize: '22px',
+                    color: 'rgba(255,255,255,0.85)',
+                    fontSize: '18px',
                     lineHeight: 1,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.45)',
                     zIndex: 10,
                   }}
                   aria-label="Scroll to bottom"
@@ -2798,12 +3323,17 @@ export default function App() {
             </div>
 
             {/* Rotating tip — only shown before first message and while input is empty */}
+            {/* Kit buttons (2026-11-27): one button per kit, above the message box while the kit is on (Matt, 2026-11-29:
+                three buttons for one kit was clutter, two of them rarely needed). A kit with one ready-made message runs
+                it on a tap (Grocery opens its list, which has the add line and the usual items); a kit with several
+                shows them in place, with a way back. */}
+            {/* Since 2026-12-07 the kits are behind the Kits button inside the message box (KitRow.jsx). */}
             {/* Timer / alarm / stopwatch chips: one each, only while something is set, running or ringing. */}
             {voice.timerState && (() => {
               const ts = voice.timerState;
               const timers = ts.timers || [];
               const alarms = ts.alarms || [];
-              if (!(ts.ringing || timers.length || alarms.length || ts.sw_running || ts.sw_elapsed_ms > 0)) return null;
+              if (!(ts.ringing || ts.reminder || timers.length || alarms.length || ts.sw_running || ts.sw_elapsed_ms > 0)) return null;
               const fmt = (secs) => { const s = Math.max(0, Math.floor(secs)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60; return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + ':' + String(r).padStart(2, '0'); };
               const chip = { display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 10px', borderRadius: '14px', background: '#1e1f29', border: '1px solid #44475a', fontSize: '0.8rem', color: '#f8f8f2', whiteSpace: 'nowrap' };
               const btn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', padding: 0 };
@@ -2812,14 +3342,21 @@ export default function App() {
                   {ts.ringing && (
                     <button onClick={voice.stopRinging}
                       style={{ width: '100%', padding: '18px', borderRadius: '12px', border: 'none', background: '#ffb86c', color: '#282a36', fontSize: '1.15rem', fontWeight: 'bold', cursor: 'pointer', marginBottom: '6px' }}>
-                      🔔 Stop
+                      <Icon name="bell" /> {ts.reminder ? `Reminder: ${ts.reminder.name} · Stop` : 'Stop'}
                     </button>
                   )}
+                  {/* A to-do reminder that has rung stays in sight until it is dismissed (2026-12-07). */}
+                  {!ts.ringing && ts.reminder && (
+                    <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', borderRadius: '12px', background: '#1e1f29', border: '1px solid #ffb86c', color: '#f8f8f2', marginBottom: '6px' }}>
+                      <span style={{ overflowWrap: 'anywhere' }}><Icon name="bell" /> Reminder: {ts.reminder.name} <span style={{ color: '#9aa5c4', fontSize: '0.8rem' }}>· {dueWords(ts.reminder.at)}</span>{ts.reminder.note && <span style={{ display: 'block', color: '#9aa5c4', fontSize: '0.85rem' }}>{ts.reminder.note}</span>}</span>
+                      <button style={{ ...btn, marginLeft: 'auto' }} onClick={voice.dismissReminder}>Dismiss</button>
+                    </div>
+                  )}
                   <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
-                    {timers.map((t) => <span key={`t${t.id}`} style={chip}>⏱ {fmt((t.end - Date.now()) / 1000)} <button style={btn} onClick={() => voice.cancelTimerById(t.id)}>Cancel</button></span>)}
-                    {alarms.map((al) => <span key={`a${al.id}`} style={chip}>⏰ {new Date(al.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} <button style={btn} onClick={() => voice.cancelAlarmById(al.id)}>Cancel</button></span>)}
-                    {ts.sw_running && <span style={chip}>⏱ Stopwatch {fmt(ts.sw_elapsed_ms / 1000)} <button style={btn} onClick={voice.stopStopwatch}>Stop</button></span>}
-                    {!ts.sw_running && ts.sw_elapsed_ms > 0 && <span style={chip}>⏱ Stopped at {fmt(ts.sw_elapsed_ms / 1000)} <button style={btn} onClick={voice.resetStopwatch}>Reset</button></span>}
+                    {timers.map((t) => <span key={`t${t.id}`} style={chip}><Icon name="timer" /> {fmt((t.end - Date.now()) / 1000)} <button style={btn} onClick={() => voice.cancelTimerById(t.id)}>Cancel</button></span>)}
+                    {alarms.map((al) => <span key={`a${al.id}`} style={chip}><Icon name="alarm" /> {new Date(al.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} <button style={btn} onClick={() => voice.cancelAlarmById(al.id)}>Cancel</button></span>)}
+                    {ts.sw_running && <span style={chip}><Icon name="timer" /> Stopwatch {fmt(ts.sw_elapsed_ms / 1000)} <button style={btn} onClick={voice.stopStopwatch}>Stop</button></span>}
+                    {!ts.sw_running && ts.sw_elapsed_ms > 0 && <span style={chip}><Icon name="timer" /> Stopped at {fmt(ts.sw_elapsed_ms / 1000)} <button style={btn} onClick={voice.resetStopwatch}>Reset</button></span>}
                   </div>
                 </div>
               );
@@ -2833,7 +3370,7 @@ export default function App() {
                   onClick={() => setTipIdx(i => (i + 1) % TIPS.length)}
                   title="Next tip"
                   style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,0.45)', fontSize: '13px', padding: '0 2px', lineHeight: 1, flexShrink: 0 }}
-                >↻</button>
+                ><Icon name="again" size={13} /></button>
               </div>
             )}
 
@@ -2860,13 +3397,13 @@ export default function App() {
                         alt="preview"
                         style={{ width: '32px', height: '32px', objectFit: 'cover', borderRadius: '4px', flexShrink: 0 }}
                       />
-                    ) : <span style={{ flexShrink: 0 }}>📎</span>}
+                    ) : <span style={{ flexShrink: 0 }}><Icon name="attach" /></span>}
                     <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{file.name}</span>
                     {file.isImage && (
-                      <span style={{ color: '#bd93f9', fontSize: '0.75rem', flexShrink: 0, whiteSpace: 'nowrap' }}>🖼️ vision</span>
+                      <span style={{ color: '#bd93f9', fontSize: '0.75rem', flexShrink: 0, whiteSpace: 'nowrap' }}><Icon name="picture" /> vision</span>
                     )}
                     {!file.isImage && file.size > 50000 && (
-                      <span style={{ color: '#ffb86c', fontSize: '0.75rem', flexShrink: 0, whiteSpace: 'nowrap' }}>⚠️ large</span>
+                      <span style={{ color: '#ffb86c', fontSize: '0.75rem', flexShrink: 0, whiteSpace: 'nowrap' }}><Icon name="warning" /> large</span>
                     )}
                     <button
                       onClick={() => setAttachedFiles(prev => prev.filter((_, i) => i !== idx))}
@@ -2884,7 +3421,7 @@ export default function App() {
                 title="Tap to dismiss"
                 style={{ fontSize: '0.8rem', color: '#9aa5c4', padding: '4px 8px', marginTop: '6px', borderLeft: '3px solid #50fa7b', background: '#282a36', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px' }}
               >
-                <span style={{ flex: 1 }}>🔁 {memoryUpdateNotice}</span>
+                <span style={{ flex: 1 }}><Icon name="repeat" /> {memoryUpdateNotice}</span>
                 {memoryUpdateUndo != null && (
                   <button
                     type="button"
@@ -2904,6 +3441,13 @@ export default function App() {
                   >Undo</button>
                 )}
               </div>
+            )}
+            {/* Whenever Zynkbot is speaking, by the app's own voice or the phone's hands-free
+                one, one Stop is here: always in the same place, whatever the thread shows (KI-187). */}
+            {speakingNow && (
+              <button type="button" className="stop-speaking-bar" onClick={stopSpeaking} aria-label="Stop speaking">
+                <Icon name="stop" /> Stop speaking
+              </button>
             )}
             {/* INPUT LAYOUT: Textarea + 2x2 Button Grid */}
             <div className="chat-input-wrapper" style={{ display: 'flex', gap: '10px', alignItems: 'stretch', marginTop: '8px' }}>
@@ -2943,6 +3487,11 @@ export default function App() {
 
                 {/* Bottom-left button row — flex container so buttons always stay adjacent */}
                 <div style={{ position: 'absolute', bottom: '8px', left: '8px', display: 'flex', gap: '4px', zIndex: 10 }}>
+                  {/* The Kits button, first (Matt, 2026-12-07): one button per kit, in a sheet above the box. */}
+                  {/* On a phone the kits opener is a full button in the grid beside Send
+                      (Matt, 2026-12-11: "it's going to be used all the time and it's really
+                      small and at the very edge of the screen"). */}
+                  {!isMobile && <KitRow kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} disabled={isLoading} off={kitsOff} onOff={sayKitsOff} />}
                   {/* KB Search Button — three states: off / on-next / locked */}
                   <button
                     onClick={() => {
@@ -2961,10 +3510,10 @@ export default function App() {
                     disabled={isLoading}
                     title={
                       kbLocked
-                        ? "KB locked on — click to turn off"
+                        ? "Knowledge Base locked on for every message. Click to turn off"
                         : searchKBEnabled
-                          ? "KB on for next message — click to lock on"
-                          : "Click to search Knowledge Base"
+                          ? "Knowledge Base on for your next message. Click again to lock it on"
+                          : "Knowledge Base: click to answer your next message from your documents"
                     }
                     style={{
                       height: '28px',
@@ -2998,7 +3547,10 @@ export default function App() {
                     onMouseOver={(e) => !isLoading && (e.currentTarget.style.transform = 'translateY(-1px)')}
                     onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                   >
-                    {kbLocked ? '📚 KB LOCK' : searchKBEnabled ? '📚 KB ON' : '📚 KB'}
+                    {/* The open book with its letters (Matt, 2026-12-08: a book alone told a new person
+                        nothing, "put the KB back just on that one, but keep the new symbol"); each
+                        state says what it is (2026-12-07: "the locked word come up when it's locked"). */}
+                    <Icon name="kb" />{kbLocked ? ' KB Locked' : searchKBEnabled ? ' KB on' : ' KB'}
                   </button>
 
                   {/* Attach File Button (documents; on Android the photo picker is the next button) */}
@@ -3027,7 +3579,7 @@ export default function App() {
                     onMouseOver={(e) => !isLoading && (e.currentTarget.style.transform = 'translateY(-1px)')}
                     onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                   >
-                    {attachedFiles.length > 0 ? `📎 ${attachedFiles.length} file${attachedFiles.length > 1 ? 's' : ''}` : '📎'}
+                    <Icon name="attach" />{attachedFiles.length > 0 ? ` ${attachedFiles.length} file${attachedFiles.length > 1 ? 's' : ''}` : ''}
                   </button>
 
                   {/* Photos button — Android only: the phone's photo picker, several at once */}
@@ -3055,7 +3607,7 @@ export default function App() {
                       onMouseOver={(e) => !isLoading && (e.currentTarget.style.transform = 'translateY(-1px)')}
                       onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                     >
-                      🖼️
+                      <Icon name="picture" />
                     </button>
                   )}
 
@@ -3084,7 +3636,7 @@ export default function App() {
                       onMouseOver={(e) => !isLoading && (e.currentTarget.style.transform = 'translateY(-1px)')}
                       onMouseOut={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                     >
-                      📷
+                      <Icon name="camera" />
                     </button>
                   )}
 
@@ -3135,7 +3687,7 @@ export default function App() {
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      ✕ Clear
+                      <Icon name="close" /> Clear
                     </button>
                   )}
                 </div>
@@ -3164,9 +3716,17 @@ export default function App() {
                 )}
               </div>
 
-              {/* Right: 2×2 Button Grid.
-                  Desktop: Voice | Ensemble / Send | Clear
-                  Mobile:  Ensemble | Clear / MemoryManager | Send */}
+              {/* Right: Button Grid. Stop is in the conversation now (2026-11-10, on trial).
+                  On the desktop Send fills the place it left; on a phone a Send over both rows
+                  was "huge" (Matt, 2026-11-10), so it keeps its size and Quick question has the
+                  top-right cell (2026-11-12).
+                  Ensemble left the grid for the Advanced line of System Controls (2026-12-11).
+                  Desktop: Voice | Quick / Send across both columns
+                  Mobile:  Settings | Send / Quick | Kits (Send
+                  top right under where the text appears; Matt, 2026-11-12. Kits took the
+                  corner Ensemble left, 2026-12-11, on the right: the round gear floats over
+                  the bottom left corner and would cover the button and its sheet. With no
+                  kit on, Quick runs across) */}
               <div className="chat-button-grid" style={{
                 display: 'grid',
                 gridTemplateColumns: '85px 85px',
@@ -3194,65 +3754,57 @@ export default function App() {
                   />
                 )}
 
-                {/* Ensemble — mobile: TL (1,1); desktop: TR (1,2) */}
-                {/* On the local model the button stays tappable but grey: a disabled button
-                    on a phone shows no tooltip and looked live while doing nothing (Matt,
-                    2026-10-24). The tap explains in the notice line instead. */}
+                {/* Quick question (2026-11-12): a one-off question in its own window, answered
+                    without this conversation's history. Mobile: the second row, across both
+                    columns; desktop: top right, beside Voice. */}
                 <button
-                  onClick={() => {
-                    // Phones only (2026-10-29, Matt): the desktop opens Ensemble whatever the current model
-                    // is; its window lists the local model next to the cloud ones.
-                    if (window.AndroidPaths && modelType && modelType.endsWith('.gguf')) { showNotice('Ensemble needs cloud models. Pick one in the model menu to use it.'); return; }
-                    setShowEnsemble(true);
-                  }}
-                  disabled={isLoading || containmentMode === 'child'}
-                  title={containmentMode === 'child' ? 'Ensemble mode is not available in Child safety mode'
-                    : (window.AndroidPaths && modelType && modelType.endsWith('.gguf')) ? 'Ensemble needs cloud models; switch off the local model to use it'
-                    : 'Multi-model collaboration'}
+                  onClick={() => setShowQuickQuestion(true)}
+                  disabled={isLoading}
+                  title="Ask a one-off question in its own window, without this conversation"
                   style={{
-                    width: '85px',
+                    width: isMobile ? '180px' : '85px',
                     height: '42px',
-                    minWidth: '85px',
-                    maxWidth: '85px',
+                    minWidth: isMobile ? '180px' : '85px',
+                    maxWidth: isMobile ? '180px' : '85px',
                     minHeight: '42px',
                     maxHeight: '42px',
                     padding: '0',
-                    background: (containmentMode === 'child' || (window.AndroidPaths && modelType && modelType.endsWith('.gguf'))) ? '#6272a4' : 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                    color: '#fff',
+                    background: 'linear-gradient(135deg, #8be9fd 0%, #5fd0ea 100%)',
+                    color: '#282a36',
                     border: 'none',
                     borderRadius: '8px',
-                    cursor: (isLoading || containmentMode === 'child') ? 'not-allowed' : 'pointer',
+                    cursor: isLoading ? 'not-allowed' : 'pointer',
+                    opacity: isLoading ? 0.5 : 1,
                     fontWeight: 'bold',
                     fontSize: '0.75rem',
                     transition: 'all 0.2s',
-                    opacity: (isLoading || containmentMode === 'child' || (window.AndroidPaths && modelType && modelType.endsWith('.gguf'))) ? 0.5 : 1,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
                     flex: 'none',
-                    gridColumn: isMobile ? 1 : 2,
-                    gridRow: 1,
+                    gridColumn: isMobile ? (kitsOn.length > 0 ? 1 : '1 / span 2') : 2,
+                    gridRow: isMobile ? 2 : 1,
                   }}
-                  onMouseOver={(e) => !(isLoading || containmentMode === 'child' || (window.AndroidPaths && modelType && modelType.endsWith('.gguf'))) && (e.target.style.transform = 'translateY(-2px)')}
+                  onMouseOver={(e) => !isLoading && (e.target.style.transform = 'translateY(-2px)')}
                   onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
                 >
-                  Ensemble
+                  <Icon name="quick" /> Quick
                 </button>
 
-                {/* Send. Stopping lives in its own button now, so this no longer
-                    doubles as Stop — a Send that changes meaning mid-request was
-                    unavailable for the case that actually mattered (stopping speech,
-                    which begins after generation finishes). */}
+                {/* Send. It never doubles as Stop: a Send that changes meaning mid-request was
+                    unavailable for the case that actually mattered (stopping speech, which
+                    begins after generation finishes). Stop is on the reply itself. */}
                 <button
+                  className="chat-send-wide"
                   onClick={() => handleSendMessage(input)}
                   disabled={isLoading}
                   title={isLoading ? 'Waiting for the current response' : 'Send message'}
                   style={{
-                    width: '85px',
+                    width: isMobile ? '85px' : '180px',
                     height: '42px',
-                    minWidth: '85px',
-                    maxWidth: '85px',
+                    minWidth: isMobile ? '85px' : '180px',
+                    maxWidth: isMobile ? '85px' : '180px',
                     minHeight: '42px',
                     maxHeight: '42px',
                     padding: '0',
@@ -3270,8 +3822,8 @@ export default function App() {
                     justifyContent: 'center',
                     boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
                     flex: 'none',
-                    gridColumn: isMobile ? 2 : 1,
-                    gridRow: 2,
+                    gridColumn: isMobile ? 2 : '1 / span 2',
+                    gridRow: isMobile ? 1 : 2,
                   }}
                   onMouseOver={(e) => (e.target.style.transform = 'translateY(-2px)')}
                   onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
@@ -3279,52 +3831,24 @@ export default function App() {
                   Send
                 </button>
 
-                {/* Stop — mobile: TR (1,2); desktop: BR (2,2).
-                    Replaces the old Clear button, which duplicated the "New"
-                    button in the Conversation header. Live during generation AND
-                    during spoken playback. */}
-                <button
-                  onClick={handleStopGeneration}
-                  disabled={!canStop}
-                  title={canStop ? 'Stop speaking and stop generating' : 'Nothing to stop'}
-                  style={{
-                    width: '85px',
-                    height: '42px',
-                    minWidth: '85px',
-                    maxWidth: '85px',
-                    minHeight: '42px',
-                    maxHeight: '42px',
-                    padding: '0',
-                    background: 'linear-gradient(135deg, #ff5555 0%, #ff6b6b 100%)',
-                    color: '#fff',
-                    border: 'none',
-                    borderRadius: '8px',
-                    cursor: canStop ? 'pointer' : 'not-allowed',
-                    fontWeight: 'bold',
-                    fontSize: '0.75rem',
-                    transition: 'all 0.2s',
-                    opacity: canStop ? 1 : 0.5,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-                    flex: 'none',
-                    gridColumn: 2,
-                    gridRow: isMobile ? 1 : 2,
-                  }}
-                  onMouseOver={(e) => canStop && (e.target.style.transform = 'translateY(-2px)')}
-                  onMouseOut={(e) => e.target.style.transform = 'translateY(0)'}
-                >
-                  ■ Stop
-                </button>
+                {/* Mobile-only: the kits opener as a full button, bottom right under Send. Its
+                    sheet rises above it. Nothing is drawn while no kit is on. */}
+                {isMobile && kitsOn.length > 0 && (
+                  <div style={{ position: 'relative', gridColumn: 2, gridRow: 2 }}>
+                    <KitRow big kitsOn={kitsOn} kitOpen={kitOpen} setKitOpen={setKitOpen} onPrompt={kitChip} disabled={isLoading} off={kitsOff} onOff={sayKitsOff} />
+                  </div>
+                )}
 
-                {/* Mobile-only: Memory Manager — BL (2,1); opens the modal via ref. Never disabled
-                    while a reply is in progress (Matt, 2026-10-22): with a local model a reply
-                    can take a minute, and the memories are there to be read meanwhile. */}
+                {/* Mobile-only: Settings, top left: opens System Controls, in place of the round
+                    gear that floated over this corner (Matt, 2026-12-11: "maybe the settings
+                    panel should replace it. That would also be a bigger button for elderly
+                    fingers"). Until then this was the Memory Manager's button; that is now
+                    the first row of System Controls. Never disabled while a reply is in
+                    progress. */}
                 {isMobile && (
                   <button
-                    onClick={() => memoryManagerRef.current?.open()}
-                    title="Open Memory Manager"
+                    onClick={() => sidebarRef.current?.open()}
+                    title="Open System Controls"
                     style={{
                       width: '85px',
                       height: '42px',
@@ -3348,10 +3872,10 @@ export default function App() {
                       boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
                       flex: 'none',
                       gridColumn: 1,
-                      gridRow: 2,
+                      gridRow: 1,
                     }}
                   >
-                    📚 Memories
+                    <Icon name="settings" />&nbsp;Settings
                   </button>
                 )}
               </div>
@@ -3369,6 +3893,7 @@ export default function App() {
               apiBaseUrl={API_BASE_URL}
               containmentMode={containmentMode}
               onOpenConversation={handleOpenMemoryConversation}
+              onOpenChange={setMemoryManagerOpen}
             />
           </div>
         </div>
@@ -3383,14 +3908,17 @@ export default function App() {
         onClose={() => setShowReport(false)}
         context={reportContext}
         backend={modelType}
-        threadText={messages.map(m => `${m.role === 'user' ? 'You' : 'Zynkbot'}: ${m.content}`).join('\n\n')}
+        threadText={lastExchanges(messages)}
       />
+      {tourId && <FeatureTour tourId={tourId} onGo={setTourId} onClose={() => setTourId(null)} />}
       <GettingStartedModal isOpen={showDemoGuide} onClose={() => setShowDemoGuide(false)} onOpenAPIKeys={() => setControlsPage('model')} />
       <UserIdentityModal isOpen={showUserIdentity} onClose={() => setShowUserIdentity(false)} apiBaseUrl={API_BASE_URL} sessionId={sessionId} />
       <ConversationHistoryPanel
         currentSessionId={sessionId}
         isOpen={showConversationHistory}
         onClose={() => setShowConversationHistory(false)}
+        // Ctrl+F opens it with the search box ready (the panel listens for the key itself).
+        onOpen={() => setShowConversationHistory(true)}
         userId={userId}
         containmentMode={containmentMode}
         onResume={handleResumeSession}
@@ -3419,6 +3947,14 @@ export default function App() {
           setCurrentConflict(null);
         }}
       />
+      <QuickQuestionModal
+        isOpen={showQuickQuestion}
+        onClose={() => setShowQuickQuestion(false)}
+        userId={userId}
+        backend={modelType}
+        containmentMode={containmentMode}
+        isMobile={isMobile}
+      />
       <EnsembleModal
         isOpen={showEnsemble}
         onClose={() => setShowEnsemble(false)}
@@ -3427,6 +3963,20 @@ export default function App() {
         sessionId={sessionId}
         containmentMode={containmentMode}
         onEnsembleComplete={(result) => {
+          // Saved into the open thread as one exchange (2026-11-18): it used to be on screen
+          // only, gone on the next restart and never on the other devices.
+          if (sessionId) {
+            invoke('add_ensemble_to_thread', {
+              sessionId, userId,
+              question: result.question,
+              answer: result.synthesized_response,
+              models: (result.individual_responses || []).map(r => r.model),
+              containmentMode,
+              coordinatorModel: result.coordinator_model || null,
+              individualResponses: result.individual_responses || null,
+              searchResults: result.search_results || null,
+            }).catch(e => notify('The Ensemble answer is on screen but could not be saved: ' + e, 6000));
+          }
           const now = new Date().toISOString();
           const userMessage = {
             id: Date.now(),
@@ -3473,8 +4023,11 @@ export default function App() {
         onVoiceSourceChange={voice.setVoiceInputSource}
         heyZynkEnabled={voice.heyZynkEnabled}
         onHeyZynkChange={voice.setHeyZynkEnabled}
+        ownModel={!!modelType && (modelType.endsWith('.gguf') || modelType.startsWith('local'))}
         fruitlessTone={voice.fruitlessTone}
         onFruitlessToneChange={voice.setFruitlessTone}
+        raiseReplyVolume={voice.raiseReplyVolume}
+        onRaiseReplyVolumeChange={voice.setRaiseReplyVolume}
         wakeWordModelReady={voice.wakeWordModelReady}
         wakeState={voice.wakeState}
         wakeWordDownloadProgress={voice.wakeWordDownloadProgress}
@@ -3482,43 +4035,26 @@ export default function App() {
         onDownloadModels={() => window.WakeWordBridge?.downloadModels()}
         ttsEnabled={voice.ttsEnabled}
         onTtsEnabledChange={voice.setTtsEnabled}
+        onHearVoice={voice.speakResponse}
         keepScreenAwake={voice.keepScreenAwake}
         onKeepScreenAwakeChange={voice.setKeepScreenAwake}
       />
 
-      {/* Einstein Demo Loading Modal (blocking, no dismiss) */}
-      {isLoadingEinstein && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(0, 0, 0, 0.9)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '20px'
-        }}>
-          <div style={{
-            background: '#282a36',
-            borderRadius: '12px',
-            padding: '40px',
-            maxWidth: '600px',
-            width: '100%',
-            border: '2px solid #8be9fd',
-            boxShadow: '0 8px 32px rgba(139, 233, 253, 0.3)'
-          }}>
-            <div style={{ textAlign: 'center', marginBottom: '30px' }}>
-              <div style={{ fontSize: '3rem', marginBottom: '20px' }}>🧠</div>
-              <h2 style={{ color: '#8be9fd', margin: '0 0 15px 0' }}>Restoring Einstein</h2>
-              <p style={{ color: '#9aa5c4', fontSize: '0.9rem', margin: 0 }}>
-                Applying pre-computed seed data. This should only take a moment...
-              </p>
-            </div>
+      <CartReminder on={kitsLive.some((k) => k.id === 'grocery')} userId={userId} notify={notify} />
+      <DietEstimate on={kitsLive.some((k) => k.id === 'diet')} backend={modelType} notify={notify} />
+      {listKit && <GroceryListModal kit={listKit} userId={userId} notify={notify} onClose={() => setListKit(null)} />}
+      {todoKit && <TodoModal kit={todoKit} userId={userId} notify={notify} onClose={() => setTodoKit(null)} />}
+      {kitchenKit && <KitchenModal kit={kitsOn.find((k) => k.id === kitchenKit.id) || kitchenKit} userId={userId} notify={notify} onChanged={loadKits} onAsk={(t) => handleSendMessage(t)} onSomethingElse={elseOffered ? askSomethingElse : undefined} startOpen={kitchenStart || undefined} ownModel={isOwnModel(modelType)} onClose={() => { setKitchenKit(null); setKitchenStart(null); }} />}
+      {scanOpen && <ScanModal userId={userId} notify={notify} groceryOn={kitsOn.some((k) => k.id === 'grocery')} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} dietOn={kitsOn.some((k) => k.id === 'diet')} onClose={() => setScanOpen(false)} />}
+      {dietKit && <DietModal kit={kitsOn.find((k) => k.id === dietKit.id) || dietKit} userId={userId} notify={notify} backend={modelType} kitchenOn={kitsOn.some((k) => k.id === 'kitchen')} onChanged={loadKits} onClose={() => setDietKit(null)} />}
 
-            {/* Animated Progress Bar */}
+      {/* Einstein demo loading screen: the shared page shell (ui-redo, 2026-11-18); no ✕
+          and no tap-outside, it closes itself when the seed data is in. */}
+      {isLoadingEinstein && (
+        <ControlsPage icon="🧠" title="Restoring Einstein" subtitle="Applying pre-computed seed data. This should only take a moment..."
+          accent="#8be9fd" zIndex={9999} dismissOnOutside={false}>
+          <div style={{ padding: '10px 0 6px' }}>
+            {/* Animated progress bar */}
             <div style={{
               width: '100%',
               height: '8px',
@@ -3546,10 +4082,10 @@ export default function App() {
               marginTop: '20px',
               fontStyle: 'italic'
             }}>
-              ⏳ Creating 59 memories with embeddings and relationships...
+              ⏳ Creating the memories, their embeddings and links...
             </p>
           </div>
-        </div>
+        </ControlsPage>
       )}
 
       {/* Add shimmer animation */}

@@ -33,7 +33,6 @@ use std::sync::Arc;
 /// such threads see only the system class loader).
 static NOTIFY: once_cell::sync::OnceCell<(JavaVM, GlobalRef, GlobalRef)> = once_cell::sync::OnceCell::new();
 
-#[no_mangle]
 /// The settings file (API keys, the chosen model) is loaded into the process environment
 /// by the Tauri app's setup. The wake-word service starts on its own after a reboot or an
 /// app update, without the app's screen, and before 2026-11-03 a hands-free turn in that
@@ -43,14 +42,25 @@ static NOTIFY: once_cell::sync::OnceCell<(JavaVM, GlobalRef, GlobalRef)> = once_
 static ENV_LOADED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 fn ensure_env_loaded() {
     ENV_LOADED.get_or_init(|| {
+        // A spoken turn answered without the app's screen is counted like any other.
+        crate::usage_log::start();
         let path = crate::db::get_app_data_dir().join(".env");
         match crate::env_file::load(&path) {
-            Ok((n, _)) => println!("[ZynkCore JNI] {} setting(s) loaded from {}", n, path.display()),
+            Ok((n, _)) => {
+                println!("[ZynkCore JNI] {} setting(s) loaded from {}", n, path.display());
+                crate::commands::models::forget_removed_keys(&path);
+            }
             Err(e) => eprintln!("[ZynkCore JNI] no settings file loaded ({}): {}", path.display(), e),
         }
     });
 }
 
+// `#[no_mangle]` belongs on this function. From 2026-11-03 to 2026-12-08 it sat on the
+// static above (the lines of `ensure_env_loaded` were put between the two), so the library
+// had no `Java_..._nativeInit`, Kotlin's call failed quietly, and the bridge was never set:
+// no to-do reminder was ever handed to a phone and every notice from Rust was dropped
+// (KI-147). `todo::tests::every_jni_entry_point_is_exported` holds the line.
+#[no_mangle]
 pub extern "C" fn Java_ai_containai_zynkbot_ZynkCore_nativeInit(mut env: JNIEnv, _class: JClass, context: JObject) {
     ensure_env_loaded();
     let Ok(vm) = env.get_java_vm() else { return };
@@ -58,6 +68,8 @@ pub extern "C" fn Java_ai_containai_zynkbot_ZynkCore_nativeInit(mut env: JNIEnv,
     let (Ok(class_ref), Ok(ctx_ref)) = (env.new_global_ref(class), env.new_global_ref(context)) else { return };
     let _ = NOTIFY.set((vm, class_ref, ctx_ref));
     println!("[Android] notification bridge ready");
+    // The voice service can run without the app's screen, where the app's setup has not run.
+    crate::kits::warm_routing();
 }
 
 /// Post a silent notification that opens the app; no-op until nativeInit has run.
@@ -69,6 +81,38 @@ pub fn post_notice(title: &str, text: &str) {
     let r = env.call_static_method(class, "post", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
         &[JValue::Object(ctx.as_obj()), JValue::Object(&jtitle), JValue::Object(&jtext)]);
     if let Err(e) = r { eprintln!("[Android] notice failed: {}", e); let _ = env.exception_clear(); }
+}
+
+/// Hand the phone its to-do reminders (todo::push_reminders): a JSON list of
+/// `{id, name, at}` that ZynkTimer makes its exact alarms match. False until nativeInit
+/// has run, so the caller tries again later.
+pub fn sync_reminders(json: &str) -> bool {
+    let Some((vm, class, ctx)) = NOTIFY.get() else { return false };
+    let Ok(mut env) = vm.attach_current_thread_as_daemon() else { return false };
+    let Ok(jjson) = env.new_string(json) else { return false };
+    let class: &JClass = class.as_obj().into();
+    let r = env.call_static_method(class, "reminders", "(Landroid/content/Context;Ljava/lang/String;)V", &[JValue::Object(ctx.as_obj()), JValue::Object(&jjson)]);
+    if let Err(e) = r { eprintln!("[Android] reminders not handed over: {}", e); let _ = env.exception_clear(); return false; }
+    true
+}
+
+/// A reminder's ring was stopped on another device (todo::ring_stopped_elsewhere): the
+/// phone stops its own, or does not start it if its clock is a little behind.
+pub fn stop_reminder(id: i32) -> bool {
+    let Some((vm, class, ctx)) = NOTIFY.get() else { return false };
+    let Ok(mut env) = vm.attach_current_thread_as_daemon() else { return false };
+    let class: &JClass = class.as_obj().into();
+    let r = env.call_static_method(class, "reminderStopped", "(Landroid/content/Context;I)V", &[JValue::Object(ctx.as_obj()), JValue::Int(id)]);
+    if let Err(e) = r { eprintln!("[Android] ring not stopped: {}", e); let _ = env.exception_clear(); return false; }
+    true
+}
+
+/// Kotlin's word that a reminder's ring was stopped by hand on this phone (TimerRingService):
+/// the other devices are told. `at` is the task's moment in seconds, `name` its words.
+#[no_mangle]
+pub extern "system" fn Java_ai_containai_zynkbot_ZynkCore_nativeReminderStopped<'local>(mut env: JNIEnv<'local>, _class: JClass<'local>, at: jni::sys::jlong, name: JString<'local>) {
+    let name = jstring_to_string(&mut env, &name);
+    tauri::async_runtime::spawn(async move { crate::todo::tell_peers_ring_stopped(at, &name).await; });
 }
 
 /// Streams a reply back into a Kotlin `ZynkCore.Callback`. The sink may be invoked
@@ -121,17 +165,16 @@ impl ResponseSink for JniSink {
     }
 }
 
-/// Appended to the model-facing message for every hands-free turn. A wake-word trigger
-/// can capture a TV line or half a sentence; this gives the model a way to say so that
-/// the phone can act on (NO_QUERY: close tone, no speech, no chat turn, no history).
-/// The clean transcript still travels as `user_query`, which is what history, memory
-/// search, the knowledge base, and the chat display use.
-const HANDS_FREE_NOTE: &str = "[Hands-free voice input: this text was transcribed automatically after a wake word. It is often NOT for you: a fragment, a television or radio programme, a podcast, or people in the room talking to each other. Reply with exactly NO_QUERY and nothing else unless the text is plainly a question or a request addressed to an assistant. Statements, opinions, narration, arguments, news, dialogue, or anything that reads like a broadcast are NO_QUERY even when they are fluent and emotional. If in doubt, NO_QUERY. If the text begins with 'remember colon' (the transcriber may spell it 'remember colin' or 'remember cohen'; it is the word colon, not a name), the user is asking you to save what follows word for word; it is saved automatically, so reply with one short sentence confirming what was saved. Otherwise answer normally. Your reply will be read aloud by a speech engine, so write it as plain spoken sentences: no markdown, headings, bullet points, tables or code, and write numbers, symbols and arithmetic the way they are said, for example 'four hundred seventy divided by twenty equals twenty-three point five'. Keep it brief.]";
+/// The note appended to the model-facing message for every hands-free turn lives in
+/// `voice_prefs::HANDS_FREE_NOTE`, where the reply bench can read it too.
+use crate::voice_prefs::HANDS_FREE_NOTE;
 
-/// The thread's recent turns, oldest first, in the shape generate_reply expects — the
-/// same thing the web app sends from its own message list. Capped at 40 messages
-/// (20 exchanges); generate_reply applies its per-model limit on top. Any failure
-/// means "no history", never a failed answer.
+/// The thread's turns, oldest first, in the shape generate_reply expects — the same thing
+/// the web app sends from its own message list. The whole thread since 2026-12-09 (KI-170;
+/// 2,000 messages as a guard): until then the last 40 were handed over, and a recipe given at
+/// the start of a long thread could not be found when it was asked for by voice.
+/// generate_reply decides how much of it the model gets. Any failure means "no history",
+/// never a failed answer.
 async fn load_recent_turns(session_id: &str) -> Option<Vec<crate::ConversationTurn>> {
     let pool = sqlx::SqlitePool::connect(&crate::db::get_db_url()).await.ok()?;
     let msgs = crate::conversation_history::get_messages(&pool, session_id).await;
@@ -140,7 +183,7 @@ async fn load_recent_turns(session_id: &str) -> Option<Vec<crate::ConversationTu
     if msgs.is_empty() {
         return None;
     }
-    let start = msgs.len().saturating_sub(40);
+    let start = msgs.len().saturating_sub(2000);
     Some(
         msgs[start..]
             .iter()
@@ -255,10 +298,14 @@ pub extern "system" fn Java_ai_containai_zynkbot_ZynkCore_nativeSendMessage<'loc
         }
     };
 
-    let transcript = message;
+    // Heard, not typed: the recognizer's spellings of the name are put right first.
+    let transcript = crate::normalize_dictated(message);
     let message = format!("{transcript}\n\n{HANDS_FREE_NOTE}");
     let result = runtime.block_on(async move {
         let history = load_recent_turns(&session_id).await;
+        // The turn runs in the mode saved on this device, whatever was handed over
+        // (commands/safety.rs, mode_for_hands_free).
+        let containment_mode = crate::commands::safety::mode_for_hands_free(containment_mode).await;
         crate::commands::chat::generate_reply(
             sink,
             message,
@@ -304,15 +351,24 @@ fn resolve_voice_backend() -> Option<String> {
     // strand hands-free voice — it falls through to the first configured provider.
     if let Ok(pref) = std::env::var("ZYNK_MODEL_BACKEND") {
         let p = pref.to_lowercase();
-        let usable = if p.contains("anthropic") || p.contains("claude") { has("ANTHROPIC_API_KEY") }
+        // The local test comes first: a local model's string is its file path, which can
+        // contain a provider's name.
+        let usable = if crate::commands::chat::is_local_backend(&p) {
+                crate::llm::local_models::resolve_default_model_path().is_ok()
+            }
+            else if p.contains("anthropic") || p.contains("claude") { has("ANTHROPIC_API_KEY") }
             else if p.contains("openai") || p.contains("gpt") { has("OPENAI_API_KEY") }
             else if p.contains("xai") || p.contains("grok") { has("XAI_API_KEY") }
             else if p.contains("mistral") { has("MISTRAL_API_KEY") }
             else if p == "custom" { has("CUSTOM_API_URL") && has("CUSTOM_MODEL") }
-            else if p.contains("local") || p.ends_with(".gguf") {
-                crate::llm::local_models::resolve_default_model_path().is_ok()
-            } else { false };
+            else { false };
         if usable {
+            return Some(pref);
+        }
+        // A model the person chose on this phone, whose file is gone (KI-176): the path
+        // goes on as it is, and generate_reply answers with another model on the phone or
+        // says that nothing was sent. It is never swapped for a cloud model here.
+        if crate::commands::chat::chose_a_model_on_this_device(&pref) {
             return Some(pref);
         }
         eprintln!("[ZynkCore JNI] preferred backend '{pref}' has no usable credentials here; falling back");

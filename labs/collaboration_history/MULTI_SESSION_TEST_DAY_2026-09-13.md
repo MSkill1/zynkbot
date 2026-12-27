@@ -24,7 +24,7 @@ B's first report is the model for what a peer session should send back: what it 
 
 ## What went wrong in the method itself
 
-- **Stale assumptions travelled between sessions — twice.** A had written "a machine that has never seen Zynkbot" about the laptop; Matt corrected it (a year of installs). A had also written "no source builds on Windows" as a ground rule; it was a preference (hand testers a binary) inflated into a prohibition, and B repeated it back until Matt withdrew it. Lesson: state device history and the *reason* behind each rule in every brief; the receiving session cannot check either, and a reason lets it judge edge cases.
+- **Stale assumptions traveled between sessions — twice.** A had written "a machine that has never seen Zynkbot" about the laptop; Matt corrected it (a year of installs). A had also written "no source builds on Windows" as a ground rule; it was a preference (hand testers a binary) inflated into a prohibition, and B repeated it back until Matt withdrew it. Lesson: state device history and the *reason* behind each rule in every brief; the receiving session cannot check either, and a reason lets it judge edge cases.
 - **A silent install is not a user test.** Automation that skips the screens skips the test. B caught this itself, but only after the fact.
 - **Background builds were killed by the tool's memory watchdog** when the page cache made free memory look low (64 GB machine, 51 GB available). Builds moved to a visible terminal window, which also matched Matt's standing preference to see build output.
 - **A `pkill -f` pattern matched the shell running it** and cut a command chain short, twice. Bracket the first character (`[t]auri`) or use pids.

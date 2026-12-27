@@ -20,7 +20,7 @@ Memory of model names is not a method. Three sources, in this order, repeatable:
    meta-llama, microsoft, HuggingFaceTB, ibm-granite, allenai, nvidia, mistralai), then
    `?search=<family>` for each family, keeping instruct models of 5B or less and dropping
    base, vision, audio, coder, math and quantised copies. Each hit's `config.json` gives
-   the architecture; the model page's tags give the licence and whether it is gated.
+   the architecture; the model page's tags give the license and whether it is gated.
 2. **Hugging Face API, by downloads with the `gguf` filter** (`filter=gguf&sort=downloads`):
    what people actually run on CPUs. Noisy (fine-tunes, "uncensored" copies), but a
    family that is missing here has no community behind it.
@@ -34,14 +34,14 @@ Then the bench decides, not the leaderboards: the memory-extraction set (ROADMAP
 
 ## First list (2026-10-22)
 
-| Model | Size | Licence | Architecture | In crate 0.1.133 | Note |
+| Model | Size | License | Architecture | In crate 0.1.133 | Note |
 |---|---|---|---|---|---|
 | Qwen/Qwen3.5-4B | 4B | Apache-2.0 | qwen3_5 | **no** | 7.6M downloads; the strongest small general model by uptake |
 | Qwen/Qwen3.5-2B | 2B | Apache-2.0 | qwen3_5 | **no** | same family, half the memory |
 | google/gemma-4-E4B-it | ~4B effective | Apache-2.0 (per HF tags) | gemma4 | **no** | 4.0M downloads; QAT 4-bit variants published by Google |
 | google/gemma-4-E2B-it | ~2B effective | Apache-2.0 (per HF tags) | gemma4 | **no** | 2.8M downloads |
-| LiquidAI/LFM2.5-2.6B | 2.6B | LFM licence ("other") | lfm2 | yes | built for phones; 680k downloads of the GGUF |
-| LiquidAI/LFM2.5-1.2B-Instruct | 1.2B | LFM licence ("other") | lfm2 | yes | smallest serious option |
+| LiquidAI/LFM2.5-2.6B | 2.6B | LFM license ("other") | lfm2 | yes | built for phones; 680k downloads of the GGUF |
+| LiquidAI/LFM2.5-1.2B-Instruct | 1.2B | LFM license ("other") | lfm2 | yes | smallest serious option |
 | ibm-granite/granite-4.2-3b | 3B | Apache-2.0 | granite | yes | enterprise-trained, strong on structured output claims |
 | HuggingFaceTB/SmolLM3-3B | 3B | Apache-2.0 | smollm3 | yes | fully open training recipe |
 | Qwen/Qwen3-4B | 4B | Apache-2.0 | qwen3 | yes | the previous generation; the fallback if the crate is not bumped |

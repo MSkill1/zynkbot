@@ -1,67 +1,84 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import "../styles/AboutModal.css";
+import ControlsPage from "./ControlsPage";
+
+// A plain <a target="_blank"> does nothing inside the app window: the address has to be
+// handed to the system browser (2026-11-10). The phone's own bridge is tried first.
+async function openInBrowser(e, url) {
+  e.preventDefault();
+  try { if (window.AndroidPaths?.openUrl && window.AndroidPaths.openUrl(url)) return; } catch (_) {}
+  try { await openUrl(url); } catch (_) { window.open(url, "_blank"); }
+}
 
 export default function AboutModal({ isOpen, onClose }) {
+  // Which version this is, so a tester can say (2026-12-05: the app showed it nowhere).
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    if (!isOpen) return;
+    invoke("app_version").then(setVersion).catch(() => {});
+  }, [isOpen]);
   if (!isOpen) return null;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="about-modal-container" onClick={(e) => e.stopPropagation()}>
-        <button className="modal-close" onClick={onClose}>×</button>
-
-        <h2>About Zynkbot</h2>
-
+    <ControlsPage icon="ℹ️" title="About" accent="#ffb86c" closeLabel="Close" zIndex={2000} onClose={onClose}>
+      {/* The shared page shell (ui-redo, 2026-11-18). */}
+        {version && <p className="about-version">Zynkbot version {version}</p>}
+        {/* Where to write for help (Matt, 2026-12-19). */}
+        <p className="about-help">
+          For help, write to{' '}
+          <a href="mailto:help@containai.ai" onClick={(e) => openInBrowser(e, 'mailto:help@containai.ai')}>help@containai.ai</a>.
+        </p>
+        {/* What Zynkbot is, in the words of the README's opening and of the tours (2026-12-19).
+            Matt: the page "feels like it's a little different than the language of the rest
+            of the project now". The list it replaces dated from the summer and said more than
+            is true: that the database was stored "securely" (it is not encrypted by the app),
+            that Zynkbot needs "zero trust in third parties" and that API calls "are not
+            retained" (a cloud model's company gets the question and keeps it for a time). */}
         <div className="about-section">
-          <h3>Privacy-First AI Assistant</h3>
+          <h3>What Zynkbot is</h3>
+          <p className="about-lead">An AI assistant whose memory and model live on your own devices, not on a company's servers.</p>
+          <p className="about-lead"><strong>Free. The code is public.</strong> Anyone can read it, build it, and check for themselves what it does.</p>
 
           <div className="feature-item">
-            <strong>Your Data Stays Local - Zero-Trust Architecture:</strong>
-            <p>All conversations and memories are stored securely in a local SQLite database on your device — never on external corporate servers. Unlike ChatGPT where you must trust OpenAI with your data, Zynkbot requires zero trust in third parties. You control the database, you control the models, you control the memory. Unlike websites that require user profiles, Zynkbot uses API calls which are not retained on corporate servers.  Easy setup.</p>
+            <strong>It remembers you, on your own device.</strong>
+            <p>As you talk to Zynkbot, it remembers what you tell it about yourself. What it learns about you is kept on this device. There is no account to create, and no company holds a profile of you.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Full Memory Control:</strong>
-            <p>View, edit, and delete any stored memory in real time. You own your data completely and control what your Zynkbot knows.</p>
+            <strong>You are in control of what it knows.</strong>
+            <p>A page called the Memory Manager lists every memory. You can alter a memory, delete one, or add your own. When a new fact contradicts an old one, Zynkbot asks you which is right. Under a reply, the line View recalled memories shows which memories were used for it.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Transparent Recall:</strong>
-            <p>See exactly which memories the AI retrieved and how it used them in each response.</p>
+            <strong>You choose the model.</strong>
+            <p>The model you select is the AI that answers your messages. With Sophro, the model on this device, your messages go to no AI company. A cloud model such as Claude or ChatGPT is stronger on hard questions. It needs your own API key, and what you ask it goes to the company that runs it, together with up to 30 of your memories, the ones the search finds closest to your question.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Intelligent Memory Processing:</strong>
-            <p>Automatically detects contradictions and prompts you to resolve conflicts between new and existing memories—choose which is correct or explain how both can be true. Every memory undergoes factual extraction, relationship classification, semantic search, and duplicate prevention to maintain a consistent, organized memory vault without silent overwrites or preventable hallucinations.</p>
+            <strong>One memory on all your devices.</strong>
+            <p>ZynkSync gives all your devices the same set of memories. They talk to each other directly, over your own Wi-Fi, with no cloud in between. ZynkLink passes files between your Zynkbot and another person's, and ZChat is a private chat between two devices.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Customizable Safety:</strong>
-            <p>Choose your containment mode—from unrestricted conversation to child-safe filtering tailored to your needs.</p>
+            <strong>Kits and snap-ins.</strong>
+            <p>A kit gives the memory a job: a grocery list, a kitchen, a to-do list. Snap-ins are bigger add-ons, such as Diet. Some of them are paid. Zynkbot itself will always be free.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Zynking Networks (Complete Ecosystem):</strong>
-            <p>
-              <strong>ZynkSync:</strong> Secure peer-to-peer memory sharing between paired devices.<br/>
-              <strong>ZynkLink:</strong> Distributed file sharing across your private network.<br/>
-              <strong>ZChat:</strong> Direct device-to-device messaging over your local network.<br/>
-              No corporate servers required. See <em>Why Zynkbot?</em> for details.
-            </p>
+            <strong>Your documents and the web.</strong>
+            <p>The Knowledge Base lets Zynkbot answer from your own documents. When a question needs current information, Zynkbot says so and offers a web search.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Web Search & Knowledge Base:</strong>
-            <p>Built-in web search via SearXNG for current information. Upload text documents (.txt, .md, .json, etc.) for semantic RAG search. Query your personal knowledge base naturally in conversation.</p>
+            <strong>Safety is your setting.</strong>
+            <p>A setting called Containment Mode decides what Zynkbot will and will not answer. You set it, not a company. There are five modes, from one that filters nothing to one meant for children.</p>
           </div>
 
           <div className="feature-item">
-            <strong>Ensemble Mode:</strong>
-            <p>Query multiple AI models simultaneously (Claude, GPT, local models) and get a synthesized consensus answer. Reduces hallucinations and improves response clarity by cross-validating across different AI systems.</p>
-          </div>
-
-          <div className="feature-item">
-            <strong>Snap-Ins (Experimental):</strong>
-            <p>Professional tool modules with isolated data storage and specialized interfaces. Demo available: Therapist notes system with patient session tracking, structured data entry, and HIPAA-mode integration. Designed for extensibility—build custom snap-ins for your professional workflow.</p>
+            <strong>Ensemble.</strong>
+            <p>Ensemble asks several AI models the same question at once and gives you one answer that says where they agree and where they differ.</p>
           </div>
         </div>
 
@@ -69,38 +86,36 @@ export default function AboutModal({ isOpen, onClose }) {
           <h3>Technical Architecture</h3>
 
           <p className="tech-description">
-            Zynkbot uses vector embeddings for semantic memory search,
-            supports both local inference and API backends, and provides schema-based
-            routing for personal, utility, and ethical queries.
+            Zynkbot uses vector embeddings for semantic memory search and
+            supports both local inference and API backends.
           </p>
 
           <p className="tech-description">
-            <strong>Conversational Memory vs. RAG:</strong> Most AI assistants use RAG
-            (Retrieval-Augmented Generation) for document retrieval in enterprise knowledge bases.
-            Zynkbot uses conversational memory designed for personal AI—learning from your
-            interactions, preferences, and life context rather than searching static documents.
-            Different architecture for a fundamentally different purpose.
+            <strong>Conversational Memory and RAG:</strong> Most AI assistants use RAG
+            (Retrieval-Augmented Generation) to look things up in a fixed set of documents.
+            Zynkbot is built around conversational memory for a personal AI: it learns from your
+            interactions, preferences, and life context, and you can read, edit and delete
+            everything it keeps. It has document retrieval too: add files to the Knowledge Base,
+            turn on KB, and Zynkbot answers from them alongside your memories.
           </p>
 
           <div className="performance-note">
             <strong>Note on Local Model Performance:</strong>
-            <p>The local inference option is intentionally unoptimized in this prototype to demonstrate functionality on basic hardware. With GPU acceleration and model optimization, local inference can run efficiently on mobile devices - as proven by apps like LM Studio and Ollama running on smartphones today.</p>
+            <p>Local models work today on desktop computers and on Android phones. On a desktop the model runs on the processor (CPU) by default, which works on any computer. When Zynkbot is built with CUDA enabled on a computer with an NVIDIA graphics card, the model runs on the card instead, which is much faster. On Android the model runs on the phone itself. A local model is slower than a cloud model, and how much slower depends on your hardware.</p>
           </div>
         </div>
 
         <div className="about-links">
           <a
             href="https://github.com/MSkill1/zynkbot"
-            target="_blank"
-            rel="noopener noreferrer"
+            onClick={(e) => openInBrowser(e, "https://github.com/MSkill1/zynkbot")}
             className="about-link"
           >
             View on GitHub
           </a>
           <a
             href="https://github.com/MSkill1/zynkbot/tree/main/docs"
-            target="_blank"
-            rel="noopener noreferrer"
+            onClick={(e) => openInBrowser(e, "https://github.com/MSkill1/zynkbot/tree/main/docs")}
             className="about-link"
           >
             Documentation
@@ -110,7 +125,6 @@ export default function AboutModal({ isOpen, onClose }) {
         <div className="about-footer">
           <p>The AI that works for you — not the other way around.</p>
         </div>
-      </div>
-    </div>
+    </ControlsPage>
   );
 }

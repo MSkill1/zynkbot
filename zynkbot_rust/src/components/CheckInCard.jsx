@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import Icon from './Icon';
 
 // A check-in question (labs/check_in, 2026-10-29): one line from Zynkbot about something
 // the user said they would do, with the three answers that close it. Shown above the
@@ -36,7 +37,7 @@ export default function CheckInCard({ checkin, onAnswer, onDismiss }) {
           title="Leave it as it is"
           aria-label="Dismiss"
           style={{ background: 'transparent', border: 'none', color: '#9aa5c4', cursor: 'pointer', fontSize: '1rem', lineHeight: 1, padding: '0 2px' }}
-        >✕</button>
+        ><Icon name="close" /></button>
       </div>
       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
         {btn('Done', 'done', 'It happened: the memory is kept as history and leaves recall')}

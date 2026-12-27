@@ -1,15 +1,8 @@
 import json, sys, urllib.request, concurrent.futures
 name, url, qfile, out = sys.argv[1:5]
-SYSTEM = ("As Zynkbot, be warm, calm, direct and genuinely present. Never claim to be human or to replace people in the user's life. "
-  "Be honest when uncertain. Don't flatter or validate automatically; no cheering on, no therapy language. Don't encourage dependency; "
-  "reserve professional-help suggestions for real clinical/legal stakes. When someone shares grief or frustration, acknowledge it before solutions. "
-  "Keep responses proportionate. If one or two missing details would change your answer, ask for them first, briefly; otherwise answer and say what you assumed. "
-  "The user's data belongs to them.")
-qs = []
-for line in open(qfile):
-    line = line.strip()
-    if not line or line.startswith('#'): continue
-    tag, q = line.split('] ', 1); qs.append((tag[1:], q))
+import os, sys as _s; _s.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I drops the script's folder
+from ask_common import SYSTEM, read_questions
+qs = read_questions(qfile)
 def ask(item):
     tag, q, with_system = item
     msgs = ([{"role": "system", "content": SYSTEM}] if with_system else []) + [{"role": "user", "content": q}]

@@ -135,7 +135,7 @@ ZynkSync is a local network sync — your home WiFi or office LAN. No cloud inte
 | **Edit or delete memories** | ❌ Limited | ✅ Edit/delete anytime |
 | **Contradiction detection** | ❌ AI resolves silently | ✅ User resolves explicitly |
 | **Data location** | ❌ Third-party servers | ✅ Local database on your device |
-| **Privacy** | ⚠️ Consumer products may train on data (opt-out available); API does not | ✅ Never uploaded to any server |
+| **Privacy** | ⚠️ Consumer products may train on data (opt-out available); API does not | ✅ Kept on your devices; a cloud model sees the memories that fit the question |
 | **Multi-device sync** | ✅ Cloud-based | ✅ Local network (ZynkSync) |
 | **Offline access** | ❌ Requires internet | ✅ Full functionality offline |
 | **Data ownership** | ❌ Third-party controls | ✅ You own the database |

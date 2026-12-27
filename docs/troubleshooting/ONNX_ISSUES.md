@@ -10,7 +10,7 @@
 
 Candle's ONNX support has fundamental limitations with **static vs dynamic tensor shapes** that make it unsuitable for production NLP use cases.
 
-**What we use instead:** Native Candle `BertForTokenClassification` implementation (developed for Zynkbot and contributed upstream to Candle).
+**What we use instead:** Native Candle `BertForTokenClassification` implementation (developed for Zynkbot and contributed upstream to Candle, where it is awaiting merge).
 
 ---
 
@@ -95,7 +95,7 @@ Instead of fighting ONNX limitations, we implemented BERT NER **natively in Cand
 - Pure Rust using Candle framework
 - Handles dynamic sequence lengths naturally
 - No ONNX dependency
-- Contributed upstream to Candle
+- Contributed upstream to Candle (awaiting merge)
 
 **GitHub PR:** https://github.com/huggingface/candle/pull/3212
 

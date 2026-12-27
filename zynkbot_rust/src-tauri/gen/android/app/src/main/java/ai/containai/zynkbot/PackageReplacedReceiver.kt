@@ -18,6 +18,9 @@ class PackageReplacedReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         WakeLog.i(TAG, "App updated: restarting the listener")
         WakeBoot.tryStart(context, "package replaced")
+        // The update also took away every alarm the app had set: timers, alarms and the to-do
+        // list's reminders are set again from what was saved (KI-135, 2026-12-08).
+        try { ZynkTimer.rescheduleAfterBoot(context.applicationContext) } catch (e: Exception) { WakeLog.w(TAG, "App updated: timers not set again: ${e.message}") }
         val app = context.applicationContext
         Handler(Looper.getMainLooper()).postDelayed({
             if (ZynkAssistantService.instance == null && holdsAssistantRole(app)) {
@@ -37,5 +40,10 @@ class PackageReplacedReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "PackageReplaced"
         private const val NOTIF_ID = 7602
+
+        /** The assistant service is bound again: the notice has nothing left to say. */
+        fun clearNotice(ctx: Context) {
+            try { (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).cancel(NOTIF_ID) } catch (_: Exception) {}
+        }
     }
 }

@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
+import { hipaaOn, tellThePhone } from '../utils/hipaaVoice';
+import { replyVoice } from '../utils/replyVoice';
 import { invoke } from '@tauri-apps/api/core';
 import * as desktopTimer from '../utils/zynkTimer';
 
@@ -63,6 +65,14 @@ export function cleanForSpeech(raw) {
   t = t.replace(/```[\s\S]*?```/g, ' ');
   t = t.replace(/`([^`]*)`/g, '$1');
   t = t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  // A web address is not for the ear: the engine spells it out a character at a time.
+  // What is said is the name of the site; the chat keeps the whole address (KI-195).
+  // The phone's copy of this rule is SpeechText.withoutAddresses.
+  t = t.replace(/\b(?:https?:\/\/|www\.)([^\s/?#<>()[\]"']+)[^\s<>()[\]"']*/gi, (m, host) => {
+    const site = host.toLowerCase().replace(/^www\./, '').split(':')[0].replace(/[.,;:!?]+$/, '');
+    const tail = (m.match(/[.,;:!?]+$/) || [''])[0];
+    return site ? site + tail : ' ';
+  });
   t = t.replace(/^\s{0,3}#{1,6}\s+/gm, '');
   t = t.replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '');
   t = t.replace(/(\*\*|__)(.+?)\1/g, '$2');
@@ -229,6 +239,11 @@ export function useVoiceSession({ setMessages }) {
   const [fruitlessTone, setFruitlessToneRaw] = useState(
     () => localStorage.getItem('zynkbot_fruitless_tone') === 'true'
   );
+  // On unless switched off: a hands-free answer raises a quiet media volume to the
+  // middle for as long as it speaks (ReplyVolume.kt, 2026-12-17).
+  const [raiseReplyVolume, setRaiseReplyVolumeRaw] = useState(
+    () => localStorage.getItem('zynkbot_raise_reply_volume') !== 'false'
+  );
   const [keepScreenAwake, setKeepScreenAwakeRaw] = useState(
     // Replaces 'zynkbot_conversation_mode', whose toggle was labelled "Keep screen
     // awake" but also re-opened the microphone after every reply. That loop is gone;
@@ -266,12 +281,18 @@ export function useVoiceSession({ setMessages }) {
     localStorage.setItem('zynkbot_voice_input_source', val);
     // The hands-free assistant session runs natively and cannot read localStorage;
     // mirror the choice into Kotlin prefs so it dictates with the same engine (2026-09-08).
-    try { window.AndroidPaths?.setVoiceInputSource?.(val); } catch (_) {}
+    // In HIPAA mode the phone is told the engine on the device (utils/hipaaVoice.js).
+    tellThePhone();
   };
   const setFruitlessTone = (val) => {
     setFruitlessToneRaw(val);
     localStorage.setItem('zynkbot_fruitless_tone', val);
     try { window.AndroidPaths?.setFruitlessTone?.(!!val); } catch (_) {}
+  };
+  const setRaiseReplyVolume = (val) => {
+    setRaiseReplyVolumeRaw(val);
+    localStorage.setItem('zynkbot_raise_reply_volume', val);
+    try { window.AndroidPaths?.setRaiseReplyVolume?.(!!val); } catch (_) {}
   };
   const setKeepScreenAwake = (val) => {
     setKeepScreenAwakeRaw(val);
@@ -321,11 +342,15 @@ export function useVoiceSession({ setMessages }) {
     ttsSourceRef.current = null;
     ttsAudioCtxRef.current = null;
     setIsTtsSpeaking(false);
+    // The Stop goes at the press, not up to a second later when the phone confirms.
+    setIsNativeSpeaking(false);
   };
 
   const speakResponse = async (text) => {
     if (!text?.trim()) return;
     stopTts();
+    // Reading aloud sends the reply's text to OpenAI: not in HIPAA mode (utils/hipaaVoice.js).
+    if (hipaaOn()) return false;
     try {
       const keys = await invoke('get_api_keys');
       const apiKey = keys['OPENAI_API_KEY'];
@@ -333,7 +358,7 @@ export function useVoiceSession({ setMessages }) {
       const res = await fetch('https://api.openai.com/v1/audio/speech', {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'tts-1', input: cleanForSpeech(text).slice(0, 4096), voice: 'alloy' }),
+        body: JSON.stringify({ model: 'tts-1', input: cleanForSpeech(text).slice(0, 4096), voice: replyVoice() }),
       });
       if (!res.ok) return false;
       const audioData = await res.arrayBuffer();
@@ -430,6 +455,7 @@ export function useVoiceSession({ setMessages }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const timerActive = !!(timerState && ((timerState.timers || []).length > 0 || timerState.sw_running || timerState.ringing));
+  // (A reminder that has rung and waits to be dismissed needs no tick: it does not count down.)
   const cancelAlarmById = (id) => { try { window.VoiceCommandBridge?.cancelAlarmById?.(id); } catch (_) {} refreshTimerState(); };
   // Desktop: when the in-app timer fires, put the line in the chat and speak it if
   // spoken replies are on (the phone's ring service speaks on its own).
@@ -448,11 +474,20 @@ export function useVoiceSession({ setMessages }) {
     return () => clearInterval(h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timerActive]);
+  // A reminder's ring stopped by hand on this computer stops on the other devices too
+  // (KI-151). The phone tells them itself, from its ring service.
+  const tellOthers = () => {
+    const r = desktopTimer.ringingReminder();
+    if (r) Promise.resolve().then(() => invoke('todo_ring_stopped', { at: r.at, name: r.name })).catch(() => {});
+  };
   const stopRinging = () => {
     try { window.VoiceCommandBridge?.stopRinging?.(); } catch (_) {}
+    tellOthers();
     desktopTimer.stopRing();
     refreshTimerState();
   };
+  // The to-do reminder that rang (desktop): its line stays until this is called.
+  const dismissReminder = () => { tellOthers(); desktopTimer.dismissReminder(); refreshTimerState(); };
   const cancelTimerById = (id) => { try { if (window.VoiceCommandBridge?.cancelTimerById) window.VoiceCommandBridge.cancelTimerById(id); else desktopTimer.cancelTimerById(id); } catch (_) {} refreshTimerState(); };
   const stopStopwatch = () => { try { runClockCommand({ type: 'stopwatch_stop' }); } catch (_) {} refreshTimerState(); };
   const resetStopwatch = () => { try { runClockCommand({ type: 'stopwatch_reset' }); } catch (_) {} refreshTimerState(); };
@@ -460,11 +495,6 @@ export function useVoiceSession({ setMessages }) {
   // Wake word service lifecycle — starts/stops with the Hey Zynk toggle on Android.
   useEffect(() => {
     if (!window.WakeWordBridge) return;
-
-    // Route through the Kotlin bridge as well as the browser console: the WebView's
-    // own console output was not reaching logcat, so a real TV-test run (2026-09-05)
-    // left nine firings with zero trace of what this in-app path actually did.
-    const trace = (m) => { try { window.WakeWordBridge?.log?.(m); } catch (_) {} console.log(m); };
 
     // There is deliberately no in-app "Hey Zynk" handler any more. Every wake-word
     // trigger, screen on or off, app in front or not, is handled natively by the
@@ -479,21 +509,14 @@ export function useVoiceSession({ setMessages }) {
       setWakeWordDownloadProgress(0);
     };
     window.__nativeSpeaking = (on) => setIsNativeSpeaking(!!on);
-    // Last-resort hand-off only: the native path could not answer (no speech
-    // engine, model call failed), so it opened the app with the transcript.
-    window.__handleScreenOffTranscript = (transcript) => {
-      if (!transcript?.trim()) return;
-      trace('[WakeWord] transcript handed to the app by the native fallback: ' + transcript);
-      // Captured hands-free: the reply must be spoken regardless of the in-app setting.
-      handsFreeRef.current = true;
-      wakeTriggeredRef.current = true;
-      setTimeout(() => handleSendMessageRef.current?.(transcript.trim()), 2000);
-    };
-
+    // The page may be opened while the phone is already speaking a hands-free reply:
+    // no push comes for a state that began before the page existed, so ask once (KI-187).
+    try { setIsNativeSpeaking(!!window.WakeWordBridge?.isNativeSpeaking?.()); } catch (_) {}
     // Native prefs may lag localStorage (older build, cleared app data): push the
     // current engine choice before arming so the session matches the selector.
-    try { window.AndroidPaths?.setVoiceInputSource?.(localStorage.getItem('zynkbot_voice_input_source') || 'vosk'); } catch (_) {}
+    tellThePhone();
     try { window.AndroidPaths?.setFruitlessTone?.(localStorage.getItem('zynkbot_fruitless_tone') === 'true'); } catch (_) {}
+    try { window.AndroidPaths?.setRaiseReplyVolume?.(localStorage.getItem('zynkbot_raise_reply_volume') !== 'false'); } catch (_) {}
 
     if (heyZynkEnabled) {
       armWakeWord();
@@ -507,12 +530,22 @@ export function useVoiceSession({ setMessages }) {
       window.__wakeWordState = null;
       window.__wakeWordDownloadProgress = null;
       window.__wakeWordDownloadError = null;
-      window.__handleScreenOffTranscript = null;
       window.__nativeSpeaking = null;
       clearTimeout(wakeWordRestartTimerRef.current);
       if (window.WakeWordBridge) window.WakeWordBridge.stop();
     };
   }, [heyZynkEnabled]);
+
+  // While the phone speaks, ask it once a second whether it still does. The push that says
+  // "finished" is lost when it is sent to a page that was paused or has been replaced, and
+  // a Stop that stays on screen after the voice has ended is worse than none (KI-187).
+  useEffect(() => {
+    if (!isNativeSpeaking || !window.WakeWordBridge?.isNativeSpeaking) return;
+    const t = setInterval(() => {
+      try { if (!window.WakeWordBridge.isNativeSpeaking()) setIsNativeSpeaking(false); } catch (_) {}
+    }, 1000);
+    return () => clearInterval(t);
+  }, [isNativeSpeaking]);
 
   // VoiceButton announces dictation active/inactive via custom event. Tracked here
   // because the wake detector is owned by this hook, and VoiceButton's internal
@@ -572,6 +605,7 @@ export function useVoiceSession({ setMessages }) {
     heyZynkEnabled, setHeyZynkEnabled,
     voiceInputSource, setVoiceInputSource,
     fruitlessTone, setFruitlessTone,
+    raiseReplyVolume, setRaiseReplyVolume,
     keepScreenAwake, setKeepScreenAwake,
     showVoiceModal, setShowVoiceModal,
     // Status state
@@ -589,6 +623,7 @@ export function useVoiceSession({ setMessages }) {
     // Timer / stopwatch chip
     timerState,
     stopRinging,
+    dismissReminder,
     cancelTimerById,
     cancelAlarmById,
     stopStopwatch,

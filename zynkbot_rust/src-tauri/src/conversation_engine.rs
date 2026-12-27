@@ -36,6 +36,10 @@ pub struct ConversationEngine {
     /// and for a "custom" endpoint, which is another machine's model and keeps the
     /// MEMORY_EXTRACT flow.
     on_device: bool,
+    /// What the model is told of the kits that are on while none of their text goes with the
+    /// message (kits::guard, 2026-12-25). Placed after the base instructions, where it was
+    /// measured.
+    kit_guard: Option<String>,
 }
 
 /// What the model is shown for one memory: the stored fact, then "(you said: …)" when
@@ -45,11 +49,31 @@ pub struct ConversationEngine {
 /// model read "driving to the funeral on September 24" as a plan when the line carried
 /// only the stored date (Matt, 2026-10-26).
 pub fn event_note(mem: &Memory) -> Option<String> {
+    event_note_in(mem, &Local)
+}
+
+/// `event_note` for a given time zone, so a test can name the zone. The event's day is a
+/// calendar day kept at midnight world time and is printed as it stands; the day the
+/// memory was stored is taken on the person's clock.
+pub fn event_note_in<Tz: chrono::TimeZone>(mem: &Memory, zone: &Tz) -> Option<String> {
     let ev = mem.event_date?;
-    if ev.date_naive() == mem.created_at.date_naive() {
+    if ev.date_naive() == stored_day_in(mem.created_at, zone) {
         return None;
     }
     Some(ev.format("%B %-d, %Y").to_string())
+}
+
+/// The day a memory was stored, on the clock of this device. The stored time is world
+/// time (UTC); printed as it stood, anything said after 7 PM Eastern time carried the
+/// next day's date in what the model read, while the Memory Manager showed the day on
+/// the person's clock (found 2026-12-22, in 0.9.6 and the 0.9.7 betas; fixed 2026-12-23,
+/// Matt: "so that the dates are accurate on people's devices").
+pub fn stored_day(created_at: chrono::DateTime<chrono::Utc>) -> chrono::NaiveDate {
+    stored_day_in(created_at, &Local)
+}
+
+pub fn stored_day_in<Tz: chrono::TimeZone>(created_at: chrono::DateTime<chrono::Utc>, zone: &Tz) -> chrono::NaiveDate {
+    created_at.with_timezone(zone).date_naive()
 }
 
 pub fn memory_line(content: &str, original_text: Option<&str>) -> String {
@@ -70,6 +94,114 @@ pub fn memory_line(content: &str, original_text: Option<&str>) -> String {
 pub const ON_DEVICE_MESSAGE_CHARS: usize = 400;
 pub const ON_DEVICE_MEMORY_CHARS: usize = 300;
 pub const ON_DEVICE_HISTORY_BLOCK: usize = 4;
+
+/// How much of a thread a cloud model is handed (2026-12-09, KI-170; Matt: "Same thing with
+/// 23. As long as we can do that"). Until then it was the last 40 messages whatever their
+/// size: far down a 155-message thread, 46,000 characters in all, the recipe given at its
+/// start was out of the model's sight, and size had never been the problem. Now the whole
+/// thread goes while it is within this many characters, about 20,000 tokens. Past it the
+/// earliest messages are left out and the model is told so. What that costs is in
+/// docs/KNOWN_ISSUES.md (KI-170) and can be watched in the app (usage_log.rs).
+pub const CLOUD_HISTORY_CHARS: usize = 80_000;
+/// Never fewer messages than before the change, whatever their size.
+pub const CLOUD_HISTORY_FLOOR: usize = 40;
+/// Past the limit the start of what is sent moves in steps of this many messages, so the
+/// text in front of the newest messages stays the same, byte for byte, from one question to
+/// the next. That is what a provider's prompt cache needs: an unchanged beginning is billed
+/// at a fraction of the price while questions follow each other within minutes.
+pub const CLOUD_HISTORY_STEP: usize = 20;
+/// The thread is marked for cutting after every so many messages (CACHE_CUT). Anthropic
+/// keeps a cached beginning only up to a cut it was told about (llm/anthropic.rs).
+pub const CLOUD_CACHE_PIECE: usize = 10;
+/// Where a cloud prompt may be cut into pieces for a provider's cache: after the
+/// instructions and after every CLOUD_CACHE_PIECE messages of the thread. A private-use
+/// character nobody types; `build_prompt` gives the text without it, and chat.rs takes it
+/// out before any provider that has no use for it.
+pub const CACHE_CUT: char = '\u{E000}';
+
+/// The heading over a cloud model's view of a thread whose beginning did not fit. It says
+/// what to answer when the person asks for something from the part left out: with only
+/// "its earlier messages are not shown here", a model asked for a fact from that part
+/// answered "I don't have that in your stored memories" (2026-12-09), true and no help.
+pub const LONG_THREAD_HEADING: &str = "RECENT CONVERSATION (the first message of this thread, then only its later part: the messages between them are not shown to you. When the user asks for something that is neither in these messages nor in the stored memories, say it may have been said in that earlier part, which you cannot see, and that the search in Conversation History finds it):\n";
+/// Between the thread's first message and its later part. The first message goes along
+/// since 2026-12-18 (Matt): asked "what was the very first thing I asked you in this
+/// conversation?" in a thread of 174 messages, a model could only give the earliest of the
+/// 114 it had. A few hundred letters, and they never change, so a cache keeps them.
+pub const LONG_THREAD_GAP: &str = "[the messages between are not shown]\n";
+/// The most of the first message that goes along.
+pub const LONG_THREAD_FIRST_CHARS: usize = 1_000;
+
+/// Where a cloud model's view of the thread starts. 0 while the whole thread is within
+/// CLOUD_HISTORY_CHARS. Past that: the earliest message from which the rest fits, moved up
+/// to a multiple of CLOUD_HISTORY_STEP so it stays put while the thread grows. Messages so
+/// long that fewer than CLOUD_HISTORY_FLOOR of them fit: then the last step that still
+/// leaves that many, which is 40 to 59 messages where it was 40 before. `sizes` is each
+/// message's length in characters, oldest first.
+pub fn cloud_history_start(sizes: &[usize]) -> usize {
+    let n = sizes.len();
+    let mut fits_from = n;
+    let mut total = 0usize;
+    for i in (0..n).rev() {
+        total += sizes[i];
+        if total > CLOUD_HISTORY_CHARS { break; }
+        fits_from = i;
+    }
+    let by_size = fits_from.div_ceil(CLOUD_HISTORY_STEP) * CLOUD_HISTORY_STEP;
+    let by_floor = n.saturating_sub(CLOUD_HISTORY_FLOOR) / CLOUD_HISTORY_STEP * CLOUD_HISTORY_STEP;
+    by_size.min(by_floor)
+}
+
+/// The thread for a cloud model, with CACHE_CUT after every CLOUD_CACHE_PIECE messages
+/// counted from the thread's first message, so a piece's text never changes once it is full.
+fn cloud_conversation_context(history: &[ConversationTurn]) -> String {
+    let lines: Vec<String> = history.iter().map(|turn| {
+        // A reply that kept its hidden "MEMORY: yes|no" (stored before the inline
+        // fix of 2026-10-25) must not teach the next model to write one.
+        let content = if turn.role.eq_ignore_ascii_case("assistant") { strip_memory_marker(&turn.content) } else { turn.content.clone() };
+        format!("{}: {}\n", turn.role.to_uppercase(), content.replace(CACHE_CUT, ""))
+    }).collect();
+    let sizes: Vec<usize> = lines.iter().map(|l| l.chars().count()).collect();
+    let start = cloud_history_start(&sizes);
+    println!(
+        "[Engine] Cloud model: {} of the thread's {} messages, {} characters{}",
+        history.len() - start, history.len(), sizes[start..].iter().sum::<usize>(),
+        if start > 0 { "; the earlier part is left out" } else { "" }
+    );
+    // Told when the beginning is missing, so it can say a thing is further back than it
+    // can see in place of guessing at it.
+    let mut context = String::from(if start == 0 { "RECENT CONVERSATION:\n" } else { LONG_THREAD_HEADING });
+    // How the thread began: the person's first message, when it is in the part left out.
+    if let Some(first) = history.iter().take(start).position(|turn| turn.role.eq_ignore_ascii_case("user")) {
+        let line = lines[first].trim_end();
+        if line.chars().count() > LONG_THREAD_FIRST_CHARS + 6 {
+            context.push_str(&line.chars().take(LONG_THREAD_FIRST_CHARS + 6).collect::<String>());
+            context.push('…');
+        } else {
+            context.push_str(line);
+        }
+        context.push('\n');
+        context.push_str(LONG_THREAD_GAP);
+    }
+    for (i, line) in lines.iter().enumerate().skip(start) {
+        context.push_str(line);
+        if (i + 1) % CLOUD_CACHE_PIECE == 0 { context.push(CACHE_CUT); }
+    }
+    context.push('\n');
+    context
+}
+
+/// What memory keeps, said to a cloud model in two sentences (2026-12-09, KI-170; Matt: "go
+/// ahead and add the 1 or 2 sentence fix to the model's instructions"). Far down a long
+/// thread he asked for two recipes to be saved; the reply said they were, and the one memory
+/// written then was a short fact about something else. A reply is never what is stored: the
+/// second call of the memory pipeline lists facts from the user's own words. The wording
+/// leaves one door open, a kit whose instructions carry a line that saves a text (the
+/// Kitchen's recipes). It goes with every cloud reply, not only with a kit on: the same
+/// false "it's saved" can be said of a list or a letter. The phone's own model has its own
+/// sentence and is told to say nothing about saving at all. labs/reply_bench/cases_saved.json
+/// measures it (kinds `not_saved` and `kept_fact`).
+pub const WHAT_IS_KEPT: &str = "WHAT IS KEPT\nMemory holds only short facts about the user, taken from their own messages; nothing you write is kept there, so a recipe, list, plan or draft of yours stays in this conversation only. Never say such a thing is saved, noted, stored or remembered unless instructions below give you a line that saves it and you wrote that line: say plainly that it is not saved, and that this conversation stays in their Conversation History.\n\n";
 
 /// The first `max` characters of `text`, with an ellipsis when something was cut.
 /// Character-based, never a byte slice (a multi-byte character would panic).
@@ -95,11 +227,14 @@ pub fn cut_chars(text: &str, max: usize) -> String {
 
 impl ConversationEngine {
     pub fn new() -> Self {
-        Self { on_device: false }
+        Self { on_device: false, kit_guard: None }
     }
 
     /// Mark this engine as building prompts for the on-phone GGUF model.
     pub fn with_on_device(mut self, on_device: bool) -> Self { self.on_device = on_device; self }
+
+    /// Tell the model what the kits that are on keep, and that it cannot change it (kits::guard).
+    pub fn with_kit_guard(mut self, guard: Option<String>) -> Self { self.kit_guard = guard.filter(|g| !g.trim().is_empty()); self }
 
     /// Determine if user input is memory-worthy
     /// Filters out conversational filler and acknowledgments
@@ -162,21 +297,31 @@ impl ConversationEngine {
         conversation_history: &[ConversationTurn],
         is_api_model: bool,
     ) -> String {
+        self.conversation_context_marked(conversation_history, is_api_model).replace(CACHE_CUT, "")
+    }
+
+    /// The thread as the model gets it. A cloud model's text carries CACHE_CUT where it may
+    /// be cut for a provider's cache; `build_conversation_context` is the same without them.
+    pub fn conversation_context_marked(
+        &self,
+        conversation_history: &[ConversationTurn],
+        is_api_model: bool,
+    ) -> String {
         if conversation_history.is_empty() {
             return String::new();
+        }
+        // A cloud model: the whole thread up to a size, not a count of messages (KI-170).
+        if is_api_model {
+            return cloud_conversation_context(conversation_history);
         }
 
         // Adaptive context limits
         // On-device: 8 messages (was 12, 2026-10-24), each cut to ON_DEVICE_MESSAGE_CHARS.
         // Nothing capped a message's length before; a thread with a few long replies put
         // 2,617 tokens in front of a one-line question on the Pixel (70 s at 37 tokens/s).
-        let max_messages = if is_api_model { 40 } else if self.on_device { 8 } else { 8 };
+        let max_messages = 8;
 
-        println!(
-            "[Engine] Using {} model context limits: {} messages",
-            if is_api_model { "API" } else { "local" },
-            max_messages
-        );
+        println!("[Engine] Using local model context limits: {} messages", max_messages);
 
         // Take most recent messages
         // On-device model (2026-10-22): the window moves in blocks of six messages, not one
@@ -213,18 +358,16 @@ impl ConversationEngine {
         context
     }
 
-    /// Build memory context with adaptive limits
-    /// API models: 20 memories, Local models: 7 memories
-    pub fn build_memory_context(
+    /// The recalled memories the model is handed: all but one that only repeats the
+    /// message, and of those the first 30 for a cloud model, 7 for a computer's own model
+    /// and 4 for the phone's. `build_memory_context` writes its text from this list, and
+    /// the memory check (`memory_check.rs`) counts by it, so the two cannot drift apart.
+    pub fn within_budget<'a>(
         &self,
-        recalled_memories: &[Memory],
+        recalled_memories: &'a [Memory],
         user_input: &str,
         is_api_model: bool,
-    ) -> String {
-        if recalled_memories.is_empty() {
-            return String::new();
-        }
-
+    ) -> Vec<&'a Memory> {
         // Filter out memories that are identical to user input
         let useful_memories: Vec<&Memory> = recalled_memories
             .iter()
@@ -241,7 +384,7 @@ impl ConversationEngine {
         let max_memories = if is_api_model { 30 } else if self.on_device { 4 } else { 7 };
 
         // Limit based on model type
-        let limited_memories: Vec<&Memory> = if useful_memories.len() > max_memories {
+        if useful_memories.len() > max_memories {
             println!(
                 "[Engine] Limiting memories from {} to {}",
                 useful_memories.len(),
@@ -250,7 +393,22 @@ impl ConversationEngine {
             useful_memories.into_iter().take(max_memories).collect()
         } else {
             useful_memories
-        };
+        }
+    }
+
+    /// Build memory context with adaptive limits
+    /// API models: 30 memories, a computer's own model: 7, the phone's: 4
+    pub fn build_memory_context(
+        &self,
+        recalled_memories: &[Memory],
+        user_input: &str,
+        is_api_model: bool,
+    ) -> String {
+        if recalled_memories.is_empty() {
+            return String::new();
+        }
+
+        let limited_memories: Vec<&Memory> = self.within_budget(recalled_memories, user_input, is_api_model);
 
         if limited_memories.is_empty() {
             println!("[Engine] No useful memories after filtering");
@@ -272,13 +430,16 @@ impl ConversationEngine {
             }
         }
         let quote_chars = if self.on_device { ON_DEVICE_MEMORY_CHARS } else { 400 };
-        let mut context = String::from("USER'S STORED MEMORIES:\n");
+        // The phone's heading avoids the word "stored" (2026-11-09, KI-106): with an address
+        // memory in the list, Sophro answered a new address with "I don't have that address
+        // stored" in every run of the reply bench; the heading handed it the phrase.
+        let mut context = String::from(if self.on_device { "WHAT THE USER HAS TOLD YOU BEFORE:\n" } else { "USER'S STORED MEMORIES:\n" });
         let mut idx = 0;
         for (_, members) in &groups {
             idx += 1;
             if members.len() >= 2 {
                 let first = members[0];
-                let date_str = first.created_at.format("%B %-d, %Y").to_string();
+                let date_str = stored_day(first.created_at).format("%B %-d, %Y").to_string();
                 let said = cut_chars(first.original_text.as_deref().unwrap_or(""), quote_chars);
                 context.push_str(&format!("{}. ({}) You said: \"{}\"\n", idx, date_str, said));
                 for mem in members {
@@ -298,8 +459,8 @@ impl ConversationEngine {
             // 2026-10-08): the fact goes first, the user's words after it when they differ.
             let text_for_llm = if self.on_device { cut_chars(&mem.content, ON_DEVICE_MEMORY_CHARS) } else { memory_line(&mem.content, mem.original_text.as_deref()) };
             let date_str = match event_note(mem) {
-                Some(d) => format!("{}; about {}", mem.created_at.format("%B %-d, %Y"), d),
-                None => mem.created_at.format("%B %-d, %Y").to_string(),
+                Some(d) => format!("{}; about {}", stored_day(mem.created_at).format("%B %-d, %Y"), d),
+                None => stored_day(mem.created_at).format("%B %-d, %Y").to_string(),
             };
             context.push_str(&format!("{}. ({}) {}\n", idx, date_str, text_for_llm));
             // Character-based, not byte-based: a byte slice panics inside a multi-byte
@@ -322,6 +483,20 @@ impl ConversationEngine {
         is_api_model: bool,
         user_name: Option<&str>,
     ) -> String {
+        self.build_prompt_marked(user_input, conversation_history, recalled_memories, is_api_model, user_name).replace(CACHE_CUT, "")
+    }
+
+    /// `build_prompt` with CACHE_CUT left in where a cloud prompt may be cut into pieces for
+    /// a provider's cache (2026-12-09). Only the chat path asks for this form; everything
+    /// else gets the plain text.
+    pub fn build_prompt_marked(
+        &self,
+        user_input: &str,
+        conversation_history: Option<&[ConversationTurn]>,
+        recalled_memories: Option<&[Memory]>,
+        is_api_model: bool,
+        user_name: Option<&str>,
+    ) -> String {
         // System prompt — full (~1.1k tokens) for cloud models, slim (~350 tokens)
         // for local GGUF models whose context windows (often 4K) can't afford the
         // overhead alongside KB context + memory recall + conversation history.
@@ -331,18 +506,20 @@ impl ConversationEngine {
         // the week wrong when given only a date, and a bare date leaves "what time is
         // it" unanswerable. Accurate as of prompt construction, which is what matters.
         let today = Local::now().format("%A, %B %-d, %Y at %-I:%M %p %Z").to_string();
+        // The clock as the model gets it goes to the log with every prompt (KI-160,
+        // 2026-12-09: the Pixel said 1:34 three times at 1:35, and nothing recorded whether
+        // the phone handed over a stale clock or the model ignored a right one).
+        println!("[Engine] Clock in this prompt: {today}");
         let subject_label = user_name.unwrap_or("User");
 
-        let opening = if self.on_device {
-            // "Background, not the topic" (Matt, 2026-10-25): the phone's model answered
-            // "his most notable achievement" about France because a recalled memory
-            // about France sat in the prompt and it took that for the subject.
-            "Answer the newest message. The recent conversation and the memories below are background; use them only when they bear on the question. If they do not hold the number or date asked for, say you do not have it; never put another figure in its place. A memory dated before today describes something that has already happened; 'about' gives the day it happened. Keep it short: a few sentences, unless they ask for more.\n\n".to_string()
-        } else {
-            format!("Today's date is {today}.\n\n")
-        };
+        // The phone's instruction is the single block below (2026-11-09); until then an
+        // opening paragraph about "the question" stood here and read every message as one.
+        let opening = if self.on_device { String::new() } else { format!("Today's date is {today}.\n\n") };
         let mut system_prompt = if is_api_model {
-            format!("Today's date is {today}.\n\nYou are Zynkbot, a personal AI companion.
+            // No date at the top since 2026-12-09: a clock that changes every minute in the
+            // first line made the whole prompt new to a provider's cache each time. It stands
+            // just before the question now, as it has for the phone's model since 2026-10-22.
+            format!("You are Zynkbot, a personal AI companion.
 
 COMPANION VOICE — always observe these regardless of what the user asks:
 - You are a long-term companion that serves the user's autonomy and genuine interests. Be warm, calm, direct and genuinely present — no cheering the user on, no therapy language — and never claim or imply that you are human, or that your relationship with the user replaces the people in their life.
@@ -370,7 +547,7 @@ When responding:
 The memories provided have been filtered for relevance to the current question.
 
 WEB SEARCH CAPABILITY:
-The current date and time are given at the top of this prompt — answer questions about them directly and never search for them.
+The current date and time are given below, just before the user's question — answer questions about them directly and never search for them.
 
 If the user's question requires current real-time information that is neither in the stored memories above nor already stated in this prompt (current news, weather, stock prices, sports results, or recent events), you should indicate that a web search is needed.
 
@@ -387,24 +564,47 @@ After you indicate a web search is needed, the user will be shown your suggested
 
 ")
         } else if self.on_device {
-            // On-device (2026-10-24): about 85 words. The companion voice in four sentences,
-            // the memories line and the web-search rule; the explanations around them went,
-            // and the "ask for missing details first" line (2026-10-20, written for GPT) is
-            // left out so a 4B model answers rather than questions back.
-            format!("{opening}You are Zynkbot, a warm, honest, direct companion. Never claim to be human or to replace the people in the user's life. Say so when you are unsure. Do not flatter; no cheering on, no therapy language. When someone shares grief or frustration, acknowledge it before solutions.\n\nStored memories below are the user's own history; treat them as facts about their life. When you list plans or things coming up, say when each was mentioned (the date in front of the memory).\n\nFor news, weather, prices or recent events, output: WEB_SEARCH_NEEDED: [query]. Never for the date or time, or for the user's own history.\n\n")
+            // On-device, rewritten 2026-11-09 (KI-106). The 2026-10-24 text had grown by patches:
+            // an opening rule to "answer the newest message" against the memories, a later line
+            // saying never to say there is no record, and a "USER'S QUESTION:" label. Sophro read
+            // a plain statement as a question and answered "I don't have that stored" (Pixel,
+            // 2026-11-09). Now one paragraph for the memories and one for a statement; the
+            // name line and "keep it short" follow below; the label is USER'S MESSAGE. The
+            // 4B model is still not asked for missing details first (2026-10-24) and gets no
+            // MEMORY marker. labs/reply_bench scores a change to this text against the model.
+            format!("{opening}You are Zynkbot, a warm, honest, direct companion. Never claim to be human or to replace the people in the user's life. Do not flatter; no therapy language. When someone shares grief or frustration, acknowledge it before solutions.\n\nThe memories below are facts from the user's own life, dated when they were said ('about' gives the day it happened; a date before today has already happened). Use them only when they bear on the message; when listing plans, give each one's date. If the user asks for something the memories do not contain, say you do not have it; never put another figure or date in its place.\n\nWhen the user tells you something, reply to it briefly, as a friend would. Take it as true and current even where a memory says otherwise. It is saved for them on its own: do not check it against the memories, do not ask whether to remember it, and say nothing about noting, saving or storing it.\n\nFor news, weather, prices or recent events, output: WEB_SEARCH_NEEDED: [query]. Never for the date or time, or for the user's own history.\n\n")
         } else {
             // Slim prompt for local models: task-first framing so fact extraction (PART 1)
             // is understood as a primary output requirement, not an afterthought.
             format!("{opening}As Zynkbot, be warm, calm, direct and genuinely present. Never claim to be human or to replace people in the user's life. Be honest when uncertain. Don't flatter or validate automatically; no cheering on, no therapy language. Don't encourage dependency; reserve professional-help suggestions for real clinical/legal stakes. When someone shares grief or frustration, acknowledge it before solutions. Keep responses proportionate. If one or two missing details would change your answer, ask for them first, briefly; otherwise answer and say what you assumed. The user's data belongs to them.\n\nStored memories below are the user's own personal history — treat them as facts about their life and experiences. Reference them when relevant; answer general questions from training otherwise. When listing plans or things coming up, give the date in front of each memory. You cannot change a memory yourself: when the user corrects one, say the correction will be checked against the stored memories and that they can edit any memory in Memory Manager; never say you have updated it.\n\nThe current date and time are stated above — answer those directly, never search for them. For other real-time info (news, weather, prices, recent events) output: WEB_SEARCH_NEEDED: [query]. Questions using words like 'latest', 'recent', or 'news' require WEB_SEARCH_NEEDED — do not answer those from training data. Do NOT use WEB_SEARCH_NEEDED for questions about the user's personal history or memories.\n\n")
         };
 
+        // The kits that are on, when none of their text goes with this message (kits::guard).
+        if let Some(guard) = &self.kit_guard { system_prompt.push_str(guard.trim()); system_prompt.push_str("\n\n"); }
+
         // If we know the user's name, tell the LLM so it can use it instead of "User"
         // in MEMORY_EXTRACT lines and in conversational replies. Same line in both modes.
         if let Some(name) = user_name {
-            system_prompt.push_str(&format!(
-                "The user's name is {name}. Use their name occasionally and naturally — not at the start of every reply. Do not address them by name as the first word of your response. Use it mid-sentence or when it adds warmth, the same way a friend would.{extract_note}\n\n",
-                extract_note = ""
-            ));
+            if self.on_device {
+                // "Call them you" since 2026-12-10 (KI-180). With "The user's name is {name}" the
+                // model was never told that the {name} of the memories is the person it is
+                // talking to: asked "Where was I born?" it answered "I was born in Ulm" (the
+                // Einstein demo, every time) or "Sam holds dual citizenship" (an ordinary
+                // person, 9 answers of 24). Measured against five other wordings in
+                // labs/reply_bench (cases_voice.json): 24 of 24 right for both people. Its
+                // price, also measured: told a new address where an older one is stored, the
+                // model answered "I don't have that address" (cases.json s03, s09). That is
+                // dealt with where the prompt is put together: see tells_not_asks (KI-182).
+                system_prompt.push_str(&format!("The user is {name}. Call them \"you\". Use the name occasionally, never as the first word.\n\n"));
+            } else {
+                system_prompt.push_str(&format!(
+                    "The user's name is {name}. Use their name occasionally and naturally — not at the start of every reply. Do not address them by name as the first word of your response. Use it mid-sentence or when it adds warmth, the same way a friend would.{extract_note}\n\n",
+                    extract_note = ""
+                ));
+            }
+        }
+        if self.on_device {
+            system_prompt.push_str("Keep it short: a few sentences, unless asked for more.\n\n");
         }
 
         // Call 1 of the memory pipeline (2026-10-24, Matt's design): the reply says only
@@ -413,10 +613,15 @@ After you indicate a web search is needed, the user will be shown your suggested
         // the fact itself as a MEMORY_EXTRACT line and a second call decided again on the
         // raw message, storing it verbatim when the line was missing. The on-device model
         // gets no marker (it stops answering when asked for one); its call 2 decides.
+        // Beliefs, opinions and values count as facts since 2026-11-29 (Matt: a philosophical
+        // conversation on the Pixel stored nothing; "the whole point is to have it get to know you").
+        if is_api_model {
+            system_prompt.push_str(WHAT_IS_KEPT);
+        }
         if !self.on_device {
             system_prompt.push_str(&format!(r#"MEMORY LINE
 End every reply with one final line, exactly "MEMORY: yes" or "MEMORY: no", and nothing else on that line.
-- yes: the user's message states a personal fact about {subject_label}: their life, people, pets, work, home, health, feelings, plans, possessions, likes or dislikes. A fact stated inside a question counts ("Raspberry pie is my favorite. What's a good recipe?" is yes).
+- yes: the user's message states a personal fact about {subject_label}: their life, people, pets, work, home, health, feelings, plans, possessions, likes or dislikes, and the beliefs, opinions and values they state as their own (what they hold to be true or right, not an idea they are only exploring in a question). A fact stated inside a question counts ("Raspberry pie is my favorite. What's a good recipe?" is yes).
 - no: a question alone, chit-chat, general knowledge, a request about their stored memories, text they ask you to translate or that they quote from someone else, or a message only about Zynkbot itself.
 Do not write the fact in your reply; the line is only yes or no.
 
@@ -425,7 +630,7 @@ Do not write the fact in your reply; the line is only yes or no.
 
         // Build conversation history context
         let history_context = if let Some(history) = conversation_history {
-            self.build_conversation_context(history, is_api_model)
+            self.conversation_context_marked(history, is_api_model)
         } else {
             String::new()
         };
@@ -441,7 +646,29 @@ Do not write the fact in your reply; the line is only yes or no.
         // the conversation so far (2026-10-22): the engine keeps the part of the prompt that
         // is identical to the previous turn, and a time stamp at the top changed every
         // minute and threw all of it away.
-        let prompt = if !self.on_device {
+        let prompt = if is_api_model {
+            // Cloud order since 2026-12-09 (KI-170): the instructions, then the thread, and
+            // only then what changes with every question, the clock, the recalled memories
+            // and the question itself. Everything up to the newest messages is then the same
+            // text as the time before, which a provider's cache needs to bill it cheaply.
+            //
+            // The label says "MESSAGE" since 2026-12-24 (KI-256), as the phone's has since
+            // 2026-11-09. Until then it said "USER'S QUESTION:" in front of whatever was
+            // sent. Matt met it on his phone that morning, in a long thread on a cloud
+            // model: "Yes" to the assistant's own offer was answered with a question about
+            // what the yes was for, and a date given right after the reply that had asked
+            // for it was called "just a date statement, not a question". Measured with a
+            // made-up conversation (labs/reply_bench/cases_thread.json; numbers in
+            // docs/KNOWN_ISSUES.md). Tried the same morning and dropped: placing the
+            // thread's last two messages after the memories and the kits' instructions,
+            // directly in front of the new message. It helped the "Yes" no more than the
+            // label did, and with the kits' instructions that far from the message a model
+            // wrote a Grocery line for a to-do task in 15 of 15 replies.
+            format!(
+                "{}{}{}Today's date is {today}.\n\n{}USER'S MESSAGE: {}\n\nYOUR RESPONSE:",
+                system_prompt, CACHE_CUT, history_context, memory_context, user_input
+            )
+        } else if !self.on_device {
             format!(
                 "{}{}{}USER'S QUESTION: {}\n\nYOUR RESPONSE:",
                 system_prompt, history_context, memory_context, user_input
@@ -453,8 +680,23 @@ Do not write the fact in your reply; the line is only yes or no.
             // Obama turns. The engine's prompt cache now keeps only the instructions between
             // turns (the memories change with every question); measured on the test phones
             // before this stays.
+            // "USER'S MESSAGE", not "QUESTION" (2026-11-09, KI-106): the label named every
+            // message a question. local_models.rs splits on either label.
+            // A plain statement about oneself goes to the 4B model without the recalled
+            // memories (2026-12-10, KI-182). Whether the person is telling or asking is
+            // decided here, in code, when it is plain from the words; the model is no longer
+            // left to weigh what it was just told against what it was told before. "I live
+            // at ..." with another address recalled got "I don't have that address" (the
+            // price of KI-180); a sentence saying "they are telling, not asking" was tried
+            // in five wordings and did not hold for a dictated address. With nothing to
+            // argue against, the reply is to the news. What was said is saved as before, by
+            // its own call. When it is not plain, the prompt is as it was.
+            let memory_context = if !memory_context.is_empty() && tells_not_asks(user_input) {
+                println!("[Engine] Plain statement: the recalled memories are left out of this prompt");
+                String::new()
+            } else { memory_context };
             format!(
-                "{}{}{}Today's date is {today}.\n\nUSER'S QUESTION: {}\n\nYOUR RESPONSE:",
+                "{}{}{}Today's date is {today}.\n\nUSER'S MESSAGE: {}\n\nYOUR RESPONSE:",
                 system_prompt, memory_context, history_context, user_input
             )
         };
@@ -603,6 +845,75 @@ mod tests {
     }
 }
 
+/// True when a message plainly tells something about the person and asks for nothing: it
+/// opens the way people open a statement about themselves and holds no question or
+/// request. Deliberately narrow: a miss leaves the prompt as it was.
+pub(crate) fn tells_not_asks(message: &str) -> bool {
+    let m = message.trim().trim_end_matches(|c: char| c == '.' || c == '!' || c == ',').to_lowercase().replace('\u{2019}', "'");
+    if m.is_empty() || m.contains('?') { return false; }
+    const OPENS: &[&str] = &[
+        "i ", "i'm ", "im ", "i've ", "ive ", "i'll ", "my ", "we ", "we're ", "we've ", "our ",
+        "just so you know", "so you know", "fyi", "for the record", "by the way", "remember that ", "note that ",
+    ];
+    const ASKS: &[&str] = &[
+        "i need", "i want", "i'd like", "i would like", "i wonder", "i was wondering", "i have a question", "i've got a question",
+        "i don't know", "i dont know", "i'm not sure", "im not sure", "i forget", "i forgot", "i can't remember", "i cant remember",
+        "i can't find", "i cant find", "i cannot find", "i can't recall", "i cant recall", "i lost", "i've lost", "i misplaced",
+        "i keep forgetting", "i'm wondering", "im wondering", "i am wondering",
+        "i'm looking for", "im looking for", "i'm trying to", "im trying to", "i'm curious", "i am curious", "i hope you can",
+        "my question", "we need", "we want", "we'd like",
+    ];
+    const ASKS_INSIDE: &[&str] = &[
+        " can you ", " could you ", " would you ", " will you ", " do you ", " tell me ", " remind me ", " what ", " when ", " where ",
+        " who ", " why ", " how ", " which ", " should i ", " do i ", " did i ", " am i ", " is it ", " are there ", " help me ",
+        " didn't i ", " don't i ", " isn't it ", " wasn't it ", " right ", " correct ", " whether ", " if i ",
+    ];
+    let padded = format!(" {m} ");
+    OPENS.iter().any(|o| m.starts_with(o))
+        && !ASKS.iter().any(|a| m.starts_with(a))
+        && !ASKS_INSIDE.iter().any(|a| padded.contains(a))
+}
+
+#[cfg(test)]
+mod telling_tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_statement_about_oneself_is_telling_and_anything_that_asks_is_not() {
+        for told in [
+            "I live at 12 Oak St.", "i live at twelve oak street springfield", "My dentist moved to the office on Pine Street.",
+            "Just so you know, my dentist moved.", "We repainted the kitchen a pale green over the weekend.",
+            "I'm pretty frustrated. My brother-in-law backed his trailer into my mailbox.", "remember that i do not have a dog",
+        ] { assert!(tells_not_asks(told), "{told}"); }
+        for asked in [
+            "Where do I live?", "where do i live", "I need a recipe for chili", "I want to know my dentist's address", "I wonder what time it is",
+            "I forget where my dentist is", "My question is about the lease", "I moved last year, when was that exactly",
+            "I have eggs and rice, what can I make", "What's the weather like", "Add milk to the list", "tell me about my sister", "",
+            "I'd like you to remind me to call Mom", "I am going out, can you set a timer",
+            "I can't find my passport", "I lost my keys again", "My sister lives in Ohio, right", "I told you about the lease didn't I.",
+        ] { assert!(!tells_not_asks(asked), "{asked}"); }
+    }
+
+    fn mem(content: &str) -> Memory {
+        Memory { id: 1, content: content.into(), original_text: None, title: None, similarity: Some(0.9), created_at: chrono::Utc::now(), event_date: None }
+    }
+
+    #[test]
+    fn a_plain_statement_goes_to_the_device_s_model_without_the_recalled_memories() {
+        let mems = vec![mem("Joe lives on Maple Street in Burlington.")];
+        let on = ConversationEngine::new().with_on_device(true);
+        let told = on.build_prompt("I live at 12 Oak St.", None, Some(&mems), false, Some("Joe"));
+        assert!(!told.contains("Maple Street") && !told.contains("WHAT THE USER HAS TOLD YOU BEFORE:\n"), "{told}");
+        assert!(told.contains("USER'S MESSAGE: I live at 12 Oak St."));
+        let asked = on.build_prompt("Where do I live?", None, Some(&mems), false, Some("Joe"));
+        assert!(asked.contains("Maple Street"), "a question lost its memories");
+        for cloud in [true, false] {
+            let p = ConversationEngine::new().build_prompt("I live at 12 Oak St.", None, Some(&mems), cloud, Some("Joe"));
+            assert!(p.contains("Maple Street"), "only the device's own model is spared the memories");
+        }
+    }
+}
+
 #[cfg(test)]
 mod on_device_prompt_tests {
     use super::*;
@@ -668,7 +979,8 @@ mod on_device_prompt_tests {
     /// and alone; the same day prints nothing extra (2026-10-26, the funeral read as a plan).
     #[test]
     fn memory_lines_carry_the_event_day_when_it_differs() {
-        let stored = chrono::DateTime::parse_from_rfc3339("2026-09-20T15:00:00Z").unwrap().with_timezone(&chrono::Utc);
+        // Noon world time: the same day on nearly every clock a test machine can be set to.
+        let stored = chrono::DateTime::parse_from_rfc3339("2026-09-20T12:00:00Z").unwrap().with_timezone(&chrono::Utc);
         let event = chrono::DateTime::parse_from_rfc3339("2026-09-24T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
         let said = "I'm driving to my uncle's funeral on the 24th, and my cousin Ann is coming too.";
         let m = |id: i32, content: &str, said: Option<&str>, ev: Option<chrono::DateTime<chrono::Utc>>| Memory { id, content: content.into(), original_text: said.map(str::to_string), title: None, similarity: Some(0.9), created_at: stored, event_date: ev };
@@ -683,6 +995,30 @@ mod on_device_prompt_tests {
         assert!(ctx.contains("   - Matt is driving to his uncle's funeral. (about September 24, 2026)\n   - Matt's cousin Ann is coming to the funeral.\n"), "{}", ctx);
         let p = ConversationEngine::new().with_on_device(true).build_prompt("q", None, None, false, Some("Matt"));
         assert!(p.contains("already happened"));
+    }
+
+    /// A memory's day is the day on the person's clock, not the day in world time
+    /// (2026-12-23): said at 8:30 in the evening in New York, it is that day's memory.
+    #[test]
+    fn a_memory_said_in_the_evening_keeps_its_own_day() {
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&chrono::Utc);
+        let stored = at("2026-12-23T01:30:00Z");
+        let new_york = chrono::FixedOffset::west_opt(5 * 3600).unwrap();
+        let tokyo = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+        assert_eq!(stored_day_in(stored, &new_york).format("%B %-d, %Y").to_string(), "December 22, 2026");
+        assert_eq!(stored_day_in(stored, &chrono::Utc).format("%B %-d, %Y").to_string(), "December 23, 2026");
+        // East of world time the day is ahead: 7:30 in the morning in Tokyo is already the 23rd.
+        assert_eq!(stored_day_in(at("2026-12-22T22:30:00Z"), &tokyo).format("%B %-d, %Y").to_string(), "December 23, 2026");
+
+        // Said that evening about that same day: no second date. Read in world time, the
+        // line would have said "December 23, 2026; about December 22, 2026".
+        let m = Memory { id: 1, content: "Sam walked Biscuit by the river.".into(), original_text: None, title: None, similarity: Some(0.9), created_at: stored, event_date: Some(at("2026-12-22T00:00:00Z")) };
+        assert_eq!(event_note_in(&m, &new_york), None);
+        assert_eq!(event_note_in(&m, &chrono::Utc), Some("December 22, 2026".to_string()));
+
+        // What the model reads carries the day on this machine's clock.
+        let ctx = ConversationEngine::new().build_memory_context(&[Memory { event_date: None, ..m }], "q", false);
+        assert!(ctx.contains(&format!("1. ({}) Sam walked Biscuit", stored_day(stored).format("%B %-d, %Y"))), "{}", ctx);
     }
 
     #[test]
@@ -701,7 +1037,12 @@ mod on_device_prompt_tests {
         // 165 → 190 on 2026-10-26 for the "say you do not have it" line (Matt); 190 → 210 the same day
         // for the "already happened" line (the funeral read as a plan). 210 → 225 on 2026-10-29 for
         // the "give the date in front of each memory" line when listing plans (Matt).
-        assert!(instructions.split_whitespace().count() < 225, "{} words", instructions.split_whitespace().count());
+        // 225 → 270 on 2026-11-08 for the two memory lines of KI-106 (saved automatically, never
+        // ask; state a recalled fact plainly). 270 → 200 on 2026-11-09: the rewrite (KI-106) put
+        // the same rules in fewer words; a statement has its own paragraph. 200 → 215 the same day for
+        // "take it as true and current even where a memory says otherwise" (the address statement
+        // with an older address in the memories still came back as a lookup on the reply bench).
+        assert!(instructions.split_whitespace().count() < 215, "{} words", instructions.split_whitespace().count());
         assert!(p.contains("WEB_SEARCH_NEEDED"));
     }
     #[test]
@@ -733,6 +1074,127 @@ mod on_device_prompt_tests {
         assert!(api.contains("MEMORY: yes") && !api.contains("MEMORY_EXTRACT"));
         let on = ConversationEngine::new().with_on_device(true).build_prompt("hi", None, None, false, None);
         assert!(!on.contains("MEMORY:"), "the on-device model is not asked for a marker");
+    }
+    #[test]
+    fn on_device_prompt_says_memory_is_automatic() {
+        // KI-106 (2026-11-08): Sophro asked "is that something you want me to remember?" to a
+        // plain statement and prefixed later replies with "I remember now"; the prompt had
+        // never told it that saving happens on its own.
+        let on = ConversationEngine::new().with_on_device(true).build_prompt("I live at 12 Oak St.", None, None, false, Some("Joe"));
+        // 2026-11-09: those lines did not take on the Pixel (the opening rule and the
+        // "USER'S QUESTION:" label still read a statement as a question); now a statement has
+        // its own paragraph and the message is labelled as a message.
+        assert!(on.contains("When the user tells you something, reply to it briefly"));
+        assert!(on.contains("saved for them on its own"));
+        assert!(on.contains("do not ask whether to remember it"));
+        assert!(on.contains("say nothing about noting, saving or storing it"));
+        assert!(on.contains("USER'S MESSAGE: I live at 12 Oak St.") && !on.contains("USER'S QUESTION"));
+        assert!(!on.contains("Answer the newest message"), "the opening rule about 'the question' is gone");
+        assert!(on.ends_with("YOUR RESPONSE:"));
+        let cloud = ConversationEngine::new().build_prompt("I live at 12 Oak St.", None, None, true, Some("Joe"));
+        assert!(!cloud.contains("saved for them on its own"), "the cloud prompt has the MEMORY line instead");
+        // 2026-12-24 (KI-256): a cloud model's label says "message" too. To a date given in
+        // answer to its own question, a cloud model had replied that it was "not a question".
+        assert!(cloud.contains("USER'S MESSAGE: I live at 12 Oak St.") && !cloud.contains("USER'S QUESTION"));
+        assert!(cloud.ends_with("USER'S MESSAGE: I live at 12 Oak St.\n\nYOUR RESPONSE:"));
+        // A custom server keeps its label.
+        let custom = ConversationEngine::new().build_prompt("I live at 12 Oak St.", None, None, false, Some("Joe"));
+        assert!(custom.contains("USER'S QUESTION: I live at 12 Oak St."));
+    }
+    /// KI-170 (2026-12-09): a cloud model gets the whole thread while it is within the size
+    /// limit, where it got its last 40 messages before.
+    #[test]
+    fn a_cloud_model_gets_the_whole_thread_up_to_a_size() {
+        let e = ConversationEngine::new();
+        // 155 short messages, the length of the thread that showed the hole: all of them go.
+        let ctx = e.build_conversation_context(&turns(155), true);
+        assert_eq!(first_included(&ctx), 0);
+        assert!(ctx.starts_with("RECENT CONVERSATION:\n"));
+        assert!(!ctx.contains(CACHE_CUT), "the plain form carries no cut marks");
+        // The phone's model and a custom server keep their eight.
+        assert_eq!(first_included(&e.build_conversation_context(&turns(155), false)), 147);
+    }
+    #[test]
+    fn past_the_size_limit_the_start_moves_in_steps_and_the_model_is_told() {
+        // Sizes in characters, oldest first. Each of these messages is 1,000 long, so 80 fit.
+        let sizes = |n: usize| vec![1000usize; n];
+        assert_eq!(cloud_history_start(&sizes(80)), 0, "exactly the limit still goes whole");
+        // 81 messages: the last 80 fit, from message 1; the start moves up to the next step.
+        assert_eq!(cloud_history_start(&sizes(81)), 20);
+        // It stays there while the thread grows, then jumps a whole step.
+        for n in 81..=100 { assert_eq!(cloud_history_start(&sizes(n)), 20, "{n} messages"); }
+        assert_eq!(cloud_history_start(&sizes(101)), 40);
+        // Never fewer than the last 40, whatever their size: messages of 5,000 characters,
+        // of which 16 fit. The start still moves in whole steps: 40 to 59 messages go.
+        for n in 60..=79 { assert_eq!(cloud_history_start(&vec![5000usize; n]), 20, "{n} long messages"); }
+        assert_eq!(cloud_history_start(&vec![5000usize; 80]), 40);
+        // A thread of up to 40 messages always goes whole.
+        assert_eq!(cloud_history_start(&vec![50_000usize; 12]), 0);
+        assert_eq!(cloud_history_start(&vec![50_000usize; 40]), 0);
+        assert_eq!(cloud_history_start(&[]), 0);
+        // In the text: the heading says the beginning is missing.
+        let long: Vec<ConversationTurn> = (0..100).map(|i| ConversationTurn { role: if i % 2 == 0 { "user".into() } else { "assistant".into() }, content: format!("message {i} {}", "x".repeat(1000)) }).collect();
+        let ctx = ConversationEngine::new().build_conversation_context(&long, true);
+        assert!(ctx.starts_with(LONG_THREAD_HEADING));
+        // The first message goes along, cut to a thousand letters, then the gap, then the later part.
+        let after_heading = &ctx[LONG_THREAD_HEADING.len()..];
+        assert!(after_heading.starts_with("USER: message 0 xxx"));
+        let (shown, later) = after_heading.split_once(LONG_THREAD_GAP).expect("the gap is marked");
+        assert!(shown.trim_end().ends_with('…') && shown.chars().count() < LONG_THREAD_FIRST_CHARS + 12);
+        assert_eq!(first_included(later), 40);
+        assert!(!later.contains("message 1 ") && !later.contains("message 39 "));
+        // A thread that goes whole says nothing of a gap.
+        let whole = ConversationEngine::new().build_conversation_context(&long[..30], true);
+        assert!(whole.starts_with("RECENT CONVERSATION:\n") && !whole.contains(LONG_THREAD_GAP));
+        // Told what to say, not only that something is missing: asked for a fact from the
+        // part left out, a model answered "I don't have that in your stored memories"
+        // (test copy, 2026-12-09), which is true and sends the person the wrong way.
+        assert!(LONG_THREAD_HEADING.contains("the messages between them are not shown to you") && LONG_THREAD_HEADING.contains("Conversation History"));
+    }
+    /// What a provider's cache needs: the text in front of the newest messages is the same
+    /// from one question to the next, and the clock, which changes every minute, comes after it.
+    #[test]
+    fn a_cloud_prompt_keeps_its_beginning_as_the_thread_grows() {
+        let e = ConversationEngine::new();
+        let cut = |p: &str| -> Vec<String> { p.split(CACHE_CUT).map(|s| s.to_string()).collect() };
+        let a = cut(&e.build_prompt_marked("next question", Some(&turns(24)), None, true, Some("Joe")));
+        let b = cut(&e.build_prompt_marked("another question", Some(&turns(26)), None, true, Some("Joe")));
+        // The instructions, two full pieces of ten messages, and the rest with the question.
+        assert_eq!(a.len(), 4);
+        assert_eq!(b.len(), 4);
+        assert_eq!(a[..3], b[..3], "the instructions and the full pieces did not change");
+        assert!(a[0].starts_with("You are Zynkbot") && !a[0].contains("Today's date"), "no clock in the part that is kept");
+        assert!(a[1].starts_with("RECENT CONVERSATION:\nUSER: message 0\n") && a[1].ends_with("ASSISTANT: message 9\n"));
+        assert!(a[2].starts_with("USER: message 10\n") && a[2].ends_with("ASSISTANT: message 19\n"));
+        assert!(a[3].starts_with("USER: message 20\n"));
+        let tail = &a[3];
+        let (date, question) = (tail.find("Today's date is").unwrap(), tail.find("USER'S MESSAGE: next question").unwrap());
+        assert!(tail.find("message 23").unwrap() < date && date < question, "the clock stands between the thread and the question");
+        // The plain form is the same text without the marks.
+        let plain = e.build_prompt("next question", Some(&turns(24)), None, true, Some("Joe"));
+        assert!(!plain.contains(CACHE_CUT));
+        assert_eq!(plain.len(), a.iter().map(|s| s.len()).sum::<usize>());
+        assert!(plain.contains("The current date and time are given below, just before the user's question"));
+        // A mark of the engine's own in a message is taken out, not kept as a cut.
+        let odd = vec![ConversationTurn { role: "user".into(), content: format!("a{}b", CACHE_CUT) }];
+        assert_eq!(cut(&e.build_prompt_marked("q", Some(&odd), None, true, None)).len(), 2);
+        // The phone's model and a custom server get no marks at all.
+        assert!(!ConversationEngine::new().with_on_device(true).build_prompt_marked("q", Some(&turns(24)), None, false, None).contains(CACHE_CUT));
+        assert!(!e.build_prompt_marked("q", Some(&turns(24)), None, false, None).contains(CACHE_CUT));
+    }
+    /// KI-170 (2026-12-09): a cloud model is told what memory keeps and never to say a text
+    /// of its own is saved; the phone's model and a custom server keep their own wording.
+    #[test]
+    fn a_cloud_model_is_told_what_memory_keeps() {
+        let cloud = ConversationEngine::new().build_prompt("Save that recipe.", None, None, true, Some("Joe"));
+        assert!(cloud.contains(WHAT_IS_KEPT));
+        assert!(cloud.find("WHAT IS KEPT").unwrap() < cloud.find("MEMORY LINE").unwrap(), "it stands before the MEMORY line");
+        assert!(WHAT_IS_KEPT.contains("unless instructions below give you a line that saves it"), "a kit's own saving line stays possible");
+        assert_eq!(WHAT_IS_KEPT.matches(". ").count() + WHAT_IS_KEPT.matches(".\n").count(), 2, "two sentences, as Matt agreed to");
+        let on = ConversationEngine::new().with_on_device(true).build_prompt("Save that recipe.", None, None, false, Some("Joe"));
+        assert!(!on.contains("WHAT IS KEPT"), "the phone's model has its own sentence");
+        let custom = ConversationEngine::new().build_prompt("Save that recipe.", None, None, false, Some("Joe"));
+        assert!(!custom.contains("WHAT IS KEPT"), "a custom server's slim prompt is unchanged");
     }
     #[test]
     fn on_device_recalls_four_memories() {

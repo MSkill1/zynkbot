@@ -12,7 +12,8 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "perMachine"
+        "installMode": "perMachine",
+        "installerHooks": "./windows/data_folder.nsh"
       }
     }
   }

@@ -235,8 +235,8 @@ object VoiceCommands {
             val list = ZynkTimer.timers(context)
             when {
                 list.isEmpty() -> "No timer is running."
-                cmd.seconds > 0 -> ZynkTimer.cancelTimer(context, cmd.seconds)?.let { "The ${ZynkTimer.durationWords(it.totalSeconds)} timer is cancelled." } ?: "There is no ${ZynkTimer.durationWords(cmd.seconds)} timer."
-                list.size == 1 -> { ZynkTimer.cancelTimer(context); "Timer cancelled." }
+                cmd.seconds > 0 -> ZynkTimer.cancelTimer(context, cmd.seconds)?.let { "The ${ZynkTimer.durationWords(it.totalSeconds)} timer is canceled." } ?: "There is no ${ZynkTimer.durationWords(cmd.seconds)} timer."
+                list.size == 1 -> { ZynkTimer.cancelTimer(context); "Timer canceled." }
                 else -> "You have ${list.size} timers: ${ZynkTimer.joinWords(list.map { ZynkTimer.durationWords(it.totalSeconds) })}. Say cancel the ${ZynkTimer.durationWords(list.first().totalSeconds)} timer."
             }
         }
@@ -252,8 +252,8 @@ object VoiceCommands {
             val list = ZynkTimer.alarms(context)
             when {
                 list.isEmpty() -> "No alarm is set."
-                cmd.hour >= 0 -> ZynkTimer.cancelAlarm(context, cmd.hour, cmd.minute)?.let { "The ${ZynkTimer.clockWords(it.atMs)} alarm is cancelled." } ?: "There is no alarm at that time."
-                list.size == 1 -> { ZynkTimer.cancelAlarm(context); "Alarm cancelled." }
+                cmd.hour >= 0 -> ZynkTimer.cancelAlarm(context, cmd.hour, cmd.minute)?.let { "The ${ZynkTimer.clockWords(it.atMs)} alarm is canceled." } ?: "There is no alarm at that time."
+                list.size == 1 -> { ZynkTimer.cancelAlarm(context); "Alarm canceled." }
                 else -> "You have ${list.size} alarms: ${ZynkTimer.joinWords(list.map { ZynkTimer.clockWords(it.atMs) })}. Say cancel the ${ZynkTimer.clockWords(list.first().atMs)} alarm."
             }
         }

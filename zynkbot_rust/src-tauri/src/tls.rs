@@ -24,6 +24,15 @@ pub struct VerifiedDevice {
     pub device_name: String,
 }
 
+/// Injected by zynklink::require_linked_device when the peer's certificate is that of a
+/// device linked with this one for file sharing. It says nothing about sync: a linked
+/// device may be another person's, and the sync routes ask for a VerifiedDevice.
+#[derive(Clone, Debug)]
+pub struct LinkedDevice {
+    pub device_id: String,
+    pub user_id: String,
+}
+
 /// Load or generate this device's self-signed TLS certificate.
 /// Returns (cert_pem, key_pem, cert_der).
 /// Files are stored in data_dir and reused across restarts.

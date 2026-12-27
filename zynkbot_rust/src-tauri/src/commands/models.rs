@@ -408,6 +408,92 @@ pub async fn get_api_keys() -> Result<serde_json::Value, String> {
     Ok(serde_json::json!(keys))
 }
 
+/// What a check of a newly pasted OpenAI key found (the first-run walk, 2026-12-11).
+/// `models` is the status of a request for the model list, which only needs a key that
+/// OpenAI accepts. `chat` is the status and body of one tiny chat request, which also
+/// needs credit on the account. Ok("ok"): accepted and able to answer. Ok("no_credit"):
+/// the key is right and the account has no credit yet. Err: a sentence for the person.
+/// A chat answer that is neither success nor "no credit" does not fail the check: the
+/// key was accepted, and the cause (a model not offered to this account, a busy
+/// minute) is not one a newcomer can act on here.
+pub(crate) fn openai_key_verdict(models: u16, chat: Option<(u16, &str)>) -> Result<&'static str, String> {
+    match models {
+        200..=299 => {}
+        401 | 403 => return Err("OpenAI did not accept this key. Copy it again, whole, from the page where you made it.".to_string()),
+        429 => return Err("OpenAI is busy or limiting requests just now. Try again in a minute.".to_string()),
+        other => return Err(format!("OpenAI answered with an error (status {}). Try again in a minute.", other)),
+    }
+    match chat {
+        Some((429, body)) if body.contains("insufficient_quota") || body.contains("billing") => Ok("no_credit"),
+        _ => Ok("ok"),
+    }
+}
+
+/// Check an OpenAI key before it is saved: one request for the model list and one chat
+/// request of two words. Nothing of the person's is sent, and the key is never logged.
+#[tauri::command]
+pub async fn check_openai_key(value: String) -> Result<String, String> {
+    let key = value.trim();
+    if key.is_empty() {
+        return Err("Paste the key first.".to_string());
+    }
+    let unreachable = |_| "Could not reach OpenAI. Check the internet connection and try again.".to_string();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let models = client.get("https://api.openai.com/v1/models").bearer_auth(key).send().await.map_err(unreachable)?;
+    let models_status = models.status().as_u16();
+    if !(200..=299).contains(&models_status) {
+        return openai_key_verdict(models_status, None).map(str::to_string);
+    }
+    let chat = client
+        .post("https://api.openai.com/v1/chat/completions")
+        .bearer_auth(key)
+        .json(&serde_json::json!({
+            "model": "gpt-6-luna",
+            "messages": [{ "role": "user", "content": "Say OK" }],
+            "max_completion_tokens": 16
+        }))
+        .send()
+        .await;
+    let chat = match chat {
+        Ok(r) => {
+            let status = r.status().as_u16();
+            let body = r.text().await.unwrap_or_default();
+            Some((status, body))
+        }
+        Err(_) => None,
+    };
+    println!("[API Keys] OpenAI key check: models {}, chat {:?}", models_status, chat.as_ref().map(|c| c.0));
+    openai_key_verdict(models_status, chat.as_ref().map(|(s, b)| (*s, b.as_str()))).map(str::to_string)
+}
+
+#[cfg(test)]
+mod key_check_tests {
+    use super::openai_key_verdict;
+
+    #[test]
+    fn a_key_openai_refuses_is_said_plainly_and_nothing_else_is_asked() {
+        let e = openai_key_verdict(401, None).unwrap_err();
+        assert!(e.contains("did not accept this key"));
+        assert!(openai_key_verdict(500, None).unwrap_err().contains("status 500"));
+        assert!(openai_key_verdict(429, None).unwrap_err().contains("Try again"));
+    }
+
+    #[test]
+    fn an_accepted_key_with_no_credit_is_told_apart_from_one_that_can_answer() {
+        let no_credit = r#"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}"#;
+        assert_eq!(openai_key_verdict(200, Some((429, no_credit))), Ok("no_credit"));
+        assert_eq!(openai_key_verdict(200, Some((200, "{}"))), Ok("ok"));
+        // A busy minute, a model this account is not offered, or no answer at all: the key
+        // was accepted, so the walk goes on.
+        assert_eq!(openai_key_verdict(200, Some((429, r#"{"error":{"type":"rate_limit_exceeded"}}"#))), Ok("ok"));
+        assert_eq!(openai_key_verdict(200, Some((404, "{}"))), Ok("ok"));
+        assert_eq!(openai_key_verdict(200, None), Ok("ok"));
+    }
+}
+
 /// Set an API key in the .env file and current session
 #[tauri::command]
 pub async fn set_api_key(key: String, value: String) -> Result<(), String> {
@@ -455,6 +541,80 @@ pub async fn propagate_api_key(key: String, value: String) -> Result<serde_json:
     propagate_api_keys(vec![(key, value)]).await
 }
 
+/// Settings of a cloud service the app no longer offers. DeepSeek's was offered from
+/// 2026-12-07 to 2026-12-09 and taken out for its data policy (CHANGELOG, "Removed").
+pub const REMOVED_KEYS: &[&str] = &["DEEPSEEK_API_KEY", "DEEPSEEK_MODEL"];
+
+/// A key saved for a removed service has no use in the app, so it does not stay in the key
+/// file, in this run, or in what a backup and a key push carry (PROPAGATABLE_KEYS no longer
+/// names it). Called once at start-up, after the file is loaded. Returns how many settings
+/// were taken out; the values are never printed.
+pub fn forget_removed_keys(env_path: &std::path::Path) -> usize {
+    let mut gone = 0;
+    for key in REMOVED_KEYS {
+        let in_run = std::env::var(key).is_ok();
+        let in_file = std::fs::read_to_string(env_path)
+            .map(|t| t.lines().any(|l| l.starts_with(&format!("{}=", key))))
+            .unwrap_or(false);
+        if in_run { std::env::remove_var(key); }
+        if in_file {
+            if let Err(e) = crate::env_file::remove(env_path, key) {
+                eprintln!("[Models] could not take {} out of the key file: {}", key, e);
+                continue;
+            }
+        }
+        if in_run || in_file { gone += 1; }
+    }
+    if gone > 0 {
+        println!("[Models] {} setting(s) of DeepSeek's cloud service taken out of the key file: the service was removed from Zynkbot on 2026-12-09", gone);
+    }
+    gone
+}
+
+/// The four settings of a backup storage of one's own, a Cloudflare R2 bucket.
+pub const OWN_STORAGE_KEYS: &[&str] = &["R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"];
+
+/// A device signed in to Zynk Backup sends Backup and Restore there (`destination` in
+/// `commands/backup.rs`), so the settings of a storage of its own have no use on it.
+pub fn own_storage_retired() -> bool {
+    crate::commands::zynk_backup::Service::here().map_or(false, |s| s.signed_in())
+}
+
+/// Matt, 2026-12-21, signed in to Zynk Backup with the Cloudflare details of his earlier
+/// storage still saved on every device: "go ahead and delete the saved Cloudflare details".
+/// No screen removes them, and taking them out of one device by hand does not last: a
+/// paired device that still holds them hands them back. So a signed-in device takes the
+/// four out of its key file, out of this run and out of its own record at start-up, and
+/// `apply_secret` takes none back while the device is signed in. A device that is not
+/// signed in keeps them: its Backup still goes to that storage. What is stored in the
+/// bucket itself is not touched. Returns how many of the four were held; no value is printed.
+pub async fn forget_own_storage_when_signed_in(pool: &sqlx::SqlitePool) -> usize {
+    if !own_storage_retired() { return 0; }
+    let env_path = crate::db::get_app_data_dir().join(".env");
+    let file = std::fs::read_to_string(&env_path).unwrap_or_default();
+    let mut gone = 0;
+    for key in OWN_STORAGE_KEYS {
+        let in_run = std::env::var(key).is_ok();
+        let in_file = file.lines().any(|l| l.starts_with(&format!("{}=", key)));
+        let in_record = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sync_secrets WHERE name = ?")
+            .bind(key).fetch_one(pool).await.unwrap_or(0) > 0;
+        if !(in_run || in_file || in_record) { continue; }
+        if let Err(e) = remove_env_key(key) {
+            eprintln!("[Models] could not take {} out of the key file: {}", key, e);
+            continue;
+        }
+        if let Err(e) = crate::sync_outbox::forget_secret(pool, key).await {
+            eprintln!("[Models] could not take {} out of this device's record: {}", key, e);
+            continue;
+        }
+        gone += 1;
+    }
+    if gone > 0 {
+        println!("[Models] {} setting(s) of a backup storage of one's own taken out: this device is signed in to Zynk Backup", gone);
+    }
+    gone
+}
+
 /// Push several keys to every paired peer in one pass.
 ///
 /// Name under which the backup encryption key rides along with an API-key push.
@@ -471,6 +631,9 @@ pub const PROPAGATABLE_KEYS: &[&str] = &[
     "R2_ENDPOINT",       "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
     // Web search for local models (2026-10-27): a Brave key, or a SearXNG server address.
     "BRAVE_SEARCH_API_KEY", "SEARXNG_URL",
+    // The Zynk Backup sign-in (zynk_backup.rs): signing in on one device signs in the
+    // person's paired devices. Kept out of the backup itself (backup::backup_key_names).
+    "ZYNK_BACKUP_EMAIL", "ZYNK_BACKUP_PASS",
 ];
 
 /// Write one key into this device's .env and the process environment. Used by the

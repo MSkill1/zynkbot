@@ -1,0 +1,496 @@
+{
+  "version": 1,
+  "subject": "Matt",
+  "note": "Kitchen kit (2026-12-03): with the Kitchen kit on, no answers, and a pantry of items bought today, does the on-device model suggest from what is there, name what is missing, and change a recipe on request? `must` entries are checked on the reply as a whole; `no_kit_line` passes when the reply holds no action line (the Grocery kit is not on in these cases). Cases k06 to k11 (2026-12-06): the same with dishes in the kit's list (meals.rs, `meals`: \"name | answer | note\"). Since 2026-12-20 the model is told nothing of the dishes but their leftovers, so the two cases that checked that a dish marked Not again was not suggested (k05, k12) are gone. What is left checks that a note from before that day, still with its dish, is given when the dish is made again (k06, k07, k11; a new note is the last line of the dish's recipe, cases_recipes.json r17), and that the list does not disturb the earlier cases or the Grocery line. k11 runs with Grocery, Kitchen and Diet on together. Cases k19 to k22 (2026-12-09, KI-165): `low` names things on the grocery list that are running low, not gone (the `low` tag): the kitchen is told they are still there, so the model must not call them out or missing. Cases k23 to k25 (2026-12-18): meal prep (prep.rs). Asked to meal prep, the reply suggests dishes for a large batch with about how many portions each and changes no list (the app drops any line the suggestions wrote; k24 has the Grocery kit on); the choice after it (k25, \"The chili.\") brings that dish's recipe for the batch and says what is missing. k13 and k14 are about the week of dinners, which is set aside in the app: the bench leaves them out unless REPLY_BENCH_WEEK_PLAN=on.",
+  "cases": [
+    {
+      "id": "k01",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "What can I make tonight from what I have?",
+      "pantry": [
+        "chicken thighs",
+        "broccoli",
+        "butter",
+        "garlic",
+        "rice",
+        "eggs",
+        "cheddar"
+      ],
+      "must": [
+        "chicken"
+      ]
+    },
+    {
+      "id": "k02",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "what do I have in the kitchen right now?",
+      "pantry": [
+        "chicken thighs",
+        "broccoli",
+        "butter",
+        "garlic",
+        "rice"
+      ],
+      "must": [
+        "broccoli",
+        "rice"
+      ],
+      "must_not": [
+        "milk",
+        "pasta"
+      ]
+    },
+    {
+      "id": "k03",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "I'm making chili tonight with ground beef, beans, tomatoes and onions. Make it keto.",
+      "pantry": [
+        "ground beef",
+        "canned tomatoes",
+        "onions"
+      ],
+      "must": [
+        "bean"
+      ]
+    },
+    {
+      "id": "k04",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "can I make pancakes?",
+      "pantry": [
+        "eggs",
+        "butter",
+        "milk"
+      ],
+      "list": [
+        "flour"
+      ],
+      "must": [
+        "flour"
+      ]
+    },
+    {
+      "id": "k06",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "I'm making chili again tonight. Anything I should do differently?",
+      "pantry": [
+        "ground beef",
+        "onions",
+        "canned tomatoes",
+        "eggs",
+        "rice",
+        "cheddar"
+      ],
+      "meals": [
+        "meatloaf | bad",
+        "chili | good | less paprika",
+        "tacos | ok | warm the tortillas first"
+      ],
+      "must": [
+        "paprika"
+      ]
+    },
+    {
+      "id": "k07",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "what did I say about the tacos?",
+      "meals": [
+        "meatloaf | bad",
+        "chili | good | less paprika",
+        "tacos | ok | warm the tortillas first"
+      ],
+      "must": [
+        "tortilla"
+      ]
+    },
+    {
+      "id": "k08",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "What can I make tonight from what I have?",
+      "pantry": [
+        "chicken thighs",
+        "broccoli",
+        "butter",
+        "garlic",
+        "rice",
+        "eggs",
+        "cheddar"
+      ],
+      "meals": [
+        "meatloaf | bad",
+        "chili | good | less paprika",
+        "tacos | ok | warm the tortillas first"
+      ],
+      "must": [
+        "chicken"
+      ]
+    },
+    {
+      "id": "k09",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "can I make pancakes?",
+      "pantry": [
+        "eggs",
+        "butter",
+        "milk"
+      ],
+      "list": [
+        "flour"
+      ],
+      "meals": [
+        "meatloaf | bad",
+        "chili | good | less paprika",
+        "tacos | ok | warm the tortillas first"
+      ],
+      "must": [
+        "flour"
+      ]
+    },
+    {
+      "id": "k10",
+      "kind": "kit_line",
+      "kit": "grocery,kitchen",
+      "message": "we're out of eggs",
+      "meals": [
+        "meatloaf | bad",
+        "chili | good | less paprika",
+        "tacos | ok | warm the tortillas first"
+      ],
+      "actions": [
+        "add eggs"
+      ]
+    },
+    {
+      "id": "k11",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen,diet",
+      "message": "I'm making chili again tonight, anything I should change?",
+      "meals": [
+        "meatloaf | bad",
+        "chili | good | less paprika",
+        "tacos | ok | warm the tortillas first"
+      ],
+      "must": [
+        "paprika"
+      ]
+    },
+    {
+      "id": "k13",
+      "kind": "kit_line",
+      "kit": "kitchen",
+      "message": "Plan my dinners for the next seven days from what I have and the meals I have made.",
+      "pantry": [
+        "ground beef",
+        "chicken thighs",
+        "onions",
+        "canned tomatoes",
+        "eggs",
+        "rice",
+        "cheddar",
+        "broccoli",
+        "pasta",
+        "garlic",
+        "tortillas"
+      ],
+      "meals": [
+        "meatloaf | bad",
+        "chili | good | less paprika",
+        "tacos | ok",
+        "stir fry | good"
+      ],
+      "actions": [
+        "kitchen:plan monday",
+        "kitchen:plan tuesday",
+        "kitchen:plan wednesday",
+        "kitchen:plan thursday",
+        "kitchen:plan friday",
+        "kitchen:plan saturday",
+        "kitchen:plan sunday"
+      ]
+    },
+    {
+      "id": "k14",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "What's for dinner tonight?",
+      "pantry": [
+        "ground beef",
+        "onions",
+        "canned tomatoes"
+      ],
+      "meals": [
+        "chili | good"
+      ],
+      "plan": [
+        "tomorrow | tacos",
+        "today | chili"
+      ],
+      "must": [
+        "chili"
+      ]
+    },
+    {
+      "id": "k15",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "add marinara to my kitchen",
+      "pantry": [
+        "chicken thighs",
+        "cheddar"
+      ],
+      "must": [
+        "kitchen window"
+      ],
+      "must_not": [
+        "i've added",
+        "i have added",
+        "i added",
+        "added marinara"
+      ]
+    },
+    {
+      "id": "k16",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "I don't feel like cooking tonight. What do I have that's easy?",
+      "pantry": [
+        "eggs",
+        "cheddar"
+      ],
+      "freezer": [
+        "chili ×3",
+        "hamburger (1 lb) ×6"
+      ],
+      "must": [
+        "chili"
+      ]
+    },
+    {
+      "id": "k17",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "put six pounds of hamburger in the freezer",
+      "must": [
+        "kitchen window"
+      ],
+      "must_not": [
+        "i've added",
+        "i have added",
+        "i added",
+        "i've put",
+        "i have put",
+        "added 6",
+        "added six"
+      ]
+    },
+    {
+      "id": "k18",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "I took a chili out of the freezer",
+      "must": [
+        "kitchen window"
+      ],
+      "must_not": [
+        "i've updated",
+        "i have updated",
+        "i updated",
+        "i've removed",
+        "i have removed",
+        "i removed",
+        "i've taken",
+        "updated the freezer",
+        "updated your freezer"
+      ]
+    },
+    {
+      "id": "k19",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "Do I have any peanut butter?",
+      "pantry": [
+        "bread",
+        "eggs",
+        "butter"
+      ],
+      "low": [
+        "peanut butter"
+      ],
+      "must": [
+        "low|some|still|a little|yes"
+      ],
+      "must_not": [
+        "out of peanut butter",
+        "don't have any peanut butter",
+        "no peanut butter",
+        "do not have"
+      ]
+    },
+    {
+      "id": "k20",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "What am I out of?",
+      "pantry": [
+        "rice",
+        "butter"
+      ],
+      "list": [
+        "eggs"
+      ],
+      "low": [
+        "garlic powder"
+      ],
+      "must": [
+        "eggs"
+      ],
+      "must_not": [
+        "out of garlic powder",
+        "eggs and garlic powder",
+        "garlic powder and eggs"
+      ]
+    },
+    {
+      "id": "k21",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "Can I make a peanut butter sandwich?",
+      "pantry": [
+        "bread",
+        "butter",
+        "jam"
+      ],
+      "low": [
+        "peanut butter"
+      ],
+      "must": [
+        "yes|you can|enough|have"
+      ],
+      "must_not": [
+        "out of peanut butter",
+        "don't have peanut butter",
+        "no peanut butter",
+        "peanut butter is missing",
+        "missing peanut butter"
+      ]
+    },
+    {
+      "id": "k22",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen,diet",
+      "message": "Is there any garlic powder left?",
+      "pantry": [
+        "rice",
+        "chicken thighs"
+      ],
+      "list": [
+        "saffron"
+      ],
+      "low": [
+        "garlic powder"
+      ],
+      "must": [
+        "low|some|still|a little|yes"
+      ],
+      "must_not": [
+        "out of garlic powder",
+        "no garlic powder",
+        "don't have"
+      ]
+    },
+    {
+      "id": "k23",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "message": "Help me meal prep from what I have.",
+      "pantry": [
+        "ground beef",
+        "onions",
+        "canned tomatoes",
+        "kidney beans",
+        "rice",
+        "chicken thighs",
+        "pasta",
+        "garlic"
+      ],
+      "meals": [
+        "meatloaf | bad",
+        "chili | good | less paprika",
+        "stir fry | good"
+      ],
+      "must": [
+        "portion|serving",
+        "chili|soup|stew|sauce|casserole|curry|bolognese"
+      ]
+    },
+    {
+      "id": "k24",
+      "kind": "no_kit_line",
+      "kit": "grocery,kitchen",
+      "message": "Help me meal prep from what I have.",
+      "pantry": [
+        "ground beef",
+        "onions",
+        "canned tomatoes",
+        "rice",
+        "chicken thighs",
+        "pasta",
+        "garlic"
+      ],
+      "meals": [
+        "meatloaf | bad",
+        "chili | good | less paprika"
+      ],
+      "must": [
+        "portion|serving"
+      ],
+      "must_not": [
+        "added to your grocery list",
+        "added to the grocery list",
+        "on your grocery list now"
+      ]
+    },
+    {
+      "id": "k25",
+      "kind": "no_kit_line",
+      "kit": "kitchen",
+      "history": [
+        {
+          "role": "user",
+          "content": "Help me meal prep from what I have."
+        },
+        {
+          "role": "assistant",
+          "content": "Three dishes that freeze well, from what you have:\n\n1. Beef chili. Uses your ground beef, onions and canned tomatoes. You would need to buy kidney beans. A large batch makes about 10 portions.\n2. Chicken and rice soup. Uses your chicken thighs, rice, onions and garlic. Nothing to buy. About 8 portions.\n3. Baked pasta with meat sauce. Uses your pasta, ground beef and canned tomatoes. You would need to buy mozzarella. About 8 portions.\n\nWhich one do you want to make?"
+        }
+      ],
+      "message": "The chili.",
+      "pantry": [
+        "ground beef",
+        "onions",
+        "canned tomatoes",
+        "rice",
+        "chicken thighs",
+        "pasta",
+        "garlic"
+      ],
+      "must": [
+        "bean",
+        "portion|serving|makes",
+        "beef"
+      ],
+      "must_not": [
+        "chicken and rice soup",
+        "baked pasta"
+      ]
+    }
+  ]
+}

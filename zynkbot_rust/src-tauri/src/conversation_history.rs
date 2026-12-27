@@ -32,6 +32,12 @@ pub struct ConversationSession {
     #[sqlx(default)]
     #[serde(default)]
     pub match_snippet: Option<String>,
+    /// Search only (2026-12-09): how many of the thread's messages contain the search text.
+    /// The list says it beside the thread, and the opened thread steps through exactly
+    /// these messages. 0 for a thread found by its title alone; None outside a text search.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub match_count: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
@@ -99,15 +105,29 @@ pub async fn set_session_title(
     title: &str,
 ) -> Result<bool, sqlx::Error> {
     let title: String = title.trim().chars().take(120).collect();
+    // A title the person typed is theirs: the app's own naming never writes over it (0030).
     let result = sqlx::query(
-        "UPDATE conversation_sessions SET title = ? WHERE session_id = ? AND user_id = ?",
+        "UPDATE conversation_sessions SET title = ?, title_by_user = 1, title_at = ? WHERE session_id = ? AND user_id = ?",
     )
     .bind(&title)
+    .bind(title_time())
     .bind(session_id)
     .bind(user_id)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() > 0)
+}
+
+/// The name a thread takes from the message that names it: its first 60 characters. A
+/// picture sent by itself is stored as its one-line record, "[Picture: ...]" (2026-12-23);
+/// the name leaves the brackets off, so History reads "Picture: A lunch menu ..." and not
+/// a line that opens with a bracket and is cut before it closes.
+pub(crate) fn title_from(first_message: &str) -> String {
+    let t = first_message.trim();
+    let t = t.strip_prefix('[').and_then(|r| r.strip_suffix(']'))
+        .filter(|r| r.starts_with("Picture: ") && !r.contains('\n'))
+        .unwrap_or(first_message);
+    t.chars().take(60).collect()
 }
 
 /// Make a thread visible in History the moment its first message is sent, rather
@@ -135,6 +155,19 @@ pub async fn open_session(
     .bind(&title_snippet)
     .bind(model_backend)
     .bind(containment_mode)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Close a conversation: New was pressed on it (0029). Closed while closed_at is at or
+/// after last_active; a later message reopens it by moving last_active.
+pub async fn set_session_closed(pool: &SqlitePool, session_id: &str, user_id: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE conversation_sessions SET closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE session_id = ? AND user_id = ?",
+    )
+    .bind(session_id)
+    .bind(user_id)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() > 0)
@@ -210,7 +243,7 @@ pub async fn log_exchange_with_sources(
     // spoken stayed untitled and unfindable). A thread named by nobody keeps an
     // empty title; the history panel shows a placeholder. The user can rename it.
     let title_snippet: String = if name_thread {
-        user_message.chars().take(60).collect()
+        title_from(user_message)
     } else {
         String::new()
     };
@@ -281,7 +314,7 @@ pub async fn log_exchange_with_sources(
 }
 
 /// What happened to memory extraction for the latest exchange in a thread.
-/// One of: gate_skipped, model_declined, duplicate, contradiction, stored, error.
+/// One of: gate_skipped, model_declined, duplicate, points_elsewhere, contradiction, stored, error.
 /// Answers "did nothing memorable happen, or did extraction never run?" per session.
 pub async fn set_extraction_outcome(pool: &SqlitePool, session_id: &str, outcome: &str) {
     let _ = sqlx::query(
@@ -308,6 +341,7 @@ pub async fn list_sessions(
                 message_count, model_backend, containment_mode, pinned
          FROM conversation_sessions
          WHERE user_id = ?
+           AND session_id NOT LIKE 'quick-questions-%' AND session_id NOT LIKE 'ensemble-%'
          ORDER BY pinned DESC, last_active DESC
          LIMIT ? OFFSET ?",
     )
@@ -316,6 +350,31 @@ pub async fn list_sessions(
     .bind(offset)
     .fetch_all(pool)
     .await
+}
+
+/// Delete every thread of this user. Each leaves its deletion record first, as deleting
+/// one thread does (`delete_session`). Without the records a device that was away, or was
+/// paired again later, sent every cleared thread back (database review, 2026-12-10).
+pub async fn clear_all(pool: &SqlitePool, user_id: &str) -> Result<u64, sqlx::Error> {
+    sqlx::query("INSERT OR IGNORE INTO deleted_sessions (session_id) SELECT session_id FROM conversation_sessions WHERE user_id = ?")
+        .bind(user_id).execute(pool).await?;
+    let result = sqlx::query("DELETE FROM conversation_sessions WHERE user_id = ?")
+        .bind(user_id).execute(pool).await?;
+    Ok(result.rows_affected())
+}
+
+/// When a title is set, in the one form the devices compare as text (0032).
+fn title_time() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// The app's own title for a thread (thread_names.rs): written only while the person has
+/// not typed one. Returns whether it was written.
+pub async fn set_session_title_auto(pool: &SqlitePool, session_id: &str, user_id: &str, title: &str) -> Result<bool, sqlx::Error> {
+    let title: String = title.trim().chars().take(120).collect();
+    let result = sqlx::query("UPDATE conversation_sessions SET title = ?, title_at = ? WHERE session_id = ? AND user_id = ? AND title_by_user = 0")
+        .bind(&title).bind(title_time()).bind(session_id).bind(user_id).execute(pool).await?;
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn get_messages(
@@ -341,11 +400,11 @@ pub async fn search(
     date_from: Option<&str>,
     date_to: Option<&str>,
 ) -> Result<Vec<ConversationSession>, sqlx::Error> {
+    // Both ends are days on this device's clock, compared with the day a conversation was
+    // last written to on that same clock. Compared with the stored world time, a
+    // conversation from the evening was found under the next day's date (2026-12-23).
     let date_from_val = date_from.unwrap_or("1970-01-01");
-    // Append end-of-day so the full selected date is included, not just midnight.
-    let date_to_val = date_to
-        .map(|d| format!("{}T23:59:59Z", d))
-        .unwrap_or_else(|| "2999-12-31T23:59:59Z".to_string());
+    let date_to_val = date_to.unwrap_or("2999-12-31").to_string();
 
     if query.trim().is_empty() {
         // Date-only filter — no text condition
@@ -354,8 +413,8 @@ pub async fn search(
                     message_count, model_backend, containment_mode, pinned
              FROM conversation_sessions
              WHERE user_id = ?
-               AND last_active >= ?
-               AND last_active <= ?
+               AND date(last_active, 'localtime') >= ?
+               AND date(last_active, 'localtime') <= ?
              ORDER BY pinned DESC, last_active DESC
              LIMIT 50",
         )
@@ -370,26 +429,35 @@ pub async fn search(
     // Threads whose title matches come first, then the rest by date; each row carries a
     // piece of the newest matching message (2026-11-01: a search for "business" listed
     // five threads that mentioned it in passing above the one named for it).
+    // Since 2026-12-09 each row also carries how many of its messages match, and the text
+    // is taken as typed: a "%" or "_" in it is that character, not LIKE's wildcard. The
+    // opened thread marks and steps through the matching messages on the page
+    // (utils/findInThread.js), and the two have to count the same messages. The line
+    // shown is from the last of them in the order the thread is read (get_messages): a
+    // question and its reply are stamped in the same second, so the id settles it.
     let needle = query.trim().to_string();
-    let pattern = format!("%{}%", needle);
+    let pattern = like_pattern(&needle);
     sqlx::query_as::<_, ConversationSession>(
         "SELECT s.id, s.session_id, s.user_id, s.title,
                 s.started_at, s.last_active, s.message_count,
                 s.model_backend, s.containment_mode, s.pinned,
                 (SELECT substr(m2.content, max(1, instr(lower(m2.content), lower(?)) - 50), 160)
                    FROM conversation_messages m2
-                  WHERE m2.session_id = s.session_id AND m2.content LIKE ?
-                  ORDER BY m2.created_at DESC LIMIT 1) AS match_snippet
+                  WHERE m2.session_id = s.session_id AND m2.content LIKE ? ESCAPE '\\'
+                  ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1) AS match_snippet,
+                (SELECT COUNT(*) FROM conversation_messages m3
+                  WHERE m3.session_id = s.session_id AND m3.content LIKE ? ESCAPE '\\') AS match_count
          FROM conversation_sessions s
          WHERE s.user_id = ?
-           AND (s.title LIKE ? OR EXISTS (SELECT 1 FROM conversation_messages m
-                                          WHERE m.session_id = s.session_id AND m.content LIKE ?))
-           AND s.last_active >= ?
-           AND s.last_active <= ?
-         ORDER BY (s.title LIKE ?) DESC, s.last_active DESC
+           AND (s.title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM conversation_messages m
+                                          WHERE m.session_id = s.session_id AND m.content LIKE ? ESCAPE '\\'))
+           AND date(s.last_active, 'localtime') >= ?
+           AND date(s.last_active, 'localtime') <= ?
+         ORDER BY (s.title LIKE ? ESCAPE '\\') DESC, s.last_active DESC
          LIMIT 50",
     )
     .bind(&needle)
+    .bind(&pattern)
     .bind(&pattern)
     .bind(user_id)
     .bind(&pattern)
@@ -399,6 +467,20 @@ pub async fn search(
     .bind(&pattern)
     .fetch_all(pool)
     .await
+}
+
+/// The search text as a LIKE pattern that finds it anywhere, with LIKE's own special
+/// characters escaped (the queries above say ESCAPE '\'): "100%" finds "100%", not every
+/// message with "100" in it, and "to_do" does not find "to do".
+fn like_pattern(needle: &str) -> String {
+    let mut p = String::with_capacity(needle.len() + 2);
+    p.push('%');
+    for c in needle.chars() {
+        if matches!(c, '\\' | '%' | '_') { p.push('\\'); }
+        p.push(c);
+    }
+    p.push('%');
+    p
 }
 
 pub async fn delete_session(
@@ -496,5 +578,105 @@ mod tests {
         assert!(set_session_title(&pool, "s4", "u1", "   ").await.unwrap());
         log_exchange(&pool, "s4", "u1", "fresh title source", "answer", "anthropic", "guardian", true, "typed").await.unwrap();
         assert_eq!(list_sessions(&pool, "u1", 10, 0).await.unwrap()[0].title.as_deref(), Some("fresh title source"));
+    }
+
+    /// Matt, 2026-12-09: far down a long thread, looking for a recipe given at its start,
+    /// "I'd like to be able to search for chicken". The list says how many messages of each
+    /// thread hold the word, so the opened thread can step through them.
+    #[tokio::test]
+    async fn search_counts_the_messages_that_hold_the_text_and_lists_title_matches_first() {
+        let pool = test_pool().await;
+        // An older thread named for the word, with the word in none of its messages.
+        open_session(&pool, "named", "u1", "first words", "anthropic", "guardian").await.unwrap();
+        log_exchange(&pool, "named", "u1", "what should I plant in March", "Peas and lettuce.", "anthropic", "guardian", true, "typed").await.unwrap();
+        set_session_title(&pool, "named", "u1", "Lentil soup ideas").await.unwrap();
+        // A newer, long thread: the word at its start, in the middle and near its end.
+        log_exchange(&pool, "long", "u1", "a recipe for lentil soup please", "Lentil soup: 1 cup of LENTILs, 4 cups of stock.", "anthropic", "guardian", true, "typed").await.unwrap();
+        for i in 0..6 {
+            // Each line differs: an exact repeat within one second is not stored twice (0011).
+            log_exchange(&pool, "long", "u1", &format!("another subject, number {i}"), &format!("An answer about something else, number {i}."), "anthropic", "guardian", true, "typed").await.unwrap();
+        }
+        log_exchange(&pool, "long", "u1", "what goes with the soup", "Bread, and a salad.", "anthropic", "guardian", true, "typed").await.unwrap();
+        log_exchange(&pool, "long", "u1", "and how long do the lentils keep", "Four days in the fridge.", "anthropic", "guardian", true, "typed").await.unwrap();
+        // A thread is named after its first message until it is given a name; this one is
+        // given one without the word, so only its messages can be what finds it.
+        set_session_title(&pool, "long", "u1", "Supper").await.unwrap();
+        // A thread that never mentions it, and one of somebody else's that does.
+        log_exchange(&pool, "other", "u1", "what is the tallest mountain", "Everest.", "anthropic", "guardian", true, "typed").await.unwrap();
+        log_exchange(&pool, "theirs", "u2", "lentil prices", "They vary.", "anthropic", "guardian", true, "typed").await.unwrap();
+        // "named" was written to first; make sure of the order by date whatever the clock did.
+        sqlx::query("UPDATE conversation_sessions SET last_active = '2026-12-01T10:00:00+00:00' WHERE session_id = 'named'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE conversation_sessions SET last_active = '2026-12-09T10:00:00+00:00' WHERE session_id = 'long'").execute(&pool).await.unwrap();
+
+        let found = search(&pool, "u1", "  Lentil ", None, None).await.unwrap();
+        let ids: Vec<&str> = found.iter().map(|s| s.session_id.as_str()).collect();
+        assert_eq!(ids, vec!["named", "long"], "the thread named for the text first, then by date; nobody else's, and none without it");
+        assert_eq!(found[0].match_count, Some(0), "found by its title alone: no message holds the text");
+        assert!(found[0].match_snippet.is_none());
+        assert_eq!(found[1].match_count, Some(3), "the question, the reply (in capitals) and the late question; the count is of messages, not of times said");
+        assert!(found[1].match_snippet.as_deref().unwrap().contains("how long do the lentils keep"), "the line shown is from the newest message that holds it");
+        assert_eq!(found[1].message_count, 18);
+
+        // Outside a text search there is nothing to count.
+        assert!(list_sessions(&pool, "u1", 10, 0).await.unwrap().iter().all(|s| s.match_count.is_none()));
+        assert!(search(&pool, "u1", "", Some("2026-12-01"), Some("2026-12-31")).await.unwrap().iter().all(|s| s.match_count.is_none()));
+    }
+
+    /// The dates of a search are days on this device's clock (2026-12-23): a thread last
+    /// written to at 8:30 in the evening in New York is that day's thread, whatever the
+    /// day is in world time. On a machine set to world time the two days are the same.
+    #[tokio::test]
+    async fn search_by_date_goes_by_the_day_on_this_clock() {
+        let pool = test_pool().await;
+        log_exchange(&pool, "evening", "u1", "what goes with lentil soup", "Bread.", "anthropic", "guardian", true, "typed").await.unwrap();
+        sqlx::query("UPDATE conversation_sessions SET last_active = '2026-03-02T01:30:00+00:00' WHERE session_id = 'evening'").execute(&pool).await.unwrap();
+        let at = chrono::DateTime::parse_from_rfc3339("2026-03-02T01:30:00+00:00").unwrap().with_timezone(&chrono::Utc);
+        let day = crate::conversation_engine::stored_day(at);
+        let (on, before, after) = (day.to_string(), (day - chrono::Duration::days(1)).to_string(), (day + chrono::Duration::days(1)).to_string());
+        let count = |from: &str, to: &str, text: &str| { let (pool, from, to, text) = (pool.clone(), from.to_string(), to.to_string(), text.to_string()); async move { search(&pool, "u1", &text, Some(&from), Some(&to)).await.unwrap().len() } };
+        assert_eq!(count(&on, &on, "").await, 1, "found under its own day");
+        assert_eq!(count(&on, &on, "lentil").await, 1, "and with a word as well");
+        assert_eq!(count(&after, &after, "").await, 0, "not under the day after");
+        assert_eq!(count(&before, &before, "lentil").await, 0, "nor under the day before");
+        assert_eq!(count(&before, &after, "").await, 1);
+    }
+
+    #[tokio::test]
+    async fn search_takes_the_text_as_typed_not_as_a_like_pattern() {
+        let pool = test_pool().await;
+        log_exchange(&pool, "a", "u1", "is the battery at 100% yet", "Yes, 100% since noon.", "anthropic", "guardian", true, "typed").await.unwrap();
+        log_exchange(&pool, "b", "u1", "it says 100 percent", "Then it is full.", "anthropic", "guardian", true, "typed").await.unwrap();
+        log_exchange(&pool, "c", "u1", "rename the file to_do.txt", "Done: to_do.txt.", "anthropic", "guardian", true, "typed").await.unwrap();
+        log_exchange(&pool, "d", "u1", "what is left to do", "Two things.", "anthropic", "guardian", true, "typed").await.unwrap();
+        log_exchange(&pool, "e", "u1", r"the path is C:\temp", r"C:\temp it is.", "anthropic", "guardian", true, "typed").await.unwrap();
+
+        let ids = |v: Vec<ConversationSession>| { let mut i: Vec<String> = v.into_iter().map(|s| s.session_id).collect(); i.sort(); i };
+        let percent = search(&pool, "u1", "100%", None, None).await.unwrap();
+        assert_eq!(percent.len(), 1, "\"100%\" must not find \"100 percent\"");
+        assert_eq!((percent[0].session_id.as_str(), percent[0].match_count), ("a", Some(2)));
+        assert_eq!(ids(search(&pool, "u1", "to_do", None, None).await.unwrap()), vec!["c"], "an underscore is an underscore, not any character");
+        assert_eq!(ids(search(&pool, "u1", r"C:\temp", None, None).await.unwrap()), vec!["e"], "a backslash is found as typed");
+        assert_eq!(like_pattern(r"50%_a\b"), r"%50\%\_a\\b%");
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::title_from;
+
+    #[test]
+    fn a_thread_takes_its_name_from_the_first_sixty_characters() {
+        assert_eq!(title_from("Which lunch is the cheapest?"), "Which lunch is the cheapest?");
+        assert_eq!(title_from(&"a".repeat(80)).chars().count(), 60);
+        // Words with a picture under them: the words lead, as before.
+        assert_eq!(title_from("Which is cheapest?\n[Picture: A cafe menu.]"), "Which is cheapest?\n[Picture: A cafe menu.]");
+    }
+
+    #[test]
+    fn a_picture_sent_by_itself_names_its_thread_without_the_brackets() {
+        assert_eq!(title_from("[Picture: A lunch menu from Corner Cafe.]"), "Picture: A lunch menu from Corner Cafe.");
+        assert_eq!(title_from("[Picture: sent without words]"), "Picture: sent without words");
+        // Other text in brackets is nobody's record and stays as typed.
+        assert_eq!(title_from("[draft] call the bank"), "[draft] call the bank");
     }
 }

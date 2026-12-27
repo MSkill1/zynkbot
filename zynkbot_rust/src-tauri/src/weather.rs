@@ -96,13 +96,15 @@ fn describe(code: i64) -> &'static str {
 
 struct Geo { name: String, region: String, lat: f64, lon: f64 }
 
+// A request that fails must not name its address in the error: the address holds the place asked
+// about, or its coordinates, and the error goes to the log (`without_url`, 2026-12-16).
 async fn geocode(place: &str) -> Result<Geo, String> {
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).build().map_err(|e| e.to_string())?;
     let v: serde_json::Value = client.get("https://geocoding-api.open-meteo.com/v1/search")
         .query(&[("name", place), ("count", "1"), ("language", "en"), ("format", "json")])
-        .send().await.map_err(|e| format!("geocoding: {}", e))?
-        .json().await.map_err(|e| format!("geocoding: {}", e))?;
-    let r = v.get("results").and_then(|r| r.as_array()).and_then(|a| a.first()).ok_or_else(|| format!("no place called {}", place))?;
+        .send().await.map_err(|e| format!("geocoding: {}", e.without_url()))?
+        .json().await.map_err(|e| format!("geocoding: {}", e.without_url()))?;
+    let r = v.get("results").and_then(|r| r.as_array()).and_then(|a| a.first()).ok_or_else(|| "no place by that name".to_string())?;
     let region = [r.get("admin1"), r.get("country")].iter().filter_map(|x| x.and_then(|y| y.as_str())).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
     Ok(Geo {
         name: r.get("name").and_then(|n| n.as_str()).unwrap_or(place).to_string(),
@@ -131,8 +133,8 @@ pub async fn answer(ask: &WeatherAsk, user_id: &str) -> Result<String, String> {
             ("temperature_unit", "fahrenheit".to_string()), ("wind_speed_unit", "mph".to_string()),
             ("timezone", "auto".to_string()), ("forecast_days", "7".to_string()),
         ])
-        .send().await.map_err(|e| format!("forecast: {}", e))?
-        .json().await.map_err(|e| format!("forecast: {}", e))?;
+        .send().await.map_err(|e| format!("forecast: {}", e.without_url()))?
+        .json().await.map_err(|e| format!("forecast: {}", e.without_url()))?;
     let cur = v.get("current").ok_or("forecast: no current block")?;
     let daily = v.get("daily").ok_or("forecast: no daily block")?;
     let f = |x: &serde_json::Value, k: &str| x.get(k).and_then(|n| n.as_f64());

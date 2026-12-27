@@ -72,8 +72,6 @@ class WakeWordService : Service() {
         const val VAD_SKIP_AFTER_FRAMES = 62
         const val VAD_MAX_FAILURES = 5      // consecutive gate errors before it is switched off for this run
         const val TRIGGER_CLIP_CHUNKS = 40  // ~3.2 s: covers the models' full context (~2.5 s)
-        const val MAX_LISTEN_MS = 30_000L   // hard cap on one dictation, ongoing speech cannot extend it (12 s cut off dictated paragraphs; matches ZynkAssistantSession since 2026-09-12)
-        const val MAX_QUERY_WORDS = 60      // longer than any question; TV dialogue is not a query
         const val TRIGGER_CLIPS_KEPT = 20   // newest clips kept under files/zynkbot/wake_triggers (phones with an enforcing verifier)
         const val TRIGGER_CLIPS_KEPT_UNVERIFIED = 60   // no verifier yet: keep enough to train one (Matt's took 33 real clips)
         const val CLIPS_NEEDED_FOR_VERIFIER = 20       // real clips before "Send my wake-word clips" lights up: one taught set (ENROLL_CLIPS)
@@ -109,6 +107,28 @@ class WakeWordService : Service() {
          *  voice (KI-103). Clock commands stay proof at any score; enrollment clips are
          *  labelled on their own path. */
         const val TRAIN_REAL_MIN_SCORE = 0.80f
+        /** A detection the verifier rejected this surely is labelled false on the spot, so the
+         *  room's own TV and radio become negatives for the next retrain (2026-11-27: the
+         *  OnePlus took 122 TV triggers in a morning, none of them training material, and
+         *  answered the few that scored 0.5 to 0.7). */
+        const val AUTO_FALSE_MAX_SCORE = 0.15f
+        /** A typed or dictated question in the app this soon after a wake the voice profile
+         *  rejected means the person said "Hey Zynk", was not heard, and asked anyway: that
+         *  clip is the owner's voice in a case the profile fails on, the one kind of example
+         *  ordinary use never produced (a rejected wake ends in nothing, so nothing labelled
+         *  it; Matt, 2026-12-04). See labelRejectedIfJustAsked(). */
+        const val REJECTED_ASK_WINDOW_MS = 10_000L
+        /** A wake that passes within this long of one the mid-sentence rule ignored is noted
+         *  in the wake log as a likely second try (KI-190: what the rule costs). */
+        const val MID_SPEECH_RETRY_MS = 20_000L
+        /** "Was that you?" is asked at most this often, so a television that keeps landing
+         *  in the unsure band cannot put the button up over and over. */
+        const val CONFIRM_MIN_GAP_MS = 3_000L
+        /** A profile built from fewer of the owner's clips than this is not trusted to call a
+         *  detection "surely not the owner": the Pixel's, from 20 clips, scored Matt himself
+         *  0.13 and 0.06 (2026-12-06), which filed his own voice as a negative and showed no
+         *  "Was that you?". Below this, a rejection is never labelled false by the score alone. */
+        const val AUTO_FALSE_MIN_REAL_CLIPS = 40
         /** Strict mode (back-off after misses) is switched off as of 2026-09-20. It was not a
          *  TV detector: three ordinary misses in five minutes (a dismissed session, a
          *  one-word transcript, a video playing nearby) locked the owner out for ten
@@ -122,10 +142,28 @@ class WakeWordService : Service() {
          *  question was answered or a command ran; false = nothing heard or NO_QUERY. */
         @JvmStatic fun reportOutcome(useful: Boolean) { instance?.noteOutcome(useful) }
 
+        /** The owner tapped the Z while the turn was still listening: the wake was not meant.
+         *  A miss like any other, and the clip is filed "not the owner" at the owner's word,
+         *  whatever the voice profile scored it (WakeVerifierTrainer.clipVerdict). */
+        @JvmStatic fun reportTappedAway() { instance?.noteOutcome(useful = false, tappedAway = true) }
+
         /** Label the newest clip without touching the back-off: an answered question is
          *  a real "Hey Zynk" for training purposes, but only clock commands count as
          *  proof against the TV for the strict-mode logic (2026-09-13). */
         @JvmStatic fun labelClip(real: Boolean) { instance?.labelLastClip(real) }
+
+        /** The page sent a question that no wake brought (typed, or dictated with the button). */
+        @JvmStatic fun noteAsked() { instance?.labelRejectedIfJustAsked() }
+
+        /** The owner tapped "Was that you?": the rejected wake is theirs, and the turn it
+         *  should have started starts now. False when there is nothing to confirm. */
+        @JvmStatic fun confirmRejected(): Boolean = instance?.confirmRejectedWake() ?: false
+
+        /** The owner tapped No on "Was that you?": the clip is not theirs, whatever it scored. */
+        @JvmStatic fun confirmDenied() { instance?.confirmDeniedWake() }
+
+        /** "Was that you?" went unanswered for its ten seconds. */
+        @JvmStatic fun confirmIgnored() { instance?.confirmIgnoredWake() }
 
         // ── voice enrollment (2026-10-22) ───────────────────────────────────────
         // The Voice page's "Teach Zynkbot your voice" card: the owner taps Start and says the
@@ -143,7 +181,14 @@ class WakeWordService : Service() {
         private fun cardIsOpen() = System.currentTimeMillis() - cardSeenAt < CARD_OPEN_MS
         private fun enrollMarker(context: Context) = File(context.filesDir, "zynkbot/wake-word-models/enrolling")
         @JvmStatic fun enrollmentState(context: Context): String =
-            try { enrollMarker(context).readText().trim().ifEmpty { "none" }.let { if (it == "paused") "active" else it } } catch (_: Exception) { "none" }
+            try { enrollMarker(context).readText().trim().substringBefore(' ').ifEmpty { "none" }.let { if (it == "paused") "active" else it } } catch (_: Exception) { "none" }
+        /** How many clips this teaching session wants: ENROLL_CLIPS, or more when the profile
+         *  from the first twenty did not test well enough and the session went on for ten more
+         *  ("active 30"; 2026-12-05, Matt had taught the Pixel three times in a day). */
+        @JvmStatic fun enrollTarget(context: Context): Int =
+            try { enrollMarker(context).readText().trim().substringAfter(' ', "").toIntOrNull() ?: ENROLL_CLIPS } catch (_: Exception) { ENROLL_CLIPS }
+        const val ENROLL_MORE = 10
+        @Volatile private var enrollTraining = false
 
         /** Begin, or begin again: the clip set, the phone's own profile and its training
          *  state go, so the profile that comes out of this is built from these clips alone
@@ -154,7 +199,9 @@ class WakeWordService : Service() {
             File(context.filesDir, "zynkbot/wake_triggers").listFiles()?.forEach { if (it.isFile && it.delete()) n++ }
             val models = File(context.filesDir, "zynkbot/wake-word-models")
             File(models, "hey_zynk_verifier.json").delete(); File(models, "verifier_training.json").delete()
+            WakeVerifier.beforeFile(context).delete()   // the profile kept for comparison (KI-158) was of the voice as taught before
             models.mkdirs(); enrollMarker(context).writeText("active\n")
+            WakeVerifierTrainer.resetPreview()
             instance?.verifier = null   // back to the built-in profile until the trainer writes one
             WakeLog.i(TAG, "Voice enrollment started: $n clip files removed; collecting $ENROLL_CLIPS wake clips")
         }
@@ -165,8 +212,20 @@ class WakeWordService : Service() {
         @JvmStatic fun enrollmentStatus(context: Context): org.json.JSONObject {
             cardSeenAt = System.currentTimeMillis()
             val v = WakeVerifier.load(context, quiet = true)
-            return org.json.JSONObject().put("state", enrollmentState(context)).put("count", clipStats(context).getInt("real"))
-                .put("needed", ENROLL_CLIPS).put("enforcing", v?.enforcesOn(context) == true).put("profile", v?.trained ?: "")
+            val state = enrollmentState(context)
+            val count = clipStats(context).getInt("real")
+            // The running score: computed off this thread once per new clip from the tenth on.
+            if (state == "active" && count >= WakeVerifierTrainer.PREVIEW_FROM && count != WakeVerifierTrainer.previewFor && !enrollTraining) {
+                val dir = instance?.loadedModelDir
+                Thread { try { WakeVerifierTrainer.previewIfDue(context, dir) } catch (_: Exception) {} }.start()
+            }
+            val keep = if (WakeVerifierTrainer.previewFor > 0) Math.round(WakeVerifierTrainer.previewKeep * 100) else -1
+            val stop = if (WakeVerifierTrainer.previewFor > 0) Math.round(WakeVerifierTrainer.previewStop * 100) else -1
+            return org.json.JSONObject().put("state", state).put("count", count)
+                .put("needed", enrollTarget(context)).put("enforcing", v?.enforcesOn(context) == true).put("profile", v?.trained ?: "")
+                .put("elsewhere", v?.taughtElsewhere == true).put("device", v?.device ?: "")
+                .put("keep", keep).put("stop", stop).put("keepBar", Math.round(WakeVerifierTrainer.AUTO_ENFORCE_KEEP * 100 + 0.5f))
+                .put("training", enrollTraining)
         }
 
         /** Counts behind the Voice-settings "Send my wake-word clips" button. */
@@ -211,6 +270,7 @@ class WakeWordService : Service() {
         const val TURN_MAX_MS = 180_000L       // a turn (chime → reply spoken) longer than this is closed by the watchdog
         const val DICTATION_MAX_MS = 60_000L   // a dictation that outlives its own 30 s cap by this much is aborted
         const val PAUSE_MAX_MS = PAUSE_WATCHDOG_MS   // paused for another recording: resume regardless after this
+        const val CALL_END_GRACE_MS = 1500L          // the audio mode goes normal a moment before the call lets go of the microphone
         const val CHIME_SETTLE_MS = 350L       // dictation after a chime drops this much: the chime's tail reached Whisper as speech (15:07, "Beep!")
 
         /** MainActivity sets this to push the state name into the page
@@ -317,26 +377,40 @@ class WakeWordService : Service() {
 
     private fun watchdogTick() {
         val now = System.currentTimeMillis()
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        // Backstop for the call watch: phones below Android 12 have no mode listener, so
+        // a call is noticed here, within a minute, and its end likewise.
+        val callNow = isCallMode(am.mode)
+        if (callNow != inCall && !callEndPending && (mic.state == MicState.State.LISTENING || mic.state == MicState.State.PAUSED)) {
+            inCall = callNow
+            WakeLog.w(TAG, if (callNow) "Watchdog: the phone is in a call — pausing" else "Watchdog: the call has ended — resuming")
+            events.execute { updateForeign() }
+            return
+        }
         when (mic.state) {
             MicState.State.LISTENING -> if (!stream.isOpen) {
                 WakeLog.w(TAG, "Watchdog: listening but the stream is closed — reopening")
                 events.execute { apply(MicState.Event.StreamLost) }
             }
-            MicState.State.PAUSED -> {
-                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            MicState.State.PAUSED -> if (inCall) {
+                // A call lasts as long as it lasts; the mode says when it ends.
+            } else {
                 val others = am.activeRecordingConfigurations.filter { it.clientAudioSessionId != stream.sessionId }
                 if (others.isEmpty()) {
                     WakeLog.w(TAG, "Watchdog: paused for a recording that no longer exists — resuming")
-                    events.execute { apply(MicState.Event.ForeignEnded) }
+                    otherRecording = false
+                    events.execute { updateForeign() }
                 } else if (now - pausedAt > PAUSE_MAX_MS) {
                     // A page dictation stream that broke and was never released kept this
                     // paused for 13 minutes (Pixel, 2026-09-19). Nothing legitimately records
                     // for that long, and Android lets one app capture twice.
                     WakeLog.w(TAG, "Watchdog: still paused for another recording after ${PAUSE_MAX_MS / 1000} s — resuming anyway")
-                    events.execute { apply(MicState.Event.ForeignEnded) }
+                    otherRecording = false
+                    events.execute { updateForeign() }
                 }
             }
-            MicState.State.TURN -> if (now - turnStartedAt > TURN_MAX_MS) {
+            // Not while the answer is still coming out of the speaker: a long answer is not a stuck turn (KI-195).
+            MicState.State.TURN -> if (SpeechWait.turnExpired(now - turnStartedAt, NativeVoiceAnswerer.soundNow(), TURN_MAX_MS)) {
                 WakeLog.w(TAG, "Watchdog: a turn has been open for ${(now - turnStartedAt) / 1000} s — closing it")
                 events.execute { apply(MicState.Event.Expired) }
             }
@@ -373,37 +447,183 @@ class WakeWordService : Service() {
         if (stamp != verifierStamp) { verifier = WakeVerifier.load(this); verifierStamp = stamp }
         return verifier
     }
+    private var oldVerifier: WakeVerifier? = null
+    private var oldVerifierStamp = -2L
+    /** The profile the rules before 2026-12-09 left in use, if the trainer kept one
+     *  (WakeVerifier.beforeFile): scored beside the profile in use, for the log only. */
+    private fun oldProfile(): WakeVerifier? {
+        val f = WakeVerifier.beforeFile(this)
+        val stamp = if (f.isFile) f.lastModified() else -1L
+        if (stamp != oldVerifierStamp) { oldVerifier = if (stamp < 0L) null else WakeVerifier.loadBefore(this); oldVerifierStamp = stamp }
+        return oldVerifier
+    }
     private val recentMisses = ArrayDeque<Long>()      // wall-clock ms of empty / NO_QUERY sessions
     @Volatile private var strictUntil = 0L             // while now < strictUntil: 4 hits, score ≥ 0.9
 
     /** Stem of the newest trigger clip, so its outcome can be written next to it. */
     @Volatile private var lastClipStem: String? = null
     @Volatile private var lastVerifierScore = -1f   // owner-check score of the trigger that went through
+    /** The newest clip the voice profile rejected without being sure (score above
+     *  AUTO_FALSE_MAX_SCORE), and when: a question in the app within REJECTED_ASK_WINDOW_MS
+     *  labels it real. */
+    @Volatile private var lastRejectedStem: String? = null
+    @Volatile private var lastRejectedAt = 0L
+    /** The newest rejected clip is one a mature profile was sure about, held back from the
+     *  "false" label only because the owner is being asked; unanswered, it gets the label. */
+    @Volatile private var lastRejectedSure = false
+    /** When the mid-sentence rule last ignored a detection, and how long its sound ran. */
+    @Volatile private var midSpeechIgnoredAt = 0L
+    @Volatile private var midSpeechIgnoredRun = 0f
 
     /** Records how the newest trigger ended, next to its clip: `.real` or `.false`.
      *  Labelled clips are the training set for the personal verifier (no upload;
      *  the files stay under files/zynkbot/wake_triggers). */
-    private fun labelLastClip(real: Boolean, proof: Boolean = false) {
+    private fun labelLastClip(real: Boolean, proof: Boolean = false, tappedAway: Boolean = false) {
         val stem = lastClipStem ?: return
         try {
             val dir = File(filesDir, "zynkbot/wake_triggers")
-            if (real && !proof && lastVerifierScore >= 0f && lastVerifierScore < TRAIN_REAL_MIN_SCORE) {
-                // Answered, but not surely the owner: left out of training either way
-                // (a stale "false" from an earlier report in the same session goes too).
-                File(dir, "$stem.false").delete()
-                WakeLog.i(TAG, "Clip not used for training: answered, but owner score %.3f < %.2f".format(lastVerifierScore, TRAIN_REAL_MIN_SCORE))
-                return
+            val realFile = File(dir, "$stem.real"); val falseFile = File(dir, "$stem.false")
+            // The owner's own word about this clip stands: no later report of the same clip
+            // (a turn's second report, an answer the page marks) takes it back.
+            if (!tappedAway && try { falseFile.readText().startsWith(WakeVerifierTrainer.FALSE_SAID) } catch (_: Exception) { false }) return
+            when (WakeVerifierTrainer.clipVerdict(real, proof, tappedAway, lastVerifierScore)) {
+                WakeVerifierTrainer.ClipVerdict.NOT_OWNER_SAID -> {
+                    // Tapped away while it was still listening (KI-190): until 2026-12-17 this
+                    // went the way of a turn that came to nothing, so a wake the profile had
+                    // scored 0.80 or more taught nothing however often it was tapped away.
+                    realFile.delete()
+                    falseFile.writeText("${WakeVerifierTrainer.FALSE_TAPPED}\n")
+                    WakeLog.i(TAG, "Clip filed as not the owner: the wake was tapped away while listening (owner score %.3f)".format(Locale.US, lastVerifierScore))
+                }
+                WakeVerifierTrainer.ClipVerdict.NOTHING_LOW_SCORE -> {
+                    // Answered, but not surely the owner: left out of training either way
+                    // (a stale "false" from an earlier report in the same session goes too).
+                    falseFile.delete()
+                    WakeLog.i(TAG, "Clip not used for training: answered, but owner score %.3f < %.2f".format(Locale.US, lastVerifierScore, TRAIN_REAL_MIN_SCORE))
+                }
+                WakeVerifierTrainer.ClipVerdict.NOTHING_SURE_OWNER ->
+                    // The turn came to nothing, but the profile was sure this was the owner: the
+                    // clip is not filed "not the owner" (KI-158). In a loud car the question is
+                    // not understood and every such wake was teaching the phone to reject its
+                    // owner there. A label the same turn already earned stays: a tap on the Z
+                    // to stop a spoken answer does not turn an answered wake into a negative.
+                    WakeLog.i(TAG, "Clip not filed as not the owner: the turn came to nothing, but owner score %.3f >= %.2f".format(Locale.US, lastVerifierScore, TRAIN_REAL_MIN_SCORE))
+                // A trigger reports its outcome more than once as it moves through the session
+                // (fruitless first, then answered), so the last report has to win. Without this
+                // 27 of 87 clips carried both labels and were useless for training (KI-076).
+                WakeVerifierTrainer.ClipVerdict.OWNER -> { falseFile.delete(); realFile.writeText("real\n") }
+                WakeVerifierTrainer.ClipVerdict.NOT_OWNER_GUESS -> { realFile.delete(); falseFile.writeText("false empty\n") }
             }
-            // A trigger reports its outcome more than once as it moves through the session
-            // (fruitless first, then answered), so the last report has to win. Without this
-            // 27 of 87 clips carried both labels and were useless for training (KI-076).
-            File(dir, "$stem.${if (real) "false" else "real"}").delete()
-            File(dir, "$stem.${if (real) "real" else "false"}").writeText(if (real) "real\n" else "false\n")
         } catch (e: Exception) { WakeLog.w(TAG, "Could not label clip: ${e.message}") }
     }
 
-    private fun noteOutcome(useful: Boolean) {
-        labelLastClip(useful, proof = useful)   // only commands report useful = true: proof at any score
+    /** A question was sent in the app with no wake behind it. If the voice profile rejected a
+     *  wake in the last REJECTED_ASK_WINDOW_MS, the person said "Hey Zynk", was not heard and
+     *  asked anyway: label that clip real, so the next retrain learns the case the profile
+     *  failed on. Only the unsure band qualifies: a clip the profile was sure about is the TV,
+     *  and in a room with the TV on a question typed within ten seconds of one of its triggers
+     *  is a coincidence, not evidence (the OnePlus took 122 TV triggers in one morning). */
+    private fun labelRejectedIfJustAsked() {
+        if (lastRejectedSure) return   // the sure band is claimed by the button, not by a coincidence
+        val stem = lastRejectedStem ?: return
+        val age = System.currentTimeMillis() - lastRejectedAt
+        lastRejectedStem = null
+        if (age > REJECTED_ASK_WINDOW_MS) return
+        try {
+            val dir = File(filesDir, "zynkbot/wake_triggers")
+            if (!File(dir, "$stem.feat").exists()) return   // the features are what the trainer uses
+            File(dir, "$stem.false").delete()
+            File(dir, "$stem.real").writeText("real confirmed\n")
+            WakeLog.i(TAG, "Rejected wake labelled real: a question followed it %.1f s later (%s)".format(Locale.US, age / 1000f, stem))
+            trainVerifierInBackground()   // one more real clip: retrain when enough have accumulated
+        } catch (e: Exception) { WakeLog.w(TAG, "Could not label the rejected clip: ${e.message}") }
+    }
+
+    @Volatile private var lastConfirmAskedAt = 0L
+    /** A young profile does not ask before this (WakeVerifierTrainer.askAboutRejection):
+     *  set by a No and by a card nobody answered, cleared by a Yes. */
+    @Volatile private var confirmQuietUntil = 0L
+
+    /** A wake the profile rejected, with the screen on and the phone not playing: ask. The owner
+     *  is most likely holding the phone and about to say it again; one tap teaches the
+     *  profile the very case it failed on, where repeating only taught it the try it
+     *  already knew (Matt, 2026-12-06: the Pixel took three tries, its profile at 20 clips).
+     *  Silent, screen-on only, never during a turn. Which rejections ask is
+     *  WakeVerifierTrainer.askAboutRejection: the ones the profile was in doubt about, and
+     *  for a young profile the low-scoring ones too, quiet for ten minutes after a No or an
+     *  unanswered card. A sure one left unanswered is labelled false. */
+    private fun canAskWasThatYou(): Boolean =
+        System.currentTimeMillis() - lastConfirmAskedAt >= CONFIRM_MIN_GAP_MS &&
+            !ZynkAssistantService.sessionActive &&
+            ZynkAssistantService.instance != null &&
+            getSystemService(PowerManager::class.java).isInteractive
+
+    /** Put the button up. False when the system would not show it. */
+    private fun askWasThatYou(): Boolean {
+        val assistant = ZynkAssistantService.instance ?: return false
+        lastConfirmAskedAt = System.currentTimeMillis()
+        if (!assistant.triggerConfirm()) return false
+        WakeLog.i(TAG, "Asked \"Was that you?\" about the rejected wake")
+        return true
+    }
+
+    /** The button was up for its ten seconds and nobody tapped it. A clip a mature profile
+     *  was sure about is then what it would have been without the question: not the owner. */
+    private fun confirmIgnoredWake() {
+        confirmQuietUntil = System.currentTimeMillis() + WakeVerifierTrainer.CONFIRM_QUIET_MS
+        if (!lastRejectedSure) return
+        lastRejectedSure = false
+        val stem = lastRejectedStem ?: return
+        lastRejectedStem = null
+        labelFalse(stem, "\"Was that you?\" went unanswered")
+    }
+
+    private fun confirmDeniedWake() {
+        confirmQuietUntil = System.currentTimeMillis() + WakeVerifierTrainer.CONFIRM_QUIET_MS
+        lastRejectedSure = false
+        val stem = lastRejectedStem ?: return
+        lastRejectedStem = null
+        labelFalse(stem, "the owner tapped No", said = true)
+    }
+
+    /** `said`: the owner answered No. Only that label is taken at its word by the trainer;
+     *  every other "not the owner" is the app's guess and gets its second look (KI-158). */
+    private fun labelFalse(stem: String, why: String, said: Boolean = false) {
+        try {
+            val dir = File(filesDir, "zynkbot/wake_triggers")
+            if (File(dir, "$stem.real").exists()) return
+            File(dir, "$stem.false").writeText(if (said) "${WakeVerifierTrainer.FALSE_SAID}\n" else "false auto\n")
+            WakeLog.i(TAG, "Rejected wake labelled false: $why ($stem)")
+            trainVerifierInBackground(delayMs = 5_000)   // retrains only once enough new negatives have arrived
+        } catch (e: Exception) { WakeLog.w(TAG, "Could not label the rejected clip: ${e.message}") }
+    }
+
+    private fun confirmRejectedWake(): Boolean {
+        confirmQuietUntil = 0L
+        val stem = lastRejectedStem ?: return false
+        lastRejectedStem = null
+        lastRejectedSure = false
+        try {
+            val dir = File(filesDir, "zynkbot/wake_triggers")
+            if (File(dir, "$stem.feat").exists()) {   // the features are what the trainer uses
+                File(dir, "$stem.false").delete()
+                File(dir, "$stem.real").writeText("real confirmed\n")   // vouched for: kept longest (WakeVerifierTrainer.clipsToDrop)
+                WakeLog.i(TAG, "Rejected wake labelled real: the owner tapped \"Was that you?\" ($stem)")
+                trainVerifierInBackground()   // one more real clip: retrain when enough have accumulated
+            }
+        } catch (e: Exception) { WakeLog.w(TAG, "Could not label the confirmed clip: ${e.message}") }
+        // The turn that follows has no clip of its own: how it ends must not relabel the
+        // one the owner just vouched for, nor an older one.
+        lastClipStem = null
+        lastVerifierScore = -1f
+        onWake()
+        return true
+    }
+
+    private fun noteOutcome(useful: Boolean, tappedAway: Boolean = false) {
+        // Only commands report useful = true: proof at any score. A tap counts as the owner's
+        // word about a clip only in the turn that clip's wake opened.
+        labelLastClip(useful, proof = useful, tappedAway = tappedAway && wakeTurn)
         val now = System.currentTimeMillis()
         synchronized(recentMisses) {
             if (useful) {
@@ -412,6 +632,7 @@ class WakeWordService : Service() {
                 trainVerifierInBackground()   // one more real clip: retrain when enough have accumulated
                 return
             }
+            trainVerifierInBackground(delayMs = 5_000)   // one more false clip (NO_QUERY): retrain when enough have accumulated
             recentMisses.addLast(now)
             while (recentMisses.isNotEmpty() && now - recentMisses.first() > MISS_WINDOW_MS) recentMisses.removeFirst()
             if (STRICT_MODE_ENABLED && recentMisses.size >= MISSES_TO_BACK_OFF && strictUntil < now) {
@@ -455,8 +676,14 @@ class WakeWordService : Service() {
     /** Events from Android callbacks and other threads, applied one at a time in order. */
     private val events = Executors.newSingleThreadExecutor { r -> Thread(r, "WakeWordEvents") }
     @Volatile private var turnStartedAt = 0L
+    /** The turn in progress was opened by a wake, whose clip is then [lastClipStem]. */
+    @Volatile private var wakeTurn = false
     @Volatile private var chimeEndedAt = 0L
     @Volatile private var pausedAt = 0L
+    // The two reasons the microphone is someone else's. The state machine sees one
+    // condition (foreignActive), raised when either starts and lowered when both have ended.
+    @Volatile private var otherRecording = false   // another app records (the recording watch)
+    @Volatile private var inCall = false           // the phone is in a call (the audio mode)
     @Volatile private var isForegrounded = false // guards against double startForeground on Android 14+
     private var threshold = 0.5f
     private var lastModelDir: String? = null     // the page's model directory; reloaded on every page-on
@@ -528,12 +755,34 @@ class WakeWordService : Service() {
         registerReceiver(screenReceiver, filter)
         registerRecordingWatch()
         registerPlaybackWatch()
+        registerCallWatch()
         watchdogHandler.postDelayed(watchdog, WATCHDOG_MS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        threshold = intent?.getFloatExtra("threshold", 0.5f) ?: 0.5f
-        val modelDir = intent?.getStringExtra("modelDir") ?: return START_NOT_STICKY
+        // No intent means Android restarted us (START_STICKY) after the process died: a
+        // crash, a swipe from Recents (KI-077 exits the process), an update. Until
+        // 2026-11-26 this returned START_NOT_STICKY and did nothing, so the service
+        // existed with no models and no stream: the page and WakeBoot both saw it as
+        // "running", and the phone heard nothing until the app was opened (KI-109,
+        // part two; seen seven mornings running on the OnePlus). Resume from the
+        // switch the page keeps in WakeBoot, as a boot start does.
+        val restarted = intent == null
+        if (restarted && !WakeBoot.heyZynkEnabled(this)) {
+            WakeLog.i(TAG, "Restarted by Android with Hey Zynk off: stopping")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        threshold = intent?.getFloatExtra("threshold", 0.5f) ?: WakeBoot.threshold(this)
+        val modelDir = intent?.getStringExtra("modelDir") ?: WakeBoot.modelDir(this)
+        if (restarted) {
+            if (!File(modelDir).isDirectory) {
+                WakeLog.w(TAG, "Restarted by Android but the wake-word models are not there: stopping")
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            WakeLog.i(TAG, "Restarted by Android after the process died: resuming the listener (threshold=%.2f)".format(Locale.US, threshold))
+        }
 
         // Only call startForeground once per service lifecycle. On Android 14+,
         // calling startForeground(MICROPHONE) from background context throws SecurityException
@@ -566,12 +815,15 @@ class WakeWordService : Service() {
                 // when the app is in the background. The sync service crashed the
                 // app on exactly that one (2026-09-14); catch everything here.
                 WakeLog.w(TAG, "Cannot start as a foreground service now: ${e.javaClass.simpleName}: ${e.message}")
+                // After a restart there is no page to tell: offer the tap that opens the app.
+                if (restarted) WakeBoot.offNotice(this)
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
 
-        // Pre-load Vosk model in background so it's ready for screen-off dictation.
+        // Pre-load the Vosk model in the background: the app's mic button and the assistant
+        // session's Vosk choice share it (Dictation.kt) and start without a reload.
         if (sharedVoskModel == null) {
             Thread {
                 val voskDir = File(filesDir, "vosk-model")
@@ -598,6 +850,7 @@ class WakeWordService : Service() {
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         unregisterRecordingWatch()
         unregisterPlaybackWatch()
+        unregisterCallWatch()
         watchdogHandler.removeCallbacks(watchdog)
         // Synchronously: the process may be going away with us.
         apply(MicState.Event.PageOff)
@@ -617,6 +870,11 @@ class WakeWordService : Service() {
     @Synchronized
     private fun apply(event: MicState.Event): Boolean {
         val actions = mic.on(event) ?: return false
+        // Which turns a wake opened (KI-190): a tap on the Z says something about the newest
+        // wake's clip only in the turn that wake opened, not in one the assistant gesture
+        // or the page opened hours later.
+        if (event is MicState.Event.Wake) wakeTurn = true
+        else if (mic.state != MicState.State.TURN && mic.state != MicState.State.DICTATING) wakeTurn = false
         onStateChanged?.let { cb -> try { cb(mic.state.name.lowercase()) } catch (_: Exception) {} }
         when (event) {
             is MicState.Event.Wake, is MicState.Event.TurnBegun, is MicState.Event.DictationEnded -> turnStartedAt = System.currentTimeMillis()
@@ -751,6 +1009,8 @@ class WakeWordService : Service() {
             WakeLog.i(TAG, "ONNX models loaded. mel inputs: ${mel.inputNames}, emb inputs: ${emb.inputNames}, kws inputs: ${kws.inputNames}")
             events.execute { apply(MicState.Event.ModelsLoaded) }
             trainVerifierInBackground()
+            // Once per start, a little later: the lead-in numbers of the stored clips (KI-190).
+            Thread { try { Thread.sleep(8_000) } catch (_: InterruptedException) {}; WakeVerifierTrainer.logLeadInOfStoredClips(this) }.start()
         } catch (e: Exception) {
             WakeLog.e(TAG, "Failed to load ONNX models: ${e.javaClass.simpleName}: ${e.message}")
             events.execute { apply(MicState.Event.ModelsFailed) }
@@ -776,6 +1036,29 @@ class WakeWordService : Service() {
     /** Siri-style ongoing learning: retrain the personal verifier from the labelled
      *  clips when enough new ones have arrived (WakeVerifierTrainer decides), then
      *  pick the new profile up. Runs at service start and after every answered turn. */
+    /** The teaching session reached its target: train, and either finish ("done": the profile
+     *  enforces) or ask for ENROLL_MORE more clips on top of the ones held (2026-12-05; until
+     *  then a profile below the bar ended the session and the next attempt wiped the clips). */
+    private fun finishEnrollmentInBackground(count: Int) {
+        enrollTraining = true
+        Thread {
+            try {
+                Thread.sleep(2000)   // the last clip is still being written
+                WakeVerifierTrainer.trainIfDue(this, loadedModelDir)
+                verifierStamp = -1L   // reload the file whatever the trainer decided
+                val v = currentVerifier()
+                if (v != null && v.enforcesOn(this)) {
+                    enrollMarker(this).writeText("done\n")
+                    WakeLog.i(TAG, "Enrollment complete: $count clips; the voice profile enforces here")
+                } else {
+                    enrollMarker(this).writeText("active ${count + ENROLL_MORE}\n")
+                    WakeVerifierTrainer.resetPreview()
+                    WakeLog.i(TAG, "Enrollment goes on: the profile from $count clips is below the bar; asking for $ENROLL_MORE more")
+                }
+            } catch (e: Exception) { WakeLog.w(TAG, "Enrollment training: ${e.message}") } finally { enrollTraining = false }
+        }.start()
+    }
+
     private fun trainVerifierInBackground(delayMs: Long = 0) {
         Thread {
             try {
@@ -877,14 +1160,22 @@ class WakeWordService : Service() {
                         return
                     }
                     val pooled = WakeVerifier.pooledFeatures(flatEmb, EMB_WINDOW, EMB_SIZE)
-                    // Playback gate: the phone itself was making sound (a notification tone,
-                    // an app's "boing", a video) in the last second — the model heard the
-                    // speaker. Kept as a labelled false clip for the verifier's training.
-                    // Our own timer ringing is not foreign audio: the whole point is to
-                    // say "Hey Zynk" over it (the echo canceller carries the rest).
-                    if (playbackRecently() && !ZynkTimer.ringing) {
-                        WakeLog.i(TAG, "Detection ignored: this phone was playing audio (score=%.3f)".format(score))
-                        saveTriggerClip(score, pooled, label = false)
+                    // Playback: the phone itself had a player running in the last second (a
+                    // notification tone, an app's "boing", a video). Until 2026-11-22 that ended
+                    // the detection here and filed the clip as "not the owner" for the voice
+                    // profile's training. On the OnePlus the live wallpaper's silent video
+                    // player counts as playback whenever the home or lock screen shows, so
+                    // every real "Hey Zynk" said at the home screen was dropped and 248 of
+                    // Matt's own were labelled false since the 11-11 reset (KI-111). The voice
+                    // profile is the judge of "speaker or owner" and is enforced before anything
+                    // answers, so playback now only keeps a clip from being saved as a real one
+                    // while the voice is being taught; otherwise it is noted and the detection
+                    // goes on to the profile. Our own timer ringing is not foreign audio: the
+                    // whole point is to say "Hey Zynk" over it (the echo canceller carries the rest).
+                    val playing = playbackRecently() && !ZynkTimer.ringing
+                    val enrolling = enrollmentState(this)
+                    if (playing && enrolling == "active") {
+                        WakeLog.i(TAG, "Teaching wake ignored: this phone was playing audio (score=%.3f)".format(Locale.US, score))
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2
                         embBuffer.clear()
@@ -895,7 +1186,7 @@ class WakeWordService : Service() {
                     val voice = if (vadSession != null) vadRecentMax() else -1f
                     if (vadSession != null && voice < VAD_SPEECH) {
                         WakeLog.i(TAG, "Detection ignored: no voice in the last 2 s (vad=%.2f, score=%.3f)".format(voice, score))
-                        saveTriggerClip(score, pooled, label = false)
+                        saveTriggerClip(score, pooled, label = false, falseWhy = "silence")
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2
                         embBuffer.clear()
@@ -904,7 +1195,6 @@ class WakeWordService : Service() {
                     // Voice enrollment: the owner is saying the wake word on purpose. Save it as
                     // a real clip, chime, and stop there: no turn, and no verifier (there may
                     // not be one yet). At ENROLL_CLIPS the profile trains.
-                    val enrolling = enrollmentState(this)
                     if (enrolling == "active" && !cardIsOpen()) {
                         WakeLog.i(TAG, "Teaching wake ignored: the Voice page is not open (score=%.3f)".format(Locale.US, score))
                         consecutiveHighScores = 0
@@ -913,17 +1203,22 @@ class WakeWordService : Service() {
                         return
                     }
                     if (enrolling == "active") {
+                        if (enrollTraining) {
+                            // The profile from the clips so far is being built; this one would
+                            // only retrigger the build. Chime nothing; the page says "checking".
+                            consecutiveHighScores = 0; cooldownRemaining = COOLDOWN_CHUNKS / 2; embBuffer.clear(); return
+                        }
+                        val target = enrollTarget(this)
                         val n = clipStats(this).getInt("real") + 1
-                        WakeLog.i(TAG, "Enrollment wake $n of $ENROLL_CLIPS (score=%.3f, level=%.1f dBFS, vad=%.2f)".format(Locale.US, score, level, voice))
+                        WakeLog.i(TAG, "Enrollment wake $n of $target (score=%.3f, level=%.1f dBFS, vad=%.2f)".format(Locale.US, score, level, voice))
                         saveTriggerClip(score, pooled, label = true)
                         Thread { playTone(R.raw.wake_chime) }.start()
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2   // ~2 s: the chime and the tail of this one cannot count twice
                         embBuffer.clear()
-                        if (n >= ENROLL_CLIPS) {
-                            enrollMarker(this).writeText("done\n")
-                            WakeLog.i(TAG, "Enrollment complete: $n clips; training the voice profile")
-                            trainVerifierInBackground(delayMs = 2000)   // the last clip is still being written
+                        if (n >= target) {
+                            WakeLog.i(TAG, "Enrollment: $n clips in; training the voice profile")
+                            finishEnrollmentInBackground(n)
                         }
                         return
                     }
@@ -941,11 +1236,47 @@ class WakeWordService : Service() {
                         return
                     }
                     val wouldReject = v != null && vScore >= 0f && vScore <= v.threshold
-                    WakeLog.i(TAG, "Wake word detected! score=$score threshold=$threshold level=%.1f dBFS vad=%.2f verifier=%.3f%s".format(
-                        level, voice, vScore, if (strict) " (strict mode)" else ""))
+                    // The profile the older rules left in use, if one was kept: what it would
+                    // have said about this same sound, and its own line (KI-158).
+                    val old = oldProfile()
+                    val oldNote = if (old == null) "" else " old=%.3f/%.2f".format(Locale.US, old.score(flatEmb, EMB_WINDOW, EMB_SIZE), old.threshold)
+                    // How the sound ran up to this detection (KI-190): logged with every one,
+                    // and used below where a turn would start.
+                    val li = WakeVerifierTrainer.leadIn(recentChunks.toList())
+                    val leadNote = if (li == null) "" else " run=%.2f pause=%.2f lead=%.2f".format(Locale.US, li.run, li.pause, li.lead)
+                    WakeLog.i(TAG, "Wake word detected! score=$score threshold=$threshold level=%.1f dBFS vad=%.2f verifier=%.3f%s%s%s%s".format(
+                        level, voice, vScore, oldNote, leadNote, if (strict) " (strict mode)" else "", if (playing) " (playback active)" else ""))
                     if (wouldReject) {
                         WakeLog.i(TAG, "Detection ignored: verifier says not the owner (%.3f <= %.2f)".format(vScore, v!!.threshold))
-                        saveTriggerClip(score, pooled)
+                        // "Surely not the owner" is the score's word only for a profile that has
+                        // heard enough of the owner to say so; and with the screen on and the
+                        // phone silent, whoever holds it is asked instead of guessed at.
+                        val young = WakeVerifierTrainer.trainedOnRealClips(this) < AUTO_FALSE_MIN_REAL_CLIPS
+                        val surelyNot = vScore < AUTO_FALSE_MAX_SCORE && !young
+                        val inDoubt = WakeVerifierTrainer.askAboutRejection(vScore, young, System.currentTimeMillis(), confirmQuietUntil)
+                        if (!inDoubt) WakeLog.i(TAG, "Not asking \"Was that you?\": %s".format(if (young) "quiet after a No or an unanswered card" else "the profile is not in doubt"))
+                        val ask = !playing && inDoubt && canAskWasThatYou()
+                        val autoFalse = surelyNot && !ask
+                        saveTriggerClip(score, pooled, label = if (autoFalse) false else null, rejected = !autoFalse, ask = ask, sure = surelyNot)
+                        if (autoFalse) trainVerifierInBackground(delayMs = 5_000)   // retrains only once enough new negatives have arrived
+                        consecutiveHighScores = 0
+                        cooldownRemaining = COOLDOWN_CHUNKS / 2
+                        embBuffer.clear()
+                        return
+                    }
+                    // In the middle of talking (KI-190). Said to the phone, "Hey Zynk" is a short
+                    // phrase after a pause; the owner's own running speech passed the voice
+                    // profile 15 to 25 times a day, and each pass opened the microphone to the
+                    // dictation in use. A detection that ends a longer unbroken stretch of sound
+                    // than this phone's line is ignored. Not while this phone is playing or a
+                    // timer rings: that sound is not the owner talking. The line is fitted to
+                    // this phone's own real wakes, and not used where they do not fit it
+                    // (WakeVerifierTrainer.midSpeechLineFor). The clip is kept unlabeled and
+                    // tied to no turn, so it teaches the profile nothing either way.
+                    if (li != null && !playing && !ZynkTimer.ringing && WakeVerifierTrainer.midSpeech(li)) {
+                        WakeLog.i(TAG, "Detection ignored: in the middle of talking (run=%.2f s, lead=%.2f, verifier=%.3f, line=%.2f s)".format(Locale.US, li.run, li.lead, vScore, WakeVerifierTrainer.midSpeechLine.run))
+                        midSpeechIgnoredAt = System.currentTimeMillis(); midSpeechIgnoredRun = li.run
+                        saveTriggerClip(score, pooled, turn = false)
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2
                         embBuffer.clear()
@@ -956,6 +1287,14 @@ class WakeWordService : Service() {
                     consecutiveHighScores = 0
                     cooldownRemaining = COOLDOWN_CHUNKS
                     embBuffer.clear()
+                    // What the rule costs, in the owner's own use: a wake that passes soon after
+                    // one the rule ignored is most likely the same "Hey Zynk" said twice.
+                    val sinceIgnored = System.currentTimeMillis() - midSpeechIgnoredAt
+                    if (midSpeechIgnoredAt > 0L && sinceIgnored <= MID_SPEECH_RETRY_MS) {
+                        WakeLog.i(TAG, "A wake passed %.1f s after one ignored as in the middle of talking (run %.2f s then, %s now)".format(
+                            Locale.US, sinceIgnored / 1000f, midSpeechIgnoredRun, if (li == null) "not measured" else "%.2f s".format(Locale.US, li.run)))
+                        midSpeechIgnoredAt = 0L
+                    }
 
                     // Every trigger takes the native path, whether or not the app is on
                     // screen (since 2026-09-07; the in-app flow is gone).
@@ -1000,14 +1339,93 @@ class WakeWordService : Service() {
     private fun onRecordingsChanged(configs: List<AudioRecordingConfiguration>) {
         val mine = stream.sessionId
         val others = configs.filter { it.clientAudioSessionId != mine }
-        if (others.isNotEmpty() && !mic.foreignActive) {
+        if (others.isNotEmpty() && !otherRecording) {
             val what = others.joinToString { "src=${it.clientAudioSource}/session=${it.clientAudioSessionId}" }
             WakeLog.i(TAG, "Another recording is active ($what)")
-            events.execute { apply(MicState.Event.ForeignStarted) }
-        } else if (others.isEmpty() && mic.foreignActive) {
+            otherRecording = true
+            events.execute { updateForeign() }
+        } else if (others.isEmpty() && otherRecording) {
             WakeLog.i(TAG, "Other recording ended")
-            events.execute { apply(MicState.Event.ForeignEnded) }
+            otherRecording = false
+            events.execute { updateForeign() }
         }
+    }
+
+    /** The one "someone else has the microphone" condition the state machine knows,
+     *  from the two sources: an event only on an edge, so a call and a recording that
+     *  overlap cannot reopen the stream while one of them is still going. */
+    private fun updateForeign() {
+        val want = otherRecording || inCall
+        if (want && !mic.foreignActive) apply(MicState.Event.ForeignStarted)
+        else if (!want && mic.foreignActive) apply(MicState.Event.ForeignEnded)
+    }
+
+    // ── Phone calls ──────────────────────────────────────────────────────────
+    // Android gives the microphone to a call. A stream we already hold gets silence for
+    // the call's length and, on the Pixel 10 (2026-11-17, KI-109), for the seventeen
+    // minutes after it: the listener skipped 3750 of 3750 chunks as quiet until the
+    // stream was closed and opened again. A call is not a recording, so the recording
+    // watch never fired. The audio mode says when a call starts and ends; a call is
+    // treated exactly like another app's recording: stream closed, models kept, a fresh
+    // stream when the mode is normal again.
+
+    private var modeListener: AudioManager.OnModeChangedListener? = null
+    private val callHandler = Handler(Looper.getMainLooper())
+    @Volatile private var callEndPending = false   // the grace after a call is running
+
+    /** A cellular call, a VoIP call, call screening or a redirected call. Ringing is not
+     *  a call: the microphone is still ours while the phone rings. */
+    private fun isCallMode(mode: Int): Boolean =
+        mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
+        mode == AudioManager.MODE_CALL_SCREENING || mode == AudioManager.MODE_CALL_REDIRECT ||
+        mode == AudioManager.MODE_COMMUNICATION_REDIRECT
+
+    private fun registerCallWatch() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modeListener == null) {
+            try {
+                val l = AudioManager.OnModeChangedListener { mode -> onAudioMode(mode) }
+                am.addOnModeChangedListener(mainExecutor, l)
+                modeListener = l
+            } catch (e: Exception) { WakeLog.w(TAG, "Call watch unavailable: ${e.message}") }
+        }
+        onAudioMode(am.mode)
+    }
+
+    private fun unregisterCallWatch() {
+        callHandler.removeCallbacks(callEnded)
+        callEndPending = false
+        val l = modeListener ?: return
+        modeListener = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).removeOnModeChangedListener(l) } catch (_: Exception) {}
+        }
+    }
+
+    private fun onAudioMode(mode: Int) {
+        val call = isCallMode(mode)
+        callHandler.removeCallbacks(callEnded)
+        callEndPending = false
+        if (call && !inCall) {
+            inCall = true
+            WakeLog.i(TAG, "Phone call started (audio mode $mode)")
+            events.execute { updateForeign() }
+        } else if (!call && inCall) {
+            // The mode goes normal a moment before the call lets go of the microphone;
+            // a stream opened at once can be the silent one again.
+            callEndPending = true
+            callHandler.postDelayed(callEnded, CALL_END_GRACE_MS)
+        }
+    }
+
+    private val callEnded = Runnable {
+        callEndPending = false
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (isCallMode(am.mode)) return@Runnable
+        if (!inCall) return@Runnable
+        inCall = false
+        WakeLog.i(TAG, "Phone call ended")
+        events.execute { updateForeign() }
     }
 
     // ── Trigger clips ────────────────────────────────────────────────────────
@@ -1021,7 +1439,8 @@ class WakeWordService : Service() {
      *  on-phone trainer. `label`: when the service already knows the outcome (a gate
      *  rejected it) the label is written here, in the same thread as the clip, so the
      *  later "how did the turn end" report cannot race it. */
-    private fun saveTriggerClip(score: Float, pooled: FloatArray? = null, label: Boolean? = null) {
+    private fun saveTriggerClip(score: Float, pooled: FloatArray? = null, label: Boolean? = null, rejected: Boolean = false,
+                                ask: Boolean = false, sure: Boolean = false, falseWhy: String = "auto", turn: Boolean = true) {
         val snapshot = recentChunks.toList()
         val scoreSnap = recentScores.toList()
         if (snapshot.isEmpty()) return
@@ -1031,9 +1450,15 @@ class WakeWordService : Service() {
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
                 val file = File(dir, "$stamp-${"%.3f".format(Locale.US, score)}.wav")
                 val stem = file.name.removeSuffix(".wav")
-                if (label == null) lastClipStem = stem   // a gated-out clip is not "the newest turn"
+                if (label == null && turn) lastClipStem = stem   // a gated-out clip is not "the newest turn"
+                if (rejected) { lastRejectedStem = stem; lastRejectedAt = System.currentTimeMillis(); lastRejectedSure = sure }
                 if (pooled != null) WakeVerifierTrainer.saveFeatures(this, stem, pooled)
-                if (label != null) File(dir, "$stem.${if (label) "real" else "false"}").writeText(if (label) "real\n" else "false\n")
+                // `ask` and `sure` come with `rejected`. A sure clip the owner could not be
+                // asked about after all is labelled as it would have been.
+                if (ask && !askWasThatYou() && sure) { lastRejectedSure = false; lastRejectedStem = null; labelFalse(stem, "the question could not be shown") }
+                // "false auto": the profile was sure; "false silence": no voice in the audio.
+                // Both are the app's own guess (WakeVerifierTrainer.FALSE_SAID is the other kind).
+                if (label != null) File(dir, "$stem.${if (label) "real" else "false"}").writeText(if (label) "real\n" else "false $falseWhy\n")
                 val dataBytes = snapshot.sumOf { it.size } * 2
                 FileOutputStream(file).use { out ->
                     out.write(wavHeader(dataBytes, 16000))
@@ -1082,7 +1507,7 @@ class WakeWordService : Service() {
     // ── A wake ────────────────────────────────────────────────────────────────
 
     /** The detector fired (audio thread). The turn runs on its own thread: chime, then
-     *  the assistant session if the system has bound it, else the in-service copy. */
+     *  the assistant session if the system has bound it, else a notice that hands-free needs setup. */
     private fun onWake() {
         WakeLog.i(TAG, "Wake word — starting a turn")
         if (ZynkTimer.ringing) ZynkTimer.stopRinging(this)   // any wake silences a ringing timer
@@ -1101,7 +1526,7 @@ class WakeWordService : Service() {
             // Preferred path: hand the turn to the assistant session (the OS-blessed
             // route — no Activity, no WebView, no notification). Only possible while
             // Zynkbot holds the digital-assistant role and the system has bound the
-            // service; otherwise keep the in-service copy so nothing regresses.
+            // service; otherwise the turn ends with a notice.
             val assistant = ZynkAssistantService.instance
             if (assistant != null && assistant.triggerSession()) {
                 WakeLog.i(TAG, "Wake word handed off to the assistant session")
@@ -1109,98 +1534,9 @@ class WakeWordService : Service() {
                 try { wakeLock?.acquire(90_000L) } catch (_: Exception) {}
                 return@Thread
             }
-            // Seen on the GrapheneOS Pixel (2026-09-12): the assistant role is held but
-            // Settings.Secure.voice_interaction_service was never set, so the system never
-            // bound ZynkAssistantService and every trigger landed here without a trace.
-            if (assistant == null) WakeLog.w(TAG, "Assistant service not bound (voice_interaction_service unset?) — using in-service dictation")
-            startInServiceDictation()
-        }.start()
-    }
-
-    /** The in-service copy of a turn's dictation: Vosk, hands-free timers, then
-     *  [answerNatively]. The assistant session has the better-kept copy (it honours
-     *  the Vosk/Whisper selector); they merge in step 3 of the rebuild. */
-    private fun startInServiceDictation() {
-        val model = sharedVoskModel ?: run {
-            WakeLog.w(TAG, "No Vosk model available for screen-off dictation")
-            releaseWakeLock()
-            endTurn()
-            return
-        }
-        val d = Dictation(Dictation.Engine.VOSK, model, null, timers = true, listener = object : Dictation.Listener {
-            override fun onFinal(text: String?) {
-                if (text == null) {
-                    WakeLog.w(TAG, "Screen-off dictation cancelled or failed")
-                    releaseWakeLock()
-                    endTurn()
-                    return
-                }
-                WakeLog.i(TAG, "Screen-off transcript: \"$text\"")
-                Thread { answerNatively(text) }.start()
-            }
-        })
-        if (!dictate(d, ownsTurn = true)) {
-            WakeLog.w(TAG, "Dictation refused in state ${mic.state}")
-            releaseWakeLock()
-            endTurn()
-        }
-    }
-
-    // Answer a screen-off transcript entirely natively: no Activity, no WebView,
-    // no notification. Falls back to deliverTranscriptToApp() (the WebView/
-    // notification path) if anything in the native path fails or produces no
-    // speakable reply, so a locked-screen query still gets answered somehow.
-    // Shared with ZynkAssistantSession — see NativeVoiceAnswerer.
-    private fun answerNatively(transcript: String) {
-        if (transcript.isBlank()) {
-            WakeLog.i(TAG, "Empty transcript — not waking screen")
-            noteOutcome(false)   // a wake that led to nothing: a false clip for the trainer (the session path already did this)
-            releaseWakeLock()
-            endTurn()
-            return
-        }
-        // Local sanity gate, free: one word is noise, sixty is a TV programme.
-        val words = transcript.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (words.size < 2 || words.size > MAX_QUERY_WORDS) {
-            WakeLog.i(TAG, "Transcript rejected (${words.size} words) — not a question")
-            noteOutcome(false)
-            releaseWakeLock()
-            if (MainActivity.fruitlessTone(this)) playTone(R.raw.wake_chime_close)
-            endTurn()
-            return
-        }
-        // "Sent" tone before anything slow, as ZynkAssistantSession does: until
-        // 2026-09-12 this path played it after the spoken reply, so the user waited
-        // through the whole round trip in silence and then heard "sent" at the end.
-        VoiceCommands.parse(transcript)?.let { cmd ->
-            Thread {
-                playTone(R.raw.wake_chime_close)
-                val ok = VoiceCommands.execute(this, cmd)
-                WakeLog.i(TAG, "Voice command ${cmd::class.simpleName}: ${if (ok) "done" else "FAILED"}")
-                NativeVoiceAnswerer.say(this, if (ok) VoiceCommands.confirmation(this, cmd) else VoiceCommands.FAILED_LINE)
-                releaseWakeLock()
-                endTurn()
-            }.start()
-            return
-        }
-        WakeLog.i(TAG, "Answering natively: \"$transcript\"")
-
-        // The 25s detection wake lock (acquired for chime+dictation) is too short
-        // for a network round trip plus speech; extend it for this attempt.
-        try { wakeLock?.acquire(90_000L) } catch (_: Exception) {}
-
-        Thread {
-            playTone(R.raw.wake_chime_close)
-            val spoke = NativeVoiceAnswerer.answer(this, transcript)   // labels the clip itself
-            if (spoke) {
-                releaseWakeLock()
-                endTurn()
-            } else {
-                deliverTranscriptToApp(transcript)
-                // On GrapheneOS the app only opens when the notification is tapped, so
-                // waiting for its JS would leave the wake word off: the turn ends here.
-                endTurn()
-            }
+            // No session: say so rather than answer some other way (KI-051; the
+            // in-service copy of the turn was removed 2026-11-04).
+            assistantUnavailable(unbound = assistant == null)
         }.start()
     }
 
@@ -1229,65 +1565,44 @@ class WakeWordService : Service() {
         }
     }
 
-    private fun deliverTranscriptToApp(transcript: String) {
-        if (transcript.isBlank()) {
-            WakeLog.i(TAG, "Empty transcript — not waking screen")
-            releaseWakeLock()
-            return
-        }
-        WakeLog.i(TAG, "Delivering transcript to app: \"$transcript\"")
-
-        val activityIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            putExtra("wake_word_transcript", transcript)
-        }
-
-        val pm = getSystemService(PowerManager::class.java)
-        val screenOn = pm.isInteractive
-
-        // On standard Android, try startActivity() directly when the screen is on and the
-        // app is minimized. Requires SYSTEM_ALERT_WINDOW ("Draw over other apps").
-        // Skip on GrapheneOS — its kernel patches block background activity launches even
-        // with that permission; the notification tap is the correct path there.
-        if (screenOn && !isGrapheneOS()) {
-            try {
-                startActivity(activityIntent)
-                WakeLog.i(TAG, "Direct startActivity succeeded")
-            } catch (e: Exception) {
-                WakeLog.w(TAG, "Direct startActivity failed: ${e.message}")
+    /** No assistant session for this wake: the system never bound ZynkAssistantService
+     *  (KI-051: the role is held but voice_interaction_service was never set) or it
+     *  refused to open one. Until 2026-11-04 the service ran its own copy of the turn
+     *  here (Vosk dictation, the native answer, a transcript notification), which had
+     *  drifted from the session and answered differently without a trace. Now the turn
+     *  ends with the closing tone, a loud log line, and one notification per service run
+     *  that opens the Default-apps picker. */
+    private fun assistantUnavailable(unbound: Boolean) {
+        WakeLog.w(TAG, if (unbound) "Assistant service not bound (voice_interaction_service unset?) — hands-free turn dropped: Zynkbot must be the digital assistant"
+                       else "Assistant session refused to open — hands-free turn dropped")
+        noteOutcome(false)
+        playTone(R.raw.wake_chime_close)
+        if (!assistantNoticePosted) {
+            assistantNoticePosted = true
+            val open = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                putExtra("open_assistant_picker", true)
             }
+            val pending = android.app.PendingIntent.getActivity(
+                this, TRANSCRIPT_NOTIFICATION_ID, open,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val text = "Zynkbot must be the phone's digital assistant to answer \"Hey Zynk\". Tap to choose it under Default apps."
+            val notification = NotificationCompat.Builder(this, TRANSCRIPT_CHANNEL_ID)
+                .setContentTitle("Hands-free needs setup")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build()
+            getSystemService(NotificationManager::class.java).notify(TRANSCRIPT_NOTIFICATION_ID, notification)
         }
-
-        // Always post the notification as a tap-to-open fallback (GrapheneOS, or when
-        // startActivity is blocked). It used to carry a full-screen intent that opened
-        // the app on a locked screen; that permission is restricted by Google Play to
-        // alarm and calling apps, and the native assistant path answers without
-        // opening the app, so the notification is now tap-to-open only.
-        // Use FLAG_CANCEL_CURRENT so each delivery gets a fresh PendingIntent with the
-        // correct transcript. FLAG_UPDATE_CURRENT + FLAG_IMMUTABLE conflict: IMMUTABLE
-        // prevents UPDATE_CURRENT from changing extras, so subsequent deliveries would
-        // carry the first transcript forever.
-        val pendingIntent = android.app.PendingIntent.getActivity(
-            this, TRANSCRIPT_NOTIFICATION_ID, activityIntent,
-            android.app.PendingIntent.FLAG_CANCEL_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(this, TRANSCRIPT_CHANNEL_ID)
-            .setContentTitle("Zynkbot")
-            .setContentText("\"${transcript.take(60)}\"")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setContentIntent(pendingIntent)          // fires when user taps the notification
-            .setAutoCancel(true)
-            .build()
-        getSystemService(NotificationManager::class.java)
-            .notify(TRANSCRIPT_NOTIFICATION_ID, notification)
-
         releaseWakeLock()
-
-        // Closing tone (faster/higher pitch = "done"): the listening window is over.
-        Thread { playTone(R.raw.wake_chime_close) }.start()
+        endTurn()
     }
+    @Volatile private var assistantNoticePosted = false
 
     private fun releaseWakeLock() {
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
@@ -1310,17 +1625,6 @@ class WakeWordService : Service() {
         return out
     }
 
-    // GrapheneOS blocks background activity launches (startActivity from a foreground
-    // service) even when SYSTEM_ALERT_WINDOW is granted. Detect it via a system property
-    // it exposes; fall back to checking Build.DISPLAY if reflection fails.
-    private fun isGrapheneOS(): Boolean = try {
-        val sp = Class.forName("android.os.SystemProperties")
-        val get = sp.getMethod("get", String::class.java, String::class.java)
-        (get.invoke(null, "org.grapheneos.version", "") as String).isNotEmpty()
-    } catch (_: Exception) {
-        Build.DISPLAY.contains("graphene", ignoreCase = true)
-    }
-
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
@@ -1330,11 +1634,11 @@ class WakeWordService : Service() {
                 description = "Listens for the wake word in the background"
                 setShowBadge(false)
             })
-            // HIGH importance: the transcript notification should be seen at once
+            // HIGH importance: a hands-free turn that could not run should be seen at once
             nm.createNotificationChannel(NotificationChannel(
-                TRANSCRIPT_CHANNEL_ID, "Wake Word Response", NotificationManager.IMPORTANCE_HIGH
+                TRANSCRIPT_CHANNEL_ID, "Hands-free notices", NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Wakes the screen to deliver a Hey Zynk voice query"
+                description = "Tells you when Hey Zynk cannot answer hands-free"
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                 setShowBadge(false)
             })
