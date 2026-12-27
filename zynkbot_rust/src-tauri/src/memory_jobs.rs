@@ -169,6 +169,39 @@ pub fn ensure_worker(sink: Arc<dyn crate::response_sink::ResponseSink>) {
     });
 }
 
+/// The judging of old passing marks (passing_again), as the last thing the worker does for
+/// a message. Matt, 2026-12-27: "just make sure that that's running in the background and not
+/// delaying an answer or a memory being created."
+///
+/// An answer: the reply to the message was given before its row came to the worker, and a
+/// call to a model on the device steps aside for a user's message like every background call
+/// (local_models::background_retry). A memory: this message's memories are written before the
+/// judging starts; it is not started while another message's row waits; and with a cloud
+/// model the call is given up the moment a row arrives, so the same batch goes again after
+/// that message. With a model on the device the call in progress is let finish (five
+/// memories): given up, it would still hold the model until its next step.
+async fn old_marks(pool: &SqlitePool, user: &str, subject: &str, backend: &str) {
+    if pending_count(pool).await > 0 { return; }
+    let on_device = crate::commands::chat::is_local_backend(backend);
+    let result = {
+        let judging = crate::passing_again::one_batch(pool, user, subject, backend);
+        tokio::pin!(judging);
+        loop {
+            tokio::select! {
+                r = &mut judging => break Some(r),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => {
+                    if !on_device && pending_count(pool).await > 0 { break None; }
+                }
+            }
+        }
+    };
+    match result {
+        Some(Err(e)) => println!("[Memory] Old passing marks wait for the next message: {}", crate::conversation_engine::cut_chars(&e, 120)),
+        None => println!("[Memory] Old passing marks make way for a new message's memories"),
+        Some(Ok(_)) => {}
+    }
+}
+
 /// The worker loop: one job at a time, oldest first, waking on `enqueue`.
 async fn run_worker(sink: Arc<dyn crate::response_sink::ResponseSink>) {
     println!("[Memory jobs] worker started");
@@ -193,11 +226,7 @@ async fn run_worker(sink: Arc<dyn crate::response_sink::ResponseSink>) {
                         // Old memories that still carry the passing mark: one batch goes to the
                         // model that just wrote this message's memories (Matt, 2026-12-26).
                         // Not in HIPAA mode, whose model is not shown the other memories.
-                        if mode != "hipaa" {
-                            if let Err(e) = crate::passing_again::one_batch(&pool, &user, name.as_deref().unwrap_or("User"), &backend).await {
-                                println!("[Memory] Old passing marks wait for the next message: {}", crate::conversation_engine::cut_chars(&e, 120));
-                            }
-                        }
+                        if mode != "hipaa" { old_marks(&pool, &user, name.as_deref().unwrap_or("User"), &backend).await; }
                     }
                     Err(e) if e.contains("interrupted") => {
                         // The user is talking to the model; the row waits its turn.
@@ -342,6 +371,20 @@ mod tests {
         assert_eq!(pending_count(&p).await, 1);
         let again = take_next(&p).await.unwrap().unwrap();
         assert_eq!(again.id, b.id, "a row put back to pending is picked up again");
+    }
+    /// The judging of old passing marks is not started while a message's memories wait.
+    #[tokio::test]
+    async fn old_marks_are_not_judged_while_a_message_s_memories_wait() {
+        let p = pool().await;
+        let judged = "SELECT COUNT(*) FROM app_settings WHERE key = 'passing_judged_again:u'";
+        enqueue(&p, &job("a fact")).await.unwrap();
+        old_marks(&p, "u", "Sam", "custom").await;
+        assert_eq!(sqlx::query_scalar::<_, i64>(judged).fetch_one(&p).await.unwrap(), 0, "nothing was looked at");
+        // With the queue empty the judging runs: nothing is marked here, so it is done at once.
+        let running = take_next(&p).await.unwrap().unwrap();
+        mark(&p, running.id, "done", None, true).await;
+        old_marks(&p, "u", "Sam", "custom").await;
+        assert_eq!(sqlx::query_scalar::<_, i64>(judged).fetch_one(&p).await.unwrap(), 1);
     }
     #[tokio::test]
     async fn waiting_for_the_queue_ends_when_the_job_is_done_or_the_time_is_up() {

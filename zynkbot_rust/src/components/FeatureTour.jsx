@@ -248,7 +248,7 @@ export const TOURS = {
       "Turn kits on under System Controls, Kits. To-do is on from the first day.",
       "A kit asks a few questions when it goes on. You can change the answers later.",
       "The kits and snap-ins you have on are behind the Kits & snap-ins button, by the message box.",
-      "Each one works in its own window. A few short commands also work in the conversation, typed or by voice. Take a kit's tour to learn how it works.",
+      "Each one works in its own window. A few command phrases also work in the conversation, typed or by voice. Take a kit's tour to learn how it works.",
       "A paid kit is free for 7 days from the day you first turn it on. No card and no account.",
       "Turn a kit off and its buttons go. What it holds stays, unless you choose Forget everything from this kit.",
       "The Kits page shows, in full, what each kit tells Zynkbot.",
@@ -262,7 +262,7 @@ export const TOURS = {
     title: 'The grocery list',
     screens: [
       "The Grocery kit keeps your shopping list.",
-      "Type or say Hey Zynk: add milk to the grocery list. Or: add bananas and dish soap to the grocery list.",
+      "The grocery list takes a command phrase, not ordinary conversation. Type or say Hey Zynk: add milk to the grocery list. Or: add bananas and dish soap to the grocery list.",
       "For two of something, say the number with it: add 2 cans of soup to the grocery list.",
       "Ask: what's left on the grocery list? (as opposed to the to-do list) It reads back what you still need.",
       "Tap Kits & snap-ins, then Grocery. A window shows what you need, by section of the store. You can type an item straight into it.",
@@ -296,7 +296,7 @@ export const TOURS = {
     title: 'To-do and reminders',
     screens: [
       "The To-do list keeps your tasks, and reminds you of them.",
-      "Say or type: remind me to call the dentist. It goes on the list at once.",
+      "The To-do list takes a command phrase, not ordinary conversation. Say or type: remind me to call the dentist. It goes on the list at once.",
       "Tell your Zynkbot to remind you at a specific time, and the phone rings then: remind me to walk at 1 pm today. Or: remind me to walk in 20 minutes.",
       "A task can come back: remind me to take my pills every day at 8 am.",
       "You can tell Zynkbot to repeat a task every day, every week on a day you name, every other week, every month or every year.",
