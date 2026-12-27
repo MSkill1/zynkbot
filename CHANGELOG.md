@@ -6,6 +6,14 @@ For the full commit history, see [GitHub](https://github.com/MSkill1/zynkbot/com
 
 ---
 
+## Unreleased <!-- branch v1 -->
+
+### Added
+
+- **LongMemEval, a public set of questions about what a chat assistant remembers, run through the app's own memory code (Matt, 2026-12-27: "We haven't discussed the benchmark long mem eval, but go ahead and do it and then explain it to me."; "add the long mem eval lab").** An ignored test, `longmem_bench.rs`, feeds a made-up user's dated messages to the memory-making step, asks the benchmark's question in a new conversation and has a second model judge the reply. First run, a sample of 98 questions of the short file: 76 right, and 73 of 87 without the questions about what the assistant itself said, which memories of the person's own messages cannot answer. `labs/longmemeval/README.md` has the table, the limits and how to run it.
+
+---
+
 ## [0.9.7] — 2026-12-27 <!-- branch v1; the entries of 0.9.7-beta3 of 2026-12-21 are in this section -->
 
 ### Changed

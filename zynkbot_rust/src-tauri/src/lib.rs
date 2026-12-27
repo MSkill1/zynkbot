@@ -28,6 +28,8 @@ mod recall_bench; // does recall find the right memory: labs/recall_bench
 #[cfg(test)]
 mod memory_check; // are the memories handed to the model the right ones: labs/memory_check
 #[cfg(test)]
+mod longmem_bench; // LongMemEval, an outside set of questions, through the app's own memory code: labs/longmemeval
+#[cfg(test)]
 mod reply_bench; // does the phone's prompt make the model answer well: labs/reply_bench
 #[cfg(test)]
 mod finetune_export; // the app's own prompts as training input: labs/finetune
