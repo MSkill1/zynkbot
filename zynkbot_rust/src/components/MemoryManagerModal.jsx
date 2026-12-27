@@ -826,7 +826,7 @@ export default function MemoryManagerModal({ isOpen, onClose, userId, onMemories
   const groupedDays = groupByDay(filteredMemories);
   const requestedToggle = (
     <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', color: '#bd93f9', cursor: 'pointer', margin: '0 0 8px 0' }}
-      title='Only memories you stored with "Remember: ..." (typed or spoken)'>
+      title='Only memories you stored with "Remember this" or "Remember:" (typed or spoken)'>
       <input type="checkbox" checked={onlyRequested} onChange={(e) => setOnlyRequested(e.target.checked)} />
       Remembered on request
     </label>

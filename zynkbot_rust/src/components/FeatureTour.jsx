@@ -40,7 +40,7 @@ export const TOURS = {
     screens: [
       "Zynkbot remembers what you tell it about yourself, and its understanding of you grows over time through regular use.",
       "After each reply it picks the personal facts out of what you said and keeps each one as a memory.",
-      "To have something kept word for word, start your message with the word Remember and a colon. Remember: My friend Sally's kids are named Jacob and Samantha.",
+      "To have something kept word for word, start your message with the words Remember this. Remember this, my friend Sally's kids are named Jacob and Samantha.",
       "A page called the Memory Manager lists every memory. Open it from System Controls.",
       "In the Memory Manager you can alter a memory, delete one, or add your own. You have complete control over what your Zynkbot knows about you.",
       "Search the list by a word, or choose a category. Check several memories to delete them together.",

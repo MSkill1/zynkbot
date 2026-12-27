@@ -118,9 +118,11 @@ Before v0.9.5 ships, profile the wake word service's battery impact on a real de
 
 ---
 
-## v1.0 — Stable Release: Desktop + Android, with an on-device model (target 2027-01-07; set 2026-10-07; Elder Mode moved to v1.1 2026-10-22)
+## v1.0 — Stable Release: Desktop + Android, with an on-device model (target January 2027, no day named; Elder Mode moved to v1.1 2026-10-22)
 
 **2026-11-28 (Matt):** the AARP declined to hear the pitch, so the 7 January date is no longer a fixed deadline. The scope stands; the order is quality first. Training Sophro's successor (a different base model) can happen whenever it fits.
+
+**2026-12-27 (Matt: "the January 7th date is no longer in effect ... we do want to get it out in January"):** the target is January 2027, with no day named. Version 0.9.7 was released on this day and is closed: it gets a patch only for a major fault. The builds from the `v1` branch are named 1.0.0-beta1 from here on.
 
 **2026-12-26 (Matt: "make a note of the model's errors for when we are going to do the model retraining"): what to train Sophro's successor on.** The memory check (`labs/memory_check`) had Sophro write memories from 250 made-up messages about a made-up person, and counted where its own judgment went wrong. These are not chased in Sophro itself; they are the targets for the next model's training data, and the same check is the yardstick for it.
 
@@ -134,7 +136,7 @@ The numbers are from the run of 2026-12-26 with the wording and rules of that da
 
 **Where it starts from (2026-11-03):** 0.9.6 is released and on `main`, tested as a fresh install on four devices, with the on-device model (Sophro), the taught wake-word verifier, cloud backup with keys and voice profile, and Zynkbot's own timers and alarms. The items struck through below were closed by it.
 
-**Scope as of 2026-10-07 (Matt):** v1.0 is complete when the sync refactor has passed the manual and tester rounds, the must-do items below are done, the Kitchen kit ships, and a local model runs on the phone. Target date for all of it: **7 January 2027**. **2026-10-22 (Matt):** Elder Mode is v1.1 in full, not a first form in v1.0; v1.0 is the original project complete — a phone that runs its own model — and 1.1 is Elder Mode built on it. The Secure Vault, ZChat notifications, photo attachments and the like stay on the list and are picked up if time allows; each is about a day. Elder Mode is a simplified UI, so nothing is added to the main UI without need (no "background sync" button: the setting lives in Android Settings → Apps → Zynkbot → Battery).
+**Scope as of 2026-10-07 (Matt):** v1.0 is complete when the sync refactor has passed the manual and tester rounds, the must-do items below are done, the Kitchen kit ships, and a local model runs on the phone. Target date for all of it: **7 January 2027** (changed on 2026-12-27 to January 2027, with no day named). **2026-10-22 (Matt):** Elder Mode is v1.1 in full, not a first form in v1.0; v1.0 is the original project complete — a phone that runs its own model — and 1.1 is Elder Mode built on it. The Secure Vault, ZChat notifications, photo attachments and the like stay on the list and are picked up if time allows; each is about a day. Elder Mode is a simplified UI, so nothing is added to the main UI without need (no "background sync" button: the setting lives in Android Settings → Apps → Zynkbot → Battery).
 
 **Focus:** Ship what's built. Most core features are complete. This version closes the remaining gaps and promotes Android from internal testing to public release.
 

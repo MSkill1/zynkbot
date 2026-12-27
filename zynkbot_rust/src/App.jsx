@@ -319,7 +319,7 @@ export default function App() {
   }, []);
   useEffect(() => { if (!isLoading) setLocalProgress(null); }, [isLoading]);
   const TIPS = [
-    <>Tip: start with "<strong>Remember:</strong>" to save exactly what follows into your memories, typed or spoken. Any case works, and by voice just say "remember colon" or "remember this" before the fact.</>,
+    <>Tip: start with "<strong>Remember this</strong>" to save exactly what follows into your memories, typed or spoken. Any case works, and "Remember:" with a colon does the same.</>,
     <>Tap <strong>Memory Manager</strong> to see everything Zynkbot knows about you. You can edit, delete, or add memories at any time.</>,
     <>Open <strong>History</strong> to browse past conversations and copy any response.</>,
     <><strong>ZynkSync</strong> keeps your memories in sync across all your devices automatically — no account required.</>,

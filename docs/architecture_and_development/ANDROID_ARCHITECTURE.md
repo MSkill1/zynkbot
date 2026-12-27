@@ -427,7 +427,7 @@ llvm-readelf -l /tmp/apk/lib/arm64-v8a/*.so | grep -E 'LOAD|Align'   # every LOA
 ~/Android/Sdk/build-tools/36.0.0/zipalign -c -P 16 -v 4 app.apk          # checks the APK's own .so alignment
 ```
 
-**Versions.** `src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json` say `0.9.7`. The generated `tauri.properties` says `versionName 0.9.7`, `versionCode 9007`.
+**Versions.** `src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json` say `1.0.0-beta1`. The generated `tauri.properties` says `versionName 1.0.0-beta1`, `versionCode 1000000`.
 
 ## 11. Things that differ from desktop
 

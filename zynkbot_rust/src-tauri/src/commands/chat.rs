@@ -3583,19 +3583,31 @@ pub(crate) fn remember_after_words(query: &str) -> Option<String> {
 /// "colon" is the part that is misheard, and "remember this" is what people say anyway.
 /// Returns the words to store, as said, or None when the message is no such command.
 ///
-/// With a colon after "this", whatever follows is the text, as after "Remember:". Without
-/// one ("Remember this, the gate code is 4417", and dictation, which has no punctuation:
-/// "remember this the gate code is four four one seven") the words that follow must open
-/// like a statement that stands by itself: with "the", "a", "an", "my", "our", "I", "we" or
-/// "there", none of which can be the thing that "this" points at. "Remember this number",
-/// "remember this for later", "remember this, it matters" and "remember this the next
-/// time I ask" point somewhere else and stay ordinary messages, which the memory step
-/// reads as before. So does a sentence that only announces what is coming ("Remember
-/// this. I'll send a photo."): the photo that follows is read with that request.
+/// Since 2026-12-27 it is the main form, and wide (Matt: "remember this is the obvious way to
+/// start something that you want your Zinc bot to remember. So it would be, hey Zinc, remember
+/// this. Or if you're typing, remember this."; "Go ahead and widen remember this"). Until
+/// then the words after it had to open with "the", "a", "an", "my", "our", "I", "we" or
+/// "there", so "Remember this, Sally's kids are Jacob and Samantha" was an ordinary message.
+/// Now whatever follows is the text when it is three words or more, and "Hey Zynk" may
+/// stand in front. With a colon after "this" it is the text whatever its length, as after
+/// "Remember:".
+///
+/// What stays an ordinary message, which the memory step reads as before, is a sentence in
+/// which "this" points somewhere else or the sentence simply goes on:
+/// - a question ("Remember this place we went to?");
+/// - "this" with its noun, when nothing was typed between them ("remember this song by the
+///   Beatles", "remember this conversation for me please", "remember this morning when ...");
+/// - a sentence that goes on after "this" ("Remember this is a test", "remember this for the
+///   next time we talk", "Remember this when I ask about dinner", "remember this the next
+///   time I ask");
+/// - words about "this" itself after a comma ("Remember this, it is very important",
+///   "Remember this, because it matters");
+/// - a sentence that only announces what is coming ("Remember this. I'll send a photo."):
+///   the photo that follows is read with that request.
 pub(crate) fn remember_this(query: &str) -> Option<String> {
     static FORM: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let form = FORM.get_or_init(|| regex::Regex::new(
-        r"(?is)^(?:please[\s,]+)?remember\s+this\b(?:\s+(?:for\s+me|please))?\s*([:,;.\-\x{2013}\x{2014}]*)\s*(.*)$"
+        r"(?is)^(?:hey\s+zynk(?:bot)?[\s,.!]+)?(?:please[\s,]+)?remember\s+this\b(?:\s+(?:for\s+me|please))?\s*([:,;.\-\x{2013}\x{2014}]*)\s*(.*)$"
     ).expect("the form of Remember this"));
     let found = form.captures(query.trim())?;
     let marks = found.get(1).map_or("", |m| m.as_str());
@@ -3605,9 +3617,26 @@ pub(crate) fn remember_this(query: &str) -> Option<String> {
     let bare = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
     let words: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase().replace('\u{2019}', "'")).collect();
     if words.len() < 3 { return None; }
-    // "I'll" and "there's" open like "I" and "there".
+    if text.ends_with('?') { return None; }
+    // "I'll" and "it's" open like "I" and "it".
     let opener = bare(words[0].split('\'').next().unwrap_or(""));
-    if !["the", "a", "an", "my", "our", "i", "we", "there"].contains(&opener.as_str()) { return None; }
+    // Words about "this" itself, with or without a comma in between.
+    const ABOUT_THIS: [&str; 17] = ["it", "that", "this", "because", "since", "so", "and", "but", "or", "ok", "okay", "alright", "please", "thanks", "will", "would", "though"];
+    if ABOUT_THIS.contains(&opener.as_str()) { return None; }
+    if marks.is_empty() {
+        // Nothing typed after "this": the sentence may simply go on ...
+        const GOES_ON: [&str; 41] = ["is", "was", "isn", "wasn", "can", "could", "should", "might", "may", "has", "had", "does", "did", "doesn", "didn",
+            "for", "in", "on", "at", "to", "as", "by", "from", "with", "about", "until", "till", "when", "whenever", "while", "if",
+            "later", "tomorrow", "tonight", "today", "next", "always", "forever", "too", "also", "again"];
+        if GOES_ON.contains(&opener.as_str()) { return None; }
+        // ... or "this" has its noun: the thing pointed at, not a fact to keep.
+        const POINTED_AT: [&str; 66] = ["number", "conversation", "chat", "thread", "message", "text", "song", "photo", "picture", "image", "screenshot",
+            "file", "document", "page", "link", "video", "article", "book", "movie", "show", "place", "spot", "street", "moment", "feeling",
+            "thing", "one", "part", "bit", "line", "word", "name", "address", "date", "time", "day", "night", "morning", "afternoon", "evening",
+            "week", "weekend", "month", "year", "summer", "winter", "spring", "fall", "trip", "recipe", "list", "idea", "joke", "story", "quote",
+            "person", "guy", "girl", "man", "woman", "face", "voice", "sound", "code", "password", "phone"];
+        if POINTED_AT.contains(&opener.as_str()) { return None; }
+    }
     if opener == "the" && words[1] == "next" && bare(&words[2]) == "time" { return None; }
     const COMING: [&str; 16] = ["send", "sending", "attach", "attaching", "upload", "uploading", "show", "showing", "share", "sharing", "paste", "pasting", "tell", "telling", "ask", "asking"];
     if (opener == "i" || opener == "we") && words.iter().take(5).any(|w| COMING.contains(&bare(w).as_str())) { return None; }
@@ -3805,6 +3834,27 @@ mod tests {
         assert_eq!(explicit_remember("remember this the gate code is four four one seven").as_deref(), Some("the gate code is four four one seven"));
         assert_eq!(explicit_remember("remember this i parked on level three").as_deref(), Some("i parked on level three"));
         assert_eq!(explicit_remember("remember this there's a spare key under the flowerpot").as_deref(), Some("there's a spare key under the flowerpot"));
+        // Since 2026-12-27 the fact may open with any word (Matt: "Go ahead and widen remember
+        // this"), typed with a mark after "this" or dictated with none, and "Hey Zynk" may
+        // stand in front.
+        assert_eq!(explicit_remember("Remember this, Ruth's kids are Ana and Theo").as_deref(), Some("Ruth's kids are Ana and Theo"));
+        assert_eq!(explicit_remember("remember this ruth's kids are ana and theo").as_deref(), Some("ruth's kids are ana and theo"));
+        assert_eq!(explicit_remember("Remember this. Dr. Patel's office closes at four on Fridays.").as_deref(), Some("Dr. Patel's office closes at four on Fridays."));
+        assert_eq!(explicit_remember("Remember this - Biscuit gets one pill each morning").as_deref(), Some("Biscuit gets one pill each morning"));
+        assert_eq!(explicit_remember("remember this her birthday is march third").as_deref(), Some("her birthday is march third"));
+        assert_eq!(explicit_remember("Remember this, number 4471 opens the gate").as_deref(), Some("number 4471 opens the gate"));
+        assert_eq!(explicit_remember("Hey Zynk, remember this, the gate code is 4471").as_deref(), Some("the gate code is 4471"));
+        assert_eq!(explicit_remember("hey zynk remember this hank is allergic to peanuts").as_deref(), Some("hank is allergic to peanuts"));
+        assert_eq!(explicit_remember("Hey Zynkbot, please remember this: oat milk").as_deref(), Some("oat milk"));
+        // Still ordinary messages: "this" with its noun, a sentence that goes on, a question,
+        // and words about "this" itself.
+        for said in ["Remember this song by the Beatles for me", "remember this for the next time we talk", "Remember this when I ask about dinner",
+            "remember this morning when we talked about the fence", "Remember this, because it matters to me", "Remember this one for later please",
+            "remember this guy I told you about", "Remember this, that was a good day", "Remember this recipe uses two eggs",
+            "Remember this, do you know what it means?", "Hey Zynk, remember this conversation for me please", "remember this code 4471 opens the gate",
+            "Hey Zynk, what do you remember about Dover?"] {
+            assert!(explicit_remember(said).is_none(), "{said}");
+        }
         // "This" that points at something else leaves an ordinary message.
         for said in ["Remember this", "Remember this.", "Remember this!", "Remember this: ", "remember this number 4417", "Remember this for later",
             "remember this conversation for me please", "Remember this is a test", "Remember this, it is very important",

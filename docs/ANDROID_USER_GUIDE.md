@@ -99,7 +99,11 @@ Punctuation from the cloud dictation ("Stop, stopwatch.", "7.30 a.m.") is handle
 
 With the permission off, and the clock app unable to take the command either, Zynkbot says "I couldn't reach the clock app to do that."
 
-Using the Remember function ("Remember:"). Start a message with the word remember and a colon, then the fact, and Zynkbot saves exactly those words as a memory, with no rewording. This works spoken (hands-free or the mic button) and typed in the chat as "Remember: ...". Because the offline dictation engine often mishears the word "colon", these spellings are all accepted at the start of a message:
+Using the Remember function ("Remember this"). Start a message with "Remember this", and the fact after it is saved word for word. "Remember:" with a colon does the same.
+
+No colon has to be said. Start with "remember this" and go on with the fact, for example "remember this the gate code is 4471". The words after "remember this" are saved exactly. The fact has to be three words or more, and it may open with any word: "remember this Ruth's kids are Ana and Theo". "Remember this number", "remember this for later" and "remember this song by the Beatles" are treated as ordinary sentences, because there "this" points at something else. Typed with a colon, "Remember this: ..." takes anything after it.
+
+With the colon: start a message with the word remember and a colon, then the fact, and Zynkbot saves exactly those words as a memory, with no rewording. This works spoken (hands-free or the mic button) and typed in the chat as "Remember: ...". Because the offline dictation engine often mishears the word "colon", these spellings are all accepted at the start of a message:
 
 - remember colon
 - remember colin
@@ -113,8 +117,6 @@ Using the Remember function ("Remember:"). Start a message with the word remembe
 Only a plain space or punctuation may follow the word. "Remember Cohen's birthday is in May" is treated as an ordinary sentence, and so is "remember colonial history". After saving, the model replies with one short confirmation of what was stored.
 
 A few words may come before the command. "Gate code remember colon 4471" is saved as well, as the whole sentence, when up to six words stand in front of "remember colon". In this form the word "colon" has to be heard as "colon": the close sounds in the list above count only at the start of what you say.
-
-"Remember this" does the same, and no colon has to be said. Start with "remember this" and go on with the fact, for example "remember this the gate code is 4471". The words after "remember this" are saved exactly. The fact has to start like a sentence of its own, with "the", "a", "an", "my", "our", "I", "we" or "there". "Remember this number" and "remember this for later" are treated as ordinary sentences. Typed with a colon, "Remember this: ..." takes anything after it.
 
 ## 5. When it stays silent on purpose
 

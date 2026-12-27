@@ -28,7 +28,7 @@ export const COMMAND_SECTIONS = [
       { cmd: '"Set an alarm for 7:30 AM"', desc: '"Wake me up at 7 15" and "alarm at 6" work too. Without AM or PM it is the next one to come. "Cancel alarm", "cancel the 7 30 alarm", "check alarms".' },
       { cmd: '"Start stopwatch"', desc: '"Stop stopwatch" keeps the time, "start stopwatch" continues it, "reset stopwatch" clears it, "check stopwatch" says it.' },
       { cmd: 'When it rings', desc: 'Tap the orange Stop above the message box, or Stop on the notification. "Hey Zynk" cannot be heard over the ring. Left alone it stops after 30 seconds.' },
-      { cmd: '"Remember: the gate code is 4471"', desc: 'The word remember, a colon, then the fact: saved in exactly those words, no rewording. Dictation often hears the colon as "colin" or "cohen"; those are accepted. "Remember this, the gate code is 4471" does the same with no colon.' },
+      { cmd: '"Remember this, the gate code is 4471"', desc: 'The words "remember this", then the fact: saved in exactly those words, no rewording. "Remember: the gate code is 4471", with a colon, does the same.' },
       { cmd: '"What\'s the weather tomorrow?"', desc: 'Answered from Open-Meteo, no model and no key. Name a place ("weather in Boston") or it uses the town you have told it you live in.' },
       { cmd: '"Save that as a document called Outreach plan"', desc: 'The last reply becomes a file in the Zynkbot folder. "Make a list of three launch sites and save it as a document called sites" does both in one go.' },
     ],
@@ -86,7 +86,7 @@ export const COMMAND_SECTIONS = [
     title: 'How Zynkbot decides who answers',
     intro: '',
     items: [
-      { cmd: 'The app first', desc: 'Timers, alarms, the weather, "Remember:", the to-do and grocery command phrases above and a saved document are read by the app and never reach a model.' },
+      { cmd: 'The app first', desc: 'Timers, alarms, the weather, "Remember this", the to-do and grocery command phrases above and a saved document are read by the app and never reach a model.' },
       { cmd: 'Everything else', desc: 'Every other message is an ordinary message to the model, and no kit acts on it. For anything the commands above do not cover, use the kit\'s own window.' },
       { cmd: 'A question changes nothing', desc: '"What\'s on my grocery list?" and "What\'s on my to-do list?" read the list; they never change it.' },
       { cmd: 'If it ignores you', desc: 'A command above that is not carried out: tell us the exact words.' },

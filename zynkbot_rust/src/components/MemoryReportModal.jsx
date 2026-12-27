@@ -122,7 +122,7 @@ export default function MemoryReportModal({ isOpen, onClose, userId, onOpenMemor
 
           {report.requested?.length > 0 && (
             <Section id="requested" title="You asked me to remember" count={report.requested.length} open>
-              <p style={muted}>Stored word for word from "Remember: ..." (typed or spoken), newest first.</p>
+              <p style={muted}>Stored word for word from "Remember this" or "Remember:" (typed or spoken), newest first.</p>
               {report.requested.slice(0, requestedShown).map((x) => <p key={x.id} style={p}><span style={{ color: '#9aa5c4' }}>{x.day}</span>{'  '}{link(x.id, x.title)}</p>)}
               {report.requested.length > requestedShown && (
                 <button style={btn} onClick={() => setRequestedShown((k) => k + 20)}>Show more ({report.requested.length - requestedShown} more)</button>
