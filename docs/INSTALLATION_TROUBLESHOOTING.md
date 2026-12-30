@@ -415,7 +415,7 @@ sudo firewall-cmd --reload
 - Firewall blocking port 57963
 
 **Solution:**
-1. Check that the devices are paired: System Controls → Advanced → ZynkLink for another person's device, System Controls → ZynkSync for your own
+1. Check that the devices are paired: System Controls → ZynkLink for another person's device, System Controls → ZynkSync for your own
 2. Verify Zynkbot is running on both devices
 3. Between your own devices an undelivered message is tried again every 30 seconds while the ZynkSync page says "Syncing automatically"; if it says "Paused", press **Sync Now**. To another person's device it goes out again with your next message
 4. Check firewall rules (see above)

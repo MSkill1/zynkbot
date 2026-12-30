@@ -2582,6 +2582,16 @@ export default function App() {
           accent="#50fa7b"
           onClick={() => setControlsPage('sync')}
         />
+        {/* ZynkLink has a row of its own, under ZynkSync (Matt, 2026-12-29: "I find myself using
+            it quite often and instead accidentally tapping About and opening a website"). Until
+            then it sat behind the Advanced line. */}
+        <ControlsMenuButton
+          icon="🔗"
+          title="ZynkLink"
+          subtitle="Other people's Zynkbots: files and chat"
+          accent="#f1fa8c"
+          onClick={() => setControlsPage('link')}
+        />
         <ControlsMenuButton
           icon="🎙"
           title="Voice"
@@ -2614,50 +2624,45 @@ export default function App() {
           dim={kitsOff}
           onClick={() => (kitsOff ? sayKitsOff() : setControlsPage('snap'))}
         />
+        {/* What a newcomer does not need sits behind one "Advanced" line (Matt, 2026-12-11;
+            it was "More" from 2026-12-03): the guides on the web, About on a phone, asking
+            several models at once, the lab's ZynkCluster on the desktop, the beta's
+            experiments, and Getting Started once it has left the top. Nothing is removed.
+            One more advanced thing lives where it is used: a sealed copy at the foot of an
+            opened conversation. (The other models on the Current Model page were folded away as
+            well until 2026-12-17; they show at once now.) */}
         <ControlsMenuButton
+          icon={controlsMore ? '▾' : '▸'}
+          title="Advanced"
+          subtitle={[!gettingStartedOnTop && 'Getting Started', 'Help', isMobile && 'About', 'Ensemble', !isMobile && 'ZynkCluster', 'Experimental'].filter(Boolean).join(', ')}
+          dim={!controlsMore}
+          onClick={() => setControlsMore((v) => !v)}
+        />
+        {controlsMore && !gettingStartedOnTop && gettingStartedButton}
+        {controlsMore && <ControlsMenuButton
           icon="❓"
           title="Help and documentation"
           subtitle="The Zynkbot guides, on the web"
           accent="#f1fa8c"
           onClick={() => openUrl('https://github.com/MSkill1/zynkbot#readme')}
-        />
+        />}
         {/* About, on a phone only: a computer has it at the top of the window. The row
             itself says the version (Matt, 2026-12-19: pressing and holding the app's icon
-            for Android's App info "doesn't sound like it should be the only way"). */}
-        {isMobile && <ControlsMenuButton
+            for Android's App info "doesn't sound like it should be the only way"). Behind the
+            Advanced line with the help row since 2026-12-29 (Matt: "Put the About inside the
+            Advanced tab"; of the help row, "not very often"). */}
+        {controlsMore && isMobile && <ControlsMenuButton
           icon="ℹ️"
           title="About"
           subtitle={appVersion ? `Zynkbot version ${appVersion}` : 'Which version this is, and where to get help'}
           onClick={() => setShowAbout(true)}
         />}
-        {/* What a newcomer does not need sits behind one "Advanced" line (Matt, 2026-12-11;
-            it was "More" from 2026-12-03): asking several models at once, sharing files
-            with other people, the lab's ZynkCluster on the desktop, the beta's experiments,
-            and Getting Started once it has left the top. Nothing is removed. One more
-            advanced thing lives where it is used: a sealed copy at the foot of an opened
-            conversation. (The other models on the Current Model page were folded away as
-            well until 2026-12-17; they show at once now.) */}
-        <ControlsMenuButton
-          icon={controlsMore ? '▾' : '▸'}
-          title="Advanced"
-          subtitle={[!gettingStartedOnTop && 'Getting Started', 'Ensemble', 'ZynkLink', !isMobile && 'ZynkCluster', 'Experimental'].filter(Boolean).join(', ')}
-          dim={!controlsMore}
-          onClick={() => setControlsMore((v) => !v)}
-        />
-        {controlsMore && !gettingStartedOnTop && gettingStartedButton}
         {controlsMore && <ControlsMenuButton
           icon="🧩"
           title="Ensemble"
           subtitle={containmentMode === 'child' ? 'Not available in Child mode' : 'Ask several AI models at once and see where they differ'}
           dim={containmentMode === 'child'}
           onClick={openEnsemble}
-        />}
-        {controlsMore && <ControlsMenuButton
-          icon="🔗"
-          title="ZynkLink"
-          subtitle="Other people's Zynkbots: files and chat"
-          accent="#f1fa8c"
-          onClick={() => setControlsPage('link')}
         />}
         {controlsMore && !isMobile && <ControlsMenuButton
           icon="🔬"

@@ -230,7 +230,7 @@ export async function download(env: Env, account: Account, id: string, now: numb
 	return new Response(object.body, { status: 200, headers });
 }
 
-/** Removes every backup of an account, files and rows. Used only by the cleanup of ended accounts. */
+/** Removes every backup of an account, files and rows. Used by the cleanup of ended accounts and by "Delete my account". */
 export async function deleteAllBackups(env: Env, accountId: string): Promise<number> {
 	const all = (await env.DB.prepare("SELECT * FROM backups WHERE account_id = ?").bind(accountId).all<Backup>()).results;
 	for (const b of all) {

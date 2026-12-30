@@ -27,6 +27,8 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
   const [pairingIPPart, setPairingIPPart] = useState('');
   const [pairingNumPart, setPairingNumPart] = useState('');
   const [showAddDevice, setShowAddDevice] = useState(false);
+  // The two code cards behind "Add another device", once a device has joined (2026-12-29).
+  const [showPairing, setShowPairing] = useState(false);
 
   // This device's name on the network. namePromptPurpose is null when the rename
   // control opened the prompt directly, or 'generate'/'add' when a pairing action
@@ -405,125 +407,10 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
   const isRunning = syncStatus === 'running';
   const isAndroid = !!window.AndroidPaths;
 
-  return (
-    <div style={{ padding: '0 2px', marginBottom: '12px' }}>
-      {/* No box of its own: the System Controls section already draws the card, and
-          a second border inside it read as clutter and cost width on phones (2026-09-07). */}
-
-      {/* This device's name, as shown to other devices on the network */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', fontSize: '0.85rem', color: '#9aa5c4' }}>
-        <span>This device: <strong style={{ color: '#f8f8f2' }}>{deviceName || '…'}</strong></span>
-        <button
-          onClick={() => openNamePrompt(null)}
-          title="Rename this device"
-          style={{ background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', fontSize: '0.85rem', padding: '2px 4px' }}
-        ><Icon name="edit" /> Rename</button>
-      </div>
-
-      {/* 4-Button Control Row */}
-      <div style={{ display: 'flex', flexWrap: isAndroid ? 'wrap' : 'nowrap', gap: '8px', marginBottom: '15px' }}>
-
-        {/* Pause / Sync Now */}
-        <button
-          onClick={isRunning ? handlePause : handleSyncNow}
-          disabled={loading}
-          style={{
-            flex: isAndroid ? '1 1 calc(50% - 4px)' : 1,
-            padding: '8px 10px',
-            background: isRunning ? '#ffb86c' : '#50fa7b',
-            color: '#282a36',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: loading ? 'wait' : 'pointer',
-            fontSize: '0.82rem',
-            fontWeight: 'bold',
-            opacity: loading ? 0.5 : 1
-          }}
-          title={isRunning ? 'Pause auto-sync' : 'Sync now and resume auto-sync'}
-        >
-          {isRunning ? '⏸ Pause' : '▶ Sync Now'}
-        </button>
-
-        {/* Refresh */}
-        <button
-          onClick={handleRefresh}
-          disabled={loading || refreshing}
-          style={{
-            flex: isAndroid ? '1 1 calc(50% - 4px)' : 1,
-            padding: '8px 10px',
-            background: refreshing ? '#8be9fd' : '#6272a4',
-            color: refreshing ? '#282a36' : '#f8f8f2',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: loading ? 'wait' : 'pointer',
-            fontSize: '0.82rem',
-            fontWeight: 'bold',
-            opacity: loading ? 0.5 : 1,
-            transform: refreshing ? 'scale(0.97)' : 'none',
-            transition: 'background 120ms, transform 120ms'
-          }}
-          title="Refresh peer list"
-        >
-          {refreshing ? '🔄 Refreshing…' : '🔄 Refresh'}
-        </button>
-
-        {/* Unsync */}
-        <button
-          onClick={handleUnsync}
-          disabled={loading || peers.length === 0}
-          style={{
-            flex: isAndroid ? '1 1 calc(50% - 4px)' : 1,
-            padding: '8px 10px',
-            background: peers.length > 0 ? '#ff5555' : '#3a2a2a',
-            color: peers.length > 0 ? '#f8f8f2' : '#6272a4',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: (loading || peers.length === 0) ? 'default' : 'pointer',
-            fontSize: '0.82rem',
-            fontWeight: 'bold',
-            opacity: loading ? 0.5 : 1
-          }}
-          title="Leave the sync network"
-        >
-          ⏏ Unsync
-        </button>
-
-        {/* Identity */}
-        <button
-          onClick={onOpenUserIdentity}
-          style={{
-            flex: isAndroid ? '1 1 calc(50% - 4px)' : 1,
-            padding: '8px 10px',
-            background: '#bd93f9',
-            color: '#282a36',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontSize: '0.82rem',
-            fontWeight: 'bold'
-          }}
-          title="Manage your identity"
-        >
-          <Icon name="user" /> Identity
-        </button>
-
-      </div>
-
-      {/* Status Badge */}
-      <div style={{
-        display: 'inline-block',
-        padding: '5px 10px',
-        background: isRunning ? '#1e3a1e' : '#2a2a1e',
-        border: `1px solid ${isRunning ? '#50fa7b' : '#ffb86c'}`,
-        borderRadius: '4px',
-        fontSize: '0.78rem',
-        fontWeight: 'bold',
-        color: isRunning ? '#50fa7b' : '#ffb86c',
-        marginBottom: '15px'
-      }}>
-        {isRunning ? '● Syncing automatically' : '○ Paused — press Sync Now to resume'}
-      </div>
-
+  // The two cards that bring a device into the sync network: a code from this device, and
+  // the box for a code from another. Both are drawn only while syncing runs.
+  const pairingCards = (
+    <>
       {/* Pairing: Generate Code */}
       {isRunning && (
         <div style={{
@@ -741,7 +628,12 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
           )}
         </div>
       )}
+    </>
+  );
 
+  // The devices in the network.
+  const syncedDevices = (
+    <>
       {/* Synced Devices List */}
       <div style={{ marginBottom: '15px' }}>
         {/* Listed flat (Matt, 2026-10-25): the page has the room, and a fold-out hid
@@ -866,6 +758,152 @@ export default function ZynkSyncPanel({ userId, onOpenUserIdentity, onOpenChat, 
           </div>
         )}
       </div>
+    </>
+  );
+
+  return (
+    <div style={{ padding: '0 2px', marginBottom: '12px' }}>
+      {/* No box of its own: the System Controls section already draws the card, and
+          a second border inside it read as clutter and cost width on phones (2026-09-07). */}
+
+      {/* This device's name, as shown to other devices on the network */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', fontSize: '0.85rem', color: '#9aa5c4' }}>
+        <span>This device: <strong style={{ color: '#f8f8f2' }}>{deviceName || '…'}</strong></span>
+        <button
+          onClick={() => openNamePrompt(null)}
+          title="Rename this device"
+          style={{ background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', fontSize: '0.85rem', padding: '2px 4px' }}
+        ><Icon name="edit" /> Rename</button>
+      </div>
+
+      {/* 4-Button Control Row */}
+      <div style={{ display: 'flex', flexWrap: isAndroid ? 'wrap' : 'nowrap', gap: '8px', marginBottom: '15px' }}>
+
+        {/* Pause / Sync Now */}
+        <button
+          onClick={isRunning ? handlePause : handleSyncNow}
+          disabled={loading}
+          style={{
+            flex: isAndroid ? '1 1 calc(50% - 4px)' : 1,
+            padding: '8px 10px',
+            background: isRunning ? '#ffb86c' : '#50fa7b',
+            color: '#282a36',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: loading ? 'wait' : 'pointer',
+            fontSize: '0.82rem',
+            fontWeight: 'bold',
+            opacity: loading ? 0.5 : 1
+          }}
+          title={isRunning ? 'Pause auto-sync' : 'Sync now and resume auto-sync'}
+        >
+          {isRunning ? '⏸ Pause' : '▶ Sync Now'}
+        </button>
+
+        {/* Refresh */}
+        <button
+          onClick={handleRefresh}
+          disabled={loading || refreshing}
+          style={{
+            flex: isAndroid ? '1 1 calc(50% - 4px)' : 1,
+            padding: '8px 10px',
+            background: refreshing ? '#8be9fd' : '#6272a4',
+            color: refreshing ? '#282a36' : '#f8f8f2',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: loading ? 'wait' : 'pointer',
+            fontSize: '0.82rem',
+            fontWeight: 'bold',
+            opacity: loading ? 0.5 : 1,
+            transform: refreshing ? 'scale(0.97)' : 'none',
+            transition: 'background 120ms, transform 120ms'
+          }}
+          title="Refresh peer list"
+        >
+          {refreshing ? '🔄 Refreshing…' : '🔄 Refresh'}
+        </button>
+
+        {/* Unsync */}
+        <button
+          onClick={handleUnsync}
+          disabled={loading || peers.length === 0}
+          style={{
+            flex: isAndroid ? '1 1 calc(50% - 4px)' : 1,
+            padding: '8px 10px',
+            background: peers.length > 0 ? '#ff5555' : '#3a2a2a',
+            color: peers.length > 0 ? '#f8f8f2' : '#6272a4',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: (loading || peers.length === 0) ? 'default' : 'pointer',
+            fontSize: '0.82rem',
+            fontWeight: 'bold',
+            opacity: loading ? 0.5 : 1
+          }}
+          title="Leave the sync network"
+        >
+          ⏏ Unsync
+        </button>
+
+        {/* Identity */}
+        <button
+          onClick={onOpenUserIdentity}
+          style={{
+            flex: isAndroid ? '1 1 calc(50% - 4px)' : 1,
+            padding: '8px 10px',
+            background: '#bd93f9',
+            color: '#282a36',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: 'pointer',
+            fontSize: '0.82rem',
+            fontWeight: 'bold'
+          }}
+          title="Manage your identity"
+        >
+          <Icon name="user" /> Identity
+        </button>
+
+      </div>
+
+      {/* Status Badge */}
+      <div style={{
+        display: 'inline-block',
+        padding: '5px 10px',
+        background: isRunning ? '#1e3a1e' : '#2a2a1e',
+        border: `1px solid ${isRunning ? '#50fa7b' : '#ffb86c'}`,
+        borderRadius: '4px',
+        fontSize: '0.78rem',
+        fontWeight: 'bold',
+        color: isRunning ? '#50fa7b' : '#ffb86c',
+        marginBottom: '15px'
+      }}>
+        {isRunning ? '● Syncing automatically' : '○ Paused — press Sync Now to resume'}
+      </div>
+
+      {/* The order (Matt, 2026-12-29, of the ZynkLink page: "you're only going to ever need to
+          use that once"; "if this is better, then do the same thing for Zinc Sync page").
+          Before any device has joined, the two code cards come first. After that the devices
+          lead, and the cards wait behind one closed line. */}
+      {peers.length === 0 || !isRunning ? (
+        <>
+          {pairingCards}
+          {syncedDevices}
+        </>
+      ) : (
+        <>
+          {syncedDevices}
+          <button
+            type="button"
+            aria-expanded={showPairing}
+            onClick={() => setShowPairing((v) => !v)}
+            style={{ width: '100%', background: '#1e1f29', border: '1px solid #44475a', borderRadius: '6px', padding: '12px', marginBottom: showPairing ? '12px' : '15px', color: '#ffb86c', fontWeight: 'bold', fontSize: '0.9rem', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', textAlign: 'left' }}
+          >
+            <span><Icon name="key" /> Add another device</span>
+            <span style={{ fontSize: '0.8rem' }}>{showPairing ? '▼' : '▶'}</span>
+          </button>
+          {showPairing && pairingCards}
+        </>
+      )}
 
       {/* Message */}
       {message && (

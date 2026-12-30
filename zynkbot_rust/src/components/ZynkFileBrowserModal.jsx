@@ -530,20 +530,25 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
     }
   };
 
-  const handleAddFile = async () => {
+  // "+ Add Files" opens the phone's documents picker, which lists pictures by file name;
+  // "+ Add Pictures" opens its photo picker, which shows the pictures themselves (Matt,
+  // 2026-12-29: "you have to know the names of the pictures"). Either way the phone copies
+  // what was picked into this folder and says how many.
+  const handleAddFile = async (pictures = false) => {
     if (!window.AndroidPaths) return;
     try {
       // The phone's picker in multi mode (2026-10-24): resolves with how many were copied.
       const added = await new Promise((resolve, reject) => {
         window.__zfpResolve = resolve;
         window.__zfpReject = reject;
-        window.AndroidPaths.pickFile();
+        if (pictures) window.AndroidPaths.pickPicturesIntoShare(); else window.AndroidPaths.pickFile();
       });
       setMessage('Scanning…');
       await invoke('scan_shared_directory', { shareId, maxFiles: 1000 });
       await loadFiles();
       const n = parseInt(added, 10) || 1;
-      setMessage(n === 1 ? '✓ 1 file added' : `✓ ${n} files added`);
+      const what = pictures ? 'picture' : 'file';
+      setMessage(n === 1 ? `✓ 1 ${what} added` : `✓ ${n} ${what}s added`);
       setTimeout(() => setMessage(''), 3000);
     } catch (e) {
       if (e !== 'cancelled') { setMessage('✗ ' + e); setTimeout(() => setMessage(''), 4000); }
@@ -648,9 +653,14 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
           )}
           {window.AndroidPaths && isOwnShare ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <button className="zfb-refresh-btn" style={{ width: '100%' }} onClick={handleAddFile} title="Pick one file, or long-press the first to pick several">
+              <button className="zfb-refresh-btn" style={{ width: '100%' }} onClick={() => handleAddFile(false)} title="Pick one file, or long-press the first to pick several">
                 + Add Files
               </button>
+              {window.AndroidPaths.pickPicturesIntoShare && (
+                <button className="zfb-refresh-btn" style={{ width: '100%' }} onClick={() => handleAddFile(true)}>
+                  + Add Pictures
+                </button>
+              )}
               <button className="zfb-refresh-btn" style={{ width: '100%' }} onClick={handleRefreshOwn} disabled={loading}>
                 <Icon name="sync" /> Refresh
               </button>
@@ -665,6 +675,16 @@ export default function ZynkFileBrowserModal({ isOpen, onClose, shareId, deviceI
             </button>
           )}
         </div>
+
+        {/* How to pick several, in words on the page: the two buttons above say it only in
+            a tooltip, and a phone shows no tooltips (Matt, 2026-12-29: "that instruction
+            isn't visible anywhere and no one would know to do that"). */}
+        {window.AndroidPaths && !loading && !selecting && (isOwnShare || files.length > 1) && (
+          <div className="zfb-hint">
+            {isOwnShare && <div>With + Add Files: to pick several, hold down on the first file, then tap the others.</div>}
+            {files.length > 1 && <div>To act on several files, tap Select or hold down on a file.</div>}
+          </div>
+        )}
 
         <div className="zfb-body">
           {!loading && files.length > 1 && (

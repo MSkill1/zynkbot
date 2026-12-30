@@ -329,3 +329,41 @@ test('with no devices the panel says how to join them', async () => {
   expect(await screen.findByText('No devices connected yet.')).toBeInTheDocument();
   expect(screen.getByText(/On the device with existing memories: Generate a code above/)).toBeInTheDocument();
 });
+
+// 2026-12-29 (Matt, of the ZynkLink page: "you're only going to ever need to use that once";
+// "do the same thing for Zinc Sync page"): once a device has joined, the devices lead and the
+// two code cards wait behind one closed line.
+test('once a device has joined, the devices come first and the code cards wait behind "Add another device"', async () => {
+  state.peers = [peer({})];
+  await open();
+  await screen.findByText('Kitchen tablet');
+  const text = () => document.body.textContent;
+  expect(text().indexOf('Synced Devices (1)')).toBeLessThan(text().indexOf('Add another device'));
+  const line = screen.getByRole('button', { name: /Add another device/ });
+  expect(line).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByText('Enter Code from Another Device')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Generate Code/ })).toBeNull();
+  fireEvent.click(line);
+  expect(line).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('Enter Code from Another Device')).toBeInTheDocument();
+  // A code is made from there as before.
+  fireEvent.click(screen.getByRole('button', { name: /Generate Code/ }));
+  expect(await screen.findByText('482913')).toBeInTheDocument();
+  fireEvent.click(line);
+  expect(screen.queryByText('Enter Code from Another Device')).toBeNull();
+});
+
+test('with no device yet, or while paused, there is no such line', async () => {
+  await open();
+  expect(screen.queryByRole('button', { name: /Add another device/ })).toBeNull();
+  expect(screen.getByText('Enter Code from Another Device')).toBeInTheDocument();
+  expect(document.body.textContent.indexOf('Enter Code from Another Device')).toBeLessThan(document.body.textContent.indexOf('Synced Devices (0)'));
+});
+
+test('paused with devices: no line and no code cards, as before', async () => {
+  state.peers = [peer({})]; state.running = false;
+  await open();
+  expect(screen.queryByRole('button', { name: /Add another device/ })).toBeNull();
+  expect(screen.queryByText('Enter Code from Another Device')).toBeNull();
+});
+

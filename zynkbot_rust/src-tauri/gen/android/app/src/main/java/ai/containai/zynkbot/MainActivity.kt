@@ -221,12 +221,23 @@ class MainActivity : TauriActivity() {
     // into ZynkbotShare on a background thread; the page gets the count.
     private val pickFileLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        val wv = webViewRef?.get() ?: return@registerForActivityResult
+    ) { uris -> copyPickedListIntoShare(uris) }
+
+    // The same for pictures, through the phone's photo picker: it shows the pictures
+    // themselves, where the documents picker lists them by file name (Matt, 2026-12-29:
+    // "you have to know the names of the pictures ... is it possible to make it open the
+    // gallery and transfer directly from there?").
+    private val pickPicturesIntoShareLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(20)
+    ) { uris -> copyPickedListIntoShare(uris) }
+
+    /** What either picker handed back goes into ZynkbotShare; the page hears how many. */
+    private fun copyPickedListIntoShare(uris: List<Uri>?) {
+        val wv = webViewRef?.get() ?: return
         if (uris.isNullOrEmpty()) {
             wv.post { wv.evaluateJavascript(
                 "window.__zfpReject&&window.__zfpReject('cancelled');window.__zfpResolve=null;window.__zfpReject=null;", null) }
-            return@registerForActivityResult
+            return
         }
         Thread {
             var added = 0
@@ -503,6 +514,16 @@ class MainActivity : TauriActivity() {
         fun pickFile() {
             runOnUiThread {
                 pickFileLauncher.launch(arrayOf("*/*"))
+            }
+        }
+
+        /** ZynkLink's shared folder: the phone's photo picker, several at once. */
+        @JavascriptInterface
+        fun pickPicturesIntoShare() {
+            runOnUiThread {
+                pickPicturesIntoShareLauncher.launch(
+                    androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
             }
         }
 

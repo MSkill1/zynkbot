@@ -797,14 +797,14 @@ class WakeWordService : Service() {
                 .build()
 
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    } else {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                    }
-                    startForeground(NOTIFICATION_ID, notification, type)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                 } else {
+                    // Android 13 and older: the call without a type takes the type the
+                    // manifest gives this service, which is "microphone". Until 2026-12-28
+                    // the data-sync type was passed here; Android 10 to 13 refuse a type
+                    // the manifest does not name for the service, so "Hey Zynk" stopped
+                    // itself at once on those versions (KI-265).
                     startForeground(NOTIFICATION_ID, notification)
                 }
                 isForegrounded = true

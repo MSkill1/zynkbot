@@ -106,6 +106,11 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
 
   if (!view) return <div style={{ color: '#9aa5c4', fontSize: '0.85rem' }}>Loading…</div>;
 
+  // A copy built for the Play Store shows no price and no place to buy (Matt, 2026-12-09:
+  // a Play copy shows no price and sells nothing). A code someone already has can still
+  // be typed in. Every other copy says it all, as before.
+  const sellsHere = view.pay_here !== false;
+
   const row = { background: '#1e1f29', border: '1px solid #44475a', borderRadius: '10px', padding: '10px 12px', marginBottom: '8px' };
   const small = { color: '#9aa5c4', fontSize: '0.8rem', lineHeight: 1.45 };
   const linkBtn = { background: 'none', border: 'none', color: '#8be9fd', cursor: 'pointer', font: 'inherit', fontSize: '0.8rem', padding: 0 };
@@ -161,11 +166,13 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
           )}
           {askCode === kit.id && (
             <div style={{ marginTop: '10px', paddingLeft: '26px' }}>
+              {sellsHere && (
               <div style={{ ...small, marginBottom: '6px' }}>
                 The {kit.name} {word} is {snap ? 'paid for separately, and that' : 'a one-time purchase that'} keeps Zynkbot free for everyone. Buy it at{' '}
                 <button type="button" style={linkBtn} onClick={() => window.open('https://containai.ai/zynkbot/kits/', '_blank')}>containai.ai/zynkbot/kits</button>
                 {' '}and enter the code from the thanks page here. It is checked with containai.ai once; nothing else is sent.
               </div>
+              )}
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <input type="text" value={codes[kit.id] || ''} placeholder={`${kit.id.toUpperCase()}-XXXX-XXXX-XXXX`} autoCapitalize="characters" autoCorrect="off" spellCheck={false}
                   onChange={(e) => setCodes({ ...codes, [kit.id]: e.target.value })}
@@ -237,7 +244,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
             <div style={{ marginTop: '8px', paddingLeft: '26px', display: 'flex', gap: '14px', flexWrap: 'wrap' }}>
               {kit.enabled && kit.questions.length > 0 && <button type="button" style={linkBtn} onClick={() => { setAnswers(kit.answers || {}); setAsking(kit.id); }}>Your answers</button>}
               {kit.enabled && (kit.intro || []).length > 0 && showIntro !== kit.id && <button type="button" style={linkBtn} onClick={() => setShowIntro(kit.id)}>{kit.id === 'scanner' ? 'How to use it' : 'What you can say'}</button>}
-              {kit.enabled && kit.paid && access !== 'owned' && <button type="button" style={linkBtn} onClick={() => setAbout(kit.id)}>About and price</button>}
+              {kit.enabled && kit.paid && access !== 'owned' && <button type="button" style={linkBtn} onClick={() => setAbout(kit.id)}>{sellsHere ? 'About and price' : 'About'}</button>}
               {!locked && (kit.how || []).length > 0 && <button type="button" style={linkBtn} onClick={() => setShowText({ ...showText, [kit.id]: !showText[kit.id] })}>
                 {showText[kit.id] ? 'Hide how it works' : 'How it works'}
               </button>}
@@ -290,7 +297,7 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
             )}
 
             <div style={head}>What it costs</div>
-            <div style={para}><strong>{kit.price}</strong></div>
+            {sellsHere && <div style={para}><strong>{kit.price}</strong></div>}
             {access === 'beta' && <div style={para}>Free while Zynkbot is in beta, and there is nothing to buy yet. After the beta the first 7 days are free: no card, no account.</div>}
             {access === 'trial' && !kit.enabled && <div style={para}>Free for {days} {days === 1 ? 'day' : 'days'} from when you switch it on: no card, no account. What it keeps stays yours either way.</div>}
             {access === 'trial' && kit.enabled && <div style={para}>Free trial: {days} {days === 1 ? 'day' : 'days'} left.</div>}
@@ -308,12 +315,14 @@ export default function KitsPanel({ userId, onChanged, notify, kind = 'kit', fam
 
             {access !== 'beta' && (
               <>
-                <div style={head}>Buying it</div>
+                <div style={head}>{sellsHere ? 'Buying it' : 'Enter a purchase code'}</div>
+                {sellsHere && (
                 <div style={para}>
                   Buy it at{' '}
                   <button type="button" style={{ ...linkBtn, fontSize: '0.9rem' }} onClick={() => window.open('https://containai.ai/zynkbot/kits/', '_blank')}>containai.ai/zynkbot/kits</button>
                   {' '}and enter the code from the thanks page here. The code is checked with containai.ai once; nothing else is sent. It unlocks the {w} on all your devices.
                 </div>
+                )}
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <input type="text" value={codes[kit.id] || ''} placeholder={`${kit.id.toUpperCase()}-XXXX-XXXX-XXXX`} aria-label="Purchase code" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
                     onChange={(e) => setCodes({ ...codes, [kit.id]: e.target.value })}

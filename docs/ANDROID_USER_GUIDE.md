@@ -31,7 +31,7 @@ Zynkbot does not ask for "all files access" or for access to your photos. Files 
 
 The Back gesture puts Zynkbot in the background instead of closing it, so "Hey Zynk" and sync keep running. **Tours.** A page that has a tour shows a **Tour** button in its heading: words on a screen, a sentence at a time, saying what the feature is for and how to use it. Pause it, step back and forth, and at the end pick one of the tours that follow from it. The **Tour** button at the top of Getting Started begins with the basics.
 
-System Controls (the **Settings** button beside Send) has a "Help and documentation" row that opens these guides on the web. Under it an "About" row says which version you have; tap it for the About page, which also says where to write for help. Getting Started is the first row until you have been through it or uncheck its box; after that it is under Advanced, with Ensemble, ZynkLink and the experiments.
+System Controls (the **Settings** button beside Send) has an "Advanced" row at the foot of its list. Tap it, and a "Help and documentation" row opens these guides on the web. Under it an "About" row says which version you have; tap it for the About page, which also says where to write for help. Getting Started is the first row until you have been through it or uncheck its box; after that it is under Advanced too, with Ensemble and the experiments. ZynkLink has a row of its own, under ZynkSync.
 
 
 ## 3. Talking to it hands-free

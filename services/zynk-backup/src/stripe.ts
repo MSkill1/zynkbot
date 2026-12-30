@@ -1,4 +1,4 @@
-// Stripe, spoken to directly over HTTPS: three calls and the check of a webhook's signature.
+// Stripe, spoken to directly over HTTPS: four calls and the check of a webhook's signature.
 
 import type { Deps, Env } from "./types";
 import { HttpError, hmacHex, intVar, sameText } from "./util";
@@ -97,6 +97,34 @@ export async function createPortal(env: Env, deps: Deps, customerId: string): Pr
 export async function getSubscription(env: Env, deps: Deps, id: string): Promise<StripeSubscription> {
 	if (!/^sub_[A-Za-z0-9_]{1,200}$/.test(id)) throw new HttpError(400, "bad_request", "The request was not understood.");
 	return parseSubscription(await call(env, deps, "GET", `/v1/subscriptions/${id}`));
+}
+
+/**
+ * Ends a subscription now, so that no further payment is taken. Returns when it is ended,
+ * and also when Stripe says it was ended before or does not know it: either way nothing
+ * is left to stop. Any other refusal is thrown, and the caller removes nothing.
+ */
+export async function cancelSubscription(env: Env, deps: Deps, id: string): Promise<void> {
+	if (!env.STRIPE_SECRET_KEY) throw new HttpError(503, "not_ready", "Payments are not set up yet.");
+	let r: Response;
+	try {
+		r = await deps.fetch(`${env.STRIPE_API_BASE || STRIPE}/v1/subscriptions/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } });
+	} catch {
+		console.error("stripe DELETE /v1/subscriptions: not reached");
+		throw new HttpError(502, "payments_unreachable", "The payment service could not be reached. Try again in a minute.");
+	}
+	if (r.ok) return;
+	const body = (await r.json().catch(() => null)) as Json;
+	if (r.status === 404 || body?.error?.code === "resource_missing") return;
+	// Refused for another reason: it may be ended there already.
+	try {
+		const now = await getSubscription(env, deps, id);
+		if (now.status === "canceled" || now.status === "incomplete_expired") return;
+	} catch {
+		// Falls through to the refusal below.
+	}
+	console.error(`stripe DELETE /v1/subscriptions: ${r.status} ${body?.error?.type ?? ""} ${body?.error?.code ?? ""}`);
+	throw new HttpError(502, "payments_refused", "The payment service did not accept the request. Try again in a minute.");
 }
 
 export function parseSubscription(s: Json): StripeSubscription {

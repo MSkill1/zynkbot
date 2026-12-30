@@ -2141,6 +2141,8 @@ pub fn run() {
             commands::zynk_backup::zynk_backup_send_code,
             commands::zynk_backup::zynk_backup_sign_in,
             commands::zynk_backup::zynk_backup_sign_out,
+            commands::zynk_backup::zynk_backup_delete_account,
+            commands::zynk_backup::zynk_backup_pay_here,
             commands::zynk_backup::zynk_backup_pay_url,
             commands::zynk_backup::zynk_backup_manage_url,
             // Model and API key commands

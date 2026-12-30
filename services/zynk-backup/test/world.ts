@@ -40,6 +40,13 @@ export class StandInStripe {
 			const s = this.subscriptions.get(m[1] as string);
 			return s ? Response.json(s) : Response.json({ error: { type: "invalid_request_error", code: "resource_missing" } }, { status: 404 });
 		}
+		// Ending a subscription: it is marked ended; one already ended, or unknown, is "missing".
+		if (method === "DELETE" && m) {
+			const s = this.subscriptions.get(m[1] as string);
+			if (!s || s.status === "canceled") return Response.json({ error: { type: "invalid_request_error", code: "resource_missing" } }, { status: 404 });
+			s.status = "canceled";
+			return Response.json(s);
+		}
 		return Response.json({ error: { type: "unknown" } }, { status: 404 });
 	}
 

@@ -120,6 +120,38 @@ test('in the beta the page says there is nothing to buy, and a kit that is on ke
   expect(screen.queryByText('Turn it on')).not.toBeInTheDocument();
 });
 
+// A copy built for the Play Store (the list says pay_here false) shows no price and no place
+// to buy (Matt, 2026-12-09: a Play copy shows no price and sells nothing). The box for a
+// code someone already has stays.
+test('a Play Store copy shows no price and no place to buy, and keeps the box for a code', async () => {
+  kits = [
+    kit({ id: 'scanner', name: 'Scanner', paid: true, access: 'trial', trial_days_left: 7, price: '$5, one time', how: ['The scanner is part of Zynkbot.'] }),
+    kit({ id: 'kitchen', name: 'Kitchen', paid: true, access: 'beta', enabled: true, price: '$10, one time' }),
+    kit({ id: 'todo', name: 'To-do', paid: true, access: 'trial', trial_days_left: 3, enabled: true, price: '$4, one time' }),
+  ];
+  mockInvoke.mockImplementation(async (cmd) => (cmd === 'list_kits' ? { kits, future: [], pay_here: false } : null));
+  render(<KitsPanel userId="u" />);
+  fireEvent.click(await screen.findByLabelText('Scanner: what it does and what it costs'));
+  const page = await screen.findByRole('dialog', { name: 'Scanner' });
+  expect(page).toHaveTextContent('The scanner is part of Zynkbot.');
+  expect(page).not.toHaveTextContent('$5');
+  expect(page).not.toHaveTextContent('containai.ai/zynkbot/kits');
+  expect(page).not.toHaveTextContent('Buy it at');
+  expect(page).toHaveTextContent('Enter a purchase code');
+  expect(screen.getByLabelText('Purchase code')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Back to the kits'));
+  // A kit that is on: its link says "About", and its page has no price either.
+  expect(screen.queryByText('About and price')).not.toBeInTheDocument();
+  fireEvent.click(screen.getAllByText('About')[0]);
+  expect(await screen.findByRole('dialog', { name: 'Kitchen' })).not.toHaveTextContent('$10');
+  fireEvent.click(screen.getByText('Back to the kits'));
+  // In its free days, the box for a code opens without the sentence that says where to buy.
+  fireEvent.click(screen.getByText('Enter a purchase code'));
+  expect(screen.getByPlaceholderText('TODO-XXXX-XXXX-XXXX')).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent('containai.ai/zynkbot/kits');
+  expect(document.body).not.toHaveTextContent('$');
+});
+
 // "Your answers" on a kit's card: its questions open with what was answered, and an emptied
 // answer is saved empty. (Until 2026-12-21 a button in the Kits & snap-ins list led here too.)
 test('Your answers on a kit\'s card opens its questions with what was told', async () => {

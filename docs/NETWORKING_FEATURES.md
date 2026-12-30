@@ -55,7 +55,7 @@ A device *is* its TLS certificate and device id; its IP address is only where it
 ### Setup
 
 1. Open **System Controls → ZynkSync** on both devices
-2. On Device 1, tap **Generate Code**. It shows the device's address (port 57963) and a 6-digit code. The device whose memories you want to keep should be the one that generates the code
+2. On Device 1, tap **Generate Code**. It shows the device's address (port 57963) and a 6-digit code. On a device that already has others in its network, the code cards are behind the line **Add another device**, under the list of devices: tap that line first. The device whose memories you want to keep should be the one that generates the code
 3. On Device 2, in System Controls → ZynkSync, tap **Enter Code from Another Device** (or **Enter IP:Code**) and enter Device 1's address and the 6-digit code
 4. Tap **Join Network** and confirm
 5. The new device receives everything in 300-row slices sent a second apart (a few thousand rows take under a minute); from then on a change is sent within seconds of being made (the loop wakes when the outbox grows), with a 60-second cycle as the safety net for devices that were unreachable
@@ -91,7 +91,7 @@ Memory entities (`memory_entities`, the per-memory named things) and the knowled
 - ✅ **Browse Files**: See files from paired devices in real-time
 - ✅ **Save…**: pull a file from a linked device to a place of your choosing
 - ✅ **→ KB**: send a shared document straight into your knowledge base
-- ✅ **Your own folder is yours to tidy**: in "Open Files from this device" each file has **Move…** (desktop: choose where it goes; Android: the system picker) and **Remove**, which asks first and cannot be undone. On Android the same view has **+ Add Files**.
+- ✅ **Your own folder is yours to tidy**: in "Open Files from this device" each file has **Move…** (desktop: choose where it goes; Android: the system picker) and **Remove**, which asks first and cannot be undone. On Android the same view has **+ Add Files**, which opens the phone's file picker (to pick several, hold down on the first file, then tap the others), and **+ Add Pictures**, which opens the phone's photo picker so that you choose pictures by sight, up to 20 at a time.
 - ✅ **Another device's files are read-only**: from another device you can **Save…** a file to a place of your choosing or send a document straight to the knowledge base (**→ KB**); a model file offers "Add to my models". Nothing you do there changes the other device.
 - ✅ **Sort**: Name, Size or Newest, shown when a folder has more than one file; the choice is kept on that device.
 - ✅ **Security**: Path traversal protection, SHA256 file hashing
@@ -130,7 +130,7 @@ Zynkbot networking requires only a shared local network — and a mobile hotspot
 **Pairing over a hotspot is identical to pairing over a home network:**
 
 1. Both devices connect to the same hotspot
-2. Device A opens **System Controls → Advanced → ZynkLink** and taps **Generate Code**, which shows its address and a 6-digit code
+2. Device A opens **System Controls → ZynkLink** and taps **Generate Code**, which shows its address and a 6-digit code. On a device that already has a linked device, the code cards are behind the line **Link another device** at the foot of the page: tap that line first
 3. Device B taps **Link to Device** on the same page and enters Device A's address and the code; a wrong or expired code is refused with "Invalid or expired pairing code"
 4. Paired — file sharing and ZChat work immediately
 
@@ -149,7 +149,7 @@ The 6-digit code (5-minute expiry for ZynkLink, 10 minutes for ZynkSync) handles
 
 ### Setup
 
-1. **On the device that has the files**: System Controls → Advanced → ZynkLink → "Show a folder to your linked devices" (a phone has one folder already: "Files from this device")
+1. **On the device that has the files**: System Controls → ZynkLink → "Show a folder to your linked devices" (a phone has one folder already: "Files from this device")
 2. Name the folder, pick it and tap Show
 3. **On the other device**: open "Files from" the first device's name under "Files from linked devices"
 4. Download files to custom location OR directly to knowledge base
@@ -361,7 +361,7 @@ sudo firewall-cmd --reload
 - Firewall blocking port 57963
 
 **Solution:**
-1. Check that the devices are paired: System Controls → Advanced → ZynkLink for another person's device, System Controls → ZynkSync for your own
+1. Check that the devices are paired: System Controls → ZynkLink for another person's device, System Controls → ZynkSync for your own
 2. Verify backend running on both devices
 3. Between your own devices an undelivered message is tried again every 30 seconds while the ZynkSync page says "Syncing automatically"; if it says "Paused", press **Sync Now**. To another person's device it goes out again with your next message
 

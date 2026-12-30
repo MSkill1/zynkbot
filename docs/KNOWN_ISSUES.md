@@ -6,6 +6,13 @@ This file tracks known bugs, edge cases, and rough edges that do not block relea
 
 ## Memory Pipeline
 
+### KI-265 — "Hey Zynk" stopped at once on Android 10 to 13 (found 2026-12-28 by reading the code; fixed the same day; not tried on such a phone)
+**Status:** Fixed in the code 2026-12-28 (Matt: "Go ahead and do the Android fix. Fix it."). Not tried on a phone with Android 13 or older: the project has none, and the two test phones run Android 16 and 17.  
+**Affected:** phones with Android 10, 11, 12 or 13, in every version that has the wake word, 0.9.7 included. Android 14 and newer, and Android 8 and 9, were not affected.  
+**Description:** With "Hey Zynk" switched on, the app keeps a listener running while the app is not on the screen (`WakeWordService`, shown by the notification 'Listening for "Hey Zynk"'). Android wants such a service to say what kind of work it does, and from Android 10 on it refuses a kind that the app's manifest does not name for that service. The manifest names "microphone" for the listener. The code passed "microphone" on Android 14 and newer and "data sync" on Android 10 to 13. By Android's rule the second is refused with an error, the listener logged "Cannot start as a foreground service now" and stopped itself, so "Hey Zynk" did not listen. Nobody reported it.  
+**Fix:** `WakeWordService.kt`: on Android 13 and older the service is started without naming a kind, and Android then takes the one the manifest gives it. Android 14 and newer are started as before.  
+**Checked:** the Android build compiles. The behavior on Android 14 and newer is unchanged code. Nothing more: there is no phone with Android 13 or older to try it on.  
+
 ### KI-261 — Lasting facts were marked as passing and left recall two weeks later (found 2026-12-26 by the second half of the memory check; fixed the same day)
 **Status:** Fixed 2026-12-26 (Matt: "Go ahead and fix the passing mark."). The description below is of the fault as it was.  
 **Affected:** every device and every model, in every version that has the passing mark (added 2026-10-26).  

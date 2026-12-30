@@ -3,7 +3,13 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- The sync notification's service is of the type "connected device": it keeps a steady
+         exchange going with the person's own paired devices over the network. Until 2026-12-28
+         it was "data sync", which Google Play keeps for transfers a person starts by hand and
+         Android stops after six hours a day. Android asks a service of this type for one
+         network permission as well; CHANGE_NETWORK_STATE is that one, and nothing else uses it. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
@@ -23,6 +29,9 @@
     <!-- Asked once from the second start: without it ColorOS freezes the app in the background and sync stops (KI-087). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- The microphone is optional: everything can be typed. Without this line the RECORD_AUDIO permission
+         makes Google Play hide the app from devices that have no microphone. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- Android 11+ package visibility: an app can only see, resolve, or bind to other
          apps whose intents it declares here. Starting an activity with an implicit
@@ -153,7 +162,7 @@
         <service
             android:name=".SyncForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="connectedDevice" />
 
         <service
             android:name=".WakeWordService"

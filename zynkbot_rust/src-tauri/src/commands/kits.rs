@@ -26,6 +26,10 @@ pub struct KitsView {
     pub kits: Vec<KitView>,
     /// Name and icon only; nothing behind them.
     pub future: Vec<(String, String)>,
+    /// False in a copy built for the Play Store: the pages then show no price and no place
+    /// to buy (Matt, 2026-12-09: a Play copy shows no price and sells nothing). A code
+    /// someone already has can still be typed in.
+    pub pay_here: bool,
 }
 
 #[tauri::command]
@@ -45,7 +49,7 @@ pub async fn list_kits() -> Result<KitsView, String> {
         });
     }
     pool.close().await;
-    Ok(KitsView { kits, future: crate::kits::FUTURE_KITS.iter().map(|(n, i)| (n.to_string(), i.to_string())).collect() })
+    Ok(KitsView { kits, future: crate::kits::FUTURE_KITS.iter().map(|(n, i)| (n.to_string(), i.to_string())).collect(), pay_here: crate::commands::zynk_backup::pay_here() })
 }
 
 /// Switch a kit on or off; the opening answers travel with "on" (and may be edited later).

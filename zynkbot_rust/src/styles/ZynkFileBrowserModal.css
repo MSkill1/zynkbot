@@ -26,6 +26,15 @@
   font-size: 0.85rem;
 }
 
+/* On a phone: one or two lines that say how to pick several files. */
+.zfb-hint {
+  color: #9aa5c4;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  padding: 0 0 8px;
+  flex-shrink: 0;
+}
+
 .zfb-refresh-btn {
   padding: 6px 14px;
   background: #44475a;

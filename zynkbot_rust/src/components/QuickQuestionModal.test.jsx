@@ -104,3 +104,29 @@ test('a quick question makes no memories, and Quick History sits with the contro
   fireEvent.click(history);
   await waitFor(() => expect(screen.queryByText('how tall is Everest')).not.toBeInTheDocument());
 });
+
+// Matt, 2026-12-28: "you should have a checkbox for insert paragraph breaks".
+test('Fix the text has a box for paragraph breaks; checked, the mode says so, and the box is kept', async () => {
+  const view = open();
+  // The box belongs to Fix the text: Ask does not show it.
+  expect(screen.queryByRole('checkbox', { name: /Add paragraph breaks/ })).toBeNull();
+  fireEvent.click(screen.getByRole('radio', { name: 'Fix the text' }));
+  const box = screen.getByRole('checkbox', { name: /Add paragraph breaks/ });
+  expect(box).not.toBeChecked();
+  fireEvent.change(screen.getByPlaceholderText('Type, paste or dictate the text to fix…'), { target: { value: 'one thing. another thing.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0].mode).toBe('editing');
+  await waitFor(() => expect(screen.getByText('Fixed.')).toBeInTheDocument());
+
+  fireEvent.click(box);
+  fireEvent.change(screen.getByPlaceholderText('Type, paste or dictate the text to fix…'), { target: { value: 'one thing. another thing.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Fix' }));
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1].mode).toBe('editing:paragraphs');
+
+  // Opened again, the box is still checked.
+  view.unmount();
+  open();
+  expect(screen.getByRole('checkbox', { name: /Add paragraph breaks/ })).toBeChecked();
+});

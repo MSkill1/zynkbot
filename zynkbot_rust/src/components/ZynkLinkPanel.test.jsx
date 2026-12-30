@@ -277,3 +277,43 @@ test('a phone has one folder of its own, no form for showing folders, and opens 
   fireEvent.click(await screen.findByText(/Open Files from this device/));
   expect(screen.getByText(/file list: Files from this device \[s-own on this-device\]/)).toBeInTheDocument();
 });
+
+// 2026-12-29 (Matt: "We have generate code permanently open at the top, but you're only going
+// to ever need to use that once"): once a device is linked the files lead, and the two code
+// cards wait behind one closed line at the foot.
+test('once a device is linked the files come first and the code cards wait behind "Link another device"', async () => {
+  state.linked = [linked({ device_id: 'd-1', device_name: 'Kitchen tablet' })];
+  await open();
+  const text = () => document.body.textContent;
+  const at = (t) => { const i = text().indexOf(t); expect(i).toBeGreaterThan(-1); return i; };
+  // The order on the page: this device's files, the linked devices' files, the devices, the line.
+  expect(at('Show a folder to your linked devices')).toBeLessThan(at('Files from linked devices (0)'));
+  expect(at('Files from linked devices (0)')).toBeLessThan(at('Linked Devices (1)'));
+  expect(at('Linked Devices (1)')).toBeLessThan(at('Link another device'));
+  // With a device linked and no folder from it, the empty list no longer points "above".
+  expect(screen.getByText('Nothing from a linked device yet. When a linked device shows a folder, its files appear here.')).toBeInTheDocument();
+  // The cards are closed until the line is tapped.
+  const line = screen.getByRole('button', { name: /Link another device/ });
+  expect(line).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByText(/Generate Code \(For New Device\)/)).toBeNull();
+  expect(screen.queryByText(/Enter Code \(From Other User's Device\)/)).toBeNull();
+  fireEvent.click(line);
+  expect(line).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText(/Enter Code \(From Other User's Device\)/)).toBeInTheDocument();
+  // A code is made from there as before, and its message stands under the cards.
+  fireEvent.click(screen.getByText(/Generate Code \(For New Device\)/));
+  expect(await screen.findByText('482913')).toBeInTheDocument();
+  expect(at('Link another device')).toBeLessThan(at('482913'));
+  // Tapped again, the line closes the cards.
+  fireEvent.click(line);
+  expect(screen.queryByText('482913')).toBeNull();
+});
+
+test('before any device is linked the code cards are open at the top and there is no such line', async () => {
+  await open();
+  expect(screen.queryByRole('button', { name: /Link another device/ })).toBeNull();
+  const text = document.body.textContent;
+  expect(text.indexOf('Generate Code (For New Device)')).toBeGreaterThan(-1);
+  expect(text.indexOf('Generate Code (For New Device)')).toBeLessThan(text.indexOf('Files from linked devices (0)'));
+});
+

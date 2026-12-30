@@ -46,6 +46,8 @@ export default function ZynkBackupPanel({ onChange, stamp, askSignIn = 0 }) {
   // line. A beta tester opens the sign-in here (Matt, 2026-12-11; since 2026-12-21 the
   // service sends a code to any address that asks, so the line no longer speaks of an invitation).
   const [invited, setInvited] = useState(false);
+  // "Delete my account" asks once before it does anything (Matt, 2026-12-28).
+  const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => { if (askSignIn) setInvited(true); }, [askSignIn]);
   const changed = useRef(onChange);
   changed.current = onChange;
@@ -138,6 +140,12 @@ export default function ZynkBackupPanel({ onChange, stamp, askSignIn = 0 }) {
   const manage = () => doing('manage', async () => { await openUrl(await invoke('zynk_backup_manage_url')); });
   const signOut = () => doing('out', async () => { await invoke('zynk_backup_sign_out'); await load(); });
   const again = () => doing('again', async () => { await load(); });
+  const deleteAccount = () => doing('delete', async () => {
+    await invoke('zynk_backup_delete_account');
+    setConfirmDelete(false);
+    await load();
+    setNote({ bad: false, text: 'Your Zynk Backup account is deleted.' });
+  });
 
   const a = state.account;
   const on = Boolean(state.signed_in && a?.can_upload);
@@ -210,6 +218,21 @@ export default function ZynkBackupPanel({ onChange, stamp, askSignIn = 0 }) {
             <div style={{ ...text, flex: 1, fontSize: '0.78rem' }}>Your paired devices are signed in and out along with this one. After signing out, nothing more is stored with Zynk Backup from them. Backups already stored stay where they are.</div>
             <button onClick={signOut} disabled={Boolean(busy)} style={quiet}>{busy === 'out' ? 'Signing out…' : 'Sign out'}</button>
           </div>
+          {!confirmDelete ? (
+            <div>
+              <button onClick={() => { setNote(null); setConfirmDelete(true); }} disabled={Boolean(busy)} style={{ background: 'none', border: 'none', padding: 0, color: '#6272a4', fontSize: '0.78rem', textDecoration: 'underline', cursor: 'pointer', fontFamily: 'inherit' }}>Delete my account</button>
+            </div>
+          ) : (
+            <div role="group" aria-label="Delete my account" style={{ border: '1px solid #ff5555', borderRadius: '6px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ ...text, color: '#f8f8f2' }}>
+                Delete your Zynk Backup account? Every backup stored with us is removed, a subscription is stopped, and we forget your email address. Your paired devices are signed out too. This cannot be undone. The memories on this device stay as they are.
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button onClick={deleteAccount} disabled={Boolean(busy)} style={off({ ...button, background: '#ff5555' }, Boolean(busy))}>{busy === 'delete' ? 'Deleting…' : 'Yes, delete my account'}</button>
+                <button onClick={() => setConfirmDelete(false)} disabled={Boolean(busy)} style={quiet}>Keep my account</button>
+              </div>
+            </div>
+          )}
         </>
       )}
       {(note || state.note) && (

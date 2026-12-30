@@ -16,6 +16,13 @@ locks the backup on the person's own device (AES-256-GCM) before any of it leave
 only that person has the key. The service moves bytes and never reads them. Nobody at
 ContainAI can open a backup, and nobody can recover a lost passphrase.
 
+A person can have all of it removed: "Delete my account" in the app's Zynk Backup box
+(`src/delete_account.ts`). A subscription is ended at Stripe first; if Stripe cannot be
+told, nothing is removed and the person tries again. Then the backups, the passes of
+every device, the invitation and the account's record go, and the service holds nothing
+about the address. What stays is at Stripe: its own record of payments already made.
+The same address may sign in again later, as a new account with nothing in it.
+
 Each account gets a random salt of its own (`salt` in the account's details). It is not
 a secret. The app mixes it in when it turns a passphrase into a key, so a list of
 guessed passphrases has to be tried against one person at a time.
@@ -65,6 +72,7 @@ until the policy is decided.
 | `POST /v1/checkout` | signed in | a payment page, monthly or yearly |
 | `POST /v1/portal` | signed in | Stripe's page for the card and canceling |
 | `POST /v1/signout`, `/v1/signout-all` | signed in | give up this pass, or every pass |
+| `POST /v1/account/delete` | signed in | "Delete my account": ends the subscription at Stripe, then removes every stored backup, every pass, the invitation and the account; the body must carry `confirm: "delete my account"` |
 | `GET /v1/backups` | signed in | the backups that are kept |
 | `POST /v1/backups` and the part calls | signed in | store a backup |
 | `GET /v1/backups/<id or latest>/content` | signed in | get one back |
@@ -146,6 +154,16 @@ may ask for a code, and its first sign-in puts it on the invites table: the acco
 free, like a hand-invited one. Nobody has to be added by hand. Set it to `"0"` and deploy
 to close the door; everyone already on the table keeps their account. How many came in:
 `SELECT COUNT(*) FROM invites` and `SELECT COUNT(*) FROM accounts`, by count only.
+
+**The reviewer's sign-in.** An app store's reviewer has to reach every part of the app and
+cannot read a mailbox, so the store asks for a sign-in that works without one. Two
+secrets, `REVIEW_EMAIL` and `REVIEW_CODE` (eight digits), name one address whose code is
+always the same: asking for a code sends no email, and that code signs the address in at
+any time. Its account is free at every stage of the service and is an account like any
+other, so it sees only its own backups. Forty tries a day are allowed at it, right or
+wrong, whoever makes them. With either secret missing, or a code that is not eight
+digits, there is no such address. Set both with `npx wrangler secret put`, and give them
+to nobody but the store.
 
 A free account, for a tester: after they have signed in once,
 `scripts/grant_free.sh their@address` marks the account free.

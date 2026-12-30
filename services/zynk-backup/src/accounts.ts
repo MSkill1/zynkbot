@@ -11,6 +11,7 @@ const ENTITLED = new Set(["active", "trialing", "past_due", "free"]);
 const TOKENS_PER_ACCOUNT = 20;
 const CODE_LIFE = 600;
 const CODE_ATTEMPTS = 5;
+const REVIEW_TRIES_PER_DAY = 40;
 
 export const isEntitled = (status: string): boolean => ENTITLED.has(status);
 export const canUpload = (a: Account): boolean => ENTITLED.has(a.status);
@@ -39,6 +40,19 @@ export const inviteOnly = (env: Env): boolean => env.INVITE_ONLY === "1";
  */
 export const betaSignup = (env: Env): boolean => env.BETA_SIGNUP === "1";
 
+/**
+ * The reviewer's sign-in (2026-12-29). An app store's reviewer has to reach every part of
+ * the app and cannot read a mailbox, so the store asks for a sign-in that works without
+ * one. REVIEW_EMAIL and REVIEW_CODE (eight digits), both set with `wrangler secret put`,
+ * name one address whose code is always the same. No email is sent to it. Unset, or with
+ * a code that is not eight digits, there is no such address. Its account is an account
+ * like any other: free at every stage of the service, and it can read nobody else's backup.
+ */
+export function isReviewer(env: Env, email: string): boolean {
+	const reviewer = normalEmail(env.REVIEW_EMAIL);
+	return reviewer !== null && reviewer === email && /^\d{8}$/.test(env.REVIEW_CODE ?? "");
+}
+
 export async function isInvited(env: Env, email: string): Promise<boolean> {
 	return (await env.DB.prepare("SELECT 1 AS one FROM invites WHERE email = ?").bind(email).first()) !== null;
 }
@@ -50,7 +64,7 @@ export async function isInvited(env: Env, email: string): Promise<boolean> {
  * about them can be learned. Once open, every address is treated alike again.
  */
 export async function mayEnter(env: Env, email: string): Promise<boolean> {
-	if (!inviteOnly(env) || betaSignup(env)) return true;
+	if (!inviteOnly(env) || betaSignup(env) || isReviewer(env, email)) return true;
 	return (await isInvited(env, email)) || (await accountByEmail(env, email)) !== null;
 }
 
@@ -218,6 +232,8 @@ export async function revokeAllTokens(env: Env, accountId: string): Promise<void
  */
 export async function startSignIn(env: Env, deps: Deps, email: string, now: number): Promise<void> {
 	const pepper = requirePepper(env);
+	// The reviewer's code is fixed: there is nothing to make, keep or send.
+	if (isReviewer(env, email)) return;
 	const who = (await hmacHex(pepper, `email:${email}`)).slice(0, 32);
 	const often = () => new HttpError(429, "slow_down", "Too many codes were asked for. Wait a while and try again.");
 	if (!(await allow(env, `code15:${who}`, 3, 900, now))) throw often();
@@ -253,20 +269,27 @@ export async function finishSignIn(env: Env, email: string, code: string, now: n
 	const wrong = () => new HttpError(400, "bad_code", "That code is not right, or it has run out. If you asked more than once, only the newest email's code works. Or ask for a new one.");
 	const digits = code.replace(/[\s-]/g, "");
 	if (!/^\d{8}$/.test(digits)) throw wrong();
-	// Guessing is bounded by the codes themselves: five tries each, ten codes a day, so at
-	// most fifty guesses a day at one address out of a hundred million possible codes.
-	const row = await env.DB.prepare("SELECT mac, expires_at, attempts FROM codes WHERE email = ?")
-		.bind(email)
-		.first<{ mac: string; expires_at: number; attempts: number }>();
-	if (!row || row.expires_at <= now || row.attempts >= CODE_ATTEMPTS) throw wrong();
-	// The try is counted before it is checked, so tries made at the same moment cannot outrun the limit.
-	const counted = await env.DB.prepare("UPDATE codes SET attempts = attempts + 1 WHERE email = ? AND mac = ? AND attempts < ?")
-		.bind(email, row.mac, CODE_ATTEMPTS)
-		.run();
-	if (counted.meta.changes !== 1) throw wrong();
-	if (!sameText(await hmacHex(pepper, `code:${email}:${digits}`), row.mac)) throw wrong();
-	const spent = await env.DB.prepare("DELETE FROM codes WHERE email = ? AND mac = ?").bind(email, row.mac).run();
-	if (spent.meta.changes !== 1) throw wrong();
+	if (isReviewer(env, email)) {
+		// A code that never changes is guarded by the day: forty tries, whoever makes them,
+		// each counted before it is checked.
+		if (!(await allow(env, "review-tries", REVIEW_TRIES_PER_DAY, DAY, now))) throw wrong();
+		if (!sameText(digits, env.REVIEW_CODE as string)) throw wrong();
+	} else {
+		// Guessing is bounded by the codes themselves: five tries each, ten codes a day, so at
+		// most fifty guesses a day at one address out of a hundred million possible codes.
+		const row = await env.DB.prepare("SELECT mac, expires_at, attempts FROM codes WHERE email = ?")
+			.bind(email)
+			.first<{ mac: string; expires_at: number; attempts: number }>();
+		if (!row || row.expires_at <= now || row.attempts >= CODE_ATTEMPTS) throw wrong();
+		// The try is counted before it is checked, so tries made at the same moment cannot outrun the limit.
+		const counted = await env.DB.prepare("UPDATE codes SET attempts = attempts + 1 WHERE email = ? AND mac = ? AND attempts < ?")
+			.bind(email, row.mac, CODE_ATTEMPTS)
+			.run();
+		if (counted.meta.changes !== 1) throw wrong();
+		if (!sameText(await hmacHex(pepper, `code:${email}:${digits}`), row.mac)) throw wrong();
+		const spent = await env.DB.prepare("DELETE FROM codes WHERE email = ? AND mac = ?").bind(email, row.mac).run();
+		if (spent.meta.changes !== 1) throw wrong();
+	}
 	// The first proof of an address makes its account, with a salt of its own.
 	await env.DB.prepare(
 		`INSERT INTO accounts (id, email, status, plan, kdf_salt, created_at, updated_at) VALUES (?, ?, 'none', NULL, ?, ?, ?)
@@ -280,7 +303,8 @@ export async function finishSignIn(env: Env, email: string, code: string, now: n
 		await env.DB.prepare("INSERT OR IGNORE INTO invites (email, created_at) VALUES (?, ?)").bind(email, now).run();
 	}
 	// An invited person, before the service opens, has a free account. One who has paid keeps theirs.
-	if (inviteOnly(env) && (await isInvited(env, email))) {
+	// The reviewer's account is free at every stage.
+	if (isReviewer(env, email) || (inviteOnly(env) && (await isInvited(env, email)))) {
 		await env.DB.prepare("UPDATE accounts SET status = 'free', plan = 'free', grace_until = NULL, updated_at = ? WHERE email = ? AND status = 'none'")
 			.bind(now, email)
 			.run();

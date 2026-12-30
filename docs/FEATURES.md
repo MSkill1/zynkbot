@@ -508,7 +508,7 @@ Your devices work together over your own network. See [NETWORKING_FEATURES.md](N
 - **ZynkLink** shares files between paired devices. Each device has its own folder, **Files from this device**, and can look into the folders of its linked devices. **Select** in a file list acts on several files at once.
 - **ZChat** sends messages from device to device.
 - **Backup** keeps an encrypted copy of your memories, conversations and keys outside your devices, with a reminder once a week when memories have changed.
-- **Zynk Backup** is not open yet. It is a backup that ContainAI keeps for you, locked on your device before it leaves, so there is no storage to set up. Until it opens, its box in the Memory Manager is grayed. Beta testers can use it now for free: tap "Beta testers: try Zynk Backup now" under the box and sign in with an email address.
+- **Zynk Backup** is not open yet. It is a backup that ContainAI keeps for you, locked on your device before it leaves, so there is no storage to set up. Until it opens, its box in the Memory Manager is grayed. Beta testers can use it now for free: tap "Beta testers: try Zynk Backup now" under the box and sign in with an email address. Signed in, the box has a link, "Delete my account": it removes every backup stored with us and your email address, stops a subscription, and signs your paired devices out; the memories on your devices stay as they are.
 
 What goes to ContainAI: the once-a-day check for a new version, which has a switch; a kit's purchase code, once, when you enter it; your email address and your encrypted backup, when you sign in to Zynk Backup; and a problem report, when you press **Send to ContainAI** in Report a problem. Nothing else.
 
@@ -598,7 +598,7 @@ See [ENSEMBLE_MODE.md](ENSEMBLE_MODE.md) for the full account.
 A one-off question in its own window, apart from the conversation you have open. The **Quick** button is under Send.
 
 - **Ask** answers a question. Type or dictate it, and the answer comes with a Copy button.
-- **Fix the text** returns your text with grammar, spelling and clarity fixed and nothing else, ready to copy. Your wording and tone stay. A dictated text is tidied as well: a run-on sentence is split into sentences, a sentence that does not make sense is repaired, and fillers, false starts and punctuation words that were spoken aloud, such as "period", are taken out.
+- **Fix the text** returns your text with grammar, spelling and clarity fixed and nothing else, ready to copy. Your wording and tone stay. A dictated text is tidied as well: a run-on sentence is split into sentences, a sentence that does not make sense is repaired, and fillers, false starts and punctuation words that were spoken aloud, such as "period", are taken out. Under the three choices, Fix the text has a checkbox, "Add paragraph breaks, for a longer text or a post". Checked, a longer text comes back in paragraphs with an empty line between them, a new one where the subject changes; a text of a sentence or two stays as it is.
 - **Translate** returns your text in the language you pick beside it, and nothing else. Text already in that language comes back in English.
 - **Your open conversation is not touched,** and what you had typed in its box stays there.
 - **Nothing is recalled and nothing is remembered.** A quick question is answered without your memories, and no memory is made from it.

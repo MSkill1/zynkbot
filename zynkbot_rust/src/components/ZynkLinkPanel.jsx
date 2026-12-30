@@ -18,6 +18,8 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
   const [newShareName, setNewShareName] = useState('');
   const [browserShare, setBrowserShare] = useState(null);
   const [showLinkedDevices, setShowLinkedDevices] = useState(false);
+  // The two code cards behind "Link another device", once a device is linked (2026-12-29).
+  const [showPairing, setShowPairing] = useState(false);
   const [codeToAccept, setCodeToAccept] = useState('');
   const [codeIPPart, setCodeIPPart] = useState('');
   const [codeNumPart, setCodeNumPart] = useState('');
@@ -331,77 +333,9 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
   };
 
 
-  return (
-    <div style={{ padding: '0 2px', marginBottom: '12px' }}>
-      {/* No box of its own: the System Controls section already draws the card, and
-          a second border inside it read as clutter and cost width on phones (2026-09-07). */}
-      {/* What is ZynkLink — only shown before any devices are linked */}
-      {linkedUsers.length === 0 && <div style={{
-        background: '#1e1f29',
-        padding: '12px 15px',
-        borderRadius: '6px',
-        marginBottom: '16px',
-        border: '1px solid #44475a',
-        fontSize: '0.83rem',
-        color: '#9aa5c4',
-        lineHeight: '1.6'
-      }}>
-        <strong style={{ color: '#f1fa8c' }}>ZynkLink</strong> lets you browse and download files from another Zynkbot device on your local network, and chat directly between devices via ZChat. Unlike ZynkSync, it does <em>not</em> merge memories — it only shares files and enables messaging.
-        <div style={{ marginTop: '8px', color: '#9aa5c4' }}>
-          <strong style={{ color: '#bd93f9' }}>To link two devices:</strong>
-          <ol style={{ marginTop: '4px', marginBottom: '0', paddingLeft: '18px' }}>
-            <li>On <em>this</em> device: click <strong>Generate Code</strong> and share the code with the other device</li>
-            <li>On the <em>other</em> device: open ZynkLink, click <strong>Link to Device</strong>, and enter the code</li>
-            <li>Both devices will appear in each other's linked device list, and each can see the files the other shows it</li>
-          </ol>
-        </div>
-      </div>}
-
-      {/* Top control row */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '15px' }}>
-        <button
-          onClick={handleRefresh}
-          disabled={loading || refreshState === 'busy'}
-          aria-live="polite"
-          style={{
-            flex: 1,
-            padding: '8px 16px',
-            background: refreshState === 'done' ? '#1e3a1e' : '#6272a4',
-            color: refreshState === 'done' ? '#50fa7b' : '#f8f8f2',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: loading || refreshState === 'busy' ? 'wait' : 'pointer',
-            fontSize: '0.85rem',
-            fontWeight: 'bold',
-            transition: 'all 0.2s',
-            opacity: loading ? 0.5 : 1
-          }}
-          title="Refresh linked device list"
-        >
-          {refreshState === 'busy' ? '🔄 Refreshing...' : refreshState === 'done' ? '✓ Refreshed' : '🔄 Refresh'}
-        </button>
-        <button
-          onClick={onOpenUserIdentity}
-          style={{
-            flex: 1,
-            padding: '8px 16px',
-            background: '#bd93f9',
-            color: '#282a36',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontSize: '0.85rem',
-            fontWeight: 'bold',
-            transition: 'all 0.2s'
-          }}
-          onMouseOver={(e) => e.target.style.background = '#a97ff5'}
-          onMouseOut={(e) => e.target.style.background = '#bd93f9'}
-          title="Manage your identity"
-        >
-          <Icon name="user" /> Identity
-        </button>
-      </div>
-
+  // The two cards that link a device: this device's code, and the box for a code from another.
+  const pairingCards = (
+    <>
       {/* This Device's Link Info (matches ZynkSync layout) */}
       <div style={{
         background: '#1e1f29',
@@ -601,7 +535,12 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
         </div>
         )}
       </div>
+    </>
+  );
 
+  // The linked devices, with pause, chat and unlink.
+  const linkedDevicesCard = (
+    <>
       {/* Linked Devices (matches ZynkSync "Devices") */}
       {linkedUsers.length > 0 && (
         <div style={{
@@ -715,7 +654,12 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
           ))}
         </div>
       )}
+    </>
+  );
 
+  // What this device shows the others.
+  const ownFiles = (
+    <>
       {/* Android: the phone's own Zynkbot folder. Named for where its files come from
           (shareNames.js; "share folder" was read as one folder two people share). */}
       {isAndroid && (
@@ -919,7 +863,12 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
           </div>
         )}
       </div>}
+    </>
+  );
 
+  // What the linked devices show this one.
+  const remoteFiles = (
+    <>
       {/* The linked devices' folders */}
       <div style={{ marginBottom: '15px' }}>
         <div style={{ color: '#f8f8f2', fontWeight: 'bold', marginBottom: '8px', fontSize: '0.9rem' }}>
@@ -927,7 +876,9 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
         </div>
         {remoteDirs.length === 0 ? (
           <div style={{ color: '#9aa5c4', fontSize: '0.85rem', padding: '10px' }}>
-            Nothing from a linked device yet. Link a device above and its files appear here.
+            {linkedUsers.length === 0
+              ? 'Nothing from a linked device yet. Link a device above and its files appear here.'
+              : 'Nothing from a linked device yet. When a linked device shows a folder, its files appear here.'}
           </div>
         ) : (
           <div>
@@ -976,6 +927,108 @@ export default function ZynkLinkPanel({ apiBaseUrl, onOpenUserIdentity, userId }
           </div>
         )}
       </div>
+    </>
+  );
+
+  return (
+    <div style={{ padding: '0 2px', marginBottom: '12px' }}>
+      {/* No box of its own: the System Controls section already draws the card, and
+          a second border inside it read as clutter and cost width on phones (2026-09-07). */}
+      {/* What is ZynkLink — only shown before any devices are linked */}
+      {linkedUsers.length === 0 && <div style={{
+        background: '#1e1f29',
+        padding: '12px 15px',
+        borderRadius: '6px',
+        marginBottom: '16px',
+        border: '1px solid #44475a',
+        fontSize: '0.83rem',
+        color: '#9aa5c4',
+        lineHeight: '1.6'
+      }}>
+        <strong style={{ color: '#f1fa8c' }}>ZynkLink</strong> lets you browse and download files from another Zynkbot device on your local network, and chat directly between devices via ZChat. Unlike ZynkSync, it does <em>not</em> merge memories — it only shares files and enables messaging.
+        <div style={{ marginTop: '8px', color: '#9aa5c4' }}>
+          <strong style={{ color: '#bd93f9' }}>To link two devices:</strong>
+          <ol style={{ marginTop: '4px', marginBottom: '0', paddingLeft: '18px' }}>
+            <li>On <em>this</em> device: click <strong>Generate Code</strong> and share the code with the other device</li>
+            <li>On the <em>other</em> device: open ZynkLink, click <strong>Link to Device</strong>, and enter the code</li>
+            <li>Both devices will appear in each other's linked device list, and each can see the files the other shows it</li>
+          </ol>
+        </div>
+      </div>}
+
+      {/* Top control row */}
+      <div style={{ display: 'flex', gap: '10px', marginBottom: '15px' }}>
+        <button
+          onClick={handleRefresh}
+          disabled={loading || refreshState === 'busy'}
+          aria-live="polite"
+          style={{
+            flex: 1,
+            padding: '8px 16px',
+            background: refreshState === 'done' ? '#1e3a1e' : '#6272a4',
+            color: refreshState === 'done' ? '#50fa7b' : '#f8f8f2',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: loading || refreshState === 'busy' ? 'wait' : 'pointer',
+            fontSize: '0.85rem',
+            fontWeight: 'bold',
+            transition: 'all 0.2s',
+            opacity: loading ? 0.5 : 1
+          }}
+          title="Refresh linked device list"
+        >
+          {refreshState === 'busy' ? '🔄 Refreshing...' : refreshState === 'done' ? '✓ Refreshed' : '🔄 Refresh'}
+        </button>
+        <button
+          onClick={onOpenUserIdentity}
+          style={{
+            flex: 1,
+            padding: '8px 16px',
+            background: '#bd93f9',
+            color: '#282a36',
+            border: 'none',
+            borderRadius: '4px',
+            cursor: 'pointer',
+            fontSize: '0.85rem',
+            fontWeight: 'bold',
+            transition: 'all 0.2s'
+          }}
+          onMouseOver={(e) => e.target.style.background = '#a97ff5'}
+          onMouseOut={(e) => e.target.style.background = '#bd93f9'}
+          title="Manage your identity"
+        >
+          <Icon name="user" /> Identity
+        </button>
+      </div>
+
+      {/* The order (Matt, 2026-12-29: "We have generate code permanently open at the top, but
+          you're only going to ever need to use that once ... where you would look at your
+          files probably first, and then other people's devices and shared files second").
+          Before any device is linked, linking comes first: it is the one thing to do here.
+          After that the files lead, and the two code cards wait behind one closed line. */}
+      {linkedUsers.length === 0 ? (
+        <>
+          {pairingCards}
+          {ownFiles}
+          {remoteFiles}
+        </>
+      ) : (
+        <>
+          {ownFiles}
+          {remoteFiles}
+          {linkedDevicesCard}
+          <button
+            type="button"
+            aria-expanded={showPairing}
+            onClick={() => setShowPairing((v) => !v)}
+            style={{ width: '100%', background: '#1e1f29', border: '1px solid #44475a', borderRadius: '6px', padding: '12px 15px', marginBottom: showPairing ? '12px' : '20px', color: '#ffb86c', fontWeight: 'bold', fontSize: '0.95rem', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', textAlign: 'left' }}
+          >
+            <span><Icon name="key" /> Link another device</span>
+            <span style={{ fontSize: '0.8rem' }}>{showPairing ? '▼' : '▶'}</span>
+          </button>
+          {showPairing && pairingCards}
+        </>
+      )}
 
       {/* Message */}
       {message && (

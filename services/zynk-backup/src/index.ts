@@ -11,6 +11,7 @@ import {
 } from "./accounts";
 import { beginUpload, completeUpload, download, latestBackup, listBackups, maxBytes, partBytes, uploadPart } from "./backups";
 import { cleanup } from "./cleanup";
+import { deleteAccount } from "./delete_account";
 import { sendEmail } from "./email";
 import { receiveReport } from "./reports";
 import { createCheckout, createPortal, getSubscription, verifyWebhook } from "./stripe";
@@ -20,7 +21,10 @@ import { HttpError, json, readJson, readText } from "./util";
 const HOUR = 3600;
 
 /** What the website's own page may call from a browser. Everything else is for the app only. */
-const FOR_THE_WEBSITE = new Set(["/v1/signin/start", "/v1/signin/verify", "/v1/checkout", "/v1/account", "/v1/portal"]);
+const FOR_THE_WEBSITE = new Set(["/v1/signin/start", "/v1/signin/verify", "/v1/checkout", "/v1/account", "/v1/account/delete", "/v1/portal"]);
+
+/** What the request to delete an account must carry, so that a stray or repeated request removes nothing. */
+const DELETE_WORDS = "delete my account";
 
 export async function handle(request: Request, env: Env, ctx: ExecutionContext, deps: Deps): Promise<Response> {
 	const path = new URL(request.url).pathname;
@@ -89,7 +93,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, deps: De
 	if (path === "/v1/report" && method === "POST") return receiveReport(request, env, deps, now);
 
 	// --- For a signed-in device ---
-	if (path === "/v1/account" || path === "/v1/checkout" || path === "/v1/portal" || path === "/v1/signout" || path === "/v1/signout-all" || path === "/v1/backups" || path.startsWith("/v1/backups/")) {
+	if (path === "/v1/account" || path === "/v1/account/delete" || path === "/v1/checkout" || path === "/v1/portal" || path === "/v1/signout" || path === "/v1/signout-all" || path === "/v1/backups" || path.startsWith("/v1/backups/")) {
 		const who = await authenticate(request, env, ctx, now);
 		const answer = await signedIn(request, env, deps, who, path, method, now);
 		if (answer) return answer;
@@ -123,6 +127,15 @@ async function accountView(env: Env, a: Account, now: number): Promise<Record<st
 async function signedIn(request: Request, env: Env, deps: Deps, who: SignedIn, path: string, method: string, now: number): Promise<Response | null> {
 	const a = who.account;
 	if (path === "/v1/account" && method === "GET") return json(await accountView(env, a, now));
+	// "Delete my account": the subscription is ended, then the backups, the passes and the
+	// account itself are removed. Nothing about the address is left here afterwards.
+	if (path === "/v1/account/delete" && method === "POST") {
+		const body = await readJson(request);
+		if (body.confirm !== DELETE_WORDS) throw new HttpError(400, "bad_request", "The request was not understood.");
+		if (!(await allow(env, `delete:${a.id}`, 5, HOUR, now))) throw tooOften();
+		await deleteAccount(env, deps, a);
+		return json({ ok: true });
+	}
 	if (path === "/v1/checkout" && method === "POST") {
 		const body = await readJson(request);
 		const plan = body.plan === "monthly" || body.plan === "yearly" ? body.plan : null;

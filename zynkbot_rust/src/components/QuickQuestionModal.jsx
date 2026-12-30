@@ -29,6 +29,10 @@ export const QUICK_SESSION_PREFIX = 'quick-questions-';
 // the language picked beside it; text already in that language comes back in English.
 const FIX_KEY = 'zynk_quick_fix';       // '1' or '0': what was kept before there were three choices
 const TASK_KEY = 'zynk_quick_task';     // 'ask', 'fix' or 'translate'
+// Fix the text with paragraph breaks (Matt, 2026-12-28: "you should have a checkbox for insert
+// paragraph breaks ... so you want to separate it into blocks to post somewhere"). The box is
+// kept on this device; checked, the mode goes out as "editing:paragraphs" (chat_modes.rs).
+const PARAGRAPHS_KEY = 'zynk_quick_paragraphs'; // '1' when the box is checked
 const readTask = () => {
   try {
     const t = localStorage.getItem(TASK_KEY);
@@ -45,6 +49,8 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
   const [earlier, setEarlier] = useState(null); // null: hidden; a list: shown
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [task, setTask] = useState(readTask);
+  const [paragraphs, setParagraphs] = useState(() => { try { return localStorage.getItem(PARAGRAPHS_KEY) === '1'; } catch (_) { return false; } });
+  const chooseParagraphs = (on) => { setParagraphs(on); try { localStorage.setItem(PARAGRAPHS_KEY, on ? '1' : '0'); } catch (_) { /* private mode */ } };
   const fix = task === 'fix';
   const translate = task === 'translate';
   const textareaRef = useRef(null);
@@ -102,7 +108,7 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
         containmentMode,
         conversationHistory: [],
         kbEnabled: false,
-        mode: fix ? 'editing' : translate ? translateMode() : undefined,
+        mode: fix ? (paragraphs ? 'editing:paragraphs' : 'editing') : translate ? translateMode() : undefined,
         // A quick question is usually about something that has nothing to do with the person,
         // and is kept out of everything else: no memories are made from it (Matt, 2026-12-08;
         // until then an Ask here was learned from like any message).
@@ -272,7 +278,11 @@ export default function QuickQuestionModal({ isOpen, onClose, userId, backend, c
           {translate
             ? <>Only the translation comes back, ready to copy. Nothing here is remembered about you.<div style={{ marginTop: '6px', fontSize: '0.9rem' }}><TranslateTo disabled={isLoading} /></div></>
             : fix
-            ? 'Grammar, spelling and clarity are fixed; your wording and tone stay. Only the text comes back, ready to copy. Nothing here is remembered about you.'
+            ? <>Grammar, spelling and clarity are fixed; your wording and tone stay. Only the text comes back, ready to copy. Nothing here is remembered about you.
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', fontSize: '0.9rem', color: '#c8d0e0', cursor: isLoading ? 'not-allowed' : 'pointer' }}>
+                  <input type="checkbox" checked={paragraphs} disabled={isLoading} onChange={(e) => chooseParagraphs(e.target.checked)} style={{ width: '18px', height: '18px' }} />
+                  Add paragraph breaks, for a longer text or a post
+                </label></>
             : 'Answered on its own, without the conversation you have open and without your memories. Nothing here is remembered about you; your quick questions are kept under Quick History.'}
         </div>
 

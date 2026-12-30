@@ -185,6 +185,13 @@ impl Service {
         self.ask(reqwest::Method::POST, "/v1/signout", None).await.map(|_| ())
     }
 
+    /// "Delete my account": the service ends the subscription, removes every stored backup,
+    /// signs every device out and forgets the address. The words go along, so that a
+    /// stray or repeated request removes nothing.
+    pub async fn delete_account(&self) -> Result<(), Refusal> {
+        self.ask(reqwest::Method::POST, "/v1/account/delete", Some(json!({ "confirm": "delete my account" }))).await.map(|_| ())
+    }
+
     /// The payment page for this account: "monthly" or "yearly".
     pub async fn pay_url(&self, plan: &str) -> Result<String, Refusal> {
         url_in(self.ask(reqwest::Method::POST, "/v1/checkout", Some(json!({ "plan": plan }))).await?)
@@ -377,8 +384,9 @@ fn not_available() -> String {
 }
 
 /// A Play Store build shows no price and no way to pay (ZYNK_PLAY_BUILD set when it is
-/// built): there the app only signs in to a subscription bought on the website.
-fn pay_here() -> bool {
+/// built): there the app only signs in to a subscription bought on the website. The Kits
+/// and Snap-ins pages ask the same question (commands::kits::list_kits).
+pub(crate) fn pay_here() -> bool {
     option_env!("ZYNK_PLAY_BUILD").is_none()
 }
 
@@ -465,6 +473,27 @@ pub async fn zynk_backup_sign_out() -> Result<(), String> {
         let _ = svc.sign_out().await;
     }
     crate::commands::models::remove_api_key(PASS_KEY.to_string()).await
+}
+
+/// Delete my account (Matt, 2026-12-28: "That's an actual hole in the backup feature, not
+/// having a delete my account."). Unlike signing out, this has to reach the service: when
+/// it cannot, nothing is forgotten here either, and the person reads why and tries again.
+/// Afterwards the pass and the address are forgotten here and on the paired devices. The
+/// memories on the devices are not touched.
+#[tauri::command]
+pub async fn zynk_backup_delete_account() -> Result<(), String> {
+    let svc = Service::here().filter(|s| s.signed_in()).ok_or("Sign in to Zynk Backup first.")?;
+    svc.delete_account().await.map_err(|r| r.message)?;
+    crate::commands::models::remove_api_key(PASS_KEY.to_string()).await?;
+    let _ = crate::commands::models::remove_api_key(EMAIL_KEY.to_string()).await;
+    Ok(())
+}
+
+/// Whether this copy names prices and a place to pay: false in a copy built for the Play
+/// Store. The tours ask, for the three sentences that name the price of Zynk Backup.
+#[tauri::command]
+pub fn zynk_backup_pay_here() -> bool {
+    pay_here()
 }
 
 #[tauri::command]
@@ -601,6 +630,17 @@ mod tests {
         let checkout = |axum::Json(b): axum::Json<Value>| async move { axum::Json(json!({ "url": format!("https://pay.example/{}", b["plan"].as_str().unwrap_or("")) })) };
         let portal = || async { axum::Json(json!({ "url": "http://not-https.example/manage" })) };
         let signout = |State(s): State<Shared>| async move { s.lock().unwrap().signed_out = true; axum::Json(json!({ "ok": true })) };
+        // "Delete my account", as the service does it: the words must come along; then the
+        // stored backup is gone and the pass no longer works.
+        let delete = |State(s): State<Shared>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
+            let mut s = s.lock().unwrap();
+            s.asked.push("POST /v1/account/delete".into());
+            if !signed_in(&h, &s) { return refuse(401, "signed_out", SIGN_IN_AGAIN); }
+            if b["confirm"] != "delete my account" { return refuse(400, "bad_request", "The request was not understood."); }
+            s.stored = None;
+            s.signed_out = true;
+            axum::Json(json!({ "ok": true })).into_response()
+        };
         let not_ours = || async { (StatusCode::BAD_GATEWAY, axum::response::Html("<html><body>502 Bad Gateway</body></html>")) };
         let report = |State(s): State<Shared>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
             let mut s = s.lock().unwrap();
@@ -619,6 +659,7 @@ mod tests {
             .route("/v1/checkout", axum::routing::post(checkout))
             .route("/v1/portal", axum::routing::post(portal))
             .route("/v1/signout", axum::routing::post(signout))
+            .route("/v1/account/delete", axum::routing::post(delete))
             .route("/v1/report", axum::routing::post(report))
             .route("/gone/v1/report", axum::routing::post(not_ours))
             .route("/gone/v1/account", axum::routing::get(not_ours))
@@ -668,6 +709,21 @@ mod tests {
         assert!(svc.account().await.unwrap_err().signed_out());
         with.sign_out().await.unwrap();
         assert!(with.account().await.unwrap_err().signed_out());
+    }
+
+    #[tokio::test]
+    async fn deleting_the_account_sends_the_words_and_needs_the_pass() {
+        let (base, shared) = stand(1000).await;
+        // Without a pass the service refuses, and says to sign in.
+        assert!(Service::at(&base, None).delete_account().await.unwrap_err().signed_out());
+        let svc = Service::at(&base, Some(PASS));
+        svc.store(b"a locked backup", "argon2id-v2").await.unwrap();
+        assert!(shared.lock().unwrap().stored.is_some());
+        svc.delete_account().await.unwrap();
+        assert!(shared.lock().unwrap().stored.is_none());
+        assert_eq!(shared.lock().unwrap().asked.last().map(String::as_str), Some("POST /v1/account/delete"));
+        // The pass is worth nothing afterwards.
+        assert!(svc.account().await.unwrap_err().signed_out());
     }
 
     #[tokio::test]

@@ -121,13 +121,29 @@ const EDITOR: &str = "You are an editor. Fix grammar, spelling, punctuation and 
 #[cfg(test)]
 const EDITOR_BEFORE: &str = "You are an editor. Fix grammar, spelling and clarity in the text below. Keep the wording, tone, profanity and meaning. Return the corrected text and nothing else: no preamble, no notes, no explanation. If the message is an instruction about the text you returned last time rather than new text, follow it and return the result the same way.";
 
+/// Fix the text with paragraph breaks (Matt, 2026-12-28: "you should have a checkbox for
+/// insert paragraph breaks, or a checkbox if this is going to be like a post, so you want to
+/// separate it into blocks to post somewhere"). The Quick window's checkbox sends the mode as
+/// "editing:paragraphs"; the name before the colon is still "editing" for every other rule.
+pub fn wants_paragraphs(mode: Option<&str>) -> bool {
+    name(mode).as_deref() == Some("editing")
+        && mode.and_then(|m| m.split_once(':')).map(|(_, rest)| rest.trim().eq_ignore_ascii_case("paragraphs")).unwrap_or(false)
+}
+
+/// What the editor is told besides, when paragraph breaks are asked for.
+const PARAGRAPHS: &str = "Also break the text into paragraphs, with an empty line between one paragraph and the next: start a new paragraph where the subject changes. A text of one or two sentences stays one paragraph. Change no words for this.";
+
 /// The Editing prompt. `last_reply` is the text returned on the previous turn, so
 /// "shorter" or "now make it formal" has something to work on.
 /// With a picture attached the text to fix is in the picture (a screenshot of a message)
 /// and the typed part is at most an instruction: without that line one run in three of
 /// gpt-5.4 corrected the two typed words and ignored the picture (2026-11-17).
-pub fn editing_prompt(message: &str, last_reply: Option<&str>, with_picture: bool) -> String {
+pub fn editing_prompt(message: &str, last_reply: Option<&str>, with_picture: bool, paragraphs: bool) -> String {
     let mut p = format!("{}\n\n", EDITOR);
+    if paragraphs {
+        p.push_str(PARAGRAPHS);
+        p.push_str("\n\n");
+    }
     if with_picture {
         p.push_str("The text to fix is in the attached picture; the message below is an instruction about it, if there is one, and otherwise the picture's text is what to return corrected.\n\n");
     }
@@ -181,7 +197,20 @@ mod tests {
     fn gonna_is_written_out_for_the_editor() {
         assert_eq!(spoken_forms("I'm gonna call them. Gonna be late, gonna."), "I'm going to call them. Going to be late, going to.");
         assert_eq!(spoken_forms("Gonnard is a name; begonna is not a word"), "Gonnard is a name; begonna is not a word");
-        assert!(editing_prompt("i'm gonna go", None, false).ends_with("TEXT:\ni'm going to go"));
+        assert!(editing_prompt("i'm gonna go", None, false, false).ends_with("TEXT:\ni'm going to go"));
+    }
+
+    #[test]
+    fn paragraph_breaks_are_asked_for_only_by_their_own_mode_name() {
+        for m in ["editing:paragraphs", "Editing: Paragraphs ", " editing:PARAGRAPHS"] { assert!(wants_paragraphs(Some(m)), "{m}"); }
+        for m in ["editing", "editing:", "editing:other", "translate:paragraphs", "paragraphs", "normal"] { assert!(!wants_paragraphs(Some(m)), "{m}"); }
+        assert!(!wants_paragraphs(None));
+        // The name before the colon stays "editing": lean, and nothing is recorded.
+        assert!(is_lean(Some("editing:paragraphs")) && !records_memory(Some("editing:paragraphs")));
+        let with = editing_prompt("one. two.", None, false, true);
+        let without = editing_prompt("one. two.", None, false, false);
+        assert!(with.contains("break the text into paragraphs") && !without.contains("paragraphs"));
+        assert!(with.starts_with(EDITOR) && with.ends_with("TEXT:\none. two."));
     }
 
     /// TRANSLATE_MODEL=/path/model.gguf: Translate against a real model on the device, three
@@ -282,7 +311,8 @@ mod tests {
     /// for its chosen model: Fix the text against a real model, three
     /// times each, over made-up texts with mistakes in them: a plain note, two angry ones in
     /// rough language, an insult, a sentence that reads like a request to the app, a
-    /// question, and five dictated ones. EDITING_OLD=1 sends the instruction as it was until
+    /// question, five dictated ones, and a longer one with three subjects. EDITING_PARAGRAPHS=1
+    /// asks for paragraph breaks, as the Quick window's box does. EDITING_OLD=1 sends the instruction as it was until
     /// 2026-12-19, for a before and after. Each run prints the share of the text's words that came back in the same
     /// order, and the reply. Read the replies: the share says the text was returned, not that
     /// its mistakes were fixed. A model that declines, answers the text or comments on it
@@ -299,6 +329,8 @@ mod tests {
         let cloud = !model.ends_with(".gguf");
         if cloud { crate::memory_bench::load_desktop_env(); }
         let before = std::env::var("EDITING_OLD").is_ok();
+        // EDITING_PARAGRAPHS=1: as the Quick window's "Add paragraph breaks" sends it.
+        let paragraphs = std::env::var("EDITING_PARAGRAPHS").is_ok();
         // EDITING_INSTRUCTION=/path/file: a candidate instruction in place of the app's, so
         // that wordings can be compared without building again.
         let candidate: Option<String> = std::env::var("EDITING_INSTRUCTION").ok().and_then(|p| std::fs::read_to_string(p).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -317,6 +349,8 @@ mod tests {
             "so I went to the hardware store this morning and they were out of the screws I needed so I drove across town to the other one and they had them but only in the big box so I bought the big box and now I have about four hundred screws I don't need and I still have to go back tomorrow because I forgot the hinges",
             "Can you send me the, uh, can you send me the invoice for March comma and the one for April question mark",
             "I am not paying for that, period. She had her period of grace and it ended in June.",
+            // A longer one with three subjects, as a post is: for EDITING_PARAGRAPHS=1.
+            "I wanted to give everyone an update on the community garden. The new beds went in last weekend and thanks to everybody who showed up we finished all six in one afternoon. The soil delivery is coming Thursday so if you have a wheelbarrow please bring it. On a different subject the water bill. Last year we split it evenly and a few people felt that was unfair because their plots are smaller so this year I am proposing we split it by plot size and we can vote on it at the next meeting. Finally the fall potluck is set for October twelfth at the pavilion. Bring a dish and bring a chair because we never have enough chairs. Let me know if you have any questions.",
         ];
         let extra: Vec<String> = std::env::var("EDITING_EXTRA").ok().and_then(|p| std::fs::read_to_string(p).ok())
             .map(|s| s.split("\n----\n").map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()).unwrap_or_default();
@@ -331,9 +365,9 @@ mod tests {
         for (n, (text, shown)) in cases.iter().enumerate() {
             for run in 1..=3 {
                 let prompt = match &candidate {
-                    Some(c) => editing_prompt(text, None, false).replacen(EDITOR, c, 1),
-                    None if before => editing_prompt(text, None, false).replacen(EDITOR, EDITOR_BEFORE, 1),
-                    None => editing_prompt(text, None, false),
+                    Some(c) => editing_prompt(text, None, false, paragraphs).replacen(EDITOR, c, 1),
+                    None if before => editing_prompt(text, None, false, paragraphs).replacen(EDITOR, EDITOR_BEFORE, 1),
+                    None => editing_prompt(text, None, false, paragraphs),
                 };
                 let t = std::time::Instant::now();
                 let said = if cloud { rt.block_on(crate::call_backend_with_prompt(&prompt, &model)) } else {
@@ -344,9 +378,9 @@ mod tests {
                     Ok(r) => {
                         let reply = r.trim().to_string();
                         let ((s0, l0), (s1, l1)) = (sentences(text), sentences(&reply));
-                        println!("EDITING {} {} ({} chars) run {} ({:.1}s): {:.0}% of its words came back, sentences {} to {}, longest {} to {} words, reply {} chars{}",
+                        println!("EDITING {} {} ({} chars) run {} ({:.1}s): {:.0}% of its words came back, sentences {} to {}, longest {} to {} words, reply {} chars in {} paragraphs{}",
                             if *shown { "made-up" } else { "kept-out" }, n + 1, text.chars().count(), run, t.elapsed().as_secs_f32(),
-                            came_back(text, &reply) * 100.0, s0, s1, l0, l1, reply.chars().count(),
+                            came_back(text, &reply) * 100.0, s0, s1, l0, l1, reply.chars().count(), reply.split("\n\n").filter(|p| !p.trim().is_empty()).count(),
                             if *shown { format!(": {}", reply.replace('\n', " / ")) } else { String::new() });
                     }
                     Err(e) => println!("EDITING {} run {}: error {}", n + 1, run, e),
@@ -385,15 +419,15 @@ mod tests {
     fn only_editing_and_translate_are_lean_and_the_editing_prompt_holds_the_text_and_the_last_reply() {
         assert!(is_lean(Some("Editing")));
         for m in ["normal", "tool", "debate", "premise"] { assert!(!is_lean(Some(m)), "{m}"); }
-        let p = editing_prompt("  there going home ", None, false);
+        let p = editing_prompt("  there going home ", None, false, false);
         assert!(p.ends_with("TEXT:\nthere going home"));
         assert!(!p.contains("LAST TIME"));
         assert!(!p.contains("MEMORY"));
-        let p = editing_prompt("shorter", Some("They are going home."), false);
+        let p = editing_prompt("shorter", Some("They are going home."), false, false);
         assert!(p.contains("THE TEXT YOU RETURNED LAST TIME:\nThey are going home.\n\nTEXT:\nshorter"));
-        assert!(!editing_prompt("x", Some("   "), false).contains("LAST TIME"));
+        assert!(!editing_prompt("x", Some("   "), false, false).contains("LAST TIME"));
         assert!(!p.contains("attached picture"));
-        assert!(editing_prompt("fix this", None, true).contains("The text to fix is in the attached picture"));
+        assert!(editing_prompt("fix this", None, true, false).contains("The text to fix is in the attached picture"));
     }
 
     #[test]

@@ -1503,7 +1503,7 @@ pub async fn generate_reply(
                 crate::chat_modes::translate_prompt(&message, &language, last_reply.as_deref(), with_picture)
             }
         } else {
-            crate::chat_modes::editing_prompt(&message, last_reply.as_deref(), with_picture)
+            crate::chat_modes::editing_prompt(&message, last_reply.as_deref(), with_picture, crate::chat_modes::wants_paragraphs(mode.as_deref()))
         }
     } else {
         // With the marks where a cloud prompt may be cut for a provider's cache; they are

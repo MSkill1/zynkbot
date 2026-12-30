@@ -135,6 +135,39 @@ test('an account that is paid says what is stored, and lets the card be changed 
   expect(screen.getByLabelText('Your email address')).toHaveValue('someone@example.com');
 });
 
+// "Delete my account" (Matt, 2026-12-28): a link under Sign out; it asks once, says what goes
+// and what stays, and only then is the service asked.
+test('Delete my account asks first, says what is removed, and then signs the device out', async () => {
+  app.zynk_backup_state = { available: true, signed_in: true, email: 'someone@example.com', pay_here: true, account: active };
+  render(<ZynkBackupPanel />);
+  fireEvent.click(await screen.findByText('Delete my account'));
+  expect(screen.getByText(/Every backup stored with us is removed, a subscription is stopped, and we forget your email address/)).toBeInTheDocument();
+  expect(screen.getByText(/The memories on this device stay as they are/)).toBeInTheDocument();
+  expect(called('zynk_backup_delete_account')).toHaveLength(0);
+  // Changing one's mind does nothing.
+  fireEvent.click(screen.getByText('Keep my account'));
+  expect(screen.queryByText('Yes, delete my account')).not.toBeInTheDocument();
+  expect(called('zynk_backup_delete_account')).toHaveLength(0);
+  // Saying yes asks the service, and the box is back at signing in, with no address left in it.
+  app.zynk_backup_delete_account = () => { app.zynk_backup_state = { available: true, signed_in: false, email: null, pay_here: true }; return null; };
+  fireEvent.click(screen.getByText('Delete my account'));
+  fireEvent.click(screen.getByText('Yes, delete my account'));
+  await screen.findByText('Your Zynk Backup account is deleted.');
+  expect(called('zynk_backup_delete_account')).toHaveLength(1);
+  expect(screen.getByText('Send me a code')).toBeInTheDocument();
+});
+
+test('when the service cannot delete the account, its own sentence is shown and the account stays', async () => {
+  app.zynk_backup_state = { available: true, signed_in: true, email: 'someone@example.com', pay_here: true, account: active };
+  app.zynk_backup_delete_account = new Error('The payment service could not be reached. Try again in a minute.');
+  render(<ZynkBackupPanel />);
+  fireEvent.click(await screen.findByText('Delete my account'));
+  fireEvent.click(screen.getByText('Yes, delete my account'));
+  await screen.findByText('The payment service could not be reached. Try again in a minute.');
+  expect(screen.getByText(/Signed in as/)).toBeInTheDocument();
+  expect(screen.getByText('Yes, delete my account')).toBeInTheDocument();
+});
+
 test('a subscription that has ended says until when the last backup can be restored', async () => {
   app.zynk_backup_state = { available: true, signed_in: true, email: 'someone@example.com', pay_here: true, account: { status: 'canceled', can_upload: false, can_download: true, restore_until: jan9, latest: { created_at: jan9 - 86400 * 40 } } };
   render(<ZynkBackupPanel />);

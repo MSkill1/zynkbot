@@ -66,7 +66,7 @@ Hand-written and tracked in git (line counts from `wc -l` on 2026-11-10):
 | `ZynkRecognitionService.kt` | 29 | Stub `RecognitionService` required by the assistant role |
 | `ZynkShareProvider.kt` | 227 | `DocumentsProvider`: Zynkbot as a storage location in the Files app |
 | `ShareReceiverActivity.kt` | 73 | "Share to Zynkbot" from any app's Share menu |
-| `SyncForegroundService.kt` | 84 | `dataSync` foreground service |
+| `SyncForegroundService.kt` | 84 | `connectedDevice` foreground service (was `dataSync` until 2026-12-28) |
 | `ZynkCore.kt` | 61 | JNI declarations for `nativeInit` and `nativeSendMessage` |
 | `EnvFile.kt` | 31 | Read `files/zynkbot/.env` from Kotlin |
 | Total Kotlin (27 files) | 6866 | |
@@ -94,7 +94,7 @@ Permissions declared in `AndroidManifest.xml` and what uses them:
 | Permission | Used by |
 |---|---|
 | `INTERNET` | LLM API calls and the ZynkSync/ZynkLink HTTP server in Rust; `OpenAiDictation.transcribe`; the `OpenAiRealtime` WebSocket; the download fallbacks in `VoskBridge.downloadModel` and `WakeWordBridge.downloadModels` |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | `SyncForegroundService` (`FOREGROUND_SERVICE_TYPE_DATA_SYNC`) |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `CHANGE_NETWORK_STATE` | `SyncForegroundService` (`FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE`); Android asks a service of this type for one network permission as well, and `CHANGE_NETWORK_STATE` is that one |
 | `FOREGROUND_SERVICE_MICROPHONE` | `WakeWordService` (`FOREGROUND_SERVICE_TYPE_MICROPHONE` on Android 14+) |
 | `FOREGROUND_SERVICE_SHORT_SERVICE` | `TimerRingService` (`shortService` type: no special-use declaration, three-minute system cap, we use 30 s) |
 | `POST_NOTIFICATIONS` | the service notifications (sync, Hey Zynk, timers and alarms), the "Hands-free needs setup" notice from `WakeWordService.assistantUnavailable`, the `WakeBoot` and `PackageReplacedReceiver` notices, and `ZynkNotify` cards; requested at runtime on 13+ by `requestNotificationPermissionIfNeeded` |
@@ -111,7 +111,7 @@ Permissions declared in `AndroidManifest.xml` and what uses them:
 
 `MANAGE_EXTERNAL_STORAGE`, `USE_FULL_SCREEN_INTENT` and `READ_MEDIA_IMAGES` were removed on 2026-09-07 for Google Play and must not come back (CLAUDE.md).
 
-Services. There are three foreground services, none exported: `.SyncForegroundService` (`foregroundServiceType="dataSync"`), `.WakeWordService` (`microphone`) and `.TimerRingService` (`shortService`). The assistant role needs three exported services: `.ZynkAssistantService` (permission `BIND_VOICE_INTERACTION`, intent filter `android.service.voice.VoiceInteractionService`, meta-data `android.voice_interaction` pointing at `@xml/voice_interaction_service`), `.ZynkAssistantSessionService` (same permission), and `.ZynkRecognitionService` (permission `BIND_RECOGNITION_SERVICE`, intent filter `android.speech.RecognitionService`, meta-data `android.speech` pointing at `@xml/recognition_service`). The voice-interaction XML declares `sessionService`, `recognitionService`, `supportsAssist="true"` and `supportsLaunchVoiceAssistFromKeyguard="true"`. The recognition service is a stub that answers `ERROR_CLIENT`; it exists only because the framework's `VoiceInteractionServiceInfo` parser rejects an assistant without one (comment in `ZynkRecognitionService.kt`).
+Services. There are three foreground services, none exported: `.SyncForegroundService` (`foregroundServiceType="connectedDevice"`), `.WakeWordService` (`microphone`) and `.TimerRingService` (`shortService`). The assistant role needs three exported services: `.ZynkAssistantService` (permission `BIND_VOICE_INTERACTION`, intent filter `android.service.voice.VoiceInteractionService`, meta-data `android.voice_interaction` pointing at `@xml/voice_interaction_service`), `.ZynkAssistantSessionService` (same permission), and `.ZynkRecognitionService` (permission `BIND_RECOGNITION_SERVICE`, intent filter `android.speech.RecognitionService`, meta-data `android.speech` pointing at `@xml/recognition_service`). The voice-interaction XML declares `sessionService`, `recognitionService`, `supportsAssist="true"` and `supportsLaunchVoiceAssistFromKeyguard="true"`. The recognition service is a stub that answers `ERROR_CLIENT`; it exists only because the framework's `VoiceInteractionServiceInfo` parser rejects an assistant without one (comment in `ZynkRecognitionService.kt`).
 
 Receivers: `.TimerReceiver` (timer and alarm actions, `BOOT_COMPLETED`) and `.PackageReplacedReceiver` (`MY_PACKAGE_REPLACED`, KI-101).
 
@@ -427,7 +427,7 @@ llvm-readelf -l /tmp/apk/lib/arm64-v8a/*.so | grep -E 'LOAD|Align'   # every LOA
 ~/Android/Sdk/build-tools/36.0.0/zipalign -c -P 16 -v 4 app.apk          # checks the APK's own .so alignment
 ```
 
-**Versions.** `src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json` say `1.0.0-beta1`. The generated `tauri.properties` says `versionName 1.0.0-beta1`, `versionCode 1000000`.
+**Versions.** `src-tauri/tauri.conf.json`, `Cargo.toml` and `package.json` say `1.0.0-beta1`. The generated `tauri.properties` says `versionName 1.0.0-beta1`, `versionCode 1000001`. The version code is no longer worked out from the version name: it is written in `tauri.conf.json` under `bundle.android.versionCode` and is raised by one for every build that is uploaded to Google Play or handed to testers. Google Play refuses an upload whose code is not higher than the last one, and by the old rule (major × 1,000,000 + minor × 1,000 + patch) `1.0.0-beta1`, every later beta and `1.0.0` itself all came to 1000000. A code never goes down: Android refuses to install a build over one with a higher code.
 
 ## 11. Things that differ from desktop
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import Icon from './Icon';
 import { screenMs } from './BackupTutorial';
+import { forThisCopy, useSellsHere } from '../utils/playCopy';
 
 /**
  * A tour of each feature (Matt, 2026-12-11: "a button you can click to see a slideshow
@@ -195,7 +196,7 @@ export const TOURS = {
     screens: [
       "ZynkLink connects your Zynkbot with another person's Zynkbot, to pass files and to chat.",
       "It shares the files you choose. It does not share your memories.",
-      "It is under System Controls, Advanced, ZynkLink.",
+      "It is under System Controls, ZynkLink.",
       "On one device press Generate Code. On the other press Link to Device, and type in the address and the code.",
       "The ZynkLink page shows a folder called Files from this device. These are your files you are sharing with other people. What you put there, other linked devices can see and download from you.",
       "Each linked device has a folder there too, called Files from and its name. These are the files on another person's device that you can download to your Zynkbot folder on your device. Open it, and save what you want.",
@@ -362,6 +363,7 @@ const plain = { background: 'none', border: '1px solid #44475a', color: '#f8f8f2
  * card; `onClose` ends it. An id with no tour shows nothing.
  */
 export default function FeatureTour({ tourId, onGo, onClose }) {
+  const sellsHere = useSellsHere();
   const tour = TOURS[tourId];
   // One past the last screen is the closing card with its buttons.
   const [at, setAt] = useState(0);
@@ -374,9 +376,9 @@ export default function FeatureTour({ tourId, onGo, onClose }) {
 
   useEffect(() => {
     if (!tour || !playing || end) return undefined;
-    const t = setTimeout(() => setAt((n) => n + 1), screenMs(tour.screens[at]));
+    const t = setTimeout(() => setAt((n) => n + 1), screenMs(forThisCopy(tour.screens[at], sellsHere)));
     return () => clearTimeout(t);
-  }, [tour, at, playing, end]);
+  }, [tour, at, playing, end, sellsHere]);
 
   if (!tour) return null;
   const related = (tour.related || []).filter((id) => TOURS[id] && id !== tourId).slice(0, 3);
@@ -401,7 +403,7 @@ export default function FeatureTour({ tourId, onGo, onClose }) {
           </div>
         ) : (
           <div key={`${tourId}-${at}`} data-testid="tour-words" aria-live="polite" style={{ animation: 'zynk-intro-in 0.6s ease', fontSize: 'clamp(1.3rem, 5vw, 1.9rem)', lineHeight: 1.45, maxWidth: '640px' }}>
-            {tour.screens[at]}
+            {forThisCopy(tour.screens[at], sellsHere)}
           </div>
         )}
       </div>

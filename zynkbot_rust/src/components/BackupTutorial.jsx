@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Icon from './Icon';
+import { forThisCopy, useSellsHere } from '../utils/playCopy';
 
 /**
  * The cloud backup's introduction (Matt, 2026-12-08: "some kind of video where we just
@@ -59,7 +60,8 @@ export function BackupIntro({ onClose, onSteps, onUse, hosted = false, beta = fa
   // One past the last screen is the closing card with its buttons.
   const [at, setAt] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const screens = beta ? INTRO_SCREENS_BETA : hosted ? INTRO_SCREENS_HOSTED : INTRO_SCREENS;
+  const sellsHere = useSellsHere();
+  const screens = useMemo(() => (beta ? INTRO_SCREENS_BETA : hosted ? INTRO_SCREENS_HOSTED : INTRO_SCREENS).map((t) => forThisCopy(t, sellsHere)), [beta, hosted, sellsHere]);
   const end = at >= screens.length;
 
   useEffect(() => {

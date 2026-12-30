@@ -49,7 +49,7 @@ class SyncForegroundService : Service() {
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
@@ -65,6 +65,10 @@ class SyncForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    // Since 2026-12-28 this service is of the type "connected device" (Matt: "switch the sync
+    // label to connected device"), which Android does not stop after a number of hours, so
+    // this is not expected to be called any more. It is kept because the cost of being wrong
+    // is the whole process. What it was for, while the type was "data sync":
     // Android 14 gives a dataSync foreground service six hours a day and then calls this;
     // a service that has not stopped a few seconds later takes the whole process down
     // (ForegroundServiceDidNotStopInTimeException). On Matt's OnePlus that happened at

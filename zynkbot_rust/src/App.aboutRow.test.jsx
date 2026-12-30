@@ -2,6 +2,8 @@
 // The whole page with the backend stood in for: on a phone, System Controls has an About
 // row that says the version, and the About page says where to write for help (KI-230,
 // 2026-12-19). A computer keeps About at the top of the window and gets no such row.
+// Since 2026-12-29 the About row and the help row are behind the Advanced line, and
+// ZynkLink has a row of its own outside it (Matt: "Put the About inside the Advanced tab").
 import React from 'react';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -49,6 +51,17 @@ test('on a phone, System Controls has an About row with the version, and About s
   await start();
   fireEvent.click(screen.getByTitle('Open System Controls'));
   await pass();
+  // Before Advanced is tapped: ZynkLink is in the list, About and the help row are not,
+  // and the Advanced line names them.
+  expect(screen.getByText("Other people's Zynkbots: files and chat")).toBeInTheDocument();
+  expect(screen.queryByText(`Zynkbot version ${VERSION}`)).toBeNull();
+  expect(screen.queryByText('Help and documentation')).toBeNull();
+  const advanced = screen.getByText('Advanced').closest('button');
+  expect(advanced).toHaveTextContent(/Help, About, Ensemble, Experimental/);
+  expect(advanced).not.toHaveTextContent('ZynkLink');
+  fireEvent.click(advanced);
+  await pass();
+  expect(screen.getByText('Help and documentation')).toBeInTheDocument();
   const row = screen.getByText(`Zynkbot version ${VERSION}`).closest('button');
   expect(row).toHaveTextContent('About');
   // Nothing of the About page before the row is tapped.
@@ -65,6 +78,15 @@ test('on a phone, System Controls has an About row with the version, and About s
 test('on a computer the row is not there: About is at the top of the window', async () => {
   window.innerWidth = 1280;
   await start();
+  expect(screen.queryByText(`Zynkbot version ${VERSION}`)).toBeNull();
+  // Behind Advanced a computer has the help row and no About row; ZynkLink is outside it.
+  fireEvent.click(screen.getByTitle('Open System Controls'));
+  await pass();
+  expect(screen.getByText("Other people's Zynkbots: files and chat")).toBeInTheDocument();
+  expect(screen.queryByText('Help and documentation')).toBeNull();
+  fireEvent.click(screen.getByText('Advanced').closest('button'));
+  await pass();
+  expect(screen.getByText('Help and documentation')).toBeInTheDocument();
   expect(screen.queryByText(`Zynkbot version ${VERSION}`)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'About' }));
   await pass();
