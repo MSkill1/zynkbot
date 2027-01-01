@@ -42,10 +42,10 @@ This is accurate as of the current code. The architecture is sound; the implemen
 
 **Mixture of Experts** architecture and the parallel nature of expert execution are established research concepts — see the papers in the References section. ZynkCluster does not claim to have invented these ideas.
 
-**What this project proposes** is a specific deployment model that hasn't been packaged together before:
+**What this project proposes** is a specific deployment model:
 
 - **Expert-level distribution over consumer WiFi/LAN** — existing tools like Petals distribute model *layers* sequentially; ZynkCluster distributes individual *experts* so they can execute in parallel. The number of active experts per token (k) is fixed by each model's training: Mixtral uses k=2, DBRX uses k=4, OLMoE uses k=8. ZynkCluster maps those active experts onto separate devices. Optimal cluster size matches the model's k value.
-- **Consumer hardware, not datacenter clusters** — prior work on distributed MoE (e.g., DeepSpeed-MoE) targets high-speed datacenter interconnects (InfiniBand). ZynkCluster targets ordinary WiFi/Gigabit Ethernet between devices people already own.
+- **Consumer hardware, not datacenter clusters** — ZynkCluster targets ordinary WiFi/Gigabit Ethernet between devices people already own.
 - **Built on existing device-pairing infrastructure** — rather than a standalone cluster manager, ZynkCluster extends ZynkSync's device discovery, authentication, and networking. The pairing system built for memory sync becomes the foundation for compute clustering.
 - **Privacy-first, no cloud** — the cluster stays entirely on your local network.
 
@@ -361,7 +361,7 @@ Projected: Can run 3x larger model — pending hardware validation
 
 ## Conclusion
 
-ZynkCluster applies MoE's inherent expert-level parallelism to a deployment context that hasn't been targeted before: consumer devices on local networks, using existing device-pairing infrastructure as the coordination layer. The MoE architecture and parallel execution concepts are established research — the contribution here is the deployment model.
+ZynkCluster applies MoE's inherent expert-level parallelism to consumer devices on local networks, using existing device-pairing infrastructure as the coordination layer. The MoE architecture and parallel execution concepts are established research — the contribution here is the deployment model.
 
 **Key Takeaway:** The device pairing infrastructure built for ZynkSync (memory synchronization) can be extended for compute clustering, making this a natural evolution of Zynkbot's architecture rather than a separate system. Same discovery, same auth, same networking — different payload.
 
