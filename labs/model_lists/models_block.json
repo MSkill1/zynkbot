@@ -1,0 +1,451 @@
+{
+  "checked": "2026-12-31",
+  "anthropic": {
+    "default": "claude-sonnet-5-5",
+    "models": [
+      {
+        "id": "claude-sonnet-5-5",
+        "label": "Claude Sonnet 5.5",
+        "price": [
+          2.0,
+          2.5,
+          0.1,
+          10.0
+        ]
+      },
+      {
+        "id": "claude-sonnet-5",
+        "label": "Claude Sonnet 5",
+        "price": [
+          2.0,
+          2.5,
+          0.2,
+          10.0
+        ]
+      },
+      {
+        "id": "claude-opus-5-5",
+        "label": "Claude Opus 5.5",
+        "price": [
+          4.0,
+          5.0,
+          0.2,
+          20.0
+        ]
+      },
+      {
+        "id": "claude-opus-5",
+        "label": "Claude Opus 5",
+        "price": [
+          5.0,
+          6.25,
+          0.5,
+          25.0
+        ]
+      },
+      {
+        "id": "claude-haiku-5-5",
+        "label": "Claude Haiku 5.5 (fast, low cost)",
+        "price": [
+          0.1,
+          0.125,
+          0.01,
+          0.5
+        ]
+      },
+      {
+        "id": "claude-fable-5-2",
+        "label": "Claude Fable 5.2 (most capable, costly)",
+        "price": [
+          8.0,
+          10.0,
+          0.2,
+          40.0
+        ]
+      },
+      {
+        "id": "claude-fable-5-1",
+        "label": "Claude Fable 5.1",
+        "price": [
+          10.0,
+          12.5,
+          0.25,
+          50.0
+        ]
+      },
+      {
+        "id": "claude-fable-5",
+        "label": "Claude Fable 5",
+        "price": [
+          10.0,
+          12.5,
+          1.0,
+          50.0
+        ]
+      },
+      {
+        "id": "claude-opus-4-8",
+        "label": "Claude Opus 4.8",
+        "price": [
+          5.0,
+          6.25,
+          0.5,
+          25.0
+        ]
+      },
+      {
+        "id": "claude-opus-4-7",
+        "label": "Claude Opus 4.7",
+        "price": [
+          5.0,
+          6.25,
+          0.5,
+          25.0
+        ]
+      },
+      {
+        "id": "claude-opus-4-6",
+        "label": "Claude Opus 4.6",
+        "price": [
+          5.0,
+          6.25,
+          0.5,
+          25.0
+        ]
+      },
+      {
+        "id": "claude-opus-4-5-20251101",
+        "label": "Claude Opus 4.5",
+        "price": [
+          5.0,
+          6.25,
+          0.5,
+          25.0
+        ]
+      },
+      {
+        "id": "claude-sonnet-4-6",
+        "label": "Claude Sonnet 4.6",
+        "price": [
+          3.0,
+          3.75,
+          0.3,
+          15.0
+        ]
+      },
+      {
+        "id": "claude-haiku-4-5-20251001",
+        "label": "Claude Haiku 4.5",
+        "price": [
+          1.0,
+          1.25,
+          0.1,
+          5.0
+        ]
+      }
+    ]
+  },
+  "openai": {
+    "default": "gpt-6.2-sol",
+    "models": [
+      {
+        "id": "gpt-6.2-sol",
+        "label": "GPT-6.2 Sol (everyday)",
+        "price": [
+          2.0,
+          2.0,
+          0.1,
+          10.0
+        ]
+      },
+      {
+        "id": "gpt-6.3-astra",
+        "label": "GPT-6.3 Astra (most capable, costly)",
+        "price": [
+          8.0,
+          8.0,
+          0.4,
+          40.0
+        ]
+      },
+      {
+        "id": "gpt-6.2-astra",
+        "label": "GPT-6.2 Astra",
+        "price": [
+          8.0,
+          8.0,
+          0.4,
+          40.0
+        ]
+      },
+      {
+        "id": "gpt-6.1-terra",
+        "label": "GPT-6.1 Terra (fast)",
+        "price": [
+          1.0,
+          1.0,
+          0.05,
+          5.0
+        ]
+      },
+      {
+        "id": "gpt-6-luna",
+        "label": "GPT-6 Luna (smallest, low cost)",
+        "price": [
+          0.1,
+          0.1,
+          0.01,
+          0.5
+        ]
+      },
+      {
+        "id": "gpt-5.6-sol",
+        "label": "GPT-5.6 Sol",
+        "price": [
+          5.0,
+          5.0,
+          0.5,
+          30.0
+        ]
+      },
+      {
+        "id": "gpt-5.6-terra",
+        "label": "GPT-5.6 Terra",
+        "price": [
+          2.0,
+          2.0,
+          0.2,
+          12.0
+        ]
+      },
+      {
+        "id": "gpt-5.6-luna",
+        "label": "GPT-5.6 Luna",
+        "price": [
+          0.2,
+          0.2,
+          0.02,
+          1.2
+        ]
+      },
+      {
+        "id": "gpt-5.5",
+        "label": "GPT-5.5",
+        "price": [
+          5.0,
+          5.0,
+          0.5,
+          30.0
+        ]
+      },
+      {
+        "id": "gpt-5.4",
+        "label": "GPT-5.4",
+        "price": [
+          2.5,
+          2.5,
+          0.25,
+          15.0
+        ]
+      },
+      {
+        "id": "gpt-5.4-mini",
+        "label": "GPT-5.4 Mini",
+        "price": [
+          0.75,
+          0.75,
+          0.075,
+          4.5
+        ]
+      },
+      {
+        "id": "gpt-5.4-nano",
+        "label": "GPT-5.4 Nano",
+        "price": [
+          0.2,
+          0.2,
+          0.02,
+          1.25
+        ]
+      },
+      {
+        "id": "gpt-5.2",
+        "label": "GPT-5.2",
+        "price": [
+          1.75,
+          1.75,
+          0.175,
+          14.0
+        ]
+      },
+      {
+        "id": "gpt-5.1",
+        "label": "GPT-5.1",
+        "price": [
+          1.25,
+          1.25,
+          0.125,
+          10.0
+        ]
+      },
+      {
+        "id": "gpt-4.1",
+        "label": "GPT-4.1",
+        "price": [
+          2.0,
+          2.0,
+          0.5,
+          8.0
+        ]
+      },
+      {
+        "id": "gpt-4.1-mini",
+        "label": "GPT-4.1 Mini",
+        "price": [
+          0.4,
+          0.4,
+          0.1,
+          1.6
+        ]
+      },
+      {
+        "id": "gpt-4o",
+        "label": "GPT-4o (classic)",
+        "price": [
+          2.5,
+          2.5,
+          1.25,
+          10.0
+        ]
+      },
+      {
+        "id": "gpt-4o-mini",
+        "label": "GPT-4o Mini",
+        "price": [
+          0.15,
+          0.15,
+          0.075,
+          0.6
+        ]
+      }
+    ]
+  },
+  "xai": {
+    "default": "grok-4.7",
+    "models": [
+      {
+        "id": "grok-4.7",
+        "label": "Grok 4.7",
+        "price": [
+          2.0,
+          2.0,
+          0.5,
+          6.0
+        ]
+      },
+      {
+        "id": "grok-4.6",
+        "label": "Grok 4.6",
+        "price": [
+          2.0,
+          2.0,
+          0.5,
+          6.0
+        ]
+      },
+      {
+        "id": "grok-4.5",
+        "label": "Grok 4.5",
+        "price": [
+          2.0,
+          2.0,
+          0.3,
+          6.0
+        ]
+      },
+      {
+        "id": "grok-4.3",
+        "label": "Grok 4.3",
+        "price": [
+          1.25,
+          1.25,
+          0.2,
+          2.5
+        ]
+      },
+      {
+        "id": "grok-4.20-0309-reasoning",
+        "label": "Grok 4.20 Reasoning",
+        "price": [
+          1.25,
+          1.25,
+          0.2,
+          2.5
+        ]
+      },
+      {
+        "id": "grok-4.20-0309-non-reasoning",
+        "label": "Grok 4.20 Non-Reasoning",
+        "price": [
+          1.25,
+          1.25,
+          0.2,
+          2.5
+        ]
+      }
+    ]
+  },
+  "mistral": {
+    "default": "mistral-large-latest",
+    "models": [
+      {
+        "id": "mistral-large-latest",
+        "label": "Mistral Large",
+        "price": [
+          0.7,
+          0.7,
+          0.07,
+          2.1
+        ]
+      },
+      {
+        "id": "mistral-medium-latest",
+        "label": "Mistral Medium"
+      },
+      {
+        "id": "mistral-small-latest",
+        "label": "Mistral Small",
+        "price": [
+          0.15,
+          0.15,
+          0.15,
+          0.6
+        ]
+      },
+      {
+        "id": "codestral-latest",
+        "label": "Codestral (code)"
+      },
+      {
+        "id": "magistral-medium-latest",
+        "label": "Magistral Medium (reasoning)"
+      },
+      {
+        "id": "magistral-small-latest",
+        "label": "Magistral Small (reasoning)"
+      },
+      {
+        "id": "ministral-14b-latest",
+        "label": "Ministral 14B"
+      },
+      {
+        "id": "ministral-8b-latest",
+        "label": "Ministral 8B"
+      },
+      {
+        "id": "ministral-3b-latest",
+        "label": "Ministral 3B (fast)"
+      }
+    ]
+  }
+}

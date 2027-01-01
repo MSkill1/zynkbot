@@ -18,7 +18,8 @@ import { localModelLine } from "./utils/localModelLine";
 import GettingStartedModal from "./components/GettingStartedModal";
 import FeatureTour from "./components/FeatureTour";
 import WhyZynkbotModal from "./components/WhyZynkbotModal";
-import APIKeyModal from "./components/APIKeyModal";
+import APIKeyModal, { PROVIDERS as CLOUD_PROVIDERS } from "./components/APIKeyModal";
+import { newerModel, toldAbout, markTold } from './utils/cloudModels';
 import ZynkSyncPanel from "./components/ZynkSyncPanel";
 import ZynkLinkPanel from "./components/ZynkLinkPanel";
 import CollapsibleSidebar from "./components/CollapsibleSidebar";
@@ -579,12 +580,22 @@ export default function App() {
     try { localStorage.setItem('zynkbot_update_check', updateCheckOn ? 'on' : 'off'); } catch (_) {}
   }, [updateCheckOn]);
   const [updateAvailable, setUpdateAvailable] = useState(null);
+  // A newer model from a company whose key is saved (2026-12-31). The site's answer to the
+  // same check may carry the lists of cloud models; the core keeps and checks them
+  // (cloud_models.rs). The person is told once, in one line of System Controls, and
+  // nothing switches by itself. `keysGroupToOpen`: that company's box, shown open on the
+  // Current Model page for someone who tapped the line.
+  const [newModel, setNewModel] = useState(null);
+  const [keysGroupToOpen, setKeysGroupToOpen] = useState(null);
   useEffect(() => {
-    if (!updateCheckOn || containmentMode === 'hipaa') { setUpdateAvailable(null); return; }
+    if (!updateCheckOn || containmentMode === 'hipaa') { setUpdateAvailable(null); setNewModel(null); return; }
     const t = setTimeout(() => {
       invoke('check_for_update')
         .then((r) => setUpdateAvailable(r?.newer ? r : null))
-        .catch((e) => console.warn('Version check:', e));
+        .catch((e) => console.warn('Version check:', e))
+        .then(() => Promise.all([invoke('cloud_model_lists'), invoke('get_api_keys')]))
+        .then(([lists, keys]) => setNewModel(newerModel(CLOUD_PROVIDERS, lists, keys, toldAbout())))
+        .catch((e) => console.warn('Model lists:', e));
     }, 20000);
     return () => clearTimeout(t);
   }, [updateCheckOn, containmentMode]);
@@ -953,6 +964,8 @@ export default function App() {
     if (controlsPage === 'model') fetchLocalModelFiles();
     if (controlsPage === 'experimental') invoke('get_checkin_enabled').then((on) => setCheckinEnabled(on !== false)).catch(() => {});
   }, [controlsPage]);
+  // The company's box opened for the notice of a newer model is opened that one time.
+  useEffect(() => { if (controlsPage !== 'model') setKeysGroupToOpen(null); }, [controlsPage]);
   useEffect(() => {
     const onChanged = () => { fetchModels(); fetchLocalModelFiles(); };
     window.addEventListener('zynk-models-changed', onChanged);
@@ -2688,6 +2701,17 @@ export default function App() {
             onClick={() => openUrl(updateAvailable.url || 'https://containai.ai/zynkbot/')}
           />
         )}
+        {/* A newer model from a company whose key is saved (2026-12-31): said once. A tap
+            opens the Current Model page with that company's box open, where the button to
+            switch is. */}
+        {newModel && (
+          <ControlsMenuButton
+            icon="✨"
+            title={`${newModel.name} is out`}
+            subtitle={`You use ${newModel.inUseName}. Tap to see it.`}
+            onClick={() => { markTold(newModel.provider, newModel.id); setKeysGroupToOpen(newModel.keyName); setNewModel(null); setControlsPage('model'); }}
+          />
+        )}
         <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '10px 16px 0', color: '#9aa5c4', fontSize: '0.78rem', lineHeight: 1.45, cursor: containmentMode === 'hipaa' ? 'default' : 'pointer', opacity: containmentMode === 'hipaa' ? 0.6 : 1 }}>
           <input
             type="checkbox"
@@ -2780,7 +2804,7 @@ export default function App() {
           ) : (
             <div style={{ fontSize: '0.85rem', color: '#9aa5c4', margin: '6px 0 14px' }}>To add a model file on this phone: the ZynkLink menu, Browse files, pick the file, then "→ Models".</div>
           )}
-          <APIKeyModal embedded isOpen={false} onClose={() => {}} onKeysChanged={async () => { await fetchModels(); }} />
+          <APIKeyModal embedded isOpen={false} onClose={() => {}} onKeysChanged={async () => { await fetchModels(); }} openGroup={keysGroupToOpen} />
         </ControlsPage>
       )}
 

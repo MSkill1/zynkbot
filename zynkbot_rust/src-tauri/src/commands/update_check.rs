@@ -11,6 +11,9 @@
 //! `beta` with its page in `beta_url`; a copy that is itself a pre-release takes whichever
 //! is newer, a copy of a full release only ever the release. Before this, beta 2 could
 //! not learn of beta 3: the file named 0.9.6, and one beta never outranked another.
+//!
+//! Since 2026-12-31 the same file may also carry the lists of cloud models: see
+//! `cloud_models.rs`. The request is unchanged.
 
 use std::time::Duration;
 
@@ -67,7 +70,7 @@ fn parts(v: &str) -> (Vec<u64>, Option<(String, u64)>) {
 /// Numeric compare of dotted versions. A release outranks its own pre-release ("0.9.7"
 /// is newer than "0.9.7-beta2"), and of two pre-releases of one version the later one
 /// is newer ("0.9.7-beta3" over "0.9.7-beta2", "beta10" over "beta9", "rc1" over any beta).
-fn is_newer(latest: &str, current: &str) -> bool {
+pub(crate) fn is_newer(latest: &str, current: &str) -> bool {
     let (l, l_pre) = parts(latest);
     let (c, c_pre) = parts(current);
     let n = l.len().max(c.len());
@@ -169,9 +172,18 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateCheck, Stri
         .map_err(|e| format!("version check: {e}"))?;
     let (latest, page) = offered(&body, &current);
     let newer = latest.as_deref().map(|l| is_newer(l, &current)).unwrap_or(false);
+    // The same answer may carry the lists of cloud models (`cloud_models`, 2026-12-31).
+    crate::cloud_models::take_from_site(&body, &current);
     log::info!("Version check: running {current} on {platform}, newest {}{}", latest.as_deref().unwrap_or("?"), if newer { " (newer)" } else { "" });
     write_cache(&Cached { checked_at: now_secs(), current: current.clone(), latest: latest.clone(), url: page.clone() });
     Ok(UpdateCheck { current, latest, newer, url: page })
+}
+
+/// The lists of cloud models the site last sent, for the API Keys window and the notice of
+/// a newer model; nothing when the lists built into this copy stand (`cloud_models`).
+#[tauri::command]
+pub fn cloud_model_lists() -> Option<crate::cloud_models::Lists> {
+    crate::cloud_models::current()
 }
 
 #[cfg(test)]

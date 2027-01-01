@@ -99,7 +99,7 @@ fn search_price(provider: &str) -> Option<f64> {
 }
 
 /// "-20251101" and "-2026-03-05": what a dated name adds to the plain one.
-fn is_date_suffix(rest: &str) -> bool {
+pub(crate) fn is_date_suffix(rest: &str) -> bool {
     rest.strip_prefix('-').map_or(false, |r| r.len() >= 4 && r.chars().take(4).all(|c| c.is_ascii_digit()))
 }
 
@@ -237,7 +237,9 @@ pub struct UsagePeriod {
 pub struct UsageReport {
     /// The first day anything was counted on this device, if any was.
     pub since: Option<String>,
-    pub prices_checked: &'static str,
+    /// The day the prices in use were checked: the site's lists when they carry prices
+    /// (`cloud_models`), and otherwise the list built into this copy.
+    pub prices_checked: String,
     pub today: UsagePeriod,
     pub this_month: UsagePeriod,
     pub last_month: UsagePeriod,
@@ -250,8 +252,11 @@ fn priced(provider: &str, model: &str, calls: i64, counts: [i64; 5], reported_us
     if calls > 0 && reported_calls == calls {
         return (Some(reported_usd), true, false);
     }
-    let Some(p) = price_of(provider, model) else { return (None, false, searches > 0) };
-    let tokens = (input as f64 * p.2 + cache_write as f64 * p.3 + cache_read as f64 * p.4 + output as f64 * p.5) / 1e6;
+    // The site's price where its lists carry one for this model (`cloud_models`), and the
+    // price built into this copy otherwise.
+    let from_site = crate::cloud_models::current().and_then(|lists| lists.price_of(provider, model));
+    let Some(p) = from_site.or_else(|| price_of(provider, model).map(|p| [p.2, p.3, p.4, p.5])) else { return (None, false, searches > 0) };
+    let tokens = (input as f64 * p[0] + cache_write as f64 * p[1] + cache_read as f64 * p[2] + output as f64 * p[3]) / 1e6;
     match (searches, search_price(provider)) {
         (0, _) => (Some(tokens), false, false),
         (n, Some(per_thousand)) => (Some(tokens + n as f64 * per_thousand / 1000.0), false, false),
@@ -290,7 +295,7 @@ pub async fn report(conn: &mut sqlx::SqliteConnection, today: chrono::NaiveDate)
     let since: Option<(Option<String>,)> = sqlx::query_as("SELECT MIN(day) FROM cloud_usage").fetch_optional(&mut *conn).await?;
     Ok(UsageReport {
         since: since.and_then(|s| s.0),
-        prices_checked: PRICES_CHECKED,
+        prices_checked: crate::cloud_models::current().filter(|lists| lists.has_prices()).map(|lists| lists.checked).unwrap_or_else(|| PRICES_CHECKED.to_string()),
         today: period(&mut *conn, &day, &day, &day).await?,
         // Days are text, "2026-12-09": every day of a month sorts between "…-01" and "…-31".
         this_month: period(&mut *conn, &month, &format!("{month}-01"), &format!("{month}-31")).await?,

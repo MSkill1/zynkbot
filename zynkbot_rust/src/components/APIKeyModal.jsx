@@ -6,6 +6,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import CostGuideModal from "./CostGuideModal";
 import "../styles/APIKeyModal.css";
 import { confirmDialog } from '../utils/confirmDialog';
+import { withSiteLists, plainName, markTold, PROVIDER_OF_KEY } from '../utils/cloudModels';
 
 const POPULAR_MODELS = [
   "llama3.2:3b",
@@ -16,7 +17,11 @@ const POPULAR_MODELS = [
   "codellama:7b",
 ];
 
-const PROVIDERS = [
+// The lists built into this copy. Since 2026-12-31 the site's answer to the once-a-day
+// version check may carry newer ones, which are laid over these (utils/cloudModels.js).
+// When a list or a default changes here, bring BUILT_IN_CHECKED in
+// src-tauri/src/cloud_models.rs to the same day: a test there reads this file.
+export const PROVIDERS = [
   {
     name: "Anthropic (Claude)",
     key: "ANTHROPIC_API_KEY",
@@ -136,8 +141,9 @@ const PROVIDERS = [
 ];
 
 /** `embedded`: rendered inside the Current Model page (ui-redo, 2026-10-24) without its own
- *  overlay, title or close button; `isOpen` is then ignored. */
-export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded = false }) {
+ *  overlay, title or close button; `isOpen` is then ignored. `openGroup`: one company's box
+ *  to show open from the start, for someone who came from the notice of a newer model. */
+export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded = false, openGroup = null }) {
   const [apiKeys, setApiKeys] = useState({});
   const [editingKey, setEditingKey] = useState(null);
   const [tempValue, setTempValue] = useState("");
@@ -145,6 +151,23 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
   const [showKeys, setShowKeys] = useState({});
   const [showCostGuide, setShowCostGuide] = useState(false);
   const [modelSelections, setModelSelections] = useState({});
+  // The site's lists of models, when it sent any this copy may use; null leaves the
+  // built-in lists as they are.
+  const [siteLists, setSiteLists] = useState(null);
+  useEffect(() => {
+    invoke('cloud_model_lists').then((lists) => setSiteLists(lists || null)).catch(() => {});
+  }, []);
+  const providers = withSiteLists(PROVIDERS, siteLists);
+  // The box opened for the notice of a newer model sits far down the Current Model page on
+  // a phone: it is brought into view once.
+  useEffect(() => {
+    if (!openGroup) return undefined;
+    const t = setTimeout(() => {
+      const box = document.querySelector(`[data-provider="${openGroup}"]`);
+      if (box && box.scrollIntoView) box.scrollIntoView({ block: 'center' });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [openGroup]);
   const [pushingKeys, setPushingKeys] = useState(false);
   const [pushKeysMsg, setPushKeysMsg] = useState('');
 
@@ -188,7 +211,7 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
   const [showOllama, setShowOllama] = useState(false);
   // Each group folds (Matt, 2026-10-29: the page got long). Closed on open; the header
   // still shows whether the key is set.
-  const [openGroups, setOpenGroups] = useState({});
+  const [openGroups, setOpenGroups] = useState(() => (openGroup ? { [openGroup]: true } : {}));
   const toggleGroup = (k) => setOpenGroups(g => ({ ...g, [k]: !g[k] }));
   const [ollamaLive, setOllamaLive] = useState(null); // {state, models} desktop-only live probe
 
@@ -610,8 +633,8 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
         </p>
 
         <div className="api-keys-list">
-          {PROVIDERS.map(provider => (
-            <div key={provider.key} className="api-key-item">
+          {providers.map(provider => (
+            <div key={provider.key} className="api-key-item" data-provider={provider.key}>
               <div className="provider-header" onClick={() => toggleGroup(provider.key)} style={{ cursor: 'pointer', userSelect: 'none' }}>
                 <div className="provider-info">
                   <span className="provider-name">{provider.name}</span>
@@ -749,6 +772,19 @@ export default function APIKeyModal({ isOpen, onClose, onKeysChanged, embedded =
                       <option key={m.id} value={m.id}>{m.label}</option>
                     ))}
                   </select>
+                  {/* The newest model the site names, offered and never chosen for the person
+                      (2026-12-31). Shown while the key is saved and another model is in use. */}
+                  {provider.newest && isConfigured(provider.key)
+                    && (modelSelections[provider.modelKey] || provider.defaultModel) !== provider.newest
+                    && provider.models.some(m => m.id === provider.newest) && (
+                    <div className="newest-model" style={{ marginTop: '8px', fontSize: '0.82rem', color: '#c0caf5', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                      <span>The newest model from this company is {plainName(provider.models.find(m => m.id === provider.newest).label)}.</span>
+                      <button
+                        onClick={() => { markTold(PROVIDER_OF_KEY[provider.key], provider.newest); handleModelSelect(provider.modelKey, provider.newest); }}
+                        style={{ background: '#7aa2f7', border: 'none', color: '#1a1b26', fontWeight: 'bold', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer' }}
+                      >Switch to it</button>
+                    </div>
+                  )}
                 </div>
               )}
               </>)}

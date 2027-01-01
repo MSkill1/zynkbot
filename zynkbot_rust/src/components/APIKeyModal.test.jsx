@@ -33,6 +33,7 @@ beforeEach(() => {
   mockInvoke.mockImplementation(async (cmd, args) => {
     switch (cmd) {
       case 'get_api_keys': return { ...state.keys };
+      case 'cloud_model_lists': return state.lists || null;
       case 'set_api_key': state.keys[args.key] = args.value; return null;
       case 'remove_api_key': delete state.keys[args.key]; return null;
       case 'get_zynksync_peers': return state.peers;
@@ -273,3 +274,42 @@ test('as a window of its own it draws nothing while closed, and its title and th
   fireEvent.click(screen.getByText('What will this cost?'));
   expect(screen.getByText('the cost guide')).toBeInTheDocument();
 });
+
+// The lists of cloud models kept up to date from the site (2026-12-31).
+const SITE_LISTS = { checked: '2027-01-01', providers: { anthropic: { default: 'claude-sonnet-6', models: [
+  { id: 'claude-sonnet-6', label: 'Claude Sonnet 6', price: [2, 2.5, 0.1, 10] },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', price: null },
+] } } };
+
+test("the site's list of models is shown, and its newest model is offered and never chosen for the person", async () => {
+  state.keys = { ANTHROPIC_API_KEY: KEY };
+  state.lists = SITE_LISTS;
+  await open();
+  fireEvent.click(screen.getByText('Anthropic (Claude)'));
+  const box = group('Anthropic (Claude)');
+  await waitFor(() => expect(within(box).getByText('Claude Sonnet 6')).toBeInTheDocument());
+  const select = box.querySelector('select');
+  expect([...select.querySelectorAll('option')].map(o => o.value)).toEqual(['claude-sonnet-6', 'claude-sonnet-5-5']);
+  // The choice shown is the default of this build, which is what answers: nothing switched.
+  expect(select.value).toBe('claude-sonnet-5-5');
+  expect(sent('set_api_key')).toEqual([]);
+  expect(within(box).getByText('The newest model from this company is Claude Sonnet 6.')).toBeInTheDocument();
+  fireEvent.click(within(box).getByText('Switch to it'));
+  await waitFor(() => expect(sent('set_api_key')).toEqual([['set_api_key', { key: 'ANTHROPIC_MODEL', value: 'claude-sonnet-6' }]]));
+  await waitFor(() => expect(within(box).queryByText('Switch to it')).toBeNull());
+  expect(box.querySelector('select').value).toBe('claude-sonnet-6');
+  // A company the site sent no list for keeps the list built into this copy.
+  fireEvent.click(screen.getByText('OpenAI (GPT)'));
+  expect(group('OpenAI (GPT)').querySelectorAll('select option').length).toBeGreaterThan(5);
+  expect(within(group('OpenAI (GPT)')).queryByText('Switch to it')).toBeNull();
+});
+
+test('the newest model is not offered where no key is saved, and one box can be shown open from the start', async () => {
+  state.lists = SITE_LISTS;
+  await open({ openGroup: 'ANTHROPIC_API_KEY' });
+  const box = group('Anthropic (Claude)');
+  await waitFor(() => expect(within(box).getByText('Claude Sonnet 6')).toBeInTheDocument());
+  expect(within(box).queryByText('Switch to it')).toBeNull();
+  expect(group('OpenAI (GPT)').querySelector('select')).toBeNull();
+});
+

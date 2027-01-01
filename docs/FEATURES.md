@@ -789,6 +789,7 @@ On a computer, Zynkbot is a real desktop application, not a page in a web browse
 - The request carries the version you run and the platform, and nothing else: no identifier, no account, nothing from your data.
 - The site's ordinary server log then shows how many copies of each version are in use. That is all it learns.
 - A beta copy is also told when a newer beta exists.
+- The same file can carry the current lists of cloud models for Claude, GPT, Grok and Mistral, with their prices. The list in **Current Model → Keys and servers** and the figures on the cost page then stay current between releases. When a company whose key you saved has a newer model, System Controls says so once, with a button to switch. Zynkbot never switches the model by itself. The request stays the same: the version and the platform, nothing else.
 - The switch is at the foot of System Controls, below the Advanced line. The check is off in HIPAA mode.
 
 **Deleting.** A deleted conversation or memory is overwritten in the database file at the moment you delete it. It is not left behind in free space.

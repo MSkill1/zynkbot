@@ -77,6 +77,7 @@ mod dictation_guard_tests {
 pub mod memory_prompts; // the memory pipeline's prompts in one place (2026-10-24)
 pub mod memory_jobs;    // the memory job queue: one worker, oldest first, nothing lost (2026-10-24)
 pub mod usage_log;      // what the cloud models cost: counts per day, provider and model (2026-12-09)
+pub mod cloud_models;   // the lists of cloud models kept up to date from the site (2026-12-31)
 #[cfg(test)]
 mod sync_outbox_tests; // the outbox triggers (migration 0013)
 pub mod memory_extras;      // event date / namespace / tags / tone / entities from the decision call
@@ -2321,6 +2322,7 @@ pub fn run() {
             commands::knowledge_base::index_snapin_notes,
             // Once-a-day version check (2026-11-26)
             commands::update_check::check_for_update,
+            commands::update_check::cloud_model_lists,
             // Web search
             commands::web_search::search_web,
             commands::web_search::execute_web_search,
