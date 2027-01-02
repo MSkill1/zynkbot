@@ -90,7 +90,7 @@ export const TOURS = {
       "Turn it on: System Controls, then Voice, then switch on the wake word under Hey Zynk. The teaching window opens.",
       "Tap Start and say Hey Zynk twenty times, following the instructions, with the TV off. Wait for the count to move between each one.",
       "Keep the page open: nothing counts while it is closed. Take your time.",
-      "Move around: facing the phone, facing away, from across the room. Vary how you say it: quick and slow, louder and softer.",
+      "Say it in your normal voice, facing the phone.",
       "Teach each of your phones or tablets once. Every microphone is learned individually.",
       "Later a card will sometimes ask: Was that you? Each Yes or No teaches it more of your voice.",
       "It should improve over time, and ask less often.",

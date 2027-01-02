@@ -154,6 +154,18 @@ export default function VoiceModal({
     wasEnabled.current = heyZynkEnabled;
     if (turnedOn && enroll && !enroll.enforcing && enroll.state !== 'active') setTeachInfo('start');
   }, [heyZynkEnabled, enroll]);
+  // A round that was not enough says so in a window of its own (Matt, 2027-01-01: "it
+  // didn't pop up that it didn't work with the first 20, so it was not at all obvious").
+  // Until then only the small text under the row changed and the count read "20 of 30".
+  // Shown at the moment the phone asks for ten more, which is while this page is open:
+  // a teaching "Hey Zynk" counts only then.
+  const [moreInfo, setMoreInfo] = useState(false);
+  const lastNeeded = useRef(null);
+  useEffect(() => {
+    const n = enroll && enroll.state === 'active' ? enroll.needed : null;
+    if (n != null && lastNeeded.current != null && n > lastNeeded.current) setMoreInfo(true);
+    lastNeeded.current = n;
+  }, [enroll]);
 
   if (!isOpen) return null;
 
@@ -171,7 +183,7 @@ export default function VoiceModal({
         closeLabel="Close"
         onClose={onClose}
         introKey="voice"
-        intro={<>Dictation types what you say into the message box. "Hey Zynk" asks a question hands-free: one question per wake, and it never listens on its own. Spoken replies read the answers aloud. <b>Try this:</b> turn on Hey Zynk and wait a few seconds for the microphone to turn green and shrink to a dot. Then say it, wait for the tone, and ask something short. If it does not answer and a "Was that you?" card appears, tap Yes: Zynkbot listens, and learns your voice from that try. Tap No if it was not you.</>}
+        intro={<>Dictation types what you say into the message box. "Hey Zynk" asks a question hands-free: one question per wake, and it never listens on its own. Spoken replies read the answers aloud. <b>Try this:</b> {window.WakeWordBridge ? <>switch on "Enable wake word", then teach Zynkbot your voice: say "Hey Zynk" twenty times, about two minutes.</> : <>click the microphone by the message box, speak, and click it again.</>}</>}
       >
 
         {/* Hey Zynk first: the switch people open this screen for was below the fold,
@@ -198,6 +210,77 @@ export default function VoiceModal({
                 : s === 'paused' ? ['#ffb86c', 'Paused: another app is using the microphone.']
                 : ['#ffb86c', '⏳ Starting up. Give it a few seconds: the microphone turns green, then shrinks to a dot. Then say "Hey Zynk".'];
               return <p style={{ color: line[0], fontSize: '0.82rem', lineHeight: 1.45, margin: '6px 0 0 0' }}>{line[1]}</p>;
+            })()}
+
+            {/* The teaching row stands here, right under the switch (Matt, 2027-01-01: "when you
+                haven't trained Zinc before ... the start button should be up at the top. Right now
+                it's underneath a wall of text that says how it works"). It was below the list and
+                the two sound switches. */}
+            {/* Teach Zynkbot your voice (2026-10-22): Start, then say "Hey Zynk" 20 times;
+                each one is saved as a real clip and only chimes, and only while this page
+                is open (2026-11-03). The phone then trains its personal verifier from them
+                and, if it tests well enough, enforces it; until a profile enforces, the
+                wake word answers nothing (WakeWordService enrollment, WakeVerifierTrainer). */}
+            {heyZynkEnabled && enroll && (() => {
+              const s = enroll.state;
+              const collecting = s === 'active';
+              const done = enroll.enforcing;
+              const needsAnother = s === 'done' && !enroll.enforcing;
+              const btn = (label, onClick, primary) => (
+                <button onClick={onClick} style={{
+                  padding: '8px 14px', borderRadius: '6px', border: '1px solid #6272a4', whiteSpace: 'nowrap',
+                  background: primary ? '#50fa7b' : '#44475a', color: primary ? '#282a36' : '#f8f8f2', cursor: 'pointer',
+                }}>{label}</button>
+              );
+              return (
+                <div style={{ ...rowStyle, alignItems: 'center', gap: '12px' }}>
+                  <div style={{ flex: 1 }}>
+                    <span style={labelStyle}>{collecting ? 'Say "Hey Zynk", wait for the count, say it again' : 'Teach Zynkbot your voice'}</span>
+                    <div style={mutedStyle}>
+                      {collecting
+                        ? (enroll.training
+                            ? 'Checking the ones you gave it…'
+                            : enroll.needed > 20
+                              ? `Not finished yet: ${enroll.keep >= 0 && enroll.keep < enroll.keepBar ? 'it knows your voice ' + enroll.keep + '% of the time and needs ' + enroll.keepBar : 'it cannot tell your voice from other sounds well enough'}. Your ${enroll.needed - 10} are kept. Say it ten more times, in your normal voice, facing the phone.`
+                              : 'Keep this page open and the TV off. Say it in your normal voice, facing the phone, with a breath between each. Until the count is full, "Hey Zynk" only counts: it does not answer.')
+                        : enroll.elsewhere
+                          ? (enroll.device && enroll.device !== 'unknown'
+                              ? `The voice profile here was taught on another phone (${enroll.device}), whose microphone sounds different, so "Hey Zynk" is ignored on this one. Tap Teach again.`
+                              : 'The voice profile here may have been taught on another phone, so "Hey Zynk" is ignored on this one. Tap Teach again: twenty times, about two minutes.')
+                        : done
+                          ? 'Done. A "Hey Zynk" that does not sound like you is ignored. When it misses you, a "Was that you?" card appears: each Yes or No teaches it.'
+                          : needsAnother
+                            ? 'Those twenty were not clear enough to tell you from other sounds, so "Hey Zynk" stays off. Tap Teach again and say it somewhere quiet, in your normal voice.'
+                            : 'Until you do, "Hey Zynk" is ignored. Say it twenty times, about two minutes, so it learns to tell you from the TV.'}
+                    </div>
+                    {/* Start over, while a teaching goes on (Matt, 2027-01-02: "Make the 3 small
+                        fixes"). Until now a teaching could only be begun again once it had ended:
+                        tries counted by mistake stayed in the set, and a phone whose set kept
+                        failing the test had no way out. It opens the same window as Teach again,
+                        which says that the tries so far are cleared. Not offered while the phone
+                        is checking a round: that check would write its result over the new start. */}
+                    {collecting && !enroll.training && (
+                      <button data-testid="teach-start-over" onClick={() => setTeachInfo('again')} style={{
+                        marginTop: '8px', padding: '6px 12px', borderRadius: '6px', border: '1px solid #6272a4',
+                        background: '#44475a', color: '#f8f8f2', cursor: 'pointer', fontSize: '0.82rem',
+                      }}>Start over</button>
+                    )}
+                  </div>
+                  {collecting && (
+                    <div style={{ textAlign: 'center', minWidth: '72px' }}>
+                      <div style={{ fontSize: '1.6rem', fontWeight: 'bold', lineHeight: 1, color: '#f8f8f2' }}>{enroll.count}</div>
+                      <div style={{ fontSize: '0.7rem', color: '#9aa5c4' }}>of {enroll.needed}</div>
+                      {/* The running score (2026-12-05): the held-out estimate on the clips so far, from the tenth on. */}
+                      {enroll.keep >= 0 && (
+                        <div style={{ fontSize: '0.75rem', marginTop: '6px', color: enroll.keep >= enroll.keepBar ? '#50fa7b' : '#ffb86c' }}>
+                          knows you {enroll.keep}%<div style={{ fontSize: '0.65rem', color: '#9aa5c4' }}>needs {enroll.keepBar}</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {!collecting && btn(done || needsAnother ? 'Teach again' : 'Start', () => setTeachInfo(done || needsAnother ? 'again' : 'start'), !done)}
+                </div>
+              );
             })()}
 
             {/* After a restart (2026-10-25): the assistant service tries to bring the
@@ -234,7 +317,7 @@ export default function VoiceModal({
                   {/* KI-166 (Matt, 2026-12-09): with a model on the device the app answers a question
                       or a request and nothing else, and that has to be said where the switch is. */}
                   {ownModel && <li data-testid="own-model-note">You are using the phone's own model. With it, "Hey Zynk" answers a question or a request, and stays silent for anything else. To talk something over, open Zynkbot and use the microphone button.</li>}
-                  <li>If it does not answer and the screen is on, a <span style={{ color: '#50fa7b' }}>"Was that you?"</span> card appears for ten seconds with a green Yes and a red No. Tap Yes if it was you: Zynkbot listens, and that try is added to what it knows of your voice. Tap No if it was not, and it learns that too. This is how it gets better at hearing you, and the better it gets, the less the card appears. Once it knows your voice it asks only when it is in doubt; while it is new to you it asks more freely, and stays quiet for ten minutes after a No or a card you left alone.</li>
+                  <li>If it does not answer and the screen is on, a <span style={{ color: '#50fa7b' }}>"Was that you?"</span> card appears for ten seconds. Tap Yes if it was you, and Zynkbot listens. Tap No if it was not. Each tap teaches it your voice. While it is new to you, it stays quiet for ten minutes after a No or a card you left alone.</li>
                 </ol>
               </div>
 
@@ -265,61 +348,6 @@ export default function VoiceModal({
               change during the answer is kept. The chimes are not raised.
             </p>
 
-            {/* Teach Zynkbot your voice (2026-10-22): Start, then say "Hey Zynk" 20 times;
-                each one is saved as a real clip and only chimes, and only while this page
-                is open (2026-11-03). The phone then trains its personal verifier from them
-                and, if it tests well enough, enforces it; until a profile enforces, the
-                wake word answers nothing (WakeWordService enrollment, WakeVerifierTrainer). */}
-            {heyZynkEnabled && enroll && (() => {
-              const s = enroll.state;
-              const collecting = s === 'active';
-              const done = enroll.enforcing;
-              const needsAnother = s === 'done' && !enroll.enforcing;
-              const btn = (label, onClick, primary) => (
-                <button onClick={onClick} style={{
-                  padding: '8px 14px', borderRadius: '6px', border: '1px solid #6272a4', whiteSpace: 'nowrap',
-                  background: primary ? '#50fa7b' : '#44475a', color: primary ? '#282a36' : '#f8f8f2', cursor: 'pointer',
-                }}>{label}</button>
-              );
-              return (
-                <div style={{ ...rowStyle, alignItems: 'center', gap: '12px' }}>
-                  <div style={{ flex: 1 }}>
-                    <span style={labelStyle}>{collecting ? 'Say "Hey Zynk", wait for the count, say it again' : 'Teach Zynkbot your voice'}</span>
-                    <div style={mutedStyle}>
-                      {collecting
-                        ? (enroll.training
-                            ? 'Checking the ones you gave it…'
-                            : enroll.needed > 20
-                              ? `Not quite yet: on the first ${enroll.needed - 10} it knew your voice ${enroll.keep >= 0 ? enroll.keep + '% of the time' : 'too seldom'} and it needs ${enroll.keepBar}. The ${enroll.needed - 10} are kept; say it ten more times, in more ways: from across the room, facing away, quick and slow, louder and softer, with a breath between each. Watch the score.`
-                              : 'Keep this page open; nothing counts while it is closed. TV off. Move around: facing the phone, facing away, from across the room. Vary how you say it: quick and slow, louder and softer, the way it comes out when you mean it, with a breath between each. From the tenth one the score below says how well it knows you; it needs ' + enroll.keepBar + '. Until the twenty are in, "Hey Zynk" only counts; it does not answer.')
-                        : enroll.elsewhere
-                          ? (enroll.device && enroll.device !== 'unknown'
-                              ? `The voice profile here was taught on another phone (${enroll.device}), and that phone's microphone sounds different, so "Hey Zynk" is ignored on this one. Tap Teach again, then say it twenty times.`
-                              : 'The voice profile here is from before each phone kept its own, so it may have been taught on another microphone. "Hey Zynk" is ignored on this phone until you teach it. Tap Teach again, then say it twenty times, about two minutes.')
-                        : done
-                          ? 'Done. A "Hey Zynk" that does not sound like you is ignored. When it misses you and the screen is on, a "Was that you?" card appears: tap Yes each time it was you and it learns the ways of saying it that it missed; tap No when it was not. The better it knows you, the less often the card appears.'
-                          : needsAnother
-                            ? 'Those twenty were not clear enough to tell you from other sounds, so "Hey Zynk" stays off. Tap Teach again and say it somewhere quieter, slower, and in more ways.'
-                            : 'Until you do, "Hey Zynk" is ignored. Say it twenty times so it learns to tell you from the TV. Take your time; the count is kept. Each phone learns your voice through its own microphone, so teach each one once.'}
-                    </div>
-                  </div>
-                  {collecting && (
-                    <div style={{ textAlign: 'center', minWidth: '72px' }}>
-                      <div style={{ fontSize: '1.6rem', fontWeight: 'bold', lineHeight: 1, color: '#f8f8f2' }}>{enroll.count}</div>
-                      <div style={{ fontSize: '0.7rem', color: '#9aa5c4' }}>of {enroll.needed}</div>
-                      {/* The running score (2026-12-05): the held-out estimate on the clips so far, from the tenth on. */}
-                      {enroll.keep >= 0 && (
-                        <div style={{ fontSize: '0.75rem', marginTop: '6px', color: enroll.keep >= enroll.keepBar ? '#50fa7b' : '#ffb86c' }}>
-                          knows you {enroll.keep}%<div style={{ fontSize: '0.65rem', color: '#9aa5c4' }}>needs {enroll.keepBar}</div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {!collecting && btn(done || needsAnother ? 'Teach again' : 'Start', () => setTeachInfo(done || needsAnother ? 'again' : 'start'), !done)}
-                </div>
-              );
-            })()}
-
             {/* What teaching does, before it starts. Shown over the settings; Start begins
                 counting (and, for "again", clears the clips already on the phone). */}
             {teachInfo && (
@@ -330,25 +358,8 @@ export default function VoiceModal({
                       television or someone else cannot set it off.
                     </p>
                     <p style={{ margin: '0 0 10px 0' }}>
-                      Say "Hey Zynk" twenty times, with the TV off and this page open. Wait for the count
-                      to move between each one, and move around: facing the phone, facing away, from
-                      across the room. Vary how you say it too: quick and slow, louder and softer, as it
-                      comes out when you mean it. Nothing counts while this page is closed, so take your time.
-                    </p>
-                    <p style={{ margin: '0 0 10px 0' }}>
-                      From the tenth one a score shows how well it knows you. When the twenty are in, Zynkbot
-                      builds a profile of your voice; if the score is not high enough yet it keeps the twenty
-                      and asks for ten more rather than starting over. Each phone is taught separately, because
-                      every microphone sounds a little different.
-                    </p>
-                    <p style={{ margin: '0 0 10px 0' }}>
-                      The twenty are a start. Afterwards, when "Hey Zynk" does not answer you and the screen
-                      is on, a "Was that you?" card appears in the middle of the screen for ten seconds, with
-                      a green Yes and a red No. Tap Yes and Zynkbot listens, and adds that try to what it
-                      knows of your voice. Tap No if it was the television or someone else, and it learns
-                      that as well. Those taps are what make it better. Expect the card often in the first
-                      days and less and less after that: once it knows you, it asks only when it is in doubt.
-                      After a No, or a card you leave alone, a new profile stays quiet for ten minutes.
+                      Say "Hey Zynk" twenty times in your normal voice, facing the phone, with the TV off
+                      and this page open. Wait for the count to move between each one.
                     </p>
                     {teachInfo === 'again' && (
                       <p style={{ margin: '0 0 10px 0', color: '#ffb86c' }}>Starting over clears the voice clips already on this phone.</p>
@@ -361,6 +372,30 @@ export default function VoiceModal({
                     <button onClick={() => { setTeachInfo(null); enrollCall(() => window.WakeWordBridge.startEnrollment())(); }} style={{
                       padding: '8px 14px', borderRadius: '6px', border: '1px solid #6272a4', background: '#50fa7b', color: '#282a36', cursor: 'pointer',
                     }}>Start</button>
+                  </div>
+              </ControlsPage>
+            )}
+
+            {/* Ten more are needed: said in a window (2027-01-01). The percent is given only
+                when it is the one that was missed: the phone's test has a second mark, how
+                many other sounds the profile stops, that this page does not show. */}
+            {moreInfo && enroll && enroll.state === 'active' && (
+              <ControlsPage icon="🎤" title="Not finished yet" accent="#ffb86c" size="small" zIndex={2500} closeLabel="Close" onClose={() => setMoreInfo(false)}>
+                  <div data-testid="teach-more" style={{ color: '#f8f8f2', fontSize: '0.88rem', lineHeight: 1.5 }}>
+                    <p style={{ margin: '0 0 10px 0' }}>
+                      {enroll.keep >= 0 && enroll.keep < enroll.keepBar
+                        ? `Zynkbot does not know your voice well enough yet: it knows you ${enroll.keep}% of the time and needs ${enroll.keepBar}.`
+                        : 'Zynkbot cannot tell your voice from other sounds well enough yet.'}
+                    </p>
+                    <p style={{ margin: '0 0 10px 0' }}>
+                      Your {enroll.needed - 10} are kept. Say "Hey Zynk" ten more times, in your normal voice, facing the phone.
+                    </p>
+                    <p style={{ margin: '0 0 10px 0' }}>Until then "Hey Zynk" does not answer.</p>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '14px' }}>
+                    <button onClick={() => setMoreInfo(false)} style={{
+                      padding: '8px 14px', borderRadius: '6px', border: '1px solid #6272a4', background: '#50fa7b', color: '#282a36', cursor: 'pointer',
+                    }}>OK</button>
                   </div>
               </ControlsPage>
             )}

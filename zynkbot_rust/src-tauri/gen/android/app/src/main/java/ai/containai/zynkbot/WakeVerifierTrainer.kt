@@ -444,6 +444,12 @@ object WakeVerifierTrainer {
     @Volatile var previewStop = -1f
     @Volatile var previewFor = -1
     fun resetPreview() { previewKeep = -1f; previewStop = -1f; previewFor = -1 }
+
+    /** The words of the listening notification while a teaching is unfinished (2027-01-02).
+     *  Until the teaching is done "Hey Zynk" counts only with the Voice page open and is
+     *  otherwise ignored without a sign, so the one standing notification says so. */
+    fun teachingNotice(count: Int, target: Int): String =
+        "Teaching \"Hey Zynk\" is not finished: $count of $target. Tap to go on."
     fun previewIfDue(context: Context, modelDir: String?) {
         if (busy) return
         busy = true

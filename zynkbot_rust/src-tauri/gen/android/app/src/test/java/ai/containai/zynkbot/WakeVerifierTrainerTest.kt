@@ -307,4 +307,9 @@ class WakeVerifierTrainerTest {
         assertEquals(a.run, b.run, 0.021f)
         assertEquals(a.pause, b.pause, 0.021f)
     }
+
+    @Test fun `the listening notification of an unfinished teaching gives the count and what to do`() {
+        assertEquals("Teaching \"Hey Zynk\" is not finished: 30 of 40. Tap to go on.", WakeVerifierTrainer.teachingNotice(30, 40))
+        assertEquals("Teaching \"Hey Zynk\" is not finished: 0 of 20. Tap to go on.", WakeVerifierTrainer.teachingNotice(0, 20))
+    }
 }

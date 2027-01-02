@@ -189,21 +189,30 @@ class WakeWordService : Service() {
             try { enrollMarker(context).readText().trim().substringAfter(' ', "").toIntOrNull() ?: ENROLL_CLIPS } catch (_: Exception) { ENROLL_CLIPS }
         const val ENROLL_MORE = 10
         @Volatile private var enrollTraining = false
+        /** Counts the teachings begun. A round's check that ends after a newer teaching began
+         *  (Start over, 2027-01-02) must not write its result over the new start: a new
+         *  teaching and the writing of a round's result take turns under enrollLock. */
+        @Volatile private var enrollGeneration = 0
+        private val enrollLock = Any()
 
         /** Begin, or begin again: the clip set, the phone's own profile and its training
          *  state go, so the profile that comes out of this is built from these clips alone
          *  (a wake the owner tapped away counts as "not me", which is right in use and
          *  wrong while teaching). The profile built into the APK is untouched. */
         @JvmStatic fun startEnrollment(context: Context) {
-            var n = 0
-            File(context.filesDir, "zynkbot/wake_triggers").listFiles()?.forEach { if (it.isFile && it.delete()) n++ }
-            val models = File(context.filesDir, "zynkbot/wake-word-models")
-            File(models, "hey_zynk_verifier.json").delete(); File(models, "verifier_training.json").delete()
-            WakeVerifier.beforeFile(context).delete()   // the profile kept for comparison (KI-158) was of the voice as taught before
-            models.mkdirs(); enrollMarker(context).writeText("active\n")
-            WakeVerifierTrainer.resetPreview()
-            instance?.verifier = null   // back to the built-in profile until the trainer writes one
-            WakeLog.i(TAG, "Voice enrollment started: $n clip files removed; collecting $ENROLL_CLIPS wake clips")
+            synchronized(enrollLock) {
+                var n = 0
+                File(context.filesDir, "zynkbot/wake_triggers").listFiles()?.forEach { if (it.isFile && it.delete()) n++ }
+                val models = File(context.filesDir, "zynkbot/wake-word-models")
+                File(models, "hey_zynk_verifier.json").delete(); File(models, "verifier_training.json").delete()
+                WakeVerifier.beforeFile(context).delete()   // the profile kept for comparison (KI-158) was of the voice as taught before
+                models.mkdirs(); enrollMarker(context).writeText("active\n")
+                WakeVerifierTrainer.resetPreview()
+                enrollGeneration++
+                instance?.verifier = null   // back to the built-in profile until the trainer writes one
+                WakeLog.i(TAG, "Voice enrollment started: $n clip files removed; collecting $ENROLL_CLIPS wake clips")
+            }
+            instance?.refreshListeningNotification(0)
         }
 
         /** What the card shows: state, clips so far, and whether a profile enforces here.
@@ -788,13 +797,7 @@ class WakeWordService : Service() {
         // calling startForeground(MICROPHONE) from background context throws SecurityException
         // and kills the service mid-flow (e.g. during screen-off Vosk dictation).
         if (!isForegrounded) {
-            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("Zynkbot")
-                .setContentText("Listening for \"Hey Zynk\"")
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setOngoing(true)
-                .build()
+            val notification = listeningNotification()
 
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -1041,22 +1044,83 @@ class WakeWordService : Service() {
      *  then a profile below the bar ended the session and the next attempt wiped the clips). */
     private fun finishEnrollmentInBackground(count: Int) {
         enrollTraining = true
+        val generation = enrollGeneration
         Thread {
             try {
                 Thread.sleep(2000)   // the last clip is still being written
                 WakeVerifierTrainer.trainIfDue(this, loadedModelDir)
                 verifierStamp = -1L   // reload the file whatever the trainer decided
-                val v = currentVerifier()
-                if (v != null && v.enforcesOn(this)) {
-                    enrollMarker(this).writeText("done\n")
-                    WakeLog.i(TAG, "Enrollment complete: $count clips; the voice profile enforces here")
-                } else {
-                    enrollMarker(this).writeText("active ${count + ENROLL_MORE}\n")
-                    WakeVerifierTrainer.resetPreview()
-                    WakeLog.i(TAG, "Enrollment goes on: the profile from $count clips is below the bar; asking for $ENROLL_MORE more")
+                synchronized(enrollLock) {
+                    if (generation == enrollGeneration) {
+                        val v = currentVerifier()
+                        if (v != null && v.enforcesOn(this)) {
+                            enrollMarker(this).writeText("done\n")
+                            WakeLog.i(TAG, "Enrollment complete: $count clips; the voice profile enforces here")
+                        } else {
+                            enrollMarker(this).writeText("active ${count + ENROLL_MORE}\n")
+                            WakeVerifierTrainer.resetPreview()
+                            WakeLog.i(TAG, "Enrollment goes on: the profile from $count clips is below the bar; asking for $ENROLL_MORE more")
+                        }
+                    }
                 }
-            } catch (e: Exception) { WakeLog.w(TAG, "Enrollment training: ${e.message}") } finally { enrollTraining = false }
+            } catch (e: Exception) { WakeLog.w(TAG, "Enrollment training: ${e.message}") } finally {
+                synchronized(enrollLock) { if (generation != enrollGeneration) dropStaleRound(count) }
+                enrollTraining = false; refreshListeningNotification()
+            }
         }.start()
+    }
+
+    /** Start over was pressed while a round was being checked (2027-01-02): the clips that
+     *  round was built from are gone, so whatever it wrote goes too, and the new teaching
+     *  stands as it began. Also when the check itself failed because its clips went. */
+    private fun dropStaleRound(count: Int) {
+        try {
+            val models = File(filesDir, "zynkbot/wake-word-models")
+            File(models, "hey_zynk_verifier.json").delete(); File(models, "verifier_training.json").delete()
+            WakeVerifierTrainer.resetPreview()
+            verifierStamp = -1L
+            verifier = null
+            WakeLog.i(TAG, "Enrollment check dropped: a new teaching began while $count clips were being checked")
+        } catch (e: Exception) { WakeLog.w(TAG, "Enrollment check dropped: ${e.message}") }
+    }
+
+    /** The standing notification (2027-01-02). While a teaching is unfinished "Hey Zynk"
+     *  counts only with the Voice page open and is otherwise ignored without a sign, so the
+     *  notification says that the teaching is not finished, with the count, and a tap opens
+     *  the Voice page. It is the one notification the service always has, changed in place:
+     *  nothing is posted for a single try (a phone left mid-teaching ignored 112 in under
+     *  three hours; Matt: "I don't want the app to be annoying"). */
+    private fun listeningNotification(countNow: Int? = null): android.app.Notification {
+        val b = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Zynkbot")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+        if (enrollmentState(this) == "active") {
+            val n = countNow ?: try { clipStats(this).getInt("real") } catch (_: Exception) { 0 }
+            val text = WakeVerifierTrainer.teachingNotice(n, enrollTarget(this))
+            val open = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                putExtra("open_voice_page", true)
+            }
+            b.setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(android.app.PendingIntent.getActivity(
+                    this, NOTIFICATION_ID, open,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE))
+        } else {
+            b.setContentText("Listening for \"Hey Zynk\"")
+        }
+        return b.build()
+    }
+
+    /** Put the standing notification's words in step with the teaching. Only once the
+     *  service is in the foreground: before that there is no notification to change. */
+    private fun refreshListeningNotification(countNow: Int? = null) {
+        if (!isForegrounded) return
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, listeningNotification(countNow))
+        } catch (e: Exception) { WakeLog.w(TAG, "Listening notification: ${e.message}") }
     }
 
     private fun trainVerifierInBackground(delayMs: Long = 0) {
@@ -1212,6 +1276,7 @@ class WakeWordService : Service() {
                         val n = clipStats(this).getInt("real") + 1
                         WakeLog.i(TAG, "Enrollment wake $n of $target (score=%.3f, level=%.1f dBFS, vad=%.2f)".format(Locale.US, score, level, voice))
                         saveTriggerClip(score, pooled, label = true)
+                        refreshListeningNotification(n)
                         Thread { playTone(R.raw.wake_chime) }.start()
                         consecutiveHighScores = 0
                         cooldownRemaining = COOLDOWN_CHUNKS / 2   // ~2 s: the chime and the tail of this one cannot count twice

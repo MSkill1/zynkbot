@@ -458,7 +458,7 @@ export default function DietModal({ kit, userId, kitchenOn, onClose, onChanged, 
     <ControlsPage icon={kit.icon || '🥗'} tour="diet" title="Food log" accent="#50fa7b" zIndex={1200} closeLabel="Close" onClose={onClose}
       subtitle={view ? `${dayName(day)}: ${whole(total.kcal)}${goals.kcal ? ` of ${whole(goals.kcal)}` : ''} kcal` : 'Loading…'}
       introKey="diet_window"
-      intro={<>This is what you have eaten, added up. <b>Type or dictate what you ate, and how much</b>, in the box below: "2 eggs, 3 slices of bacon, 1 cup hash browns". With a cloud model chosen, a whole sentence works too: "I had two eggs, three slices of bacon and a cup of hash browns for breakfast". Without an amount, one usual serving is counted. The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI. <b>Tap an entry</b> to change the amount, pick a different food, type the numbers from a package, or remove it. <b>Set your goals</b> at the bottom, for example 25 grams of carbs on keto, and the bars show how much of the day is left.</>}>
+      intro={<>This is what you have eaten, added up. The calories, carbs, protein and fat come from the USDA food table inside the app, not from the AI. <b>Tap an entry</b> to change the amount, pick a different food, type the numbers from a package, or remove it. <b>Try this:</b> type "2 eggs, 3 slices of bacon" in the box below and press <b>Add</b>.</>}>
       {isOwnModel(backend) && <OwnModelNote>{DIET_NOTE}</OwnModelNote>}
       <KitVoiceButton section="Diet snap-in" />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>

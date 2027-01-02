@@ -20,6 +20,7 @@ import FeatureTour from "./components/FeatureTour";
 import WhyZynkbotModal from "./components/WhyZynkbotModal";
 import APIKeyModal, { PROVIDERS as CLOUD_PROVIDERS } from "./components/APIKeyModal";
 import { newerModel, toldAbout, markTold } from './utils/cloudModels';
+import { useSellsHere, dailyCheckLine } from './utils/playCopy';
 import ZynkSyncPanel from "./components/ZynkSyncPanel";
 import ZynkLinkPanel from "./components/ZynkLinkPanel";
 import CollapsibleSidebar from "./components/CollapsibleSidebar";
@@ -357,23 +358,6 @@ export default function App() {
   // The Zynkbot model download from the Current Model page (2026-10-27): the "Later" of
   // setup, and the way onto a device that was set up before the model was offered.
   const [zbDownload, setZbDownload] = useState({ active: false, percent: 0, downloaded: 0, total: 0, verifying: false, error: null });
-  // The first time the local model is chosen, say once what to expect (Matt, 2026-10-23:
-  // the limit is speed, not intelligence, so set the time expectation rather than hide
-  // features). Never shown again on this device.
-  useEffect(() => {
-    if (!modelType || !modelType.endsWith('.gguf')) return;
-    let seen = false;
-    try { seen = !!localStorage.getItem('zynkbot_local_model_intro_seen'); } catch (_) {}
-    if (seen) return;
-    try { localStorage.setItem('zynkbot_local_model_intro_seen', '1'); } catch (_) {}
-    messageDialog(
-      'You are now using the local model. It runs entirely on this device, and your messages and memories stay on it.\n\n' +
-      'What to expect: replies take a few seconds on a phone, longer for a long answer. ' +
-      'Memories still save in the background. Web search works here too, just slower, and only the search words go out. Image questions need a cloud model, and so does Ensemble on a phone.\n\n' +
-      'Switch back any time under Current Model.'
-    );
-  }, [modelType]);
-
   // The conversation's name, shown in one line above the messages with a pencil to rename
   // (Matt, 2026-10-23: "I can't believe it took this long"). The backend fills it from the
   // first message; History renames it too, and tells us through a window event.
@@ -580,6 +564,11 @@ export default function App() {
     try { localStorage.setItem('zynkbot_update_check', updateCheckOn ? 'on' : 'off'); } catch (_) {}
   }, [updateCheckOn]);
   const [updateAvailable, setUpdateAvailable] = useState(null);
+  // A copy from the Play Store (2027-01-02) shows no line about a newer version: the site's
+  // file is signed with another key and cannot be installed over it, and the Play Store
+  // brings its updates. The core already answers "nothing newer" there (update_check.rs);
+  // this is the same rule on the screen. The daily check itself stays, for the model lists.
+  const sellsHere = useSellsHere();
   // A newer model from a company whose key is saved (2026-12-31). The site's answer to the
   // same check may carry the lists of cloud models; the core keeps and checks them
   // (cloud_models.rs). The person is told once, in one line of System Controls, and
@@ -722,6 +711,27 @@ export default function App() {
     window.addEventListener('zynk-tour', onTour);
     return () => window.removeEventListener('zynk-tour', onTour);
   }, []);
+  // The first time the local model is chosen, say once what to expect (Matt, 2026-10-23:
+  // the limit is speed, not intelligence, so set the time expectation rather than hide
+  // features). Never shown again on this device. While a tour plays, the note waits and
+  // comes when the tour is closed: on a new phone "Show me around first", on the last
+  // screen of setup, started the tour and this box at the same moment, and the tour ran
+  // on behind the box while the person read it (Matt, 2027-01-01: "the box waits until
+  // the tour is closed and then appears then. That's fine.").
+  useEffect(() => {
+    if (!modelType || !modelType.endsWith('.gguf')) return;
+    if (tourId) return;
+    let seen = false;
+    try { seen = !!localStorage.getItem('zynkbot_local_model_intro_seen'); } catch (_) {}
+    if (seen) return;
+    try { localStorage.setItem('zynkbot_local_model_intro_seen', '1'); } catch (_) {}
+    messageDialog(
+      'You are now using the local model. It runs entirely on this device, and your messages and memories stay on it.\n\n' +
+      'What to expect: replies take a few seconds on a phone, longer for a long answer. ' +
+      'Memories still save in the background. Web search works here too, just slower, and only the search words go out. Image questions need a cloud model, and so does Ensemble on a phone.\n\n' +
+      'Switch back any time under Current Model.'
+    );
+  }, [modelType, tourId]);
   const conversationEndRef = useRef(null);
   const chatContainerRef = useRef(null);
   const userScrolledUpRef = useRef(false);
@@ -735,6 +745,16 @@ export default function App() {
   const voiceButtonRef = useRef(null);
 
   const voice = useVoiceSession({ setMessages });
+  // A tap on the phone's "Hey Zynk" notification while a teaching is unfinished opens the
+  // Voice page (2027-01-02): a teaching "Hey Zynk" counts only while that page is open. The
+  // phone keeps the tap until it is taken, so a page that was still starting gets it too.
+  const openVoicePage = voice.setShowVoiceModal;
+  useEffect(() => {
+    const take = () => { try { if (window.WakeWordBridge?.takeOpenVoicePage?.()) openVoicePage(true); } catch (_) {} };
+    take();
+    window.__openVoicePage = take;
+    return () => { if (window.__openVoicePage === take) window.__openVoicePage = null; };
+  }, [openVoicePage]);
   // To-do tasks with a time ring here while the app is open (the phone sets its own alarms).
   useTodoReminders(isLoading);
 
@@ -2693,7 +2713,7 @@ export default function App() {
         {/* The once-a-day version check (2026-11-26): one line when a newer release
             exists, and the switch under it. A beta copy is also told of a newer beta,
             whose page is the GitHub release (2026-12-06). */}
-        {updateAvailable && (
+        {updateAvailable && sellsHere && (
           <ControlsMenuButton
             icon="⬆️"
             title={`Zynkbot ${updateAvailable.latest} is available`}
@@ -2721,7 +2741,7 @@ export default function App() {
             style={{ marginTop: '2px', accentColor: '#8be9fd' }}
           />
           <span>
-            Check containai.ai once a day for a new version. The request says which version and platform you run, nothing else.
+            {dailyCheckLine(sellsHere)}
             {containmentMode === 'hipaa' ? ' Off in HIPAA mode.' : ''}
           </span>
         </label>
@@ -2731,7 +2751,7 @@ export default function App() {
 
       {/* System Controls pages: one at a time, on top of the sidebar. */}
       {controlsPage === 'model' && (
-        <ControlsPage icon="🤖" title="Current Model" tour="model" accent="#7aa2f7" introKey="model" intro={<>Zynkbot answers with the model marked here. A cloud model needs a key from that company, entered below, and your messages go to it; under its API terms they are not used to train on or to profile you, which is why Zynkbot uses keys and not a subscription. An AI model that runs on this device works offline. Your messages and memories stay on the device. The one thing that can go out is a web search: Zynkbot shows you the search words first, then sends only those words to DuckDuckGo, with no account and no key. It opens no way in to your device. <b>Try this:</b> switch models and ask the same question twice.</>}
+        <ControlsPage icon="🤖" title="Current Model" tour="model" accent="#7aa2f7" introKey="model" intro={<>Zynkbot answers with the model marked here. A cloud model needs a key from that company, entered below, and your messages go to it; under its API terms they are not used to train on or to profile you, which is why Zynkbot uses keys and not a subscription. An AI model that runs on this device works offline. <b>Try this:</b> switch models and ask the same question twice.</>}
           subtitle={(availableModels.find(m => m.id === modelType)?.name || 'No model selected').replace(/\.gguf$/i, '') + (containmentMode === 'child' ? ' · Child mode uses OpenAI' : '')}
           onClose={() => setControlsPage(null)}>
           {/* Child mode sends every answer to OpenAI whatever is marked (2026-11-01: the row
@@ -2949,7 +2969,7 @@ export default function App() {
       )}
 
       {controlsPage === 'sync' && (
-        <ControlsPage icon="🔄" title="ZynkSync" tour="sync" describes subtitle="Link your own devices: the same memory on each, no cloud in between" accent="#50fa7b" introKey="sync" intro={<>ZynkSync joins your own phones and computers into one memory: what you tell one, the others know. Devices pair once with a code and sync over your network. Need a password, a note or a message on your other device? The Chat button here sends it from your phone to your computer; for a file, link the two in ZynkLink. <b>Try this:</b> generate a code on the device that has your memories and enter it on the other.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🔄" title="ZynkSync" tour="sync" describes subtitle="Link your own devices: the same memory on each, no cloud in between" accent="#50fa7b" introKey="sync" intro={<>ZynkSync joins your own phones and computers into one memory: what you tell one, the others know. Devices pair once with a code and sync over your network. <b>Try this:</b> generate a code on the device that has your memories and enter it on the other.</>} onClose={() => setControlsPage(null)}>
         <ZynkSyncPanel
           apiBaseUrl={API_BASE_URL}
           userId={userId}
@@ -2965,7 +2985,7 @@ export default function App() {
       )}
 
       {controlsPage === 'link' && (
-        <ControlsPage icon="🔗" title="ZynkLink" tour="link" describes subtitle="Other people's Zynkbots: files and chat" accent="#f1fa8c" introKey="link" intro={<>ZynkLink connects your Zynkbot with someone else's: each device shows the other a folder of its files, and there is a private chat, device to device. You exchange a code once. Either of you can unlink at any time; the other device is told and drops the link too. You can link your own devices as well, to move files easily between your phone and your computer or tablet. <b>Try this:</b> on a phone, use the Share button on a photo and pick Zynkbot; the linked device sees it under "Files from" this phone's name.</>} onClose={() => setControlsPage(null)}>
+        <ControlsPage icon="🔗" title="ZynkLink" tour="link" describes subtitle="Other people's Zynkbots: files and chat" accent="#f1fa8c" introKey="link" intro={<>ZynkLink connects your Zynkbot with someone else's: each device shows the other a folder of its files, and there is a private chat, device to device. You exchange a code once. You can link your own devices as well, to move files easily between your phone and your computer or tablet. <b>Try this:</b> on a phone, use the Share button on a photo and pick Zynkbot; the linked device sees it under "Files from" this phone's name.</>} onClose={() => setControlsPage(null)}>
         <ZynkLinkPanel
           apiBaseUrl={API_BASE_URL}
           onOpenUserIdentity={() => setShowUserIdentity(true)}
@@ -2983,14 +3003,14 @@ export default function App() {
 
       {controlsPage === 'kits' && (
         <ControlsPage icon="🧰" title="Kits" tour="kits" describes subtitle="Give your memory a job" accent="#50fa7b" introKey="kits" onClose={() => setControlsPage(null)}
-          intro={<>A kit is a packaged use of Zynkbot's memory, switched on when you want it. The Grocery kit is free and keeps a shopping list you add to by voice and check off in the store. The Kitchen kit is the first paid kit, a one-time purchase, free for 7 days from the day you first switch it on (and free while Zynkbot is in beta): it knows what is in your kitchen, from the lists you check when it goes on and from what you buy, and tells you what you can make tonight. The Scanner kit, also paid, reads the barcode on a package. Until a paid kit is yours, tap its card to read what it does and what it costs. Grocery and Kitchen are a set of instructions and a place in memory, nothing more: no permissions, and nothing leaves the device. The Scanner is the one exception, and its page says so: it uses the phone's camera and looks the barcode's number up online, only when you scan. "How it works" under each kit says what it does and where its data lives. Zynkbot itself is free and stays free; buying a kit keeps the companion free for everyone. Turn a kit off and its buttons above the message box go away, but what it kept (the grocery list, for example) stays on your devices. To delete that too, use "Forget everything from this kit" next to the kit below.</>}>
+          intro={<>A kit is a packaged use of Zynkbot's memory, switched on when you want it. Grocery is free; a paid kit is free for 7 days from the day you first switch it on, and free while Zynkbot is in beta. "How it works" under each kit says what it does and where its data lives. <b>Try this:</b> switch on Grocery below, then type or say "add milk to the grocery list".</>}>
           <KitsPanel userId={userId} notify={notify} onChanged={loadKits} />
         </ControlsPage>
       )}
 
       {controlsPage === 'snap' && (
         <ControlsPage icon="snapins" title="Snap-ins" tour="diet" describes subtitle="Diet, and what is planned" accent="#ff79c6" introKey="snapins" onClose={() => setControlsPage(null)}
-          intro={<>A snap-in is a bigger piece than a kit: a tool of its own inside Zynkbot, with its own window. Diet is the first, a food log with your own daily goals. Check it to switch it on, answer its questions, and a Diet button appears above the message box. Snap-ins are paid; each is free for 7 days from the day you first switch it on, and all of them are free while Zynkbot is in beta. Zynkbot itself stays free.</>}>
+          intro={<>A snap-in is a bigger piece than a kit: a tool of its own inside Zynkbot, with its own window. Diet is the first, a food log with your own daily goals. Snap-ins are paid; each is free for 7 days from the day you first switch it on, and all of them are free while Zynkbot is in beta. <b>Try this:</b> check Diet and answer its questions, then tap Kits &amp; snap-ins by the message box and Diet.</>}>
           {/* Two families, as in the first plan for snap-ins (Matt, 2026-12-06). */}
           <h3 className="snapin-family">Personal <small>for your own life</small></h3>
           <KitsPanel kind="snapin" family="personal" userId={userId} notify={notify} onChanged={loadKits} />
@@ -3246,7 +3266,7 @@ export default function App() {
                   <>
                   {introSeen('chat')
                     ? <p style={{color: '#9aa5c4'}}>Start a conversation...</p>
-                    : <PageIntro introKey="chat" accent="#8be9fd" noLink>Type or dictate a message. {chatIntroButtons(!!(window.AndroidPaths?.pickImages || window.AndroidCamera))} <b>Quick</b> asks a one-off question in its own window, outside this conversation. Zynkbot remembers what you tell it about yourself, here on this device; Memory Manager shows what it kept, and you can edit or delete any of it. With your own API key, the model company answers each question and bills you for it; under its API terms it does not use your messages to train on or to build a profile of you, the way a chat subscription can.</PageIntro>}
+                    : <PageIntro introKey="chat" accent="#8be9fd" noLink>Type or dictate a message. {chatIntroButtons(!!(window.AndroidPaths?.pickImages || window.AndroidCamera))} <b>Quick</b> asks a one-off question in its own window, outside this conversation. Zynkbot remembers what you tell it about yourself, here on this device; Memory Manager shows what it kept, and you can edit or delete any of it.</PageIntro>}
                   </>
                 ) : (
                   (() => {

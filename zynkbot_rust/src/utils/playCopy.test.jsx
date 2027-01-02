@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { PLAY_COPY_WORDS, forThisCopy, useSellsHere } from './playCopy';
+import { PLAY_COPY_WORDS, forThisCopy, useSellsHere, dailyCheckLine } from './playCopy';
 import { TOURS } from '../components/FeatureTour';
 import { INTRO_SCREENS, INTRO_SCREENS_HOSTED, INTRO_SCREENS_BETA } from '../components/BackupTutorial';
 
@@ -46,4 +46,14 @@ test('a copy that sells keeps the price, and so does one where the app cannot be
   mockInvoke.mockImplementation(() => { throw new Error('not in the app'); });
   render(<Line />);
   expect(screen.getByText(/for \$3 a month or \$30 a year/)).toBeInTheDocument();
+});
+
+test('a Play Store copy says its daily check is for the model lists and that versions come through the Play Store', () => {
+  expect(dailyCheckLine(false)).toContain('for the current lists of cloud models');
+  expect(dailyCheckLine(false)).toContain('New versions of Zynkbot come through the Play Store.');
+  expect(dailyCheckLine(false)).not.toContain('for a new version');
+  // Every other copy, and any copy until the app has answered, keeps the line as it was.
+  expect(dailyCheckLine(true)).toBe('Check containai.ai once a day for a new version. The request says which version and platform you run, nothing else.');
+  // Both say what the request carries.
+  for (const sells of [true, false]) expect(dailyCheckLine(sells)).toContain('The request says which version and platform you run, nothing else.');
 });

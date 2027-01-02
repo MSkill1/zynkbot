@@ -17,6 +17,14 @@ export const PLAY_COPY_WORDS = {
 /** A tour sentence as this copy shows it. */
 export const forThisCopy = (text, sellsHere) => (sellsHere === false && PLAY_COPY_WORDS[text]) || text;
 
+/** The line beside the daily check's checkbox under System Controls. A copy from the Play
+ *  Store is told of no newer version (2027-01-02): the site's file cannot be installed
+ *  over it, and the Play Store brings its updates. Its daily check still runs, for the
+ *  lists of cloud models, so the line says that and not "a new version". */
+export const dailyCheckLine = (sellsHere) => (sellsHere === false
+  ? 'Check containai.ai once a day for the current lists of cloud models. New versions of Zynkbot come through the Play Store. The request says which version and platform you run, nothing else.'
+  : 'Check containai.ai once a day for a new version. The request says which version and platform you run, nothing else.');
+
 /** Whether this copy names prices: true until the app says otherwise. */
 export function useSellsHere() {
   const [sells, setSells] = useState(true);

@@ -139,6 +139,14 @@ fn read_cache(current: &str) -> Option<Cached> {
     Some(c)
 }
 
+/// Whether this copy tells its owner of a newer version. A copy from the Google Play Store
+/// does not (2027-01-02): the site's file is signed with another key and cannot be
+/// installed over it, and the Play Store brings its updates. The daily check itself still
+/// runs there, for the lists of cloud models.
+pub(crate) fn told_of_newer(newer: bool, from_play: bool) -> bool {
+    newer && !from_play
+}
+
 fn write_cache(c: &Cached) {
     if let Ok(text) = serde_json::to_string(c) {
         let _ = std::fs::write(cache_path(), text);
@@ -150,7 +158,7 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateCheck, Stri
     let current = app.package_info().version.to_string();
     let platform = std::env::consts::OS;
     if let Some(c) = read_cache(&current) {
-        let newer = c.latest.as_deref().map(|l| is_newer(l, &current)).unwrap_or(false);
+        let newer = told_of_newer(c.latest.as_deref().map(|l| is_newer(l, &current)).unwrap_or(false), !super::zynk_backup::pay_here());
         // An answer kept by an older build is held to the same two places.
         return Ok(UpdateCheck { current, latest: c.latest, newer, url: own_page(&c.url) });
     }
@@ -171,7 +179,7 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateCheck, Stri
         .await
         .map_err(|e| format!("version check: {e}"))?;
     let (latest, page) = offered(&body, &current);
-    let newer = latest.as_deref().map(|l| is_newer(l, &current)).unwrap_or(false);
+    let newer = told_of_newer(latest.as_deref().map(|l| is_newer(l, &current)).unwrap_or(false), !super::zynk_backup::pay_here());
     // The same answer may carry the lists of cloud models (`cloud_models`, 2026-12-31).
     crate::cloud_models::take_from_site(&body, &current);
     log::info!("Version check: running {current} on {platform}, newest {}{}", latest.as_deref().unwrap_or("?"), if newer { " (newer)" } else { "" });
@@ -188,7 +196,17 @@ pub fn cloud_model_lists() -> Option<crate::cloud_models::Lists> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_newer, offered, own_page};
+    use super::{is_newer, offered, own_page, told_of_newer};
+
+    /// A copy from the Play Store is told of no newer version; every other copy is, when
+    /// there is one.
+    #[test]
+    fn a_play_store_copy_is_told_of_no_newer_version() {
+        assert!(told_of_newer(true, false));
+        assert!(!told_of_newer(true, true));
+        assert!(!told_of_newer(false, false));
+        assert!(!told_of_newer(false, true));
+    }
 
     #[test]
     fn one_beta_outranks_another() {

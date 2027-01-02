@@ -947,6 +947,12 @@ class MainActivity : TauriActivity() {
         @JavascriptInterface
         fun startEnrollment() { WakeWordService.startEnrollment(this@MainActivity) }
 
+        /** True once after the listening notification was tapped while a teaching is
+         *  unfinished (2027-01-02): the page then opens its Voice screen, where a teaching
+         *  "Hey Zynk" counts. The page asks when it starts and each time it is told to. */
+        @JavascriptInterface
+        fun takeOpenVoicePage(): Boolean { val v = openVoicePagePending; openVoicePagePending = false; return v }
+
         // The three ONNX models ship inside the APK under assets/wake-word-models/
         // (~3 MB). They are copied out to filesDir rather than read in place because
         // ONNX Runtime's createSession needs a real filesystem path, and assets live
@@ -1344,10 +1350,20 @@ class MainActivity : TauriActivity() {
             intent.removeExtra("open_assistant_picker")
             openAssistantPicker()
         }
+        // The listening notification was tapped while a teaching is unfinished (2027-01-02).
+        // The mark is kept for a page that is still starting; a page that is up is told now.
+        if (intent?.getBooleanExtra("open_voice_page", false) == true) {
+            intent.removeExtra("open_voice_page")
+            openVoicePagePending = true
+            webViewRef?.get()?.let { wv -> wv.post { wv.evaluateJavascript("window.__openVoicePage&&window.__openVoicePage();", null) } }
+        }
     }
 
     // Set by onResume, consumed by the first onWindowFocusChanged(true) after it.
     @Volatile private var surfaceMayBeStale = false
+    // Set by onResume when the listening notification was tapped during an unfinished
+    // teaching; taken once by the page (WakeWordBridge.takeOpenVoicePage).
+    @Volatile private var openVoicePagePending = false
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)

@@ -1498,6 +1498,11 @@ A local-first, LAN-synced credential vault built on Zynkbot's existing architect
 - Working name: **ZOS**, for Zynkbot Operating System or Zynk Operating System. (z/OS is IBM's mainframe system; "Zynk OS" avoids the collision.)
 - Not planned, not estimated, not before everything above. Recorded so the name and the direction are not lost. This is the one place the app-level-only rule (v0.9.5, "no GrapheneOS/AOSP fork") would be set aside, and only at this horizon.
 
+**The brain of a household robot** *(idea noted 2027-01-01, Matt; far future, nothing planned)*
+- Matt, watching humanoid robots learn to play soccer: if people one day have such robots working in their homes, "they're going to want the brain to be Zynkbot, something that keeps everything private."
+- A robot that lives in a home sees and hears everything there. What it remembers would be kept on the machine itself and under its owner's control, which is what Zynkbot does on a phone and a computer today.
+- Not planned, not estimated, not before everything above. Recorded so the direction is not lost.
+
 **Self-Sustaining Ecosystem**
 - Revenue from premium snap-ins, SDK licensing, and donations
 - Active developer community
